@@ -1,6 +1,6 @@
 // Named backups of an app's data: the name says when each was taken and whether it was automatic, and daily ones keep a set number.
 
-import type { Backup, BackupSchedule } from "./backup_protocol.ts";
+import { default_backup_schedule, type Backup, type BackupSchedule } from "./backup_protocol.ts";
 
 export { backup_method_names, default_backup_schedule, type Backup, type BackupClient, type BackupMethods, type BackupSchedule } from "./backup_protocol.ts";
 
@@ -99,6 +99,15 @@ export function backups(naming: BackupNaming, store: BackupStore): Backups {
 }
 
 // ── Schedule ─────────────────────────────────────────────────────────────────
+
+// A schedule saved on the device, each part the default where it is missing or damaged.
+export function read_backup_schedule(saved: unknown): BackupSchedule {
+  const schedule = saved as Partial<BackupSchedule> | null;
+  return {
+    automatic: typeof schedule?.automatic === "boolean" ? schedule.automatic : default_backup_schedule.automatic,
+    to_keep: typeof schedule?.to_keep === "number" && schedule.to_keep >= 0 ? Math.round(schedule.to_keep) : default_backup_schedule.to_keep,
+  };
+}
 
 export interface KeepBackingUpOptions {
   // How often to check whether a day has passed, since an app can stay open for days; an hour unless set.

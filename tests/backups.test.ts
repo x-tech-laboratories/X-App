@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 
-import { backup_naming, backups, type BackupStore } from "../src/backups.ts";
+import { backup_naming, backups, default_backup_schedule, read_backup_schedule, type BackupStore } from "../src/backups.ts";
 import { file_backup_store } from "../src/server/backup_files.ts";
 
 // ============================================================================
@@ -101,6 +101,20 @@ describe("backups", () => {
 
   test("refuses to remove a name it did not write", async () => {
     await expect(backups(naming, memory_store()).remove("../outside.db")).rejects.toThrow("not a backup name");
+  });
+});
+
+describe("read_backup_schedule", () => {
+  test("keeps a saved schedule, rounding the number to keep", () => {
+    expect(read_backup_schedule({ automatic: false, to_keep: 6.6 })).toEqual({ automatic: false, to_keep: 7 });
+    expect(read_backup_schedule({ automatic: true, to_keep: 0 })).toEqual({ automatic: true, to_keep: 0 });
+  });
+
+  test("falls back to the default where the saved one is missing or damaged", () => {
+    expect(read_backup_schedule(null)).toEqual(default_backup_schedule);
+    expect(read_backup_schedule(undefined)).toEqual(default_backup_schedule);
+    expect(read_backup_schedule({ automatic: "yes", to_keep: -1 })).toEqual(default_backup_schedule);
+    expect(read_backup_schedule({ automatic: false })).toEqual({ automatic: false, to_keep: default_backup_schedule.to_keep });
   });
 });
 
