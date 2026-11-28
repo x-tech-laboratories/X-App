@@ -43,7 +43,8 @@ export interface Resource<Data> {
   error: unknown;
   loading: boolean;
   status: ResourceStatus;
-  // Loads again, settling once the load has; a quiet reload keeps what is shown, even when it fails.
+  // Loads again, settling once the load has; a quiet reload keeps what is shown, even when it fails. A quiet reload asked for
+  // while a load runs settles with that load and is made once after it, however many were asked for.
   reload: (quiet?: boolean) => Promise<void>;
 }
 
@@ -69,25 +70,55 @@ export function use_resource<Data>(work: () => Promise<Data>, dependencies: unkn
   const latest_work = useRef(work);
   latest_work.current = work;
   const generation = useRef(0);
+  // The load under way, and whether a quiet reload asked for while it ran is still owed.
+  const running = useRef<Promise<void> | null>(null);
+  const owed = useRef(false);
 
-  const reload = useCallback((quiet = false): Promise<void> => {
+  const load = useCallback((quiet: boolean): Promise<void> => {
     const mine = ++generation.current;
     if (!quiet) set_state({ data: null, error: null, status: "loading" });
-    return latest_work.current().then(
+    const settled: Promise<void> = latest_work.current().then(
       (data) => { if (mine === generation.current) set_state({ data, error: null, status: "loaded" }); },
       (error) => {
         if (pass_login_needed(error) || mine !== generation.current) return;
         set_state((before) => quiet && before.data !== null ? before : { data: null, error, status: "failed" });
       },
-    );
+    ).finally(() => {
+      if (running.current !== settled) return;
+      running.current = null;
+      if (owed.current && mine === generation.current) {
+        owed.current = false;
+        void load(true);
+      }
+    });
+    running.current = settled;
+    return settled;
   }, []);
+
+  // Quiet reloads asked for while a load runs become one more load once it settles, so a burst of changes on a slow server
+  // never stacks requests up behind each other.
+  const reload = useCallback((quiet = false): Promise<void> => {
+    if (quiet && running.current) {
+      owed.current = true;
+      return running.current;
+    }
+    owed.current = false;
+    return load(quiet);
+  }, [load]);
 
   useEffect(() => {
     if (enabled) return void reload();
     // Turning off drops the load under way and what it showed.
     generation.current += 1;
+    owed.current = false;
     set_state((before) => before.status === "idle" ? before : { data: null, error: null, status: "idle" });
   }, [enabled, ...dependencies]);
+
+  // A page that has gone loads nothing more.
+  useEffect(() => () => {
+    generation.current += 1;
+    owed.current = false;
+  }, []);
 
   useEffect(() => {
     if (!options.refresh_in_milliseconds || !enabled) return;
