@@ -100,6 +100,32 @@ describe("app page", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: /Notes/ }).getAttribute("aria-current")).toBe("page"));
   });
 
+  it("folds a page's own pages under its row, showing the one the route names, or its first", async () => {
+    device_page();
+    const own: AppPages = {
+      ...pages,
+      pages: [
+        { id: "diet", label: "Diet", view: (parts) => <p>Diet {parts[0] ?? "first"}</p>, children: [{ id: "diary", label: "Diary" }, { id: "foods", label: "Foods" }] },
+        { id: "goals", label: "Goals", view: () => <p>Goals</p>, children: [{ id: "only", label: "Only" }] },
+      ],
+    };
+    render(<AppView pages={own} />);
+
+    expect(await screen.findByText("Diet first")).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Diary · Diet · X-Sample"));
+    expect(screen.getAllByRole("treeitem", { name: /Foods/ }).length).toBeGreaterThan(0);
+
+    act(() => void (window.location.hash = "/diet/foods"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(await screen.findByText("Diet foods")).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Foods · Diet · X-Sample"));
+
+    act(() => void (window.location.hash = "/goals"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(document.title).toBe("Goals · X-Sample"));
+    expect(screen.queryByRole("treeitem", { name: /Only/ })).toBeNull();
+  });
+
   it("asks a browser to sign in to the server first", async () => {
     browser_page(null);
 

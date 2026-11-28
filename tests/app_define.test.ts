@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { define_app, is_backup_schedule, is_read_only } from "../src/app/define.ts";
 import { read_desktop_settings } from "../src/app/protocol.ts";
 import { open_app_database, type AppDatabase } from "../src/app/server.ts";
-import { note_history, notes_hooks, sample_app } from "./app/sample_app.ts";
+import { note_history, notes_feature, notes_hooks, sample_app } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -136,6 +136,72 @@ describe("history days", () => {
   });
 });
 
+describe("older layouts and daily pruning", () => {
+  const bare = { id: "x-old", name: "X-Old", env_prefix: "X_OLD", version: "1", summary: "", instructions: "", data_name: "notes", database_file: "old.db", backup_prefix: "old", ports: { server: 1, peer: 2 }, server_example: "" } as const;
+
+  it("brings an older layout in line before any migration, and says an upgrade is needed until then", () => {
+    const old = define_app({
+      ...bare,
+      features: [notes_feature],
+      upgrade_layout: {
+        needed: (database) => database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'old_versions'").get() !== undefined,
+        run: (database) => database.exec("DROP TABLE old_versions"),
+      },
+    });
+    const database = new DatabaseSync(":memory:");
+    database.exec("CREATE TABLE old_versions (feature TEXT)");
+
+    expect(old.needs_upgrade(database)).toBe(true);
+    old.open_store(database);
+
+    expect(old.needs_upgrade(database)).toBe(false);
+    expect(database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'old_versions'").get()).toBeUndefined();
+  });
+
+  it("lets an import take keys the app knows without a spec of their own", () => {
+    const knowing = define_app({ ...bare, features: [], settings_knows: (key) => key.startsWith("diet.target_") });
+    const database = new DatabaseSync(":memory:");
+    knowing.open_store(database);
+    const methods = knowing.bind_methods(() => database, () => undefined);
+
+    methods.import_settings({ app: "x-old", kind: "settings", version: 1, settings: { "diet.target_protein": 120, "other.key": 1 } });
+
+    expect(methods.get_settings()).toMatchObject({ "diet.target_protein": 120 });
+    expect(methods.get_settings()).not.toHaveProperty("other.key");
+  });
+
+  it("prunes old versions after a write once a day, so a server running for weeks still prunes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const database = open_database();
+      const methods = sample_app.bind_methods(() => database, () => undefined);
+      const id = methods.add_note("Old");
+      database.prepare("UPDATE note_versions SET changed_at = '2000-01-01T00:00:00.000Z'").run();
+      await methods.rename_note(id, "Newer");
+      expect(note_history.read_versions(database, id)).toHaveLength(2);
+
+      vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+      await methods.rename_note(id, "Newest");
+
+      expect(note_history.read_versions(database, id).map((version) => version.snapshot?.title)).toEqual(["Newest", "Newer"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("moves a schedule an older version kept elsewhere into the setting once, and drops a damaged one", () => {
+    const database = open_database();
+
+    sample_app.adopt_backup_schedule(database, { automatic: "yes" });
+    expect(sample_app.read_backup_schedule(database)).toEqual({ automatic: true, to_keep: 14 });
+
+    sample_app.adopt_backup_schedule(database, { automatic: false, to_keep: 4 });
+    sample_app.adopt_backup_schedule(database, { automatic: true, to_keep: 9 });
+
+    expect(sample_app.read_backup_schedule(database)).toEqual({ automatic: false, to_keep: 4 });
+  });
+});
+
 describe("feature hooks and callers", () => {
   it("tells a feature when the database opens and after every write, but not after a read", async () => {
     const before = { ...notes_hooks };
@@ -234,6 +300,26 @@ describe("app database", { timeout: 30_000 }, () => {
     const changes = sample_app.sync_engine.collect_changes_since(data.database(), 0, "").changes;
     expect(changes.some((change) => change.table === "settings" && change.key === "backup_schedule")).toBe(false);
     expect(() => data.backup_methods.set_backup_schedule({ automatic: true, to_keep: -1 })).toThrow("whole number");
+  });
+
+  it("moves the schedule an older version kept in backup-schedule.json into the setting, and removes the file", () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-db-"));
+    writeFileSync(join(folder, "backup-schedule.json"), JSON.stringify({ automatic: false, to_keep: 5 }));
+
+    opened = open_app_database(sample_app, join(folder, "sample.db"), join(folder, "backups"));
+
+    expect(opened.backup_methods.get_backup_schedule()).toEqual({ automatic: false, to_keep: 5 });
+    expect(existsSync(join(folder, "backup-schedule.json"))).toBe(false);
+  });
+
+  it("drops a damaged backup-schedule.json, keeping the default", () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-db-"));
+    writeFileSync(join(folder, "backup-schedule.json"), "{ not json");
+
+    opened = open_app_database(sample_app, join(folder, "sample.db"), join(folder, "backups"));
+
+    expect(opened.backup_methods.get_backup_schedule()).toEqual({ automatic: true, to_keep: 14 });
+    expect(existsSync(join(folder, "backup-schedule.json"))).toBe(false);
   });
 
   it("backs up a database before upgrading it", () => {

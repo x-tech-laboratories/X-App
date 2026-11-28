@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { attempt, Toasts, undoable, type Undoable } from "../src/web/react/toasts.tsx";
+import { attempt, attempt_value, succeeds, Toasts, undoable, type Undoable } from "../src/web/react/toasts.tsx";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -83,5 +83,26 @@ describe("attempt", () => {
 
     expect(screen.getByText("The disk is full.")).toBeTruthy();
     expect(screen.queryByText("saved")).toBeNull();
+  });
+});
+
+describe("attempt_value and succeeds", () => {
+  test("give back the answer and toast what was done, or undefined and false once the failure is shown", async () => {
+    render(<Toasts />);
+    let results: unknown[] = [];
+
+    await act(async () => {
+      results = [
+        await attempt_value(async () => 42, "Saved"),
+        await attempt_value(async () => Promise.reject(new Error("Out of room."))),
+        await succeeds(async () => undefined),
+        await succeeds(async () => Promise.reject(new Error("Gone away."))),
+      ];
+    });
+
+    expect(results).toEqual([42, undefined, true, false]);
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.getByText("Out of room.")).toBeTruthy();
+    expect(screen.getByText("Gone away.")).toBeTruthy();
   });
 });

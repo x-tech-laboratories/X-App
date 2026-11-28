@@ -99,6 +99,11 @@ export interface AppOptions<Features extends readonly Feature[]> {
   settings?: Record<string, SettingSpec>;
   settings_descriptions?: SettingsStoreOptions["descriptions"];
   setting_key_example?: string;
+  // Keys with no spec of their own that an import still takes, such as "diet.target_protein" for any nutrient.
+  settings_knows?: (key: string) => boolean;
+  // A database laid out by a version older than the base's own bookkeeping, such as a versions table keyed another
+  // way: when needed says so, the database is backed up and run brings it in line before any migration.
+  upgrade_layout?: { needed: (database: SqlDatabase) => boolean; run: (database: SqlDatabase) => void };
   // What a token or an MCP client is told when it makes a call only the user at the page may make.
   page_only_refusal?: string;
   // The start of the server's access tokens, such as "cx" for cx_…; "xt" when not given.
@@ -164,6 +169,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     app: { id: options.id, name: options.name },
     ...(options.settings_descriptions ? { descriptions: options.settings_descriptions } : {}),
     ...(options.setting_key_example ? { key_example: options.setting_key_example } : {}),
+    ...(options.settings_knows ? { knows: options.settings_knows } : {}),
   });
   const settings_feature: Feature = { id: settings_store.id, migrations: settings_store.migrations, tables: settings_store.tables, methods: { ...settings_store.methods }, api: settings_store.api as ApiSpec<Record<string, StoreMethod>> };
   const features: readonly Feature[] = [settings_feature, ...(options.features as readonly Feature[])];
@@ -181,6 +187,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
 
   // Whether a database already holding data has steps to run, so it can be backed up before its schema is upgraded.
   function needs_upgrade(database: SqlDatabase): boolean {
+    if (options.upgrade_layout?.needed(database)) return true;
     const has_versions = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_versions'").get();
     if (!has_versions) return false;
     return features.some((feature) => {
@@ -192,6 +199,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   // Brings an open connection up to date and sets sync to stamp every change; run once each time the database opens.
   function open_store(database: SqlDatabase): void {
     database.exec("PRAGMA foreign_keys = ON");
+    if (options.upgrade_layout?.needed(database)) options.upgrade_layout.run(database);
     // Each feature keeps its own schema version, so features grow apart without renumbering each other's steps.
     for (const feature of features) migrate(database, feature.migrations, { owner: feature.id });
     for (const history of histories) history.install(database);
@@ -200,6 +208,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     // What opening changed, such as rows an upgrade moved, is kept as a change made on this device.
     for (const history of histories) history.record(database);
     prune_history(database);
+    pruned_at.set(database, Date.now());
   }
 
   // Versions older than the days set go, each item keeping its newest; 0 keeps them all.
@@ -208,6 +217,17 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     if (!(days > 0)) return;
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
     for (const history of histories) history.prune(database, cutoff);
+  }
+
+  // When each connection's history was last pruned, so a server that runs for weeks still prunes once a day.
+  const pruned_at = new WeakMap<SqlDatabase, number>();
+  const prune_every_ms = 24 * 60 * 60 * 1000;
+
+  function prune_daily(database: SqlDatabase): void {
+    const last = pruned_at.get(database);
+    if (last !== undefined && Date.now() - last < prune_every_ms) return;
+    pruned_at.set(database, Date.now());
+    prune_history(database);
   }
 
   // ── Calls ────────────────────────────────────────────────────────────
@@ -233,6 +253,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
         const done = (value: unknown) => {
           for (const feature of features) feature.after_write?.(database());
           for (const history of histories) history.record(database());
+          prune_daily(database());
           on_change();
           return value;
         };
@@ -252,6 +273,13 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   function read_backup_schedule(database: SqlDatabase): BackupSchedule {
     const stored = read_setting(database, backup_schedule_key);
     return is_backup_schedule(stored) ? stored : default_backup_schedule;
+  }
+
+  // A schedule an older version kept apart from the database, such as in backup-schedule.json, moves into the setting
+  // once, unless the setting holds one already; a damaged one is dropped.
+  function adopt_backup_schedule(database: SqlDatabase, saved: unknown): void {
+    if (read_setting(database, backup_schedule_key) !== undefined || !is_backup_schedule(saved)) return;
+    write_setting(database, backup_schedule_key, { automatic: saved.automatic, to_keep: saved.to_keep });
   }
 
   // The page's backup calls on any host's backups; a new schedule is checked at once, such as to take a first daily backup.
@@ -307,6 +335,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     bind_methods,
     backup_naming: naming,
     read_backup_schedule,
+    adopt_backup_schedule,
     backup_methods,
     bridges,
   };

@@ -4,7 +4,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -85,6 +85,7 @@ export function open_app_database(app: App, path: string, backups_folder: string
   }
   mkdirSync(backups_folder, { recursive: true });
   start(database);
+  adopt_schedule_file(app, database, join(dirname(path), "backup-schedule.json"));
 
   const keeper = keep_backing_up(kept, () => app.read_backup_schedule(database));
 
@@ -98,6 +99,19 @@ export function open_app_database(app: App, path: string, backups_folder: string
       database.close();
     },
   };
+}
+
+// An older version kept this device's backup schedule in a file beside the database; it moves into the setting once.
+function adopt_schedule_file(app: App, database: SqlDatabase, file: string): void {
+  if (!existsSync(file)) return;
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    // A damaged file holds no schedule worth keeping.
+  }
+  app.adopt_backup_schedule(database, saved);
+  rmSync(file, { force: true });
 }
 
 // ── Calls ────────────────────────────────────────────────────────────────────

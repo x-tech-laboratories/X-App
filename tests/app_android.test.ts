@@ -80,4 +80,40 @@ describe("phone host", { timeout: 30_000 }, () => {
 
     expect(listener).not.toHaveBeenCalled();
   });
+
+  it("runs the app's own services and tells them of every write and each return to the app", async () => {
+    const lifecycle = fake_lifecycle();
+    const changed = vi.fn();
+    let opened_on: unknown = null;
+    const api = await android_api(sample_app, {
+      files: memory_files(),
+      folder: fake_folder(),
+      lifecycle,
+      services: ({ database }) => {
+        opened_on = database().prepare("SELECT count(*) AS notes FROM notes").get();
+        return { changed };
+      },
+    });
+
+    await api.calls.add_note!("Run" as never);
+    await api.calls.list_notes!();
+    expect(changed).toHaveBeenCalledTimes(1);
+    lifecycle.fire("resume");
+
+    expect(opened_on).toEqual({ notes: 0 });
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  it("moves the schedule an older version kept in the page's storage into the setting, once", async () => {
+    const storage = new Map([["x-sample-backup-schedule", JSON.stringify({ automatic: false, to_keep: 2 })]]);
+    const api = await android_api(sample_app, {
+      files: memory_files(),
+      folder: fake_folder(),
+      lifecycle: fake_lifecycle(),
+      storage: { getItem: (key) => storage.get(key) ?? null, removeItem: (key) => void storage.delete(key) },
+    });
+
+    expect(await api.backups!.get_backup_schedule()).toEqual({ automatic: false, to_keep: 2 });
+    expect(storage.has("x-sample-backup-schedule")).toBe(false);
+  });
 });

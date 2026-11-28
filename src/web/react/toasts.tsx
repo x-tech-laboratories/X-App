@@ -52,7 +52,29 @@ export function toast(message: string, options: ToastOptions = {}): () => void {
 
 // Runs work the user started, such as a save, and shows its failure, if any, as a bad toast in plain words.
 export function attempt(work: Promise<unknown>): void {
-  work.catch((error: unknown) => toast(describe_error(error), { tone: "bad" }));
+  work.catch((error: unknown) => show_error(error));
+}
+
+// Shows anything thrown as a bad toast in plain words.
+export function show_error(error: unknown): void {
+  toast(describe_error(error), { tone: "bad" });
+}
+
+// Runs a call and gives back its answer, or undefined once its failure is shown; done, when given, is toasted on success.
+export async function attempt_value<Result>(work: () => Promise<Result>, done?: string): Promise<Result | undefined> {
+  try {
+    const result = await work();
+    if (done) toast(done, { tone: "good" });
+    return result;
+  } catch (error) {
+    show_error(error);
+    return undefined;
+  }
+}
+
+// Whether a call went through, its failure shown; done, when given, is toasted on success.
+export async function succeeds(work: () => Promise<unknown>, done?: string): Promise<boolean> {
+  return (await attempt_value(async () => (await work(), true), done)) === true;
 }
 
 // ── Undo ─────────────────────────────────────────────────────────────────────

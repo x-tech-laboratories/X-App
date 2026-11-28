@@ -92,6 +92,13 @@ describe("vitest preset", () => {
     expect(config.test?.include).toEqual(["tests/**/*.test.ts", "tests/**/*.test.tsx"]);
     expect(config.test?.coverage).toMatchObject({ provider: "v8", include: ["src/**/*.{ts,tsx}"], reporter: ["text"] });
   });
+
+  it("runs the base app's page through Vite, since it imports Halon's stylesheets", () => {
+    const inline = vitest_config().test?.server?.deps?.inline as RegExp[];
+
+    expect(inline.some((pattern) => pattern.test("node_modules/@x-tech-laboratories/x-app/dist/app/web/app_page.js"))).toBe(true);
+    expect(inline.some((pattern) => pattern.test("node_modules/@x-tech-laboratories/x-app/dist/units.js"))).toBe(false);
+  });
 });
 
 describe("tsconfig presets", () => {

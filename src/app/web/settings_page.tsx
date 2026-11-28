@@ -18,6 +18,7 @@ import { Loaded } from "../../web/react/states.tsx";
 import { PeerListeningSettings, SyncSettings } from "../../web/react/sync_settings.tsx";
 import { attempt } from "../../web/react/toasts.tsx";
 import type { App } from "../define.ts";
+import type { StartPhoneServices } from "./android.ts";
 import type { BackupFolder, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
 import { calls, data_watch, page, use_settings } from "./page.ts";
 
@@ -42,6 +43,14 @@ export interface AppPage {
   // False for a page reached only by its route, such as one item's page, which lights up `active_as` instead.
   in_sidebar?: boolean;
   active_as?: string;
+  // Its own pages, rows folding open under it in the sidebar, such as "log" for #/workouts/log; the view gets the
+  // route's parts after its own id, and the first child is shown when none is named.
+  children?: readonly AppSubpage[];
+}
+
+export interface AppSubpage {
+  id: string;
+  label: string;
 }
 
 // What the app shows around its pages, worked out by a hook from the route: content under the sidebar's rows, such as
@@ -65,6 +74,8 @@ export interface AppPages {
   default_page?: string;
   // A hook, called on every render with the route's parts, for what the app shows around its pages.
   use_chrome?: (parts: readonly string[]) => AppChrome;
+  // The app's own work on the phone, such as reminders handed to Android, loaded only there.
+  phone_services?: () => Promise<StartPhoneServices>;
 }
 
 // ── Sections ─────────────────────────────────────────────────────────────────
