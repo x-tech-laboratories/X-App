@@ -9,39 +9,12 @@ import { Client, StreamableHTTPClientTransport, type CallToolResult } from "@mod
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import type { JsonSchema } from "../api_spec.ts";
+import type { McpListing, McpServerTarget, McpToolRecord } from "../mcp_servers.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-// A server as the user added it; an app's own record with more fields fits.
-export interface McpServerTarget {
-  id: string;
-  // Named in its failures, such as "Notes".
-  name: string;
-  transport: "http" | "stdio";
-  // For http: the address it answers at, and a bearer token, empty for none.
-  address?: string;
-  token?: string;
-  // For stdio: the program started, without a shell, its arguments, and the names of the app's own environment
-  // variables passed to it.
-  command?: string;
-  args?: string[];
-  variables?: string[];
-}
-
-// A tool as the server listed it; its description is the server's own words.
-export interface McpToolRecord {
-  name: string;
-  description: string;
-  // The server marks it read-only; every other tool counts as changing something.
-  read_only: boolean;
-  input_schema: JsonSchema;
-}
-
-// What a server answers when its tools are listed: the tools, and its instructions, empty for none.
-export interface McpListing {
-  tools: McpToolRecord[];
-  instructions: string;
-}
+// The servers and what they list are in the page-safe `mcp_servers`, kept here too for the imports from before.
+export type { McpListing, McpServerTarget, McpToolRecord, McpTransport } from "../mcp_servers.ts";
 
 export interface McpLimits {
   // Starting or reaching a server and listing its tools.

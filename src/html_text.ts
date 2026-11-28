@@ -48,8 +48,13 @@ export interface PageText {
   text: string;
 }
 
+export interface HtmlTextOptions {
+  // A blank line between blocks, as between a note's paragraphs, rather than a block to a line.
+  blank_lines?: boolean;
+}
+
 // The page's title and readable text; `base` is the page's address, which makes its relative links whole.
-export function html_to_text(html: string, base = ""): PageText {
+export function html_to_text(html: string, base = "", options: HtmlTextOptions = {}): PageText {
   const parts: string[] = [];
   const title_parts: string[] = [];
   let hidden = 0;
@@ -113,5 +118,5 @@ export function html_to_text(html: string, base = ""): PageText {
   const words = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
   const title = words(title_parts.join(" "));
   const lines = parts.join("").split(/\r\n|\r|\n/).map(words).filter(Boolean);
-  return { title: Array.from(title).slice(0, 500).join(""), text: lines.join("\n") };
+  return { title: Array.from(title).slice(0, 500).join(""), text: lines.join(options.blank_lines ? "\n\n" : "\n") };
 }

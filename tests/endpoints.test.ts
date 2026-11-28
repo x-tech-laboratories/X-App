@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ContextOverflow, PlainFailure, explain_endpoint_failure, hide_keys, host_of, is_local_endpoint, overflow_of, type EndpointWhere } from "../src/endpoints.ts";
+import { ContextOverflow, PlainFailure, explain_endpoint_failure, hide_keys, host_of, is_local_endpoint, is_loopback_address, overflow_of, type EndpointWhere } from "../src/endpoints.ts";
 
 // An address with a user and a word in it, made here so no such address is written out.
 function with_user(endpoint: string, word: string): string {
@@ -79,5 +79,16 @@ describe("an endpoint's failures in plain words", () => {
     expect(overflow_of(known)).toBe(known);
     expect(new ContextOverflow("y").prompt_tokens).toBeNull();
     expect(new PlainFailure("Said plainly.", "raw")).toMatchObject({ name: "PlainFailure", message: "Said plainly.", detail: "raw" });
+  });
+});
+
+describe("a loopback address", () => {
+  it("is localhost, a name under .localhost, 127/8, ::1 or 127/8 mapped into IPv6", () => {
+    for (const address of ["http://localhost:3000/mcp", "http://notes.localhost/mcp", "http://127.0.0.1/mcp", "http://127.4.5.6:80/", "http://[::1]:8080/mcp", "http://[::ffff:127.0.0.1]/mcp", " HTTP://LOCALHOST/ "]) {
+      expect(is_loopback_address(address), address).toBe(true);
+    }
+    for (const address of ["https://notes.example.org/mcp", "http://192.168.1.5/mcp", "http://10.0.0.1/", "http://localhost.example.org/", "http://[::ffff:10.0.0.1]/", "http://[fd00::1]/", "not an address", ""]) {
+      expect(is_loopback_address(address), address).toBe(false);
+    }
   });
 });
