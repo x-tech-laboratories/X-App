@@ -1,0 +1,38 @@
+name: X-app Linux packages
+description: Builds an X-app's desktop app as an AppImage and a Flatpak bundle with electron-builder, from config/electron-builder.mjs on X-App's electron_builder_config preset, and keeps them as the run's artifact, named linux, for app-release to publish.
+
+inputs:
+  config:
+    description: The electron-builder config, relative to the repository.
+    default: config/electron-builder.mjs
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: 24
+        cache: npm
+    # electron-builder's Flatpak target installs the Freedesktop runtime and the Electron base app from Flathub.
+    - name: Install the Flatpak tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y flatpak flatpak-builder
+        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    - run: npm ci
+      shell: bash
+    - run: npm run build:desktop
+      shell: bash
+    - name: Build the AppImage and the Flatpak bundle
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+      run: npx electron-builder --linux --publish never --config "$CONFIG"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: linux
+        path: |
+          dist/*.AppImage
+          dist/*.flatpak

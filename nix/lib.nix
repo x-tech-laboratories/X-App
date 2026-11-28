@@ -41,6 +41,47 @@ let
       fi
     done
   '';
+  # The package set for the Android SDK, which is unfree and needs its license accepted.
+  android_packages =
+    nixpkgs: system:
+    import nixpkgs {
+      inherit system;
+      config = {
+        allowUnfree = true;
+        android_sdk.accept_license = true;
+      };
+    };
+
+  # The build-tools the Android Gradle plugin asks for by default, and the SDK every shell starts from.
+  build_tools = "35.0.0";
+  android_sdk_options = {
+    platformVersions = [ "36" ];
+    buildToolsVersions = [ build_tools ];
+  };
+
+  # A shell with Node, a JDK and an Android SDK with these options, and the tools given.
+  android_shell_with =
+    nixpkgs: system: extra_options: tools:
+    let
+      android_pkgs = android_packages nixpkgs system;
+      android_sdk = (android_pkgs.androidenv.composeAndroidPackages (android_sdk_options // extra_options)).androidsdk;
+    in
+    android_pkgs.mkShell {
+      packages = [
+        android_pkgs.nodejs_24
+        android_pkgs.jdk21
+        android_sdk
+      ]
+      ++ tools;
+      shellHook = ''
+        export ELECTRON_SKIP_BINARY_DOWNLOAD=1
+        export ANDROID_HOME="${android_sdk}/libexec/android-sdk"
+        export ANDROID_SDK_ROOT="$ANDROID_HOME"
+        export JAVA_HOME="${android_pkgs.jdk21.home}"
+        # Gradle fetches its own aapt2, which cannot run on NixOS, so it is pointed at the SDK's.
+        export GRADLE_OPTS="-Dorg.gradle.project.android.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/${build_tools}/aapt2"
+      '';
+    };
 in
 {
   # ── Server ─────────────────────────────────────────────────────────────────
@@ -325,37 +366,59 @@ in
     };
 
   # For the phone app: `nix develop ./nix#android`, then `npm run build:android` and `cd android && ./gradlew assembleDebug`.
-  # The Android SDK is unfree and needs its license accepted, so only this shell uses that package set.
-  android_shell =
-    nixpkgs: system:
+  # The Android SDK is unfree and needs its license accepted, so only these shells use that package set.
+  android_shell = nixpkgs: system: android_shell_with nixpkgs system { } [ ];
+
+  # The Android shell plus an emulator, for trying the phone app without a phone: `<name>-emulator` starts an Android 36
+  # emulator, its virtual device kept in ~/.local/share/<name>/avd, and `<name>-emulator-install` builds the app, then
+  # installs and opens it on the emulator only, never on a connected phone. The app's id comes from capacitor.config.json.
+  android_emulator_shell =
+    nixpkgs: system: app:
     let
-      android_pkgs = import nixpkgs {
-        inherit system;
-        config = {
-          allowUnfree = true;
-          android_sdk.accept_license = true;
-        };
+      android_pkgs = android_packages nixpkgs system;
+      sdk_options = {
+        includeEmulator = true;
+        includeSystemImages = true;
+        systemImageTypes = [ "google_apis" ];
+        abiVersions = [ "x86_64" ];
       };
-      build_tools = "35.0.0";
-      android_sdk =
-        (android_pkgs.androidenv.composeAndroidPackages {
-          platformVersions = [ "36" ];
-          buildToolsVersions = [ build_tools ];
-        }).androidsdk;
+      sdk = (android_pkgs.androidenv.composeAndroidPackages (android_sdk_options // sdk_options)).androidsdk;
+      app_id = (builtins.fromJSON (builtins.readFile (app.src + "/capacitor.config.json"))).appId;
+      emulator = android_pkgs.writeShellApplication {
+        name = "${app.name}-emulator";
+        runtimeInputs = [ sdk ];
+        text = ''
+          export ANDROID_HOME="${sdk}/libexec/android-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export ANDROID_AVD_HOME="''${ANDROID_AVD_HOME:-''${XDG_DATA_HOME:-$HOME/.local/share}/${app.name}/avd}"
+          mkdir -p "$ANDROID_AVD_HOME"
+
+          if [ ! -d "$ANDROID_AVD_HOME/${app.name}.avd" ]; then
+            echo no | avdmanager create avd --name ${app.name} \
+              --package "system-images;android-36;google_apis;x86_64" --device pixel_7 \
+              --path "$ANDROID_AVD_HOME/${app.name}.avd"
+            printf 'hw.keyboard = yes\nhw.gpu.enabled = yes\n' >> "$ANDROID_AVD_HOME/${app.name}.avd/config.ini"
+          fi
+
+          emulator -avd ${app.name} -port 5554 -no-boot-anim "$@" &
+          adb -s emulator-5554 wait-for-device
+          until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do
+            sleep 2
+          done
+          echo "${app.name} emulator is ready as emulator-5554"
+          wait
+        '';
+      };
+      install = android_pkgs.writeShellApplication {
+        name = "${app.name}-emulator-install";
+        runtimeInputs = [ sdk ];
+        text = ''
+          npm run build:android
+          (cd android && ./gradlew assembleDebug)
+          adb -s emulator-5554 install -r android/app/build/outputs/apk/debug/app-debug.apk
+          adb -s emulator-5554 shell am start -n ${app_id}/.MainActivity
+        '';
+      };
     in
-    android_pkgs.mkShell {
-      packages = [
-        android_pkgs.nodejs_24
-        android_pkgs.jdk21
-        android_sdk
-      ];
-      shellHook = ''
-        export ELECTRON_SKIP_BINARY_DOWNLOAD=1
-        export ANDROID_HOME="${android_sdk}/libexec/android-sdk"
-        export ANDROID_SDK_ROOT="$ANDROID_HOME"
-        export JAVA_HOME="${android_pkgs.jdk21.home}"
-        # Gradle fetches its own aapt2, which cannot run on NixOS, so it is pointed at the SDK's.
-        export GRADLE_OPTS="-Dorg.gradle.project.android.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/${build_tools}/aapt2"
-      '';
-    };
+    android_shell_with nixpkgs system sdk_options [ emulator install ];
 }

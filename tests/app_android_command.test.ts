@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
-import { prepare_android, release_line } from "../src/app_android.ts";
+import { network_security_config, prepare_android, release_line } from "../src/app_android.ts";
 
 const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M63 32 47.5 58.847 16.5 58.847 1 32 16.5 5.153 47.5 5.153Z"/></svg>';
 const stock_build = "apply plugin: 'com.android.application'\n\nandroid {\n}\n";
+const stock_manifest = '<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application\n        android:allowBackup="true">\n    </application>\n</manifest>\n';
 
 function android_app(): string {
   const app = mkdtempSync(join(tmpdir(), "android-"));
@@ -23,6 +24,7 @@ function fake_capacitor(calls: string[][]) {
     if (args[0] === "add") {
       mkdirSync(join(app_folder, "android", "app", "src", "main", "res"), { recursive: true });
       writeFileSync(join(app_folder, "android", "app", "build.gradle"), stock_build);
+      writeFileSync(join(app_folder, "android", "app", "src", "main", "AndroidManifest.xml"), stock_manifest);
     }
   };
 }
@@ -53,11 +55,16 @@ test("a second run keeps the project, applies the release settings only once and
 
 test("an app's own committed project is kept and given the release settings", () => {
   const app = android_app();
-  mkdirSync(join(app, "android", "app", "src", "main", "res"), { recursive: true });
+  mkdirSync(join(app, "android", "app", "src", "main", "res", "xml"), { recursive: true });
   writeFileSync(join(app, "android", "app", "build.gradle"), stock_build);
+  writeFileSync(join(app, "android", "app", "src", "main", "AndroidManifest.xml"), stock_manifest.replace("<application", '<application android:networkSecurityConfig="@xml/network_security_config"'));
+  writeFileSync(join(app, "android", "app", "src", "main", "res", "xml", "network_security_config.xml"), "<network-security-config />");
   const calls: string[][] = [];
 
-  expect(prepare_android(app, fake_capacitor(calls))).toContain("Applied X-App's release settings");
+  const done = prepare_android(app, fake_capacitor(calls));
+  expect(done).toContain("Applied X-App's release settings");
+  expect(done).not.toContain("Allowed plain http only to the phone itself");
+  expect(readFileSync(join(app, "android", "app", "src", "main", "res", "xml", "network_security_config.xml"), "utf8")).toBe("<network-security-config />");
   expect(calls).toEqual([["sync", "android"]]);
 });
 
@@ -71,4 +78,15 @@ test("the release settings X-App ships take the version and the key from the env
   const gradle = readFileSync(new URL("../config/android/release.gradle", import.meta.url), "utf8");
 
   for (const name of ["ANDROID_VERSION_CODE", "ANDROID_VERSION_NAME", "ANDROID_KEYSTORE_FILE", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"]) expect(gradle).toContain(name);
+});
+
+test("a new project allows plain http only to the phone itself, once", () => {
+  const app = android_app();
+  const done = prepare_android(app, fake_capacitor([]));
+  const main = join(app, "android", "app", "src", "main");
+
+  expect(done).toContain("Allowed plain http only to the phone itself");
+  expect(readFileSync(join(main, "res", "xml", "network_security_config.xml"), "utf8")).toBe(network_security_config);
+  expect(readFileSync(join(main, "AndroidManifest.xml"), "utf8")).toContain('<application\n        android:networkSecurityConfig="@xml/network_security_config"');
+  expect(prepare_android(app, fake_capacitor([]))).not.toContain("Allowed plain http only to the phone itself");
 });

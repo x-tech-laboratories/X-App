@@ -1,6 +1,6 @@
 {
   "name": "@x-tech-laboratories/x-app",
-  "version": "0.115.0",
+  "version": "0.116.0",
   "description": "Code the X-apps share: agents and their long runs, passwords and sign-in, the Fastify server pieces, durations, and the web page's helpers and widgets",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -19,6 +19,7 @@
   ],
   "bin": {
     "x-app-android": "dist/app_android.js",
+    "x-app-android-key": "dist/app_android_key.js",
     "x-app-bundle-migrations": "dist/drizzle_migrations.js",
     "x-app-check": "dist/change_checks_cli.js",
     "x-app-icons": "dist/app_icons.js",
@@ -57,6 +58,7 @@
     "@sqlite.org/sqlite-wasm": "3.53.4-build2",
     "@vitejs/plugin-react": "^6.2.1",
     "@x-tech-laboratories/halon": "^0.31.0 || ^0.32.0 || ^0.33.0 || ^0.34.0 || ^0.35.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "fastify": "^5.12.7",
     "mermaid": "^11.0.0",
@@ -125,6 +127,9 @@
       "optional": true
     },
     "@x-tech-laboratories/halon": {
+      "optional": true
+    },
+    "electron-builder": {
       "optional": true
     },
     "electron-vite": {

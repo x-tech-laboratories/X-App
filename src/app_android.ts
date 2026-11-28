@@ -8,8 +8,8 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { write_app_icons } from "./app_icons.ts";
 
@@ -25,6 +25,42 @@ export function apply_release_settings(app_folder: string): boolean {
   if (build.includes(release_line)) return false;
   writeFileSync(build_file, `${build.trimEnd()}\n\n// X-App's release settings: the build's version and, when the key is present, its signature.\n${release_line}\n`);
   return true;
+}
+
+// ── Network security ─────────────────────────────────────────────────────────
+
+// Servers need https; plain http goes only to the phone itself, which a computer reaches through `adb reverse` while
+// testing. An app with a file of its own keeps it.
+export const network_security_config = `<?xml version="1.0" encoding="utf-8"?>
+<!-- Servers need https; plain http is allowed only to this phone itself, which a computer reaches through \`adb reverse\` while testing. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>
+`;
+
+const security_attribute = 'android:networkSecurityConfig="@xml/network_security_config"';
+
+// Writes the rule where the app has none and points the manifest's application at it, and says whether it changed either.
+export function apply_network_security(app_folder: string): boolean {
+  const main = join(app_folder, "android", "app", "src", "main");
+  const config_file = join(main, "res", "xml", "network_security_config.xml");
+  let changed = false;
+  if (!existsSync(config_file)) {
+    mkdirSync(dirname(config_file), { recursive: true });
+    writeFileSync(config_file, network_security_config);
+    changed = true;
+  }
+  const manifest_file = join(main, "AndroidManifest.xml");
+  const manifest = readFileSync(manifest_file, "utf8");
+  if (!manifest.includes("android:networkSecurityConfig=")) {
+    writeFileSync(manifest_file, manifest.replace(/<application\b/, `<application\n        ${security_attribute}`));
+    changed = true;
+  }
+  return changed;
 }
 
 // ── Command ──────────────────────────────────────────────────────────────────
@@ -46,6 +82,7 @@ export function prepare_android(app_folder: string, run: RunCapacitor = run_capa
     done.push("Added the Android project from Capacitor's template");
   }
   if (apply_release_settings(app_folder)) done.push("Applied X-App's release settings");
+  if (apply_network_security(app_folder)) done.push("Allowed plain http only to the phone itself");
   done.push(`Drew ${write_app_icons(app_folder).length} icons`);
   run(app_folder, ["sync", "android"]);
   done.push("Synced the page and plugins into the Android project");

@@ -1,9 +1,9 @@
 name: X-app Android build
-description: Builds an X-app's Android package in its flake's Android shell, keeps it as the run's artifact, and publishes it as a GitHub release from a version tag, as the Application Standard asks.
+description: Builds an X-app's Android package in its flake's Android shell and keeps it as the run's artifact, named android. With release set to push, a push builds the version app-release publishes and must be signed; with tag, a version tag publishes it as a GitHub release itself.
 
 inputs:
   keystore-base64:
-    description: The release keystore, base64-encoded, from the repository's secrets. A build without it stays unsigned; a version tag needs it.
+    description: The release keystore, base64-encoded, from the repository's secrets. A build without it stays unsigned, and a push that publishes needs it.
     default: ""
   keystore-password:
     description: The keystore's password, which is also the key's.
@@ -11,8 +11,11 @@ inputs:
   key-alias:
     description: The key's alias in the keystore.
     default: ""
+  release:
+    description: push, when app-release publishes every push to main as a release named v<version>.<run>; or tag, when only a version tag publishes one, from this action.
+    default: tag
   github-token:
-    description: The token that publishes the release, which needs contents write permission on a version tag.
+    description: The token that publishes a tag's release, which needs contents write permission.
     default: ${{ github.token }}
 
 runs:
@@ -27,20 +30,28 @@ runs:
         ANDROID_KEYSTORE_PASSWORD: ${{ inputs.keystore-password }}
         ANDROID_KEY_ALIAS: ${{ inputs.key-alias }}
         ANDROID_VERSION_CODE: ${{ github.run_number }}
+        RELEASE: ${{ inputs.release }}
         ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       run: |
+        # A build that is published must be signed, so Android takes it as an update.
+        publishes=false
+        if [ "$RELEASE" = push ] && [ "$GITHUB_EVENT_NAME" = push ]; then publishes=true; fi
+        if [ "$GITHUB_REF_TYPE" = tag ]; then publishes=true; fi
         if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
           export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release-keystore"
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
-        elif [ "$GITHUB_REF_TYPE" = tag ]; then
-          echo "::error::A release needs the keystore-base64, keystore-password and key-alias inputs."
+        elif [ "$publishes" = true ]; then
+          echo "::error::A published build needs the keystore-base64, keystore-password and key-alias inputs; make the key with x-app-android-key."
           exit 1
         fi
-        # A tag names the build after itself; any other build is the package's version and its commit.
+        # The version name matches the release it goes in: v<version>.<run> for each push, the tag's own for a tag.
+        version="$(jq -r .version package.json)"
         if [ "$GITHUB_REF_TYPE" = tag ]; then
           export ANDROID_VERSION_NAME="${GITHUB_REF_NAME#v}"
+        elif [ "$RELEASE" = push ]; then
+          export ANDROID_VERSION_NAME="$version.$GITHUB_RUN_NUMBER"
         else
-          export ANDROID_VERSION_NAME="$(jq -r .version package.json)-${GITHUB_SHA::7}"
+          export ANDROID_VERSION_NAME="$version-${GITHUB_SHA::7}"
         fi
         nix develop ./nix#android --command bash -c 'npm ci && npm run build:android && cd android && ./gradlew assembleRelease --no-daemon'
         apk="$(jq -r .name package.json).apk"
@@ -50,9 +61,9 @@ runs:
       with:
         name: android
         path: ${{ env.APK }}
-    # A version tag such as v1.2.3 publishes the package as a GitHub release, which Obtainium follows.
+    # With release set to tag, a version tag such as v1.2.3 publishes the package as a GitHub release, which Obtainium follows.
     - name: Publish the release
-      if: startsWith(github.ref, 'refs/tags/v')
+      if: inputs.release == 'tag' && startsWith(github.ref, 'refs/tags/v')
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}

@@ -111,7 +111,7 @@ function package_json(names: Names, options: NewAppOptions): string {
     "@types/react-dom",
     "@vitejs/plugin-react",
     "@vitest/coverage-v8",
-    ...(options.desktop ? ["electron", "electron-vite"] : []),
+    ...(options.desktop ? ["electron", "electron-builder", "electron-vite"] : []),
     "jsdom",
     "oxlint",
     "typescript",
@@ -383,6 +383,12 @@ import { desktop_vite_config } from "@x-tech-laboratories/x-app/config/electron_
 
 export default defineConfig(desktop_vite_config());
 `,
+          "config/electron-builder.mjs": `// The desktop app's AppImage and Flatpak bundle, from X-App's preset.
+
+import { electron_builder_config } from "@x-tech-laboratories/x-app/config/electron_builder";
+
+export default electron_builder_config({ id: "${names.slug}", name: "${names.name}", app_id: "${names.app_id}", comment: "${names.name}" });
+`,
         }
       : {}),
     ...(options.android
@@ -439,7 +445,7 @@ function nix_files(names: Names, options: NewAppOptions): Record<string, string>
       in
       {
         packages.default = x-app.lib.package pkgs app;${options.desktop ? "\n        packages.desktop = x-app.lib.desktop_package pkgs app;" : ""}
-        devShells.default = x-app.lib.shell pkgs app;${options.android ? "\n        devShells.android = x-app.lib.android_shell nixpkgs system;" : ""}
+        devShells.default = x-app.lib.shell pkgs app;${options.android ? "\n        devShells.android = x-app.lib.android_shell nixpkgs system;\n        devShells.android-emulator = x-app.lib.android_emulator_shell nixpkgs system app;" : ""}
       }
     ) // {
       nixosModules.default = x-app.lib.module self app;
@@ -458,22 +464,44 @@ in
   };
 }
 
-// Every push to main builds the Android package once the tests pass, signed when the repository holds the release key,
-// and a version tag publishes it as a release.
+// Every push to main builds the Android package once the tests pass, signed with the key x-app-android-key made.
 const android_job = `
   android:
     needs: ci
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: x-tech-laboratories/X-App/.github/actions/app-android@main
         with:
+          release: push
           keystore-base64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           keystore-password: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           key-alias: \${{ secrets.ANDROID_KEY_ALIAS }}
 `;
+
+// Every push to main builds the desktop app's AppImage and Flatpak bundle once the tests pass.
+const linux_job = `
+  linux:
+    needs: ci
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: x-tech-laboratories/X-App/.github/actions/app-linux@main
+`;
+
+// Each push to main is published as the latest release, v<version>.<run>, with every package the jobs above built.
+function release_job(options: NewAppOptions): string {
+  const needs = [...(options.android ? ["android"] : []), ...(options.desktop ? ["linux"] : [])];
+  return `
+  release:
+    needs: [${needs.join(", ")}]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: x-tech-laboratories/X-App/.github/actions/app-release@main
+`;
+}
 
 function github_files(options: NewAppOptions): Record<string, string> {
   return {
@@ -481,7 +509,7 @@ function github_files(options: NewAppOptions): Record<string, string> {
 
 on:
   push:
-    branches: [main]${options.android ? '\n    tags: ["v*"]' : ""}
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -499,7 +527,7 @@ jobs:
       - uses: x-tech-laboratories/X-App/.github/actions/app-nix@main
         with:
           targets: ./nix#default${options.desktop ? " ./nix#desktop" : ""}
-${options.android ? android_job : ""}`,
+${options.android ? android_job : ""}${options.desktop ? linux_job : ""}${options.android || options.desktop ? release_job(options) : ""}`,
     ".github/workflows/dependabot-auto-merge.yml": `name: Dependabot auto-merge
 
 on: pull_request
