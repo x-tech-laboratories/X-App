@@ -21,3 +21,11 @@ describe("a page's readable text", () => {
     expect(html_to_text("<title>" + "t".repeat(600) + "</title>").title).toHaveLength(500);
   });
 });
+
+describe("a note's readable text", () => {
+  it("leaves a blank line between blocks when asked, an unknown entity kept as written", () => {
+    const html = "<h1>Kitchen</h1><p>Tiles &amp; grout&nbsp;first.</p><ul><li>Grey</li><li>&#x263A; &#65;</li></ul><script>x()</script><p>a&bogus;b</p>";
+    expect(html_to_text(html, "", { blank_lines: true }).text).toBe("Kitchen\n\nTiles & grout first.\n\nGrey\n\n☺ A\n\na&bogus;b");
+    expect(html_to_text(html).text).toBe("Kitchen\nTiles & grout first.\nGrey\n☺ A\na&bogus;b");
+  });
+});

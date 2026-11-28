@@ -1,6 +1,6 @@
 {
   "name": "@x-tech-laboratories/x-app",
-  "version": "0.109.0",
+  "version": "0.110.0",
   "description": "Code the X-apps share: agents and their long runs, passwords and sign-in, the Fastify server pieces, durations, and the web page's helpers and widgets",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -56,7 +56,7 @@
     "@shikijs/rehype": "^4.6.0",
     "@sqlite.org/sqlite-wasm": "3.53.4-build2",
     "@vitejs/plugin-react": "^6.2.1",
-    "@x-tech-laboratories/halon": "^0.31.0 || ^0.32.0 || ^0.33.0 || ^0.34.0",
+    "@x-tech-laboratories/halon": "^0.31.0 || ^0.32.0 || ^0.33.0 || ^0.34.0 || ^0.35.0",
     "electron-vite": "^6.0.0",
     "fastify": "^5.12.7",
     "mermaid": "^11.0.0",
