@@ -8,9 +8,9 @@ export default defineConfig({
       include: ["src/**/*.{ts,tsx}"],
       thresholds: {
         autoUpdate: (new_threshold) => Math.floor(new_threshold),
-        lines: 92,
-        statements: 90,
-        functions: 89,
+        lines: 93,
+        statements: 91,
+        functions: 90,
         branches: 85,
       },
     },
