@@ -59,6 +59,13 @@ export interface AppChrome {
   sidebar?: React.ReactNode;
   tools?: React.ReactNode;
   side_pane?: ShellSidePane;
+  // A window where only the page scrolls, for app-like pages such as a calendar, and a class for the page's box.
+  contained?: boolean;
+  main_class?: string;
+  // Wraps the page, such as in the app's own context or with dialogs that open over any page.
+  around?: (view: React.ReactNode) => React.ReactNode;
+  // The page alone, with no sidebar or header, such as a narrow strip embedded in another program.
+  bare?: boolean;
 }
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.

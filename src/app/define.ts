@@ -28,7 +28,8 @@ import { desktop_method_names, type DesktopMethods, type DesktopSettingSpec } fr
 export type StoreMethod = (database: SqlDatabase, ...args: never[]) => unknown;
 
 // The parts of a history the store runs, whatever the items are.
-export type KeptHistory = Pick<History<unknown>, "synced_table" | "install" | "forget_touched" | "record" | "prune">;
+// drop_triggers takes its triggers off while migrations reshape the tables they name.
+export type KeptHistory = Pick<History<unknown>, "synced_table" | "install" | "forget_touched" | "record" | "prune"> & Partial<Pick<History<unknown>, "drop_triggers">>;
 
 export interface Feature<Methods extends Record<string, StoreMethod> = Record<string, StoreMethod>> {
   id: string;
@@ -106,6 +107,9 @@ export interface AppOptions<Features extends readonly Feature[]> {
   upgrade_layout?: { needed: (database: SqlDatabase) => boolean; run: (database: SqlDatabase) => void };
   // What a token or an MCP client is told when it makes a call only the user at the page may make.
   page_only_refusal?: string;
+  // The calls MCP offers in place of the page's, such as tools that take names rather than ids or do several of the
+  // page's steps at once; each runs as the program caller, its writes recorded and announced like the page's.
+  tools?: Feature;
   // The start of the server's access tokens, such as "cx" for cx_…; "xt" when not given.
   token_prefix?: string;
   // How many days of changes the history keeps until the user chooses; 365 unless set.
@@ -200,6 +204,9 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   function open_store(database: SqlDatabase): void {
     database.exec("PRAGMA foreign_keys = ON");
     if (options.upgrade_layout?.needed(database)) options.upgrade_layout.run(database);
+    // Sync's and history's triggers name columns, so they come off while a step reshapes a table; install puts them back.
+    sync_engine.drop_triggers(database);
+    for (const history of histories) history.drop_triggers?.(database);
     // Each feature keeps its own schema version, so features grow apart without renumbering each other's steps.
     for (const feature of features) migrate(database, feature.migrations, { owner: feature.id });
     for (const history of histories) history.install(database);
@@ -245,8 +252,14 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   // The calls run on the database given as the caller given, telling on_change after each write so the other pages
   // and devices hear of it.
   function bind_methods(database: () => SqlDatabase, on_change: () => void, caller: Caller = "page"): Methods {
-    const bound = method_names.map((name) => {
-      const method = all_methods[name]!;
+    return bind_table(all_methods, database, on_change, caller) as Methods;
+  }
+
+  // Any table of calls run on the database as the caller, each write followed by the features' catch-up, its versions
+  // recorded and on_change told.
+  function bind_table(table: Record<string, (database: SqlDatabase, ...args: unknown[]) => unknown>, database: () => SqlDatabase, on_change: () => void, caller: Caller): Record<string, (...args: unknown[]) => unknown> {
+    const bound = Object.keys(table).map((name) => {
+      const method = table[name]!;
       const call = (...args: unknown[]): unknown => {
         const result = as_caller(caller, () => method(database(), ...args));
         if (is_read_only(name)) return result;
@@ -261,8 +274,21 @@ export function define_app<const Features extends readonly Feature[]>(options: A
       };
       return [name, call];
     });
-    return Object.fromEntries(bound) as Methods;
+    return Object.fromEntries(bound);
   }
+
+  // What MCP offers: the app's own tools when it has them, otherwise the page's calls.
+  const tools = options.tools;
+  const mcp = {
+    api: (tools ? tools.api : api_spec) as ApiSpec<Record<string, StoreMethod>>,
+    page_only: tools ? page_only_calls(tools.api, options.page_only_refusal ? { refusal: options.page_only_refusal } : {}) : page_only,
+    // Runs one tool by name as the program caller, refusing a name it does not offer.
+    call: (database: () => SqlDatabase, on_change: () => void, method: string, args: unknown[]): unknown => {
+      const table = (tools ? tools.methods : all_methods) as Record<string, (database: SqlDatabase, ...args: unknown[]) => unknown>;
+      if (!Object.hasOwn(table, method)) throw new Error(`${options.name} has no tool ${method}`);
+      return bind_table({ [method]: table[method]! }, database, on_change, "program")[method]!(...args);
+    },
+  };
 
   // ── Backups ──────────────────────────────────────────────────────────
 
@@ -333,6 +359,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     is_read_only,
     page_only,
     bind_methods,
+    mcp,
     backup_naming: naming,
     read_backup_schedule,
     adopt_backup_schedule,

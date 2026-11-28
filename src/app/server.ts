@@ -114,6 +114,33 @@ function adopt_schedule_file(app: App, database: SqlDatabase, file: string): voi
   rmSync(file, { force: true });
 }
 
+// Another program, such as an older build of the app, may write the database file; SQLite moves data_version only
+// for another connection's commits, so this one's own writes never count. Checked every second; returns how to stop.
+export function watch_outside_changes(database: () => SqlDatabase, on_change: () => void, every_ms = 1000): () => void {
+  const version_of = (): number | null => {
+    try {
+      return (database().prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+    } catch {
+      // Closed for a restore, which announces its own change.
+      return null;
+    }
+  };
+  let connection = database();
+  let last = version_of();
+  const timer = setInterval(() => {
+    const now = version_of();
+    // A restore opens a new connection, whose count starts afresh.
+    if (database() !== connection) {
+      connection = database();
+      last = now;
+      return;
+    }
+    if (now !== null && last !== null && now !== last) on_change();
+    last = now;
+  }, every_ms);
+  return () => clearInterval(timer);
+}
+
 // ── Calls ────────────────────────────────────────────────────────────────────
 
 // An import arrives as one call's argument.
@@ -203,10 +230,10 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
         name: app.id,
         version: app.version,
         instructions: app.instructions,
-        api: app.api_spec,
+        api: app.mcp.api,
         is_read_only: app.is_read_only,
-        page_only: app.page_only,
-        call: (method, args) => app.bridges.calls.dispatch(app.bind_methods(database, () => changes.announce_change(), "program"), method, args),
+        page_only: app.mcp.page_only,
+        call: (method, args) => app.mcp.call(database, () => changes.announce_change(), method, args),
       });
 
       // The server's backups, as the page's Settings reach them.
@@ -312,6 +339,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   });
 
   const server = await build_server(app, { database: opened.database, accounts, web_folder: server_config.web_folder, sync, changes, backup_methods: opened.backup_methods });
+  const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
   sync.start();
 
@@ -340,6 +368,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const stop = (): Promise<void> =>
     (stopping ??= server.close().then(async () => {
       await services.stop();
+      stop_watching();
       sync.stop();
       sides.close_all();
       opened.close();

@@ -8,14 +8,16 @@ import { pathToFileURL } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { build_server, call_args, run_server, type RunningServer } from "../src/app/server.ts";
+import { define_app, define_feature, type App } from "../src/app/define.ts";
+import { build_server, call_args, run_server, watch_outside_changes, type RunningServer } from "../src/app/server.ts";
 import type { HostContext } from "../src/app/services.ts";
+import type { SqlDatabase } from "../src/sql.ts";
 import { AccountStore } from "../src/server/account_store.ts";
 import { EventStream } from "../src/server/events.ts";
 import { hash_password } from "../src/server/passwords.ts";
 import { file_sync_storage } from "../src/sync_file_storage.ts";
 import { create_sync_peer } from "../src/sync_peer.ts";
-import { sample_app } from "./app/sample_app.ts";
+import { sample_app, sample_app_options } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -45,9 +47,9 @@ afterEach(async () => {
   running = null;
 });
 
-async function start(web_folder = "/nonexistent"): Promise<FastifyInstance> {
+async function start(web_folder = "/nonexistent", app: App = sample_app): Promise<FastifyInstance> {
   const database = new DatabaseSync(":memory:");
-  sample_app.open_store(database);
+  app.open_store(database);
   accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Sample", declared: new Map([["admin", hash_password(test_password)]]) });
   const sync = create_sync_peer({
     app: "x-sample",
@@ -57,7 +59,7 @@ async function start(web_folder = "/nonexistent"): Promise<FastifyInstance> {
     device_name: "X-Sample test server",
     addresses: () => ["https://notes.example.org/api/"],
   });
-  server = await build_server(sample_app, { database: () => database, accounts, web_folder, sync, changes: new EventStream(), backup_methods });
+  server = await build_server(app, { database: () => database, accounts, web_folder, sync, changes: new EventStream(), backup_methods });
   const signed_in = await server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
   cookie = signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
   return server;
@@ -277,5 +279,59 @@ describe("run_server", { timeout: 30_000 }, () => {
     expect(context!.device_name).toMatch(/^X-Sample server on /);
     expect(stopped).toHaveBeenCalledWith({ open: 1 });
     expect(existsSync(join(folder, "data", "sample-index.db"))).toBe(true);
+  });
+});
+
+// ============================================================================
+// Tools and outside writes
+// ============================================================================
+
+describe("app server tools", () => {
+  it("serves the app's own tools over MCP in place of its page's calls", async () => {
+    const tools = define_feature({
+      id: "tools",
+      migrations: [],
+      tables: [],
+      methods: { count_notes: (database: SqlDatabase) => (database.prepare("SELECT COUNT(*) AS count FROM notes").get() as { count: number }).count },
+      api: { count_notes: { description: "How many notes there are.", params: [] } },
+    });
+    await start("/nonexistent", define_app({ ...sample_app_options, tools }) as unknown as App);
+    await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } });
+    const { tools: listed } = (await mcp("tools/list")) as { tools: { name: string }[] };
+
+    expect(listed.map((each) => each.name)).toEqual(["count_notes"]);
+    expect(await mcp("tools/call", { name: "count_notes", arguments: {} })).toMatchObject({ content: [{ text: "0" }] });
+    expect((await call("list_notes", [])).statusCode).toBe(200);
+  });
+});
+
+describe("watch_outside_changes", () => {
+  it("tells of another connection's commit but not of its own, and moves to a restored connection", async () => {
+    vi.useFakeTimers();
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-outside-"));
+    const file = join(folder, "sample.db");
+    let own = new DatabaseSync(file);
+    own.exec("CREATE TABLE notes (id TEXT)");
+    const other = new DatabaseSync(file);
+    const on_change = vi.fn();
+    const stop = watch_outside_changes(() => own, on_change, 100);
+
+    own.exec("INSERT INTO notes VALUES ('mine')");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(on_change).not.toHaveBeenCalled();
+    other.exec("INSERT INTO notes VALUES ('theirs')");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(on_change).toHaveBeenCalledOnce();
+
+    own.close();
+    await vi.advanceTimersByTimeAsync(100);
+    own = new DatabaseSync(file);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(on_change).toHaveBeenCalledOnce();
+
+    stop();
+    own.close();
+    other.close();
+    vi.useRealTimers();
   });
 });

@@ -1,5 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -338,6 +338,43 @@ describe("app desktop window", { timeout: 30_000 }, () => {
 
     expect(daemon.calls.some((each) => each.path.endsWith("daemon/stop_daemon"))).toBe(true);
     expect(fake.quit).toHaveBeenCalled();
+  });
+
+  it("replaces another build's daemon on opening, tells the page how long the computer was idle and saves a file where asked", async () => {
+    const fake = fake_electron();
+    const daemon = fake_daemon();
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-save-"));
+    const show_save = vi.fn(async (_options: unknown) => ({ canceled: false, filePath: join(folder, "week.csv") }));
+    fake.electron.dialog.showSaveDialog = show_save;
+    fake.electron.powerMonitor = { getSystemIdleTime: () => 42 };
+    run(fake, daemon);
+    await until(() => fake.handlers.size > 0);
+
+    expect(daemon.start_daemon.mock.calls[0]).toEqual([expect.objectContaining({ replace_other_build: true })]);
+    expect(await fake.handlers.get("x_sample_desktop:get_idle_seconds")!(from_page())).toEqual({ ok: true, result: 42 });
+    expect(await fake.handlers.get("x_sample_desktop:save_text_file")!(from_page(), "week.csv", "a,b")).toEqual({ ok: true, result: true });
+    expect(show_save.mock.calls[0]![0]).toEqual({ defaultPath: join(profile, "week.csv"), filters: [{ name: "CSV", extensions: ["csv"] }] });
+    expect(readFileSync(join(folder, "week.csv"), "utf8")).toBe("a,b");
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  it("answers no save when the dialog is cancelled or missing, and no idle time without a power monitor", async () => {
+    const fake = fake_electron();
+    run(fake, fake_daemon());
+    await until(() => fake.handlers.size > 0);
+
+    expect(await fake.handlers.get("x_sample_desktop:get_idle_seconds")!(from_page())).toEqual({ ok: true, result: 0 });
+    expect(await fake.handlers.get("x_sample_desktop:save_text_file")!(from_page(), "a.txt", "")).toMatchObject({ ok: false });
+    fake.electron.dialog.showSaveDialog = async () => ({ canceled: true });
+    expect(await fake.handlers.get("x_sample_desktop:save_text_file")!(from_page(), "a.txt", "")).toEqual({ ok: true, result: false });
+  });
+
+  it("keeps a Flatpak's profile in the config folder the other builds use", async () => {
+    const fake = fake_electron();
+    run(fake, fake_daemon(), { env: { FLATPAK_ID: "org.example.Sample" } });
+    await until(() => fake.handlers.size > 0);
+
+    expect(fake.electron.app.getPath("userData")).toBe(join(homedir(), ".config", sample_app.id));
   });
 
   it("brings the window forward on a second launch, but not on one that only starts the daemon", async () => {
