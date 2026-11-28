@@ -5,10 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { define_app, is_backup_schedule, is_read_only } from "../src/app/define.ts";
+import { define_app, define_feature, is_backup_schedule, is_read_only } from "../src/app/define.ts";
+import { current_caller } from "../src/caller.ts";
+import type { SqlDatabase } from "../src/sql.ts";
 import { read_desktop_settings } from "../src/app/protocol.ts";
 import { open_app_database, type AppDatabase } from "../src/app/server.ts";
-import { note_history, notes_feature, notes_hooks, sample_app } from "./app/sample_app.ts";
+import { note_history, notes_feature, notes_hooks, sample_app, sample_app_options } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -331,5 +333,67 @@ describe("app database", { timeout: 30_000 }, () => {
     opened = open_app_database(sample_app, join(folder, "sample.db"), join(folder, "backups"));
 
     expect(readdirSync(join(folder, "backups")).some((name) => /^sample-.*\.db$/.test(name))).toBe(true);
+  });
+});
+
+// ============================================================================
+// Tools and upgrades
+// ============================================================================
+
+describe("app tools", () => {
+  const tools = define_feature({
+    id: "note_tools",
+    migrations: [],
+    tables: [],
+    methods: {
+      list_titles: (database: SqlDatabase): string[] => (database.prepare("SELECT title FROM notes ORDER BY title").all() as { title: string }[]).map((row) => row.title),
+      add_titled: (database: SqlDatabase, title: string): string => {
+        database.prepare("INSERT INTO notes (id, title) VALUES (?, ?)").run(`tool-${title}`, title);
+        return current_caller();
+      },
+    },
+    api: {
+      list_titles: { description: "Every note's title.", params: [] },
+      add_titled: { description: "Adds a note by its title.", params: [{ name: "title", schema: { type: "string" } }] },
+    },
+  });
+  const with_tools = define_app({ ...sample_app_options, tools });
+
+  it("offers the page's calls over MCP unless the app gives tools of its own", () => {
+    expect(Object.keys(sample_app.mcp.api)).toEqual(Object.keys(sample_app.api_spec));
+    expect(Object.keys(with_tools.mcp.api)).toEqual(["list_titles", "add_titled"]);
+    expect(with_tools.method_names).not.toContain("add_titled");
+  });
+
+  it("runs a tool as a program, recording and announcing its writes, and refuses one it does not offer", async () => {
+    const database = new DatabaseSync(":memory:");
+    with_tools.open_store(database);
+    const on_change = vi.fn();
+
+    expect(await with_tools.mcp.call(() => database, on_change, "add_titled", ["Groceries"])).toBe("program");
+    expect(on_change).toHaveBeenCalledOnce();
+    expect(await with_tools.mcp.call(() => database, on_change, "list_titles", [])).toEqual(["Groceries"]);
+    expect(on_change).toHaveBeenCalledOnce();
+    expect(note_history.read_versions(database, "tool-Groceries")).toHaveLength(1);
+    expect(() => with_tools.mcp.call(() => database, on_change, "list_notes", [])).toThrow("X-Sample has no tool list_notes");
+  });
+});
+
+describe("app upgrades", () => {
+  it("takes sync's and history's triggers off while a step drops a column they name", () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-upgrade-"));
+    const file = join(folder, "sample.db");
+    const first = new DatabaseSync(file);
+    const wider = define_feature({ ...notes_feature, migrations: ["CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, extra TEXT)"] });
+    define_app({ ...sample_app_options, features: [wider] }).open_store(first);
+    first.prepare("INSERT INTO notes (id, title, extra) VALUES ('a', 'Kept', 'gone')").run();
+    first.close();
+
+    const narrower = define_feature({ ...wider, migrations: [...wider.migrations, "ALTER TABLE notes DROP COLUMN extra"] });
+    const second = new DatabaseSync(file);
+    define_app({ ...sample_app_options, features: [narrower] }).open_store(second);
+
+    expect(second.prepare("SELECT id, title FROM notes").all().map((row) => ({ ...row }))).toEqual([{ id: "a", title: "Kept" }]);
+    second.close();
   });
 });

@@ -100,6 +100,16 @@ describe("app page", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: /Notes/ }).getAttribute("aria-current")).toBe("page"));
   });
 
+  it("wraps the page as the app asks, in a window where only the page scrolls", async () => {
+    device_page();
+    const own: AppPages = { ...pages, use_chrome: () => ({ contained: true, main_class: "tasks-main", around: (view) => <section aria-label="Around">{view}<p>Dialog over the page</p></section> }) };
+    render(<AppView pages={own} />);
+
+    expect(await screen.findByText("Dialog over the page")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Around" }).closest(".tasks-main")).toBeTruthy();
+    expect(document.body.classList.contains("contained")).toBe(true);
+  });
+
   it("folds a page's own pages under its row, showing the one the route names, or its first", async () => {
     device_page();
     const own: AppPages = {

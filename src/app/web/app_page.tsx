@@ -98,6 +98,8 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
       {...(chrome.sidebar ? { sidebar: chrome.sidebar } : {})}
       {...(chrome.tools ? { tools: chrome.tools } : {})}
       {...(chrome.side_pane ? { side_pane: chrome.side_pane } : {})}
+      {...(chrome.contained ? { contained: true } : {})}
+      {...(chrome.main_class ? { main_class: chrome.main_class } : {})}
       theme={theme_choice(`${app.id}-theme`)}
       view_key={view_key}
       user={account ? account.me.name : undefined}
@@ -106,7 +108,7 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
       sidebar_foot={<SidebarFoot />}
       settings={{ href: "#/settings" }}
     >
-      <Fragment key={view_key}>{view}</Fragment>
+      {chrome.around ? chrome.around(<Fragment key={view_key}>{view}</Fragment>) : <Fragment key={view_key}>{view}</Fragment>}
     </Shell>
   );
 }

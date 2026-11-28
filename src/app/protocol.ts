@@ -45,9 +45,13 @@ export interface DesktopMethods {
   get_desktop_settings: () => DesktopSettings;
   set_desktop_setting: <Key extends keyof DesktopSettings>(key: Key, value: DesktopSettings[Key]) => void;
   quit_completely: () => void;
+  // Seconds since the last key or mouse input on this computer, such as for a timer that asks about time away.
+  get_idle_seconds: () => number;
+  // Asks where to save a file through the Save dialog, starting in Downloads with the name given; false if cancelled.
+  save_text_file: (file_name: string, text: string) => boolean;
 }
 
-export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely"] as const satisfies readonly (keyof DesktopMethods)[];
+export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file"] as const satisfies readonly (keyof DesktopMethods)[];
 
 // What the daemon answers about itself: its settings, stopping, and whether a window is in front, which the window tells.
 export interface DaemonMethods {

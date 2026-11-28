@@ -5,8 +5,9 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { unwatchFile, watchFile } from "node:fs";
-import { hostname } from "node:os";
-import { join, resolve } from "node:path";
+import { homedir, hostname } from "node:os";
+import { writeFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
 
 import { launch_command, set_autostart, type AutostartOptions } from "../autostart.ts";
 import { backup_method_names } from "../backups.ts";
@@ -39,14 +40,20 @@ export interface ElectronLike {
   app: AppLike & {
     isPackaged: boolean;
     getAppPath(): string;
-    getPath(name: "userData"): string;
+    getPath(name: "userData" | "downloads"): string;
     setPath(name: "userData", path: string): void;
     whenReady(): Promise<unknown>;
     on(event: "will-quit" | "window-all-closed", listener: () => void): unknown;
     exit(code?: number): void;
   };
   BrowserWindow: (new (options: BrowserWindowOptionsLike) => DesktopWindow) & { getAllWindows(): DesktopWindow[] };
-  dialog: { showErrorBox(title: string, content: string): void };
+  dialog: {
+    showErrorBox(title: string, content: string): void;
+    // For Save as; without it a save is refused.
+    showSaveDialog?(options: SaveDialogOptionsLike): Promise<{ canceled: boolean; filePath?: string }>;
+  };
+  // For how long this computer has gone without input; 0 without it.
+  powerMonitor?: { getSystemIdleTime(): number };
   ipcMain: IpcMainLike;
   nativeTheme: NativeThemeLike;
   screen: ScreenLike & { getPrimaryDisplay(): { workAreaSize: { width: number; height: number } } };
@@ -56,6 +63,17 @@ export interface ElectronLike {
   Tray?: new (image: never) => TrayLike;
   Menu?: TrayElectronLike<unknown>["Menu"];
   nativeImage?: { createFromPath(path: string): { resize(size: { width: number; height: number }): unknown } };
+}
+
+export interface SaveDialogOptionsLike {
+  defaultPath: string;
+  filters: { name: string; extensions: string[] }[];
+}
+
+// The Save dialog's options for a file name: Downloads with that name, offering files of its kind.
+export function save_dialog_options(file_name: string, downloads: string): SaveDialogOptionsLike {
+  const extension = extname(file_name).slice(1);
+  return { defaultPath: join(downloads, file_name), filters: extension ? [{ name: extension.toUpperCase(), extensions: [extension] }] : [] };
 }
 
 // What the app adds to its tray menu, above Show, Quit and Quit completely, worked out from its calls.
@@ -108,6 +126,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   const own_profile = env[`${prefix}_USER_DATA`];
   const is_own_profile = own_profile === undefined;
   if (!is_own_profile) electron.app.setPath("userData", resolve(options.cwd ?? process.cwd(), own_profile));
+  // Flatpak moves the config folder into its sandbox; the Flatpak may write ~/.config/<id>, so it keeps the profile the other builds use.
+  else if (env.FLATPAK_ID) electron.app.setPath("userData", join(homedir(), ".config", app.id));
 
   const profile = electron.app.getPath("userData");
   const database_path = join(profile, app.database_file);
@@ -121,10 +141,21 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   const own_command = (args: string[]): string[] =>
     launch_command({ launcher: env[`${prefix}_LAUNCHER`] ?? null, is_packaged: electron.app.isPackaged, app_path: electron.app.getAppPath(), args });
 
-  function ensure_daemon(): Promise<unknown> {
+  // Opening the app replaces a daemon another build left running, such as one from before an upgrade. Only opening does:
+  // two windows of different builds that both replaced on reconnecting would stop each other's daemon in turn.
+  function ensure_daemon(replace_other_build = false): Promise<unknown> {
     // Only the user's own daemon reads what this computer's configuration declares, unless a run names a file itself.
     const declared = is_own_profile ? {} : { [`${prefix}_DECLARED_FILE`]: env[`${prefix}_DECLARED_FILE`] ?? "" };
-    return start({ socket_path, script: join(options.main_dir, "daemon.js"), env: { [`${prefix}_DB`]: database_path, [`${prefix}_SOCKET`]: socket_path, [`${prefix}_ICON`]: icon_path, ...declared }, log_file });
+    return start({ socket_path, script: join(options.main_dir, "daemon.js"), env: { [`${prefix}_DB`]: database_path, [`${prefix}_SOCKET`]: socket_path, [`${prefix}_ICON`]: icon_path, ...declared }, log_file, replace_other_build });
+  }
+
+  // Saves the text where the user picks, starting in Downloads; false when the dialog was cancelled.
+  async function save_text_file(file_name: string, text: string): Promise<boolean> {
+    if (!dialog.showSaveDialog) throw new Error("This desktop app cannot show a Save dialog.");
+    const { canceled, filePath } = await dialog.showSaveDialog(save_dialog_options(file_name, electron.app.getPath("downloads")));
+    if (canceled || !filePath) return false;
+    await writeFile(filePath, text);
+    return true;
   }
 
   // ── Connections ──────────────────────────────────────────────────────
@@ -145,7 +176,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     connections,
     link,
     call_local: (path, args, headers) => call_socket(socket_path, path, args, headers),
-    restart_local: ensure_daemon,
+    restart_local: () => ensure_daemon(),
     local_tables: [...default_local_tables, "peer_listening"],
     is_read_only: app.is_read_only,
     on_change: () => {
@@ -300,6 +331,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         await apply_window_settings();
       },
       quit_completely,
+      get_idle_seconds: () => electron.powerMonitor?.getSystemIdleTime() ?? 0,
+      save_text_file,
     };
     bridges.desktop.handle(ipcMain, desktop, handle_options);
   }
@@ -309,7 +342,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   function start_app(): void {
     void electron.app.whenReady().then(async () => {
       try {
-        await ensure_daemon();
+        await ensure_daemon(true);
       } catch (error) {
         dialog.showErrorBox(`${app.name} could not start`, `${error instanceof Error ? error.message : String(error)}\n\nSee ${log_file}.`);
         electron.app.exit(1);
@@ -337,7 +370,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   // `<app>-desktop --daemon`, as the login entry runs it, starts only the daemon.
   async function start_daemon_alone(): Promise<void> {
     try {
-      await ensure_daemon();
+      await ensure_daemon(true);
       electron.app.exit(0);
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);

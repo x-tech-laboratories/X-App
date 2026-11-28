@@ -90,6 +90,8 @@ describe("app settings", () => {
       get_desktop_settings: vi.fn(async () => ({ show_tray_icon: true, keep_running_in_background: true, start_at_login: true })),
       set_desktop_setting: vi.fn(async () => undefined),
       quit_completely: vi.fn(async () => undefined),
+      get_idle_seconds: vi.fn(async () => 0),
+      save_text_file: vi.fn(async () => true),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, connections, desktop, on_change: () => () => undefined });
     render(<><SettingsView pages={pages} /><Dialogs /></>);
@@ -131,6 +133,8 @@ describe("app settings", () => {
       get_desktop_settings: vi.fn(async () => ({ show_tray_icon: true, keep_running_in_background: true, start_at_login: true, notify_inbox: true })),
       set_desktop_setting: vi.fn(async () => undefined),
       quit_completely: vi.fn(async () => undefined),
+      get_idle_seconds: vi.fn(async () => 0),
+      save_text_file: vi.fn(async () => true),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, desktop, on_change: () => () => undefined });
     const own: AppPages = { ...pages, app: { ...pages.app, desktop_settings: { notify_inbox: { default: true, label: "Inbox notifications", hint: "Says when something waits." } } } };

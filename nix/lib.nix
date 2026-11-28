@@ -12,6 +12,8 @@
 # An app may also give git_dependencies, each lock entry fetched over https, such as
 # { "node_modules/@x-tech-laboratories/smartharness" = "https://github.com/x-tech-laboratories/SmartHarness.git"; },
 # since the lock names them by ssh, which needs a key; and link_scheme, such as "codex", whose links the desktop opens.
+# desktop_path, such as pkgs: [ pkgs.libnotify ], puts programs the desktop app runs on its PATH, and state_name, such
+# as "x-tasks-server", keeps an older service's data folder /var/lib/<state_name> in place of /var/lib/<name>.
 let
   # The app's npm packages, read from package-lock.json so there is no deps hash to keep in step with it.
   npm_deps =
@@ -141,7 +143,9 @@ in
         makeWrapper ${lib.getExe electron} $out/bin/${app.name}-desktop \
           --add-flags $out/lib/${app.name}-desktop \
           --unset ELECTRON_RUN_AS_NODE \
-          --set ${app.env_prefix}_LAUNCHER ${app.name}-desktop
+          --set ${app.env_prefix}_LAUNCHER ${app.name}-desktop${
+            lib.optionalString (app ? desktop_path) " --prefix PATH : ${lib.makeBinPath (app.desktop_path pkgs)}"
+          }
 
         runHook postInstall
       '';
@@ -187,7 +191,8 @@ in
         types
         ;
 
-      state_directory = "/var/lib/${app.name}";
+      state_name = app.state_name or app.name;
+      state_directory = "/var/lib/${state_name}";
 
       config_file = (pkgs.formats.json { }).generate "${app.name}.json" (
         {
@@ -258,7 +263,7 @@ in
           serviceConfig = {
             ExecStart = lib.getExe cfg.package;
             DynamicUser = true;
-            StateDirectory = app.name;
+            StateDirectory = state_name;
             StateDirectoryMode = "0700";
             LoadCredential = [ "admins:${cfg.adminsFile}" ];
             Restart = "on-failure";

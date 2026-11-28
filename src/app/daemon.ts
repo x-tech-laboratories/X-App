@@ -22,7 +22,7 @@ import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
 import { declared_file_of, no_services, side_databases, type HostServices, type StartServices } from "./services.ts";
 import { read_desktop_settings, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
-import { call_body_limit, open_app_database, register_app_calls } from "./server.ts";
+import { call_body_limit, open_app_database, register_app_calls, watch_outside_changes } from "./server.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
@@ -107,12 +107,12 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
         name: app.id,
         version: app.version,
         instructions: app.instructions,
-        api: app.api_spec,
+        api: app.mcp.api,
         is_read_only: app.is_read_only,
-        page_only: app.page_only,
+        page_only: app.mcp.page_only,
         settings_file: join(profile, "mcp.json"),
         default_port: app.local_mcp.default_port,
-        call: (method, args) => app.bridges.calls.dispatch(app.bind_methods(opened.database, () => changes.announce_change(), "program"), method, args),
+        call: (method, args) => app.mcp.call(opened.database, () => changes.announce_change(), method, args),
       })
     : null;
 
@@ -148,6 +148,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   function shut_down(): Promise<void> {
     stopping ??= (async () => {
       clearInterval(unused_timer);
+      stop_watching();
       await services.stop();
       sync.stop();
       await local_mcp?.stop();
@@ -173,6 +174,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   await listening.start();
   sync.start();
   await local_mcp?.start();
+  const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
 
   if (options.services) {
     services = await options.services({
