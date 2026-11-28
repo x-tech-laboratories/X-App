@@ -397,3 +397,13 @@ describe("app upgrades", () => {
     second.close();
   });
 });
+
+describe("app theme", () => {
+  it("keeps the theme as a synced setting only for an app that asks", () => {
+    const synced = define_app({ ...sample_app_options, synced_theme: true });
+
+    expect(synced.setting_defaults).toMatchObject({ theme: "system" });
+    expect(synced.settings_store.local_keys).not.toContain("theme");
+    expect(sample_app.setting_defaults).not.toHaveProperty("theme");
+  });
+});

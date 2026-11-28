@@ -49,9 +49,19 @@ export interface DesktopMethods {
   get_idle_seconds: () => number;
   // Asks where to save a file through the Save dialog, starting in Downloads with the name given; false if cancelled.
   save_text_file: (file_name: string, text: string) => boolean;
+  // The page's theme, which the window's own parts follow.
+  set_window_theme: (theme: "system" | "light" | "dark") => void;
+  // This computer's database file and backups folder, and showing either in the file manager.
+  get_data_paths: () => DataPaths;
+  show_data_path: (which: keyof DataPaths) => void;
 }
 
-export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file"] as const satisfies readonly (keyof DesktopMethods)[];
+export interface DataPaths {
+  database: string;
+  backups: string;
+}
+
+export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path"] as const satisfies readonly (keyof DesktopMethods)[];
 
 // What the daemon answers about itself: its settings, stopping, and whether a window is in front, which the window tells.
 export interface DaemonMethods {

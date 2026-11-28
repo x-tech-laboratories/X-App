@@ -55,9 +55,11 @@ export interface ElectronLike {
   // For how long this computer has gone without input; 0 without it.
   powerMonitor?: { getSystemIdleTime(): number };
   ipcMain: IpcMainLike;
-  nativeTheme: NativeThemeLike;
+  // themeSource follows the page's theme, so the window's own parts, such as menus and scrollbars, match it.
+  nativeTheme: NativeThemeLike & { themeSource?: "system" | "light" | "dark" };
   screen: ScreenLike & { getPrimaryDisplay(): { workAreaSize: { width: number; height: number } } };
-  shell: ShellLike;
+  // showItemInFolder and openPath reveal the data and backups folders from Settings.
+  shell: ShellLike & { showItemInFolder?(path: string): void; openPath?(path: string): Promise<string> };
   // Electron's Tray, Menu and nativeImage, for the tray icon; without them the app has none. Electron's Tray takes
   // only its own images, so the image is any the app's nativeImage makes.
   Tray?: new (image: never) => TrayLike;
@@ -333,6 +335,14 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       quit_completely,
       get_idle_seconds: () => electron.powerMonitor?.getSystemIdleTime() ?? 0,
       save_text_file,
+      set_window_theme: (theme) => {
+        if (theme === "system" || theme === "light" || theme === "dark") electron.nativeTheme.themeSource = theme;
+      },
+      get_data_paths: () => ({ database: database_path, backups: join(profile, "backups") }),
+      show_data_path: async (which) => {
+        if (which === "database") electron.shell.showItemInFolder?.(database_path);
+        else await electron.shell.openPath?.(join(profile, "backups"));
+      },
     };
     bridges.desktop.handle(ipcMain, desktop, handle_options);
   }

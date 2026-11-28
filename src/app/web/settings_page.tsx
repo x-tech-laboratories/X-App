@@ -13,13 +13,13 @@ import { LocalMcpSettings } from "../../web/react/local_mcp_settings.tsx";
 import { Switch } from "../../web/react/controls.tsx";
 import type { IconGlyph } from "../../web/react/icons.tsx";
 import { PageHeading, SettingRow, SettingsPage, type SettingsCategory, type SettingsSection } from "../../web/react/layout.tsx";
-import type { ShellSidePane } from "../../web/react/shell.tsx";
+import type { ShellSidePane, SidebarWidth } from "../../web/react/shell.tsx";
 import { Loaded } from "../../web/react/states.tsx";
 import { PeerListeningSettings, SyncSettings } from "../../web/react/sync_settings.tsx";
 import { attempt } from "../../web/react/toasts.tsx";
 import type { App } from "../define.ts";
 import type { StartPhoneServices } from "./android.ts";
-import type { BackupFolder, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
+import type { BackupFolder, DataPaths, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
 import { calls, data_watch, page, use_settings } from "./page.ts";
 
 // ── Pages ────────────────────────────────────────────────────────────────────
@@ -66,11 +66,13 @@ export interface AppChrome {
   around?: (view: React.ReactNode) => React.ReactNode;
   // The page alone, with no sidebar or header, such as a narrow strip embedded in another program.
   bare?: boolean;
+  // The sidebar's width held by the app, such as in a setting of its own; otherwise remembered on this device.
+  sidebar_width?: SidebarWidth;
 }
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.
 export interface AppPages {
-  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings">>;
+  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme">>;
   pages: readonly AppPage[];
   general_settings?: (props: PageSettingsProps) => SettingsSection[];
   // Categories of the app's own after General, for settings that belong to no one page, such as an assistant's.
@@ -136,6 +138,18 @@ function Desktop({ app_name, own }: { app_name: string; own: Readonly<Record<str
   );
 }
 
+// Where this computer keeps the data, with a button that shows it in the file manager.
+function DataFolder({ desktop }: { desktop: NonNullable<ReturnType<typeof page>["desktop"]> }) {
+  const [paths, set_paths] = useState<DataPaths | null>(null);
+  useEffect(() => void desktop.get_data_paths().then(set_paths, () => undefined), [desktop]);
+  if (!paths) return null;
+  return (
+    <SettingRow label="Database" hint={<span className="path">{paths.database}</span>}>
+      <button type="button" onClick={() => attempt(desktop.show_data_path("database"))}>Show in folder</button>
+    </SettingRow>
+  );
+}
+
 // A desktop window on a server's daemon works on the server's data, as a browser does.
 function storage_category(app: AppPages["app"], is_admin: boolean): SettingsCategory[] {
   const { backups, backup_folder, certificates, connections, desktop, device, host, local_mcp, peer_listening } = page();
@@ -154,9 +168,16 @@ function storage_category(app: AppPages["app"], is_admin: boolean): SettingsCate
     const hint = on_server ? `Keep the server's ${data_name} alike with the devices paired with it.` : `Keep this device's ${data_name} alike with your other devices and your ${name} server.`;
     sections.push({ id: "sync", heading: "Sync", hint, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
   }
+  if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
   if (backups && (!on_server || is_admin)) {
     const hint = backup_folder ? `This device's ${data_name}, kept in a folder of the phone's storage.` : on_server ? `The server's ${data_name}, kept in its data folder.` : `This device's ${data_name}, kept beside its database.`;
-    const content = backup_folder ? <FolderBackups backups={backups} folder={backup_folder} data_name={data_name} /> : <BackupSettings device={backups} data_name={data_name} on_restored={() => location.reload()} />;
+    // This computer's backups folder opens in the file manager.
+    const show_folder = !on_server && desktop && (
+      <SettingRow label="Backup folder">
+        <button type="button" onClick={() => attempt(desktop.show_data_path("backups"))}>Show folder</button>
+      </SettingRow>
+    );
+    const content = backup_folder ? <FolderBackups backups={backups} folder={backup_folder} data_name={data_name} /> : <BackupSettings device={backups} data_name={data_name} on_restored={() => location.reload()} {...(show_folder ? { folder_row: show_folder } : {})} />;
     sections.push({ id: "backups", heading: "Backups", hint, content });
   }
   return sections.length === 0 ? [] : [{ heading: host === "web" ? "Server" : "This device", sections }];
