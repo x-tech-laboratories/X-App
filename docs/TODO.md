@@ -21,17 +21,10 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 - From X-Stream: metadata cache with TTL, refresher, image-to-data-URI, parseViewCount and parseRelativeAge, loading overlay, sidebar entity list, threaded comments.
 - Move X-Backups' map (`src/web/views/map.tsx`) onto `web/react/flow_map`, whose drawing, ordering and pan and zoom it was taken from, and drop its own `.flow-map` and `map-*` rules from `src/web/app.css` for Halon's.
 - From X-Fitness: categories as rows with a parent (`src/shared/category_tree.ts`): paths read by `path_names`, an item's ids in a subtree, finding or making a category by a "/" path, merging a renamed category into a same-named sibling, and a migration turning "/" path categories into rows keyed by their old paths; with the folder-style browser of `src/web/categories.tsx` (`Crumbs` back up, a chip per subcategory), as a parent-linked side of `categories`.
-- From X-Fitness and X-Stream: one item's versions in a dialog and the latest changes to every item, each restorable, on `history_methods` (X-Fitness `src/web/history/HistoryView.tsx`, X-Stream `src/components/PlaylistHistory/`).
+- For X-Stream: move its playlist history (`src/components/PlaylistHistory/`) onto `app/item_history` and `app/web/item_history`, which X-Fitness's History became.
 - From X-Tasks: a draggable list row (`src/web/ChecklistPage.tsx` `ChecklistRow`): a grip that drags the row, drops above, below or inside by `placement_at`, never into its own subtree, with a view picker over `Select` in the heading.
 - From X-Tasks: a rule builder of conditions matching all or any, with groups nesting to any depth (`src/web/FilterDialog.tsx` `ConditionList` and `ConditionRow`, matched by `rule_matches` in `src/web/rules.ts`), as a generic `web/react` widget taking the condition kinds and their controls from the app.
 - From X-Fitness's shared UI pieces (2026-11-14):
-  - `UnitNumber` (`src/web/unit_field.tsx`): a `NumberField` showing a stored value in display units and handing back the stored value, empty at 0, in a `FormRow`, a `SettingRow` or bare.
-  - `attempt`, `succeeds` and `show_error` (`src/web/api.ts`): run a call and show its failure as a toast, for `web/react/toasts`.
-  - `row_actions_column` and `confirm_delete` (`src/web/rows.tsx`): a table's Edit, History and Delete column and the delete confirmation.
-  - `AddNameForm`, `RenameField` and `use_rename` (`src/web/forms.tsx`), and the `FormButtons` and `DialogButtons` pairs.
-  - `LookupPanel` (`src/web/lookup.tsx`): a search box, its results list and its error line for an online lookup.
-  - `use_day` and `DayStepper` (`src/web/day.tsx`): a day kept in state or the session, with the `PeriodStepper` for it.
-  - `epoch_of` and `day_of` (`src/web/dates.ts`): a chart's epoch of a day in UTC and back, for `dates`.
   - `CategorizedSelect`, `use_category_view` and `GroupToggle` (`src/web/categories.tsx`), once adapted from the app's id tree to "/" paths.
   - A what-if field's "Changed" badge with its own Reset (`src/web/calculators/CalculateTab.tsx`), and a read-only setting value that follows another page, with a link (`src/web/diet/DietSettings.tsx`).
   - For `DataTable`: choosing the columns that hide on a phone and a compact one-line phone row (X-Fitness does it in `src/web/body/body.css`), the grouping button overlapping the first card on a phone, and the "Actions" label repeated on every phone card.
@@ -42,9 +35,9 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 - For X-Tasks: move its tray (`src/main/tray.ts`, `tray_menu.ts`) onto `electron/tray` and its `register_bridge_calls` (`src/server/app.ts`) onto `server/call_table`.
 - From X-Backups: fall back to a column id for an empty column label in web/tables.ts (DataTable throws on an empty label); Suggestions empty slot and source_delay_ms; FollowingOutput aria-label and tabIndex; guard extra paths such as /metrics; state badges, DurationBar and the live.ts client; an `extra` hook on register_error_replies.
 - From X-Media-Tracker: a TMDB client for any app showing film or TV details, such as X-Stream (`src/shared/library/tmdb.ts`); filter counts where each choice is narrowed by every other filter but its own, to pair with X-Music's facet pane (`facet_counts` in `src/shared/library/model.ts`); `pick_list_dialog` that can untick a list and show lists under group headings, for collections; running an async step over a list a few at a time (`refresh_library` in `src/shared/library/store.ts`), as a `map_limited(items, limit, step)` beside X-Monitor's `Semaphore`.
-- For X-Media-Tracker and X-Fitness: move their own reading of a picked file's text and saving text as a download onto `web/files`.
+- For X-Media-Tracker: move its own reading of a picked file's text and saving text as a download onto `web/files`.
 - From X-Media-Tracker's Books (2026-11-15):
-  - Move X-Fitness's hand-rolled `parse_csv` (`src/shared/workouts/liftosaur.ts`) and X-Tasks' `csv_field` onto the `csv` module.
+  - Move X-Tasks' `csv_field` onto the `csv` module.
   - Half stars for `web/react/rating` (a `step` of 0.5), so a 1 to 10 rating can show as five stars, as Hardcover and StoryGraph do; the Books page uses ten whole stars until then.
   - A `Shell` sidebar of sections, each a heading over its pages in a group named by it and ruled off from the next (`src/web/Sidebar.tsx`, `.sidebar-section` in `src/web/app.css`), to sit beside the folding sections of the `Shell`.
   - Book catalogue clients for any app that shows books: BookBrainz, Open Library and Hardcover answering in one shape and joined into one book (`src/shared/books/{bookbrainz,openlibrary,hardcover,catalog}.ts`).
@@ -87,7 +80,7 @@ that do not yet:
 
 - X-Backups: no Settings page in `src/`; Users is a page and a sidebar row (`src/web/main.tsx`, `src/web/views/users.tsx`). History is left out in its README (items come from config); no sync (server, agent and web only).
 - X-Budget: Users sits at the foot of Your account (`src/web/App.tsx`); move it to `users_settings`.
-- X-Fitness: Users is a page with a row in the sidebar foot (`src/web/App.tsx`, `src/web/Sidebar.tsx`); move it to `users_settings`.
+- X-Fitness: Users sits at the foot of Your account, the base's account page; move it to `users_settings`.
 - X-Music: no sync (Electron only, no server).
 - X-Nix: History is left out in its README (a log; items from config); no sync.
 - X-Stream: Settings does not use `SettingsPage` (`src/pages/Settings/Settings.tsx`); its playlist versions have no History page of their own (`/history` is watch history); no X-App sync.

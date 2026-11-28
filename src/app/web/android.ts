@@ -12,6 +12,7 @@ import { phone_certificates } from "../../phone_certificates.ts";
 import { create_sync_peer, sync_device_methods } from "../../sync_peer.ts";
 import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/sqlite_wasm.ts";
 import { local_sync_storage } from "../../web/sync_storage.ts";
+import type { SqlDatabase } from "../../sql.ts";
 import type { App } from "../define.ts";
 import type { PageApi } from "../protocol.ts";
 
@@ -23,11 +24,49 @@ export interface PhoneLifecycle {
   addListener(event: "resume", listener: () => void): unknown;
 }
 
+// What the app's own work on the phone is given, such as reminders it hands Android ahead of time.
+export interface PhoneContext {
+  // The open connection, which a restore replaces, so it is asked for each time.
+  database: () => SqlDatabase;
+}
+
+export interface PhoneServices {
+  // After every write here, every change from another device and each return to the app; a restore reloads the page.
+  changed?: () => void;
+}
+
+export type StartPhoneServices = (context: PhoneContext) => PhoneServices | Promise<PhoneServices>;
+
 // The phone's own unless a test hands in its own.
 export interface PhoneOptions {
   lifecycle?: PhoneLifecycle;
   files?: FileStore;
   folder?: BackupFolderPlugin;
+  // The app's own work beside its calls, started once the database is open.
+  services?: StartPhoneServices;
+  // Where an older version kept the backup schedule; the page's own localStorage unless a test hands in its own.
+  storage?: Pick<Storage, "getItem" | "removeItem">;
+}
+
+// An older version kept the phone's backup schedule in the page's storage; it moves into the setting once.
+function adopt_stored_schedule(app: App, database: SqlDatabase, storage: Pick<Storage, "getItem" | "removeItem"> | undefined): void {
+  const key = `${app.id}-backup-schedule`;
+  try {
+    const saved = storage?.getItem(key);
+    if (saved === null || saved === undefined) return;
+    app.adopt_backup_schedule(database, JSON.parse(saved));
+    storage!.removeItem(key);
+  } catch {
+    // No storage here, or a damaged schedule, which holds nothing worth keeping.
+  }
+}
+
+function page_storage(): Storage | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
 }
 
 // Each call runs straight on the database in this page; answers are promises, as they are on the other hosts.
@@ -56,12 +95,15 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   // An upgrade is backed up first when there is a folder, since it cannot be undone any other way.
   if (app.needs_upgrade(database.connection) && (await has_folder())) await kept.create();
   app.open_store(database.connection);
+  adopt_stored_schedule(app, database.connection, options.storage ?? page_storage());
   await database.save_now();
   const keeper = keep_backing_up(kept, () => app.read_backup_schedule(database.connection));
 
+  const services: PhoneServices = options.services ? await options.services({ database: () => database.connection }) : {};
   const listeners = new Set<() => void>();
   const announce = (): void => {
     for (const listener of listeners) listener();
+    services.changed?.();
   };
 
   // The paired devices and keys stay in the app's private storage; before another copy replaces this one the data is
@@ -73,12 +115,16 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
 
   // A phone may close the app at any moment once it is in the background, so the database is saved straight away.
   lifecycle.addListener("pause", () => void database.save_now());
-  lifecycle.addListener("resume", () => void sync.sync_now());
+  lifecycle.addListener("resume", () => {
+    void sync.sync_now();
+    services.changed?.();
+  });
   sync.start();
 
   return {
     host: "android",
-    calls: as_client(app.bind_methods(() => database.connection, () => undefined)) as PageApi["calls"],
+    // The page tells its own views of its writes, so a write here tells only the app's services.
+    calls: as_client(app.bind_methods(() => database.connection, () => services.changed?.())) as PageApi["calls"],
     device: as_client(sync_device_methods(sync)),
     certificates: phone_certificates(),
     backups: as_client(app.backup_methods(kept, () => database.connection, () => void keeper.check())),

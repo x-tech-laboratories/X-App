@@ -234,6 +234,16 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
 
   // ── Tray ───────────────────────────────────────────────────────────
 
+  // A write from a tray row reaches every window and the tray at once, as the daemon tells this process of no change it made.
+  async function tray_call(method: string, args: unknown[] = []): Promise<unknown> {
+    const result = await call(`call/${method}`, args);
+    if (!app.is_read_only(method)) {
+      app.bridges.events.emit(windows(), "changed", null);
+      void tray?.refresh();
+    }
+    return result;
+  }
+
   // The app's rows above Show, Quit and Quit completely; its calls go to the daemon the window works on.
   const { Tray, Menu, nativeImage } = electron;
   const tray: AppTray | null =
@@ -244,7 +254,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
           on_click: () => show_window(),
           on_error: (error) => console.error(error),
           read: async () => {
-            const own = options.tray ? await options.tray({ call: (method, args = []) => call(`call/${method}`, args), open: (route) => show_window(route) }) : { rows: [] };
+            const own = options.tray ? await options.tray({ call: tray_call, open: (route) => show_window(route) }) : { rows: [] };
             const quit = (): void => {
               router.quitting();
               electron.app.quit();

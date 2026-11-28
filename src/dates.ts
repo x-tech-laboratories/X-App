@@ -122,3 +122,15 @@ export function relative_day_label(local_date: string, now = new Date(), locale?
 function capitalised(text: string, locale?: string): string {
   return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
 }
+
+// ── Charts ───────────────────────────────────────────────────────────────────
+
+// A day such as "2026-11-10" as the seconds since 1970 a chart point takes, read in UTC so a time zone never moves it.
+export function epoch_of_day(day: string): number {
+  return Date.parse(`${day}T00:00:00Z`) / 1000;
+}
+
+// A chart point's seconds since 1970 as the day it stands for, read in UTC.
+export function day_of_epoch(epoch: number): string {
+  return new Date(epoch * 1000).toISOString().slice(0, 10);
+}

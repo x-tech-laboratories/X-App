@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { start_daemon } from "../src/app/daemon.ts";
-import { run_desktop, type DesktopOptions, type ElectronLike } from "../src/app/desktop.ts";
+import { run_desktop, type DesktopOptions, type ElectronLike, type TrayTools } from "../src/app/desktop.ts";
 import { daemon_socket_path } from "../src/local_daemon.ts";
 import { run_preload } from "../src/app/preload.ts";
 import { route_of_link } from "../src/app/links.ts";
@@ -241,6 +241,27 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(FakeTray.made[0]!.tooltip).toBe("X-Sample · 1 note");
     expect(FakeTray.made[0]!.menu.map((row) => row.label)).toEqual(["1 note", undefined, "Show X-Sample", "Quit", "Quit completely"]);
     expect(fake.quit).not.toHaveBeenCalled();
+  });
+
+  it("tells every window of a write a tray row makes, but not of a read", async () => {
+    const database_path = join(profile, "dev-data", "sample.db");
+    const daemon = await start_daemon(sample_app, { database_path, socket_path: daemon_socket_path({ app: "x-sample", data_file: database_path }), on_stopped: () => undefined, default_peer_port: 0 });
+    quitters.push(() => void daemon?.shut_down());
+    const fake = fake_electron();
+    let tools: TrayTools | null = null;
+    run(fake, fake_daemon({ show_tray_icon: true, keep_running_in_background: true, start_at_login: true }), { env: { X_SAMPLE_USER_DATA: "dev-data" }, tray: async (given) => ((tools = given), { rows: [] }) });
+    await until(() => tools !== null && FakeWindow.made.length > 0);
+    const changed = () => FakeWindow.made.flatMap((window) => window.webContents.send.mock.calls).filter(([, message]) => (message as { name: string }).name === "changed");
+    // Connecting to the daemon tells the windows once, since they may have missed changes.
+    await until(() => changed().length > 0);
+    const before = changed().length;
+
+    await tools!.call("list_notes");
+    expect(changed()).toHaveLength(before);
+    await tools!.call("add_note", ["From the tray"]);
+
+    expect(await tools!.call("list_notes")).toEqual([expect.objectContaining({ title: "From the tray" })]);
+    expect(changed().length).toBeGreaterThan(before);
   });
 
   it("quits when the last window closes without a tray, and starts hidden only when there is one", async () => {

@@ -22,7 +22,7 @@ import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { data_watch, page, set_page_api } from "./page.ts";
 import { SettingsView, type AppPages } from "./settings_page.tsx";
 
-export type { AppPage, AppPages, PageSettingsProps } from "./settings_page.tsx";
+export type { AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 
@@ -63,7 +63,10 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   const [section = pages.default_page ?? pages.pages[0]?.id ?? "settings", ...rest] = route.parts;
   const shown = pages.pages.find((candidate) => candidate.id === section);
   const is_account = account !== null && section === "account";
-  const label = shown?.label ?? (is_account ? "Your account" : "Settings");
+  // A page with pages of its own shows the one the route names, or its first; with only one it is the page itself.
+  const children = shown?.children && shown.children.length > 1 ? shown.children : [];
+  const subpage = children.find((child) => child.id === rest[0]) ?? children[0];
+  const label = shown ? (subpage ? `${subpage.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings";
   const view_key = route.parts.join("/");
   const chrome = pages.use_chrome?.(route.parts) ?? {};
 
@@ -76,7 +79,12 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   const badges = listed.map((each) => each.use_badge?.() ?? null);
   const row_label = (index: number): string => (badges[index] ? `${listed[index]!.label} · ${badges[index]}` : listed[index]!.label);
   const with_icons = listed.some((each) => each.icon);
-  const sections: ShellSection[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}` }));
+  const sections: ShellSection[] = listed.map((each, index) => ({
+    id: each.id,
+    label: row_label(index),
+    href: `#/${each.id}`,
+    ...(each.children && each.children.length > 1 ? { children: each.children.map((child) => ({ id: child.id, label: child.label, href: `#/${each.id}/${child.id}` })) } : {}),
+  }));
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
   const view = shown ? shown.view(rest) : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} is_admin={account === null || is_admin(account.me)} />;
   return (
@@ -85,6 +93,8 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
       brand_icon={pages.brand_icon ?? "icon.svg"}
       {...(with_icons ? { views } : { sections })}
       active={shown?.active_as ?? section}
+      active_item={subpage?.id ?? null}
+      sections_pref={`${app.id}-sidebar-collapsed`}
       {...(chrome.sidebar ? { sidebar: chrome.sidebar } : {})}
       {...(chrome.tools ? { tools: chrome.tools } : {})}
       {...(chrome.side_pane ? { side_pane: chrome.side_pane } : {})}
@@ -127,15 +137,18 @@ export function AppView({ pages }: { pages: AppPages }) {
 // ── Start ────────────────────────────────────────────────────────────────────
 
 // The phone's code loads only on the phone, so a browser never fetches SQLite.
-async function host_api(app: App): Promise<PageApi> {
+async function host_api(app: App, phone_services: AppPages["phone_services"]): Promise<PageApi> {
   if (is_desktop(app)) return desktop_api(app);
-  if (is_android()) return (await import("./android.ts")).android_api(app);
+  if (is_android()) {
+    const { android_api } = await import("./android.ts");
+    return android_api(app, phone_services ? { services: await phone_services() } : {});
+  }
   return web_api(app);
 }
 
 // Starts the page on whichever host it runs: the desktop app, the phone app or a browser.
 export async function render_app(pages: AppPages & { app: App }, root: HTMLElement = document.getElementById("app")!): Promise<void> {
-  const api = await host_api(pages.app);
+  const api = await host_api(pages.app, pages.phone_services);
   set_page_api(api);
   // A link the desktop app was opened with, or a tray row, opens its page.
   api.on_event?.("open", (route) => {
