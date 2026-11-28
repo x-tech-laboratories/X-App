@@ -64,6 +64,8 @@ export interface AppChrome {
   main_class?: string;
   // Wraps the page, such as in the app's own context or with dialogs that open over any page.
   around?: (view: React.ReactNode) => React.ReactNode;
+  // The page alone, with no sidebar or header, such as a narrow strip embedded in another program.
+  bare?: boolean;
 }
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.

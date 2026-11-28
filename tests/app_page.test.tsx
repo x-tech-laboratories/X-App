@@ -110,6 +110,15 @@ describe("app page", () => {
     expect(document.body.classList.contains("contained")).toBe(true);
   });
 
+  it("shows the page alone, with no sidebar or header, when the app asks", async () => {
+    device_page();
+    const own: AppPages = { ...pages, use_chrome: () => ({ bare: true, around: () => <p>Only the strip</p> }) };
+    render(<AppView pages={own} />);
+
+    expect(await screen.findByText("Only the strip")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Settings/ })).toBeNull();
+  });
+
   it("folds a page's own pages under its row, showing the one the route names, or its first", async () => {
     device_page();
     const own: AppPages = {

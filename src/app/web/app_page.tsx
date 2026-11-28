@@ -87,6 +87,8 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   }));
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
   const view = shown ? shown.view(rest) : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} is_admin={account === null || is_admin(account.me)} />;
+  const framed = <Fragment key={view_key}>{view}</Fragment>;
+  if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}</>;
   return (
     <Shell
       brand={app.name}
@@ -108,7 +110,7 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
       sidebar_foot={<SidebarFoot />}
       settings={{ href: "#/settings" }}
     >
-      {chrome.around ? chrome.around(<Fragment key={view_key}>{view}</Fragment>) : <Fragment key={view_key}>{view}</Fragment>}
+      {chrome.around ? chrome.around(framed) : framed}
     </Shell>
   );
 }
