@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { key_plan, make_release_key, type RunProgram } from "../src/app_android_key.ts";
+import { key_plan, make_release_key, org_key_plan, plan_of_args, type RunProgram } from "../src/app_android_key.ts";
 
 // ============================================================================
 // Helpers
@@ -54,6 +54,28 @@ describe("x-app-android-key", () => {
     expect(calls[1]!.input).toBe(Buffer.from("keystore bytes").toString("base64"));
     expect(calls[2]!.input).toBe(readFileSync(plan.password_file, "utf8"));
     expect(calls[3]!.input).toBe("x-notes");
+  });
+
+  it("keeps an organization's key under its name and stores it as secrets every repository reads", () => {
+    const plan = org_key_plan("x-labs", join(mkdtempSync(join(tmpdir(), "android-key-")), "signing"));
+    const calls: { program: string; args: string[]; input: string }[] = [];
+
+    make_release_key(plan, fake_programs(calls));
+
+    expect(plan.keystore.endsWith("/x-labs-release.p12")).toBe(true);
+    expect(calls.slice(1).map((call) => call.args)).toEqual(
+      ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"].map((name) => ["secret", "set", name, "--org", "x-labs", "--visibility", "all"]),
+    );
+    expect(calls[3]!.input).toBe("x-labs");
+  });
+
+  it("reads --org or an app folder from the command line", () => {
+    const app = app_folder();
+
+    expect(plan_of_args(["--org", "x-labs", "/keys"])).toMatchObject({ org: "x-labs", alias: "x-labs", folder: "/keys" });
+    expect(plan_of_args([app, "/keys"])).toMatchObject({ alias: "x-notes", folder: "/keys" });
+    expect(plan_of_args([app]).org).toBeUndefined();
+    expect(() => plan_of_args(["--org"])).toThrow("organization's name");
   });
 
   it("never replaces a key already made", () => {
