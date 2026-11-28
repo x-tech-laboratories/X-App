@@ -16,7 +16,8 @@ import { openapi_document, positional_args } from "../api_spec.ts";
 import { keep_backing_up, type BackupMethods } from "../backups.ts";
 import { backup_method_names } from "../backups.ts";
 import { calls_under, register_accounts } from "../server/account_sign_in.ts";
-import { caller_of } from "../caller.ts";
+import { caller_of, use_caller_scope } from "../caller.ts";
+import { node_caller_scope } from "../node_caller_scope.ts";
 import { AccountStore, holds_accounts, move_accounts } from "../server/account_store.ts";
 import { register_call_table } from "../server/call_table.ts";
 import { read_server_config } from "../server/config.ts";
@@ -32,6 +33,10 @@ import { file_sync_storage } from "../sync_file_storage.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
 import type { App } from "./define.ts";
 import { declared_file_of, no_services, side_databases, type StartServices } from "./services.ts";
+
+
+// The server and the daemon run on Node, so a call's caller holds across its awaits.
+use_caller_scope(node_caller_scope());
 
 // ── Database ─────────────────────────────────────────────────────────────────
 
