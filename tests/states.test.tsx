@@ -78,6 +78,52 @@ describe("use_resource", () => {
     await settle();
     expect(latest?.data).toBe("load 2");
   });
+
+  // A slow server would otherwise get one more request for every change announced while it answered.
+  test("folds watch bumps made while a load runs into one more load after it", async () => {
+    const watch = create_watch();
+    const answers: ((value: string) => void)[] = [];
+    let latest: Resource<string> | undefined;
+    render(<Probe work={() => new Promise<string>((resolve) => { answers.push(resolve); })} watch={watch} seen={(resource) => { latest = resource; }} />);
+
+    expect(answers).toHaveLength(1);
+    act(() => { watch.bump(); watch.bump(); watch.bump(); });
+    expect(answers).toHaveLength(1);
+
+    await act(async () => { answers[0]!("first"); });
+    expect(latest?.data).toBe("first");
+    expect(answers).toHaveLength(2);
+
+    await act(async () => { answers[1]!("second"); });
+    expect(latest?.data).toBe("second");
+    expect(answers).toHaveLength(2);
+  });
+
+  test("a loud reload while a load runs starts afresh and drops a quiet one owed", async () => {
+    const watch = create_watch();
+    const answers: ((value: string) => void)[] = [];
+    let latest: Resource<string> | undefined;
+    render(<Probe work={() => new Promise<string>((resolve) => { answers.push(resolve); })} watch={watch} seen={(resource) => { latest = resource; }} />);
+
+    act(() => watch.bump());
+    act(() => { void latest!.reload(); });
+    expect(answers).toHaveLength(2);
+
+    await act(async () => { answers[0]!("stale"); answers[1]!("fresh"); });
+    expect(latest?.data).toBe("fresh");
+    expect(answers).toHaveLength(2);
+  });
+
+  test("makes no owed load once the page has gone", async () => {
+    const watch = create_watch();
+    const answers: ((value: string) => void)[] = [];
+    const { unmount } = render(<Probe work={() => new Promise<string>((resolve) => { answers.push(resolve); })} watch={watch} seen={() => {}} />);
+
+    act(() => watch.bump());
+    unmount();
+    await act(async () => { answers[0]!("late"); });
+    expect(answers).toHaveLength(1);
+  });
 });
 
 describe("Loaded by status", () => {
