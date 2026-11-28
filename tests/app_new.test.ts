@@ -34,6 +34,12 @@ describe("x-app-new", () => {
     expect(files["nix/flake.nix"]).toContain("x-app.lib.desktop_package pkgs app");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-ci@main");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-android@main");
+    expect(files[".github/workflows/ci.yml"]).toContain("release: push");
+    expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-linux@main");
+    expect(files[".github/workflows/ci.yml"]).toContain("needs: [android, linux]");
+    expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-release@main");
+    expect(files["config/electron-builder.mjs"]).toContain("electron_builder_config({ id: \"x-media-notes\", name: \"X-Media-Notes\", app_id: \"com.xtechlaboratories.xmedianotes\"");
+    expect(files["nix/flake.nix"]).toContain("android_emulator_shell nixpkgs system app");
     expect(manifest.scripts["build:android"]).toContain("x-app-android");
     expect(files[".gitignore"]).toContain("android/");
   });
@@ -45,6 +51,7 @@ describe("x-app-new", () => {
     expect(files["nix/flake.nix"]).not.toContain("desktop_package");
     expect(files[".github/workflows/ci.yml"]).toContain("targets: ./nix#default\n");
     expect(files[".github/workflows/ci.yml"]).not.toContain("app-android");
+    expect(files[".github/workflows/ci.yml"]).not.toContain("app-release");
     expect(JSON.parse(files["package.json"]!).devDependencies).not.toHaveProperty("electron");
   });
 

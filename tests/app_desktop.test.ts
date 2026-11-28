@@ -358,6 +358,30 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
+  it("shows this computer's database and backups folder in the file manager, and gives their paths", async () => {
+    const fake = fake_electron();
+    const shell = fake.electron.shell as unknown as { showItemInFolder: ReturnType<typeof vi.fn>; openPath: ReturnType<typeof vi.fn> };
+    shell.showItemInFolder = vi.fn();
+    shell.openPath = vi.fn(async () => "");
+    run(fake, fake_daemon());
+    await until(() => fake.handlers.size > 0);
+
+    expect(await fake.handlers.get("x_sample_desktop:get_data_paths")!(from_page())).toEqual({ ok: true, result: { database: join(profile, "sample.db"), backups: join(profile, "backups") } });
+    await fake.handlers.get("x_sample_desktop:show_data_path")!(from_page(), "database");
+    await fake.handlers.get("x_sample_desktop:show_data_path")!(from_page(), "backups");
+    expect(shell.showItemInFolder).toHaveBeenCalledWith(join(profile, "sample.db"));
+    expect(shell.openPath).toHaveBeenCalledWith(join(profile, "backups"));
+  });
+
+  it("sets the window's own theme to the page's", async () => {
+    const fake = fake_electron();
+    run(fake, fake_daemon());
+    await until(() => fake.handlers.size > 0);
+
+    await fake.handlers.get("x_sample_desktop:set_window_theme")!(from_page(), "dark");
+    expect(fake.electron.nativeTheme.themeSource).toBe("dark");
+  });
+
   it("answers no save when the dialog is cancelled or missing, and no idle time without a power monitor", async () => {
     const fake = fake_electron();
     run(fake, fake_daemon());

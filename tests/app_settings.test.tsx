@@ -92,6 +92,9 @@ describe("app settings", () => {
       quit_completely: vi.fn(async () => undefined),
       get_idle_seconds: vi.fn(async () => 0),
       save_text_file: vi.fn(async () => true),
+      set_window_theme: vi.fn(async () => undefined),
+      get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
+      show_data_path: vi.fn(async () => undefined),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, connections, desktop, on_change: () => () => undefined });
     render(<><SettingsView pages={pages} /><Dialogs /></>);
@@ -103,6 +106,29 @@ describe("app settings", () => {
     await waitFor(() => expect(desktop.set_desktop_setting).toHaveBeenCalledWith("keep_running_in_background", false));
     expect(desktop.quit_completely).toHaveBeenCalledOnce();
     expect(screen.getByText("Starts X-Sample in the background when you log in, without opening its window.")).toBeTruthy();
+  });
+
+  it("shows where this computer keeps its data and backups, and opens either in the file manager", async () => {
+    const desktop = {
+      get_desktop_settings: vi.fn(async () => ({ show_tray_icon: true, keep_running_in_background: true, start_at_login: true })),
+      set_desktop_setting: vi.fn(async () => undefined),
+      quit_completely: vi.fn(async () => undefined),
+      get_idle_seconds: vi.fn(async () => 0),
+      save_text_file: vi.fn(async () => true),
+      set_window_theme: vi.fn(async () => undefined),
+      get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
+      show_data_path: vi.fn(async () => undefined),
+    };
+    const backups = { list_backups: vi.fn(async () => []), get_backup_schedule: vi.fn(async () => ({ automatic: true, to_keep: 14 })) } as unknown as BackupClient;
+    set_page_api({ host: "desktop", calls: fake_calls({}), device: fake_device(), backups, desktop, on_change: () => () => undefined });
+    render(<><SettingsView pages={pages} /><Dialogs /></>);
+
+    expect(await screen.findByText("/home/me/.config/x-sample/sample.db")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show in folder" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show folder" }));
+
+    await waitFor(() => expect(desktop.show_data_path).toHaveBeenCalledWith("backups"));
+    expect(desktop.show_data_path).toHaveBeenCalledWith("database");
   });
 
   it("shows the app's own categories after General, leaving out an empty one", async () => {
@@ -135,6 +161,9 @@ describe("app settings", () => {
       quit_completely: vi.fn(async () => undefined),
       get_idle_seconds: vi.fn(async () => 0),
       save_text_file: vi.fn(async () => true),
+      set_window_theme: vi.fn(async () => undefined),
+      get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
+      show_data_path: vi.fn(async () => undefined),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, desktop, on_change: () => () => undefined });
     const own: AppPages = { ...pages, app: { ...pages.app, desktop_settings: { notify_inbox: { default: true, label: "Inbox notifications", hint: "Says when something waits." } } } };

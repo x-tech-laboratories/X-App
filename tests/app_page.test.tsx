@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppView, render_app } from "../src/app/web/app_page.tsx";
@@ -181,5 +181,55 @@ describe("app page", () => {
     expect(await screen.findByText("Every note")).toBeTruthy();
     expect(location.hash).toBe("#/settings");
     for (const name of [bridges.calls.api_name, bridges.connections.api_name, bridges.events.api_name]) delete exposed[name];
+  });
+});
+
+// ============================================================================
+// Theme and sidebar width
+// ============================================================================
+
+describe("app page theme and sidebar", () => {
+  afterEach(() => {
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("keeps the theme in this browser unless the app syncs it", async () => {
+    const set_setting = vi.fn(async () => undefined);
+    set_page_api({ host: "desktop", calls: { get_settings: vi.fn(async () => ({ theme: "dark" })), set_setting } as unknown as PageApi["calls"], device: null, backups: null, on_change: () => () => undefined });
+    const { container } = render(<AppView pages={pages} />);
+    await within(container).findByText("Every note");
+
+    act(() => within(container).getByRole("button", { name: "System theme" }).click());
+    expect(localStorage.getItem("x-sample-theme")).toBe("light");
+    expect(set_setting).not.toHaveBeenCalled();
+  });
+
+  it("shows the synced theme another device picked, and saves a new pick as the setting", async () => {
+    const set_setting = vi.fn(async () => undefined);
+    const set_window_theme = vi.fn(async () => undefined);
+    const desktop = { set_window_theme } as unknown as PageApi["desktop"];
+    set_page_api({ host: "desktop", calls: { get_settings: vi.fn(async () => ({ theme: "dark" })), set_setting } as unknown as PageApi["calls"], device: null, backups: null, desktop, on_change: () => () => undefined });
+    const { container } = render(<AppView pages={{ ...pages, app: { ...sample_app, synced_theme: true } }} />);
+
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
+    act(() => within(container).getByRole("button", { name: "Dark theme" }).click());
+    expect(set_setting).toHaveBeenCalledWith("theme", "system");
+    expect(set_window_theme).toHaveBeenLastCalledWith("system");
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+
+  it("remembers the sidebar's dragged width on this device", async () => {
+    device_page();
+    const { container } = render(<AppView pages={pages} />);
+    const [handle] = await within(container).findAllByRole("separator", { name: /sidebar/i });
+    expect(handle!.getAttribute("aria-valuemax")).toBe("480");
+  });
+
+  it("leaves the sidebar's width to the app when it holds it", async () => {
+    device_page();
+    const on_change = vi.fn();
+    const { container } = render(<AppView pages={{ ...pages, use_chrome: () => ({ sidebar_width: { default_width: 300, min: 200, max: 400, width: 320, on_change } }) }} />);
+    await waitFor(() => expect(within(container).getAllByRole("separator", { name: /sidebar/i }).map((each) => each.getAttribute("aria-valuenow"))).toEqual(["320"]));
   });
 });

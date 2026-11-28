@@ -121,6 +121,9 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // The desktop app's own MCP endpoint on 127.0.0.1 for AI clients on the same computer, off until turned on in
   // Settings, on its own default port so several apps can run at once.
   local_mcp?: { default_port: number };
+  // Keeps the light, dark or system theme as a synced setting, theme, so every device shows the one picked last;
+  // otherwise each browser and window keeps its own.
+  synced_theme?: boolean;
 }
 
 // The settings every app keeps: how long its history reaches back, and this device's backup schedule.
@@ -130,6 +133,9 @@ export const base_setting_defaults = {
 };
 
 export const backup_schedule_key = "backup_schedule";
+
+// The synced setting an app with synced_theme keeps its theme in.
+export const theme_key = "theme";
 
 const base_settings: Record<string, SettingSpec> = {
   ...settings_of(base_setting_defaults),
@@ -168,7 +174,10 @@ export function define_app<const Features extends readonly Feature[]>(options: A
 
   // ── Settings ─────────────────────────────────────────────────────────
 
-  const own_base_settings = options.history_days === undefined ? base_settings : { ...base_settings, history_days: { ...base_settings.history_days, default: options.history_days } };
+  const own_base_settings = {
+    ...(options.history_days === undefined ? base_settings : { ...base_settings, history_days: { ...base_settings.history_days, default: options.history_days } }),
+    ...(options.synced_theme ? { [theme_key]: { default: "system" } } : {}),
+  };
   const settings_store: SettingsStore = create_settings_store([own_base_settings, options.settings ?? {}, ...options.features.map((feature) => feature.settings ?? {})], {
     app: { id: options.id, name: options.name },
     ...(options.settings_descriptions ? { descriptions: options.settings_descriptions } : {}),

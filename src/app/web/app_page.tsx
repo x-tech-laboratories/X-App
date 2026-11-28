@@ -5,7 +5,7 @@
 
 import "@x-tech-laboratories/halon/halon-tokens.css";
 import "@x-tech-laboratories/halon/halon.css";
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
 
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
@@ -15,11 +15,11 @@ import { PageHeading } from "../../web/react/layout.tsx";
 import { Shell, use_route, type ShellSection, type ShellView } from "../../web/react/shell.tsx";
 import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
 import { SyncButton } from "../../web/react/sync_settings.tsx";
-import { theme_choice } from "../../web/theme.ts";
+import { local_theme_storage, theme_choice, type Theme, type ThemeChoice } from "../../web/theme.ts";
 import type { App } from "../define.ts";
 import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
-import { data_watch, page, set_page_api } from "./page.ts";
+import { calls, data_watch, page, set_page_api, use_settings } from "./page.ts";
 import { SettingsView, type AppPages } from "./settings_page.tsx";
 
 export type { AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
@@ -57,6 +57,47 @@ function SidebarFoot() {
   return device ? <SyncButton device={device} subscribe={(listener) => data_watch.subscribe(listener)} on_open_settings={() => (window.location.hash = "/settings")} /> : null;
 }
 
+// The sidebar's first width and the range it is dragged within, remembered on this device unless the app holds it.
+export const default_sidebar_width = { default_width: 248, min: 180, max: 480 };
+
+function is_theme(value: unknown): value is Theme {
+  return value === "system" || value === "light" || value === "dark";
+}
+
+// The theme kept in this browser, or for an app with synced_theme in its synced setting, which a change on another
+// device applies here too; this browser's copy shows it before the settings arrive.
+function use_theme(app: AppPages["app"]): ThemeChoice {
+  const settings = use_settings();
+  const synced = app.synced_theme === true;
+  const stored = synced ? settings.data?.theme : undefined;
+  const latest = useRef<unknown>(undefined);
+  latest.current = stored;
+  const theme = useMemo(() => {
+    const local = local_theme_storage(`${app.id}-theme`);
+    if (!synced) return theme_choice(local);
+    return theme_choice({
+      read: () => (is_theme(latest.current) ? latest.current : local.read()),
+      write: (chosen) => {
+        latest.current = chosen;
+        local.write(chosen);
+        void calls().set_setting!("theme" as never, chosen as never).catch(() => undefined);
+      },
+    });
+  }, [app.id, synced]);
+  // The desktop window's own parts, such as menus, follow the page's theme.
+  useEffect(() => {
+    const tell = (chosen: Theme): void => void page().desktop?.set_window_theme(chosen).catch(() => undefined);
+    tell(theme.get());
+    return theme.on_change(tell);
+  }, [theme]);
+  useEffect(() => {
+    if (!is_theme(stored)) return;
+    local_theme_storage(`${app.id}-theme`).write(stored);
+    theme.apply(stored);
+  }, [stored, theme]);
+  return theme;
+}
+
 function Pages({ pages, account }: { pages: AppPages; account: Account | null }) {
   const { app } = pages;
   const route = use_route();
@@ -69,6 +110,7 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   const label = shown ? (subpage ? `${subpage.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings";
   const view_key = route.parts.join("/");
   const chrome = pages.use_chrome?.(route.parts) ?? {};
+  const theme = use_theme(app);
 
   useEffect(() => {
     document.title = `${label} · ${app.name}`;
@@ -102,7 +144,8 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
       {...(chrome.side_pane ? { side_pane: chrome.side_pane } : {})}
       {...(chrome.contained ? { contained: true } : {})}
       {...(chrome.main_class ? { main_class: chrome.main_class } : {})}
-      theme={theme_choice(`${app.id}-theme`)}
+      theme={theme}
+      sidebar_width={chrome.sidebar_width ?? { ...default_sidebar_width, storage_key: `${app.id}-sidebar-width` }}
       view_key={view_key}
       user={account ? account.me.name : undefined}
       user_href={account ? "#/account" : undefined}
