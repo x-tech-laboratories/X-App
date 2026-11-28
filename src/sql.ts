@@ -38,8 +38,9 @@ export function in_transaction<Result>(database: SqlDatabase, work: () => Result
 
 // ── Migrations ───────────────────────────────────────────────────────────────
 
-// One step is a script, or its statements one by one, such as a migration drizzle-kit wrote.
-export type MigrationStep = string | readonly string[];
+// One step is a script, its statements one by one, such as a migration drizzle-kit wrote, or code, such as one that
+// rewrites values row by row.
+export type MigrationStep = string | readonly string[] | ((database: SqlDatabase) => void);
 
 export interface MigrateOptions {
   // Keeps this list's version apart from others in the same database, such as one per feature or plugin.
@@ -47,6 +48,7 @@ export interface MigrateOptions {
 }
 
 function run_step(database: SqlDatabase, step: MigrationStep): void {
+  if (typeof step === "function") return step(database);
   for (const statement of typeof step === "string" ? [step] : step) database.exec(statement);
 }
 
