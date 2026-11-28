@@ -2,7 +2,6 @@
 
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SettingRow } from "./layout.tsx";
-import { toast } from "./toasts.tsx";
 import { CopyButton } from "./copy_button.tsx";
 
 // ── Dialog ───────────────────────────────────────────────────────────────────

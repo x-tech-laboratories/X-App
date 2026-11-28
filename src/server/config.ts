@@ -6,7 +6,6 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -165,6 +164,8 @@ export const read_secret_command: SecretReader = secret_command_reader();
 export async function secret_from_command(command_line: string, read: SecretReader = read_secret_command, words_for: SecretCommandWords = {}): Promise<string> {
   const words = command_words(command_line.trim(), words_for);
   return words.length === 0 ? "" : read(words);
+}
+
 // A new random secret, such as a webhook's, written to a file only its owner may read, replacing any before it; the
 // caller gives it out only when asked, through read_secret_file.
 export function create_secret_file(path: string, bytes = 32): void {
@@ -172,6 +173,8 @@ export function create_secret_file(path: string, bytes = 32): void {
   writeFileSync(path, `${randomBytes(bytes).toString("hex")}\n`, { mode: 0o600 });
   // A file that was there before keeps its old mode through writeFileSync, so it is tightened too.
   chmodSync(path, 0o600);
+}
+
 // Whether the file holds a secret, without reading it out.
 export function has_secret_file(path: string): boolean {
   return existsSync(path) && readFileSync(path, "utf8").trim() !== "";

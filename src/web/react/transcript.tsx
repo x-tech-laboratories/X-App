@@ -177,7 +177,7 @@ export function TranscriptView({ entries, live, dropped = 0, empty_text = "Nothi
         {entries.length === 0 ? <p className="muted">{empty_text}</p> : entries.map((entry, index) => <Step key={index} entry={entry} live={live} labels={labels} on_permission={on_permission} allow_for_session={allow_for_session} words={words} />)}
       </div>
       {live && !follow.following && (
-        <button type="button" className="transcript-jump" onClick={() => follow.set_following(true)}>
+        <button type="button" className="transcript-jump" onClick={follow.jump}>
           Jump to Latest
         </button>
       )}

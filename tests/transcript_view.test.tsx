@@ -90,6 +90,8 @@ describe("a transcript", () => {
     const log = screen.getByRole("log", { name: "Transcript" });
     Object.defineProperties(log, { scrollHeight: { value: 2000, configurable: true }, clientHeight: { value: 200, configurable: true } });
 
+    log.scrollTop = 1800;
+    fireEvent.scroll(log);
     log.scrollTop = 100;
     fireEvent.scroll(log);
     const jump = await screen.findByRole("button", { name: "Jump to Latest" });
