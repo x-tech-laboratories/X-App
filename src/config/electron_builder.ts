@@ -18,6 +18,8 @@ export interface ElectronBuilderOptions {
   link_scheme?: string;
   // Who the packages are by.
   copyright?: string;
+  // What else the Flatpak may reach, such as "--system-talk-name=org.bluez" or "--socket=pulseaudio".
+  flatpak_permissions?: readonly string[];
 }
 
 // ── Config ───────────────────────────────────────────────────────────────────
@@ -57,6 +59,7 @@ export function electron_builder_config(options: ElectronBuilderOptions): Record
         `--filesystem=xdg-config/${options.id}:create`,
         // The login entry that starts the app in the background.
         "--filesystem=xdg-config/autostart:create",
+        ...(options.flatpak_permissions ?? []),
       ],
     },
   };
