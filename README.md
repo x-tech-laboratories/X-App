@@ -260,7 +260,7 @@ An app whose work needs a computer, such as one that runs programs on checkouts,
 - **Route tables**: a REST app's routes as a host table, `{ hosts: ["server"], routes: true, api }`, each spec naming
   its route, such as `{ route: "GET /api/hosts/:name", description, params }`: a call runs its route inside the server
   as the one asking, so the route's own rule (`routes.needed`) decides, a GET only reads, and a refusal comes back in
-  the route's own words and status; MCP offers them the same way.
+  the route's own words and status; MCP offers them the same way, and OpenAPI documents them as their routes.
 - **Notices**: `context.notify({ kind, title, body, key, url, urgency })` from the services; the desktop daemon shows it
   where `notify_<kind>` in `desktop_settings` is on, and every window and phone working on that host from elsewhere
   shows it by its own switch. The server sends it through the channels its config's `notify_channels` lists (ntfy,

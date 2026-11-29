@@ -120,6 +120,16 @@ describe("a host table answered by the app's own routes", () => {
     expect(app.is_read_only("poke_thing")).toBe(false);
   });
 
+  it("documents the route table's calls as the routes they run", async () => {
+    const { viewer } = await start();
+
+    const document = (await server!.inject({ method: "GET", url: "/api/openapi.json", headers: { cookie: viewer } })).json() as { paths: Record<string, Record<string, { operationId: string }>> };
+
+    expect(document.paths["/api/things/{id}/poke"]!.post).toMatchObject({ operationId: "poke_thing" });
+    expect(document.paths["/api/things/{id}"]!.get).toMatchObject({ operationId: "get_thing" });
+    expect(document.paths["/api/call/get_settings"]).toBeDefined();
+  });
+
   it("passes on a route's refusal in its own words and status", async () => {
     const { viewer } = await start();
 

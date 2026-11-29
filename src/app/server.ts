@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
-import { openapi_document, positional_args, type MethodSpec } from "../api_spec.ts";
+import { openapi_document, positional_args, route_openapi_document, type MethodSpec } from "../api_spec.ts";
 import { keep_backing_up, type BackupMethods } from "../backups.ts";
 import { backup_method_names } from "../backups.ts";
 import { calls_under, register_accounts } from "../server/account_sign_in.ts";
@@ -40,7 +40,7 @@ import { file_sync_storage } from "../sync_file_storage.ts";
 import { read_server_theme, type ServerTheme } from "../web/theme.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
 import { data_change_of, type DataChange } from "../sync_protocol.ts";
-import type { App, HostKind } from "./define.ts";
+import { route_of, type App, type HostKind } from "./define.ts";
 import { call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
 import { notice_event, notice_withdrawn_event, type AppNotice } from "./protocol.ts";
 import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
@@ -322,6 +322,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
   // A change made through MCP is announced to every page, since no page made it.
   const tools = mcp_tools(app, reach, services, database, () => changes.announce_change());
   const documented = Object.assign({}, app.api_spec, ...app.tables_on(kind, true).map((name) => app.host_tables[name]!.api));
+  const route_calls = new Set(app.tables_on(kind, true).flatMap((name) => Object.keys(app.host_tables[name]!.api).filter((method) => route_of(app.host_tables[name]!, method) !== null)));
 
   await server.register(
     async (api) => {
@@ -330,7 +331,13 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
       register_app_calls(api, app, database, changes);
       register_host_tables(api, app, reach, services, changes);
 
-      api.get("/openapi.json", async () => openapi_document(documented, { ...description, path_of: call_path_of(app, kind), is_read_only: app.is_read_only }));
+      // A route table's calls are documented as the routes they run, the rest as the calls posted under /api.
+      api.get("/openapi.json", async () => {
+        const called = Object.fromEntries(Object.entries(documented).filter(([method]) => !route_calls.has(method)));
+        const document = openapi_document(called, { ...description, path_of: call_path_of(app, kind), is_read_only: app.is_read_only }) as { paths: Record<string, unknown> };
+        const routed = route_openapi_document(Object.fromEntries([...route_calls].map((method) => [method, documented[method]])) as never, description) as { paths: Record<string, unknown> };
+        return { ...document, paths: { ...document.paths, ...routed.paths } };
+      });
 
       await register_mcp_route(api, {
         name: app.id,
