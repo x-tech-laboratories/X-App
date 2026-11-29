@@ -252,6 +252,19 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(entry).toEqual({ ok: true, result: "export default {};" });
   });
 
+  it("hands the app's own link schemes to the apps installed for them", async () => {
+    const fake = fake_electron();
+
+    run(fake, fake_daemon(), { external_schemes: ["stremio:"] });
+    await until(() => FakeWindow.made.length > 0);
+    const open_handler = FakeWindow.made[0]!.webContents.setWindowOpenHandler.mock.calls[0]![0] as (details: { url: string }) => unknown;
+    open_handler({ url: "stremio:///detail/movie/tt0111161" });
+    open_handler({ url: "steam://run/440" });
+
+    expect(fake.electron.shell.openExternal).toHaveBeenCalledWith("stremio:///detail/movie/tt0111161");
+    expect(fake.electron.shell.openExternal).not.toHaveBeenCalledWith("steam://run/440");
+  });
+
   it("registers no file scheme for an app without synced files", async () => {
     const fake = fake_electron();
     const schemes: string[] = [];

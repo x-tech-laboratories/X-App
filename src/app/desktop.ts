@@ -107,6 +107,9 @@ export interface DesktopOptions {
   // The first window's size, or how to work it out from the screen's free area; the window keeps its size after.
   default_size?: { width: number; height: number } | ((work_area: { width: number; height: number }) => { width: number; height: number });
   min_size?: { width: number; height: number };
+  // Link schemes the window hands to the apps installed for them, with their colon, such as "stremio:" or "steam:",
+  // beside http and mailto.
+  external_schemes?: string[];
   // The command line, environment and folder dev runs are relative to, which a test hands in.
   argv?: string[];
   env?: NodeJS.ProcessEnv;
@@ -295,6 +298,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       min_size: options.min_size ?? { width: 360, height: 480 },
       native_theme: electron.nativeTheme,
       shell: electron.shell,
+      ...(options.external_schemes ? { external_schemes: options.external_schemes } : {}),
       screen: electron.screen,
       state_file: join(profile, "window.json"),
     });
