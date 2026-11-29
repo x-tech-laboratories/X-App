@@ -335,12 +335,13 @@ describe("a server's own notices, changes and plugins", { timeout: 30_000 }, () 
     writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const changes: unknown[] = [];
+    let context: HostContext | null = null;
 
     running = await run_server(sample_app, {
       web_folder: pathToFileURL(join(folder, "web")),
       argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
       env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
-      services: () => ({ stop: () => undefined, after_change: (change) => void changes.push(change) }),
+      services: (given) => ((context = given), { stop: () => undefined, after_change: (change) => void changes.push(change) }),
     });
     const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
     const cookie = String(signed_in.headers["set-cookie"]).split(";")[0]!;
@@ -352,6 +353,10 @@ describe("a server's own notices, changes and plugins", { timeout: 30_000 }, () 
     expect(changes).toEqual([null, { tables: expect.arrayContaining(["notes"]) }]);
     expect(plugins.statusCode).toBe(200);
     expect(plugins.json()).toMatchObject({ entries: [] });
+
+    // With no channels, a notice and its withdrawal only reach the pages.
+    context!.notify({ kind: "done", title: "Done", body: "", key: "job-1", url: "" });
+    context!.withdraw("job-1");
   });
 
   it("passes a notice through every channel, a critical one as a warning, a failing channel only logged", async () => {
