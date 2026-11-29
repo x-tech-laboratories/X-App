@@ -14,6 +14,7 @@ import { connection_method_names, type ConnectionMethods } from "../connection_p
 import { define_bridge, type Bridge } from "../electron/bridge.ts";
 import { define_events, type EventsBridge } from "../electron/events.ts";
 import type { History } from "../history.ts";
+import type { ScopeSpec } from "../server/declared_tokens.ts";
 import { local_mcp_method_names, type LocalMcpMethods } from "../local_mcp_protocol.ts";
 import { create_settings_store, read_setting, settings_of, write_setting, type SettingSpec, type SettingsMethods, type SettingsStore, type SettingsStoreOptions } from "../settings.ts";
 import { migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
@@ -76,6 +77,9 @@ export interface HostTable<Methods = Record<string, (...args: never[]) => unknow
   // Who reaches it from the network or MCP: the top role alone ("admin", the default), anyone signed in ("any"), or
   // nobody, so only this computer's own window reaches it over the daemon's socket ("none").
   network?: "admin" | "any" | "none";
+  // The role a call needs from the network or MCP beyond the table's own reach, such as an operator's for the calls that
+  // change something; any role the table's reach allows unless it names one.
+  needs?: (method: string) => string | null | undefined;
 }
 
 // The path a host table's calls are posted under, such as /api/stages/.
@@ -153,6 +157,14 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // "portal" makes the phone a window onto a daemon or server chosen under Connections, keeping no data of its own,
   // such as for an app whose work needs a computer; a phone keeps its own synced copy unless set.
   phone?: "device" | "portal";
+  // The accounts' roles from least to most able, the last managing users; ["user", "admin"] unless set.
+  roles?: readonly string[];
+  // False for an app whose one server is the only copy of its data, such as one watching other machines: the server
+  // keeps no sync peer and Settings shows no Sync section.
+  sync?: boolean;
+  // Tokens a server's config declares under this key, each taking one of these scopes, as server/declared_tokens reads
+  // them, so a script's or a scraper's token can live in a NixOS config.
+  declared_tokens?: { key: string; scopes: Record<string, ScopeSpec>; limit_key?: string };
 }
 
 // The settings every app keeps: how long its history reaches back, and this device's backup schedule.

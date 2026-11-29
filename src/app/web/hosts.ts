@@ -81,7 +81,7 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
   };
 }
 
-export function web_api(app: Pick<App, "bridges">): PageApi {
+export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync">>): PageApi {
   // Given by the server when the page connects, so the page is not told about its own changes.
   let client_id = "";
 
@@ -121,8 +121,8 @@ export function web_api(app: Pick<App, "bridges">): PageApi {
     admin: false,
     reread_abilities: async () => reach(await read_abilities()),
     calls: bridges.calls.web_rpc((method, args) => post_call(call_path, method, args)) as PageApi["calls"],
-    // The server's own sync peer and backups, which only an admin reaches.
-    device: bridges.device.web_rpc((method, args) => post_call(device_path, method, args)),
+    // The server's own sync peer and backups, which only an admin reaches; an app whose server is the only copy has no peer.
+    device: app.sync === false ? null : bridges.device.web_rpc((method, args) => post_call(device_path, method, args)),
     backups: bridges.backups.web_rpc((method, args) => post_call(backups_path, method, args)),
     on_change: (listener) => {
       listeners.add(listener);

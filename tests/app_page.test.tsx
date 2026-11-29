@@ -62,6 +62,15 @@ describe("app page", () => {
     await waitFor(() => expect(document.title).toBe("Notes · X-Sample"));
   });
 
+  it("keeps the pages' rows above a sidebar of the app's own, such as a tree", async () => {
+    device_page();
+
+    render(<AppView pages={{ ...pages, use_chrome: () => ({ sidebar: <p>Tree of notes</p> }) }} />);
+
+    expect(await screen.findByText("Tree of notes")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "Trash" }).length).toBeGreaterThan(0);
+  });
+
   it("goes to a page, passing it the rest of the route, and to Settings", async () => {
     device_page();
     render(<AppView pages={pages} />);
@@ -164,6 +173,21 @@ describe("app page", () => {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
 
     expect((await screen.findAllByRole("heading", { name: "Your account" })).length).toBeGreaterThan(0);
+  });
+
+  it("gives a signed-in admin the server's users and tokens in Settings, and nobody else", async () => {
+    browser_page(admin);
+    window.location.hash = "/settings";
+    render(<AppView pages={pages} />);
+    expect(await screen.findByRole("heading", { name: "Tokens" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add user" })).toBeTruthy();
+    cleanup();
+
+    browser_page({ ...admin, name: "ula", role: "user" });
+    render(<AppView pages={pages} />);
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Tokens" })).toBeNull();
+    window.location.hash = "";
   });
 
   it("starts on the desktop host when the preload put its calls on the window", async () => {

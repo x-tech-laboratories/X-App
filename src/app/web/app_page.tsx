@@ -16,14 +16,14 @@ import { PageHeading } from "../../web/react/layout.tsx";
 import { Shell, use_route, type ShellSection, type ShellView } from "../../web/react/shell.tsx";
 import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
 import { SyncButton } from "../../web/react/sync_settings.tsx";
-import { local_theme_storage, theme_choice, type Theme, type ThemeChoice } from "../../web/theme.ts";
+import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
 import type { App } from "../define.ts";
 import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_settings } from "./page.ts";
 import { SettingsView, type AppPages } from "./settings_page.tsx";
 
-export type { AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
+export type { AppChrome, AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 
@@ -67,13 +67,28 @@ function is_theme(value: unknown): value is Theme {
 
 // The theme kept in this browser, or for an app with synced_theme in its synced setting, which a change on another
 // device applies here too; this browser's copy shows it before the settings arrive.
+// The look a browser's server pins, read once before the page draws; nothing pinned elsewhere.
+let server_theme: ServerTheme = read_server_theme(null);
+
+async function read_theme_of_server(): Promise<ServerTheme> {
+  try {
+    const reply = await fetch("api/theme", { cache: "no-store" });
+    return reply.ok ? read_server_theme(await reply.json()) : read_server_theme(null);
+  } catch {
+    return read_server_theme(null);
+  }
+}
+
+// A scheme the server pins wins over both, and the page then offers no way to change it.
 function use_theme(app: AppPages["app"]): ThemeChoice {
+  const pinned = server_theme.scheme;
   const settings = use_settings();
   const synced = app.synced_theme === true;
   const stored = synced ? settings.data?.theme : undefined;
   const latest = useRef<unknown>(undefined);
   latest.current = stored;
   const theme = useMemo(() => {
+    if (pinned) return pinned_theme_choice(pinned);
     const local = local_theme_storage(`${app.id}-theme`);
     if (!synced) return theme_choice(local);
     return theme_choice({
@@ -84,7 +99,7 @@ function use_theme(app: AppPages["app"]): ThemeChoice {
         void calls().set_setting!("theme" as never, chosen as never).catch(() => undefined);
       },
     });
-  }, [app.id, synced]);
+  }, [app.id, synced, pinned]);
   // The desktop window's own parts, such as menus, follow the page's theme.
   useEffect(() => {
     const tell = (chosen: Theme): void => void page().desktop?.set_window_theme(chosen).catch(() => undefined);
@@ -92,10 +107,10 @@ function use_theme(app: AppPages["app"]): ThemeChoice {
     return theme.on_change(tell);
   }, [theme]);
   useEffect(() => {
-    if (!is_theme(stored)) return;
+    if (pinned || !is_theme(stored)) return;
     local_theme_storage(`${app.id}-theme`).write(stored);
     theme.apply(stored);
-  }, [stored, theme]);
+  }, [stored, theme, pinned]);
   return theme;
 }
 
@@ -122,6 +137,8 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   const badges = listed.map((each) => each.use_badge?.() ?? null);
   const row_label = (index: number): string => (badges[index] ? `${listed[index]!.label} · ${badges[index]}` : listed[index]!.label);
   const with_icons = listed.some((each) => each.icon);
+  // An app's own sidebar content, such as a tree, takes the place of plain sections, so the pages show as rows above it.
+  const folding = listed.some((each) => each.children && each.children.length > 1);
   const sections: ShellSection[] = listed.map((each, index) => ({
     id: each.id,
     label: row_label(index),
@@ -129,14 +146,14 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
     ...(each.children && each.children.length > 1 ? { children: each.children.map((child) => ({ id: child.id, label: child.label, href: `#/${each.id}/${child.id}` })) } : {}),
   }));
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
-  const view = shown ? shown.view(rest) : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} is_admin={account === null || is_admin(account.me)} />;
+  const view = shown ? shown.view(rest) : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} is_admin={account === null || is_admin(account.me)} viewer={account ? { client: accounts, me: account.me } : null} />;
   const framed = <Fragment key={view_key}>{view}</Fragment>;
   if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}</>;
   return (
     <Shell
       brand={app.name}
       brand_icon={pages.brand_icon ?? "icon.svg"}
-      {...(with_icons ? { views } : { sections })}
+      {...(with_icons || (chrome.sidebar && !folding) ? { views } : { sections })}
       active={shown?.active_as ?? section}
       active_item={subpage?.id ?? null}
       sections_pref={`${app.id}-sidebar-collapsed`}
@@ -232,6 +249,12 @@ async function host_api(app: App, pages: AppPages): Promise<PageApi> {
 // Starts the page on whichever host it runs: the desktop app, the phone app or a browser.
 export async function render_app(pages: AppPages & { app: App }, root: HTMLElement = document.getElementById("app")!): Promise<void> {
   const api = await host_api(pages.app, pages);
+  // A browser takes the look its server pins before anything draws, the sign-in page included.
+  if (api.host === "web") {
+    server_theme = await read_theme_of_server();
+    apply_theme_colors(server_theme.colors);
+    if (server_theme.scheme) pinned_theme_choice(server_theme.scheme).apply();
+  }
   if (api.reread_abilities) Object.assign(api, await api.reread_abilities());
   set_page_api(api);
   // A link the desktop app was opened with, or a tray row, opens its page.

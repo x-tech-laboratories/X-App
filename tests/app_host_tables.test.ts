@@ -15,7 +15,9 @@ import { call_daemon, follow_daemon_events } from "../src/local_daemon.ts";
 import { AccountStore } from "../src/server/account_store.ts";
 import { EventStream } from "../src/server/events.ts";
 import { hash_password } from "../src/server/passwords.ts";
-import { sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
+import { define_app, type App } from "../src/app/define.ts";
+import { current_viewer } from "../src/server/viewer_scope.ts";
+import { sample_app_options, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -190,6 +192,84 @@ describe("host tables on the server", () => {
 
     const preflight = await server!.inject({ method: "OPTIONS", url: "/api/call/list_notes", headers: { origin: "https://localhost", "access-control-request-method": "POST" } });
     expect(preflight.headers["access-control-allow-origin"]).toBe("*");
+  });
+});
+
+// ============================================================================
+// Roles and viewers
+// ============================================================================
+
+describe("host tables with roles of the app's own", () => {
+  // An app whose users read, operate or manage, with a table anyone reads and only an operator changes.
+  const monitored = define_app({
+    ...sample_app_options,
+    id: "x-watch",
+    roles: ["viewer", "operator", "admin"],
+    sync: false,
+    host_tables: {
+      checks: {
+        hosts: ["server"],
+        network: "any",
+        needs: (method) => (method.startsWith("list_") ? null : "operator"),
+        api: { list_checks: { description: "Lists the checks.", params: [] }, run_check: { description: "Runs a check.", params: [] } },
+      },
+    },
+  });
+
+  async function start_watch(asked: string[]) {
+    const database = new DatabaseSync(":memory:");
+    monitored.open_store(database);
+    const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: monitored.name, roles: monitored.roles, declared: new Map([["ada", hash_password(admin_password)]]) });
+    accounts.create_user({ name: "vera", role: "viewer", access: null, password: user_password });
+    accounts.create_user({ name: "otto", role: "operator", access: null, password: user_password });
+    const services: HostServices = {
+      stop: () => undefined,
+      tables: { checks: { methods: { list_checks: () => ["disk"], run_check: async () => void asked.push(current_viewer()?.name ?? "nobody") } } },
+    };
+    server = await build_server(monitored as unknown as App, {
+      database: () => database, accounts, web_folder: "/nonexistent", changes: new EventStream(), backup_methods: no_backups, services: () => services,
+      routes: {
+        open_prefixes: ["/api/push/"],
+        guarded_paths: ["/metrics"],
+        needed: (method, path) => (method === "POST" && path.startsWith("/api/checks-by-rest/") ? { role: "operator" } : null),
+        register: (given) => {
+          given.post("/api/checks-by-rest/disk", async () => "ran");
+          given.get("/api/push/:id", async () => "pushed");
+          given.get("/metrics", async () => "up 1");
+        },
+      },
+    });
+    const token_of = async (name: string, password = user_password) => ((await server!.inject({ method: "POST", url: "/api/login", payload: { name, password, device: "tests" } })).json() as { token: string }).token;
+    return { viewer: await token_of("vera"), operator: await token_of("otto"), admin: await token_of("ada", admin_password) };
+  }
+
+  it("refuse a call to someone without the role it needs, on the route and through MCP", async () => {
+    const asked: string[] = [];
+    const { viewer, operator } = await start_watch(asked);
+
+    expect((await post("/api/checks/list_checks", viewer)).json()).toEqual(["disk"]);
+    const refused = await post("/api/checks/run_check", viewer);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.body).toContain("needs the operator role");
+    expect((await post("/api/checks/run_check", operator)).statusCode).toBe(204);
+    const by_mcp = (await mcp(viewer, "tools/call", { name: "run_check", arguments: {} })) as { result?: { isError?: boolean; content: { text: string }[] } };
+    expect(by_mcp.result?.content[0]!.text).toContain("needs the operator role");
+    expect(asked).toEqual(["otto"]);
+  });
+
+  it("open the routes under an open prefix and guard the paths outside the API it names", async () => {
+    const { viewer } = await start_watch([]);
+
+    expect((await server!.inject({ method: "GET", url: "/api/push/nightly" })).body).toBe("pushed");
+    expect((await server!.inject({ method: "GET", url: "/metrics" })).statusCode).toBe(401);
+    expect((await server!.inject({ method: "GET", url: "/metrics", headers: { authorization: `Bearer ${viewer}` } })).body).toBe("up 1");
+  });
+
+  it("ask what the app's own routes need of the one asking", async () => {
+    const { viewer, operator } = await start_watch([]);
+
+    expect((await post("/api/checks-by-rest/disk", viewer)).statusCode).toBe(403);
+    expect((await post("/api/checks-by-rest/disk", operator)).body).toBe("ran");
   });
 });
 

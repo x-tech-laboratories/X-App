@@ -523,7 +523,7 @@ export function Shell({
           )}
           <div className="sidebar-foot">
             {sidebar_foot}
-            <ThemeRow choice={theme} labels={labels} />
+            {!theme.pinned && <ThemeRow choice={theme} labels={labels} />}
             {user_name !== undefined && (
               <div className="sidebar-account">
                 {user_href

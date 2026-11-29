@@ -12,6 +12,8 @@ import { ConnectionSettings } from "../../web/react/connections.tsx";
 import { LocalMcpSettings } from "../../web/react/local_mcp_settings.tsx";
 import { Switch } from "../../web/react/controls.tsx";
 import type { IconGlyph } from "../../web/react/icons.tsx";
+import type { AccountsClient, Me } from "../../web/accounts.ts";
+import { users_settings } from "../../web/react/accounts.tsx";
 import { PageHeading, SettingRow, SettingsPage, type SettingsCategory, type SettingsSection } from "../../web/react/layout.tsx";
 import type { ShellSidePane, SidebarWidth } from "../../web/react/shell.tsx";
 import { Loaded } from "../../web/react/states.tsx";
@@ -94,6 +96,8 @@ export interface AppPages {
   phone_notifications?: () => Promise<LocalNotificationsLike>;
   // What other devices can do once let connect to this computer's daemon, for the switch's hint.
   remote_access_reach?: string;
+  // What each of the app's roles may do, shown where an admin picks a user's role, such as { viewer: "Reads everything." }.
+  role_text?: Readonly<Record<string, string>>;
 }
 
 // ── Sections ─────────────────────────────────────────────────────────────────
@@ -216,9 +220,24 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
   return sections.length === 0 ? [] : [{ heading: host === "web" ? "Server" : "This device", sections }];
 }
 
+// ── Users ────────────────────────────────────────────────────────────────────
+
+// The server's users and every token, for its admin in a browser; nobody else sees the category.
+function users_category(pages: AppPages, viewer: SettingsViewer | null): SettingsCategory[] {
+  if (viewer === null) return [];
+  const sections = users_settings({ client: viewer.client, me: viewer.me, ...(pages.role_text ? { role_text: pages.role_text } : {}) });
+  return sections.length > 0 ? [{ heading: "Users", sections }] : [];
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
-export function SettingsView({ pages, is_admin = true }: { pages: AppPages; is_admin?: boolean }) {
+// Who is signed in in a browser, so an admin of the server also manages its users and tokens here.
+export interface SettingsViewer {
+  client: AccountsClient;
+  me: Me;
+}
+
+export function SettingsView({ pages, is_admin = true, viewer = null }: { pages: AppPages; is_admin?: boolean; viewer?: SettingsViewer | null }) {
   const settings = use_settings();
   const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
 
@@ -238,6 +257,7 @@ export function SettingsView({ pages, is_admin = true }: { pages: AppPages; is_a
                   .map((each) => ({ heading: each.label, sections: each.settings?.(props) ?? [] }))
                   .filter((category) => category.sections.length > 0),
                 ...storage_category(pages, is_admin && page().admin !== false),
+                ...users_category(pages, viewer),
               ]}
             />
           );

@@ -123,7 +123,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 
   // This computer's own AI clients reach the host tables too, as callers from elsewhere do, so what only this
   // computer's user may change stays refused.
-  const local_tools = mcp_tools(app, { kind: "desktop", from_network: true, is_admin: () => true }, services_now, opened.database, () => changes.announce_change());
+  const local_tools = mcp_tools(app, { kind: "desktop", from_network: true, is_admin: () => true, has_role: () => true }, services_now, opened.database, () => changes.announce_change());
 
   // Off until turned on in Settings; a change made through it reaches the open windows and syncs like any other.
   const local_mcp: LocalMcp | null = app.local_mcp
@@ -205,7 +205,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       register_call_table(api, "/daemon", daemon_methods, { is_read_only, on_change: tell_others });
       if (remote) register_call_table(api, "/remote", remote.methods, { is_read_only });
       // This computer's own window reaches every host table, those kept to it included.
-      const reach: HostReach = { kind: "desktop", from_network: false, is_admin: () => true };
+      const reach: HostReach = { kind: "desktop", from_network: false, is_admin: () => true, has_role: () => true };
       register_host_tables(api, app, reach, services_now, changes);
     },
     { prefix: "/api" },
@@ -258,6 +258,9 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       profile,
       device_name: `${app.name} on ${hostname()}`,
       config: {},
+      config_file: null,
+      declared_tokens: () => [],
+      reread_declared_tokens: () => undefined,
       plugins_folder: join(profile, "plugins"),
       declared_file: options.declared_file ?? `/etc/${app.id}/declared.json`,
       announce: (client_id) => changes.announce_change(client_id),
@@ -274,7 +277,10 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     });
   }
   // Devices signed in from elsewhere follow the restored data too.
-  opened.on_restore({ before: () => services.before_restore?.(), after: () => (services.after_restore?.(), void remote?.restart()) });
+  opened.on_restore({ before: () => services.before_restore?.(), after: async () => {
+    await services.after_restore?.();
+    void remote?.restart();
+  } });
   await remote?.restart();
 
   // Without "Keep running in the background", the daemon stops a while after its last window has gone.

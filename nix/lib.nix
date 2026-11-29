@@ -14,6 +14,8 @@
 # since the lock names them by ssh, which needs a key; and link_scheme, such as "codex", whose links the desktop opens.
 # desktop_path, such as pkgs: [ pkgs.libnotify ], puts programs the desktop app runs on its PATH, and state_name, such
 # as "x-tasks-server", keeps an older service's data folder /var/lib/<state_name> in place of /var/lib/<name>.
+# sources, such as [ "src/core" "src/monitors" ], are more folders the server runs from beside src/server and
+# src/shared, and programs, such as { x-monitor-agent = "src/agent/main.ts"; }, are more commands the package runs.
 let
   # The app's npm packages, read from package-lock.json so there is no deps hash to keep in step with it.
   npm_deps =
@@ -94,11 +96,14 @@ in
       inherit (pkgs) lib;
       nodejs = pkgs.nodejs_24;
       has = path: builtins.pathExists (app.src + "/${path}");
-      shared_sources = builtins.filter has [
-        "src/app.ts"
-        "src/server"
-        "src/shared"
-      ];
+      shared_sources = builtins.filter has (
+        [
+          "src/app.ts"
+          "src/server"
+          "src/shared"
+        ]
+        ++ (app.sources or [ ])
+      );
     in
     pkgs.buildNpmPackage {
       pname = app.name;
@@ -134,6 +139,14 @@ in
         makeWrapper ${lib.getExe nodejs} $out/bin/${app.name}-hash-password \
           --add-flags "--disable-warning=ExperimentalWarning $out/lib/${app.name}/src/server/hash_password.ts"
       ''
+      + lib.concatStrings (
+        lib.mapAttrsToList (command: script: ''
+
+          makeWrapper ${lib.getExe nodejs} $out/bin/${command} \
+            --add-flags "--disable-warning=ExperimentalWarning $out/lib/${app.name}/${script}" \
+            --set-default NODE_ENV production
+        '') (app.programs or { })
+      )
       + ''
 
         runHook postInstall
@@ -243,6 +256,7 @@ in
         # The app's own keys, such as a folder of its own in the state directory.
         // (app.server_config or (_: { })) state_directory
         // lib.optionalAttrs (cfg.syncAddress != null) { sync_address = cfg.syncAddress; }
+        // cfg.settings
       );
     in
     {
@@ -279,6 +293,13 @@ in
           type = types.bool;
           default = false;
           description = "Open the port in the firewall.";
+        };
+
+        settings = mkOption {
+          type = (pkgs.formats.json { }).type;
+          default = { };
+          example = literalExpression ''{ session_seconds = 3600; theme.scheme = "dark"; }'';
+          description = "Keys added to the server's config file, such as the app's own settings; they win over the module's.";
         };
 
         adminsFile = mkOption {

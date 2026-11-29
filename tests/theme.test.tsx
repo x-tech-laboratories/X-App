@@ -2,8 +2,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { ThemeButton } from "../src/web/react/shell.tsx";
-import { follow_host_theme, theme_choice, type Theme } from "../src/web/theme.ts";
+import { Shell, ThemeButton } from "../src/web/react/shell.tsx";
+import { apply_theme_colors, follow_host_theme, pinned_theme_choice, read_server_theme, theme_choice, type Theme } from "../src/web/theme.ts";
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
@@ -59,5 +59,47 @@ describe("host theme", () => {
   it("keeps its own colours outside a host", () => {
     expect(follow_host_theme()).toBe(false);
     expect(document.documentElement.classList.contains("follows-host-theme")).toBe(false);
+  });
+});
+
+// ============================================================================
+// Server theme
+// ============================================================================
+
+describe("server theme", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("style");
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("reads a pinned scheme and token colours, leaving out what is neither", () => {
+    expect(read_server_theme({ scheme: "dark", colors: { accent: "#7c3aed", "status-danger": "rgb(200, 0, 0)", "Bad Name": "#fff", text: "url(x);}" } })).toEqual({
+      scheme: "dark",
+      colors: { accent: "#7c3aed", "status-danger": "rgb(200, 0, 0)" },
+    });
+    expect(read_server_theme({ scheme: "sepia" })).toEqual({ scheme: null, colors: {} });
+    expect(read_server_theme(null)).toEqual({ scheme: null, colors: {} });
+  });
+
+  it("pins the scheme so a pick does not change it", () => {
+    const choice = pinned_theme_choice("dark");
+
+    choice.set("light");
+
+    expect(choice.pinned).toBe(true);
+    expect(choice.get()).toBe("dark");
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("sets the colours on the page's root over both schemes", () => {
+    apply_theme_colors({ accent: "#7c3aed" });
+
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#7c3aed");
+  });
+
+  it("leaves the theme row out of the sidebar when the scheme is pinned", () => {
+    render(<Shell brand="X-Test" theme={pinned_theme_choice("dark")} user="ada">Page</Shell>);
+
+    expect(screen.queryByTitle("Click to change the theme")).toBeNull();
   });
 });

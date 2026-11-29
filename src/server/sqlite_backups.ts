@@ -14,8 +14,8 @@ export interface SqliteBackupOptions {
   database_path: () => string;
   // Closes the open connection before the file is replaced and opens it again after, migrations and triggers included.
   // Without them the restore is staged for the next start, as a server does.
-  close?: () => void;
-  open?: () => void;
+  close?: () => void | Promise<void>;
+  open?: () => void | Promise<void>;
   // Runs on the reopened database, such as the sync engine's forget_history, since the data no longer matches other devices'.
   after_restore?: (database: SqlDatabase) => void;
   // Runs once a restore is staged, such as stopping the server so its supervisor starts it again.
@@ -58,13 +58,13 @@ export function sqlite_backups(options: SqliteBackupOptions): SqliteBackups {
       options.after_staging?.();
       return;
     }
-    close();
+    await close();
     try {
       rmSync(`${target}-wal`, { force: true });
       rmSync(`${target}-shm`, { force: true });
       copyFileSync(source, target);
     } finally {
-      open();
+      await open();
     }
     options.after_restore?.(options.database());
   };

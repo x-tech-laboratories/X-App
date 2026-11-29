@@ -9,6 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import type { FastifyInstance } from "fastify";
 
+import type { Need } from "../server/account_sign_in.ts";
+import type { DeclaredToken } from "../server/declared_tokens.ts";
 import type { App } from "./define.ts";
 import type { AppNotice } from "./protocol.ts";
 
@@ -25,6 +27,12 @@ export interface HostContext {
   device_name: string;
   // The server's config file as it was read, for the app's own keys; empty on the desktop.
   config: Readonly<Record<string, unknown>>;
+  // The server's config file, for an app that reads its own keys again when the file changes; null on the desktop.
+  config_file: string | null;
+  // The tokens the config declares under the app's declared_tokens key, those that only the app's own routes check
+  // included; and reading them again from a changed config. None on the desktop.
+  declared_tokens: () => readonly DeclaredToken[];
+  reread_declared_tokens: (config: Readonly<Record<string, unknown>>) => void;
   // Each subfolder a plugin: the config's plugins_folder on the server, the profile's plugins folder on the desktop.
   plugins_folder: string | null;
   // The file this computer's configuration declares the app's settings in, such as /etc/x-notes/declared.json.
@@ -58,8 +66,8 @@ export interface ServedTable {
 
 export interface HostServices {
   // Just before a restore replaces the database, and just after it reopens on the restored copy.
-  before_restore?: () => void;
-  after_restore?: () => void;
+  before_restore?: () => void | Promise<void>;
+  after_restore?: () => void | Promise<void>;
   stop: () => void | Promise<void>;
   // What answers each of the app's host tables this host serves, by name.
   tables?: Readonly<Record<string, ServedTable>>;
@@ -77,6 +85,13 @@ export type StartServices = (context: HostContext) => HostServices | Promise<Hos
 // takes a forge's webhooks; each open path is reached without signing in, so the route checks its caller itself.
 export interface AppRoutes {
   open_paths?: readonly string[];
+  // Paths under these starts are reached without signing in too, such as /api/push/ for a push route's own tokens.
+  open_prefixes?: readonly string[];
+  // Paths outside the API that still need signing in, such as /metrics.
+  guarded_paths?: readonly string[];
+  // What the one asking needs for a route of the app's own, such as an operator's role to poll a monitor; signing in
+  // unless it says, or null to leave it to the base.
+  needed?: (method: string, path: string) => Need | null;
   register: (server: FastifyInstance, services: () => HostServices) => void | Promise<void>;
 }
 

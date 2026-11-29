@@ -16,6 +16,8 @@ import { openapi_document, positional_args } from "../api_spec.ts";
 import { keep_backing_up, type BackupMethods } from "../backups.ts";
 import { backup_method_names } from "../backups.ts";
 import { calls_under, register_accounts } from "../server/account_sign_in.ts";
+import { read_declared_tokens, type DeclaredToken } from "../server/declared_tokens.ts";
+import { OidcClient, oidc_from_environment } from "../server/oidc.ts";
 import { caller_of, use_caller_scope } from "../caller.ts";
 import { node_caller_scope } from "../node_caller_scope.ts";
 import { AccountStore, holds_accounts, move_accounts } from "../server/account_store.ts";
@@ -24,6 +26,7 @@ import { register_open_cors } from "../server/cors.ts";
 import { read_server_config } from "../server/config.ts";
 import { EventStream } from "../server/events.ts";
 import { register_mcp_route } from "../server/mcp.ts";
+import { register_plugin_files } from "../server/plugin_files.ts";
 import { load_accounts } from "../server/passwords.ts";
 import { BAD_JSON, register_error_replies, register_lenient_json_body, send_text } from "../server/replies.ts";
 import { sqlite_backups } from "../server/sqlite_backups.ts";
@@ -31,6 +34,7 @@ import { register_sync_peer_routes, sync_peer_headers } from "../server/sync_pee
 import { register_web_folder } from "../server/web_folder.ts";
 import { tidy_database, tidy_every_ms, type SqlDatabase } from "../sql.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
+import { read_server_theme, type ServerTheme } from "../web/theme.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
 import type { App, HostKind } from "./define.ts";
 import { call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
@@ -50,7 +54,7 @@ export interface AppDatabase {
   back_up: () => Promise<void>;
   backup_methods: BackupMethods;
   // What else is told around a restore, such as the app's services, set once they have started.
-  on_restore: (hooks: { before?: () => void; after?: () => void }) => void;
+  on_restore: (hooks: { before?: () => void | Promise<void>; after?: () => void | Promise<void> }) => void;
   close: () => void;
 }
 
@@ -60,22 +64,22 @@ export function open_app_database(app: App, path: string, backups_folder: string
   mkdirSync(dirname(path), { recursive: true });
   const existed = existsSync(path);
   let database = new DatabaseSync(path);
-  let restore_hooks: { before?: () => void; after?: () => void } = {};
+  let restore_hooks: { before?: () => void | Promise<void>; after?: () => void | Promise<void> } = {};
 
   const kept = sqlite_backups({
     folder: () => (mkdirSync(backups_folder, { recursive: true }), backups_folder),
     naming: app.backup_naming,
     database: () => database,
     database_path: () => path,
-    close: () => {
-      restore_hooks.before?.();
+    close: async () => {
+      await restore_hooks.before?.();
       database.close();
     },
-    open: () => {
+    open: async () => {
       database = new DatabaseSync(path);
       start(database);
       tidy_database(database);
-      restore_hooks.after?.();
+      await restore_hooks.after?.();
     },
     // The restored data no longer matches other devices', so sync asks again which copy wins.
     after_restore: (restored) => app.sync_engine.forget_history(restored),
@@ -225,6 +229,15 @@ export interface ServerOptions {
   routes?: AppRoutes;
   // The certificate and key to serve https with; plain http without them.
   https?: { cert: Buffer; key: Buffer };
+  // Single sign-on through an OpenID Connect provider, beside names and passwords.
+  oidc?: OidcClient | null;
+  // How long a session lasts unticked and with "Keep me signed in", in seconds; the sign-in's own unless set.
+  session_seconds?: number | null;
+  remembered_seconds?: number | null;
+  // The look the config pins for every browser, served before signing in so the sign-in page has it too.
+  theme?: ServerTheme;
+  // The plugins folder, whose plugins' page side is served under /api/plugins for the page to load.
+  plugins_folder?: string | null;
 }
 
 // The server's backups and its sync peer's pairings, which only an admin reaches.
@@ -249,16 +262,25 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
   }
   const admin_tables = app.tables_on(kind, true).filter((name) => app.host_tables[name]!.network !== "any").map((name) => `/api/${name}/`);
   const is_admin = (request: FastifyRequest): boolean => request.viewer !== null && request.viewer !== undefined && options.accounts.has_role(request.viewer.role, options.accounts.top_role);
-  const reach: HostReach = { kind, from_network: true, is_admin };
+  const has_role = (request: FastifyRequest, role: string): boolean => request.viewer !== null && request.viewer !== undefined && options.accounts.has_role(request.viewer.role, role);
+  const reach: HostReach = { kind, from_network: true, is_admin, has_role };
   await register_accounts(server, {
     accounts: options.accounts,
     cookie_name: `${app.id.replaceAll("-", "_")}_session`,
     // Each peer call is sealed between the two devices, so it needs no sign-in, and the app's open routes check their
     // callers themselves.
-    open_paths: ["/api/sync/peer", ...(options.routes?.open_paths ?? [])],
+    open_paths: ["/api/sync/peer", "/api/theme", ...(options.routes?.open_paths ?? [])],
+    open_prefixes: options.routes?.open_prefixes ?? [],
+    guarded_paths: options.routes?.guarded_paths ?? [],
+    oidc: options.oidc ?? null,
+    ...(options.session_seconds !== undefined ? { session_seconds: options.session_seconds } : {}),
+    ...(options.remembered_seconds !== undefined ? { remembered_seconds: options.remembered_seconds } : {}),
     // A read-only token may still list and read through MCP, which posts every request.
     read_only_paths: ["/api/mcp"],
-    needed: (_method, path) => ([...admin_paths, ...admin_tables].some((admin_path) => path.startsWith(admin_path)) ? { role: options.accounts.top_role } : "any"),
+    needed: (method, path) => {
+      if ([...admin_paths, ...admin_tables].some((admin_path) => path.startsWith(admin_path))) return { role: options.accounts.top_role };
+      return options.routes?.needed?.(method, path) ?? "any";
+    },
     // A token is refused the calls only the user at the page may make; a read-only one may make the calls that only read.
     call_of: calls_under("/api/call"),
     is_read_only: app.is_read_only,
@@ -274,6 +296,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
   await server.register(
     async (api) => {
       changes.register(api, "/events");
+      api.get("/theme", async () => options.theme ?? read_server_theme(null));
       register_app_calls(api, app, database, changes);
       register_host_tables(api, app, reach, services, changes);
 
@@ -309,6 +332,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     { prefix: "/api" },
   );
 
+  if (options.plugins_folder) register_plugin_files(server, { folder: options.plugins_folder, prefix: "/api/plugins", side: "web" });
   await options.routes?.register(server, services);
   await register_web_folder(server, { folder: options.web_folder });
   return server;
@@ -324,6 +348,11 @@ interface ServerConfig {
   plugins_folder?: string;
   // Where other devices reach this server's sync, such as "https://budget.example.org/api/"; none unless set.
   sync_address?: string;
+  // How long a session lasts unticked and with "Keep me signed in", in seconds.
+  session_seconds?: number;
+  remembered_seconds?: number;
+  // A scheme pinned for every browser and Halon tokens set to other colours: { scheme: "dark", colors: { accent: "#7c3aed" } }.
+  theme?: unknown;
 }
 
 export interface RunServerOptions {
@@ -375,12 +404,22 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     await opened.back_up();
     move_accounts(opened.database(), accounts_database);
   }
+  // Tokens the config declares, read again whenever the app's services read a changed config.
+  const declare_tokens = (from: Readonly<Record<string, unknown>>): DeclaredToken[] => {
+    const declared = app.declared_tokens;
+    if (!declared) return [];
+    return read_declared_tokens(from[declared.key], { scopes: declared.scopes, ...(declared.limit_key ? { limit_key: declared.limit_key } : {}), new_token_command: `${app.id} token new` });
+  };
+  let declared_tokens = declare_tokens(config as unknown as Record<string, unknown>);
   const accounts = new AccountStore({
     database: accounts_database,
     app_name: app.name,
+    ...(app.roles ? { roles: app.roles } : {}),
     ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}),
     declared: load_accounts(`${prefix}_PASSWORD_HASH_FILE`, server_config.values.password_hash_file),
+    declared_tokens: declared_tokens.filter((token) => token.role !== null),
   });
+  const oidc_settings = oidc_from_environment(prefix, options.env ?? process.env);
 
   // Every page hears of a change, whether a page or another device made it, and which tables it touched.
   const changes = new EventStream({ change_data: data_change_text(app, opened.database) });
@@ -388,8 +427,9 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   // Answers the host tables and the app's routes once started; before then they say the server is still starting.
   let services: HostServices = no_services;
 
-  // The server is one sync peer among the devices, kept beside the data so a restore leaves its pairings be.
-  const sync = create_sync_peer({
+  // The server is one sync peer among the devices, kept beside the data so a restore leaves its pairings be; an app
+  // whose server is the only copy keeps none.
+  const sync = app.sync === false ? null : create_sync_peer({
     app: app.id,
     engine: app.sync_engine,
     database: opened.database,
@@ -402,10 +442,19 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     },
   });
 
-  const server = await build_server(app, { database: opened.database, accounts, web_folder: server_config.web_folder, sync, changes, backup_methods: opened.backup_methods, services: () => services, ...(options.routes ? { routes: options.routes } : {}) });
+  const server = await build_server(app, {
+    database: opened.database, accounts, web_folder: server_config.web_folder, changes, backup_methods: opened.backup_methods, services: () => services,
+    ...(sync ? { sync } : {}),
+    ...(options.routes ? { routes: options.routes } : {}),
+    ...(oidc_settings ? { oidc: new OidcClient(oidc_settings) } : {}),
+    ...(config.session_seconds !== undefined ? { session_seconds: config.session_seconds } : {}),
+    ...(config.remembered_seconds !== undefined ? { remembered_seconds: config.remembered_seconds } : {}),
+    theme: read_server_theme(config.theme),
+    plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
+  });
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
-  sync.start();
+  sync?.start();
 
   const sides = side_databases(database_path);
   services = options.services
@@ -415,6 +464,12 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
         profile: dirname(database_path),
         device_name: `${app.name} server on ${hostname()}`,
         config: config as unknown as Record<string, unknown>,
+        config_file: resolve(server_config.values.config!),
+        declared_tokens: () => declared_tokens,
+        reread_declared_tokens: (from) => {
+          declared_tokens = declare_tokens(from);
+          accounts.set_declared_tokens(declared_tokens.filter((token) => token.role !== null));
+        },
         plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
         declared_file: declared_file_of(app, options.env ?? process.env),
         announce: (client_id) => changes.announce_change(client_id),
@@ -439,7 +494,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     (stopping ??= server.close().then(async () => {
       await services.stop();
       stop_watching();
-      sync.stop();
+      sync?.stop();
       sides.close_all();
       opened.close();
       accounts_database.close();
