@@ -177,6 +177,32 @@ describe("app page", () => {
     window.location.hash = "";
   });
 
+  it("exports the settings as a file and imports one back", async () => {
+    const exported = { app: "x-sample", kind: "settings", version: 1, settings: { theme: "dark" } };
+    const import_settings = vi.fn(async () => ({ changed: 2, unchanged: 0 }));
+    const own_calls = { ...calls, export_settings: vi.fn(async () => exported), import_settings } as unknown as PageApi["calls"];
+    set_page_api({ host: "desktop", calls: own_calls, device: null, backups: null, on_change: () => () => undefined });
+    const saved: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(Object.create(URL) as typeof URL, { createObjectURL: (blob: Blob) => (saved.push(blob), "blob:settings"), revokeObjectURL: () => undefined }));
+    render(<AppView pages={pages} />);
+    act(() => void (window.location.hash = "/settings"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+    const export_button = await screen.findByRole("button", { name: "Export" });
+    act(() => export_button.click());
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(JSON.parse(await saved[0]!.text())).toEqual(exported);
+
+    const picker = screen.getByLabelText("Import settings") as HTMLInputElement;
+    const file = new File([JSON.stringify(exported)], "settings.json", { type: "application/json" });
+    Object.defineProperty(picker, "files", { value: [file], configurable: true });
+    act(() => void picker.dispatchEvent(new Event("change", { bubbles: true })));
+    await waitFor(() => expect(import_settings).toHaveBeenCalledWith(JSON.stringify(exported)));
+    expect(await screen.findByText("2 settings set.")).toBeTruthy();
+    vi.unstubAllGlobals();
+    window.location.hash = "";
+  });
+
   it("asks a browser to sign in to the server first", async () => {
     browser_page(null);
 

@@ -20,7 +20,8 @@ import { Loaded } from "../../web/react/states.tsx";
 import { RemoteAccessSettings } from "../../web/react/remote_access_settings.tsx";
 import { PeerListeningSettings, SyncSettings } from "../../web/react/sync_settings.tsx";
 import type { LocalNotificationsLike } from "../../phone_notices.ts";
-import { attempt } from "../../web/react/toasts.tsx";
+import { read_picked, save_text } from "../../web/files.ts";
+import { attempt, attempt_value, toast } from "../../web/react/toasts.tsx";
 import type { App } from "../define.ts";
 import type { StartPhoneServices } from "./android.ts";
 import type { BackupFolder, DataPaths, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
@@ -186,6 +187,31 @@ function NoticeSwitches({ app, switches }: { app: AppPages["app"]; switches: Non
   );
 }
 
+// Every setting but this device's own, as a file to take to another device or install, and read back.
+function SettingsFile({ app_id }: { app_id: string }) {
+  const settings_calls = calls() as unknown as { export_settings: () => Promise<unknown>; import_settings: (file: string) => Promise<{ changed: number }> };
+  const export_file = async (): Promise<void> => {
+    const file = await attempt_value(() => settings_calls.export_settings());
+    if (file) save_text(`${app_id}-settings-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(file, null, 2));
+  };
+  const import_file = async (text: string | null): Promise<void> => {
+    if (text === null) return;
+    const result = await attempt_value(() => settings_calls.import_settings(text));
+    if (result) toast(result.changed === 1 ? "1 setting set." : `${result.changed} settings set.`, { tone: "good" });
+  };
+  return (
+    <SettingRow label="Settings file" hint="Every setting but this device's own, such as its notifications; keys for other services stay out.">
+      <div className="button-list">
+        <button type="button" onClick={() => void export_file()}>Export</button>
+        <label className="button">
+          Import
+          <input type="file" accept=".json,application/json" className="visually-hidden" aria-label="Import settings" onChange={(event) => void read_picked(event).then(import_file)} />
+        </label>
+      </div>
+    </SettingRow>
+  );
+}
+
 // A desktop window on a server's daemon, or a phone that keeps no data, works on the host's data, as a browser does.
 function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[] {
   const { app } = pages;
@@ -209,6 +235,7 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
     sections.push({ id: "sync", heading: "Sync", hint, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
   }
   if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
+  sections.push({ id: "settings-file", heading: "Import and export", hint: `Take ${name}'s settings to another device, or bring them back.`, content: <SettingsFile app_id={app.id} /> });
   if (backups && (!on_server || is_admin)) {
     const hint = backup_folder ? `This device's ${data_name}, kept in a folder of the phone's storage.` : on_server ? `The server's ${data_name}, kept in its data folder.` : `This device's ${data_name}, kept beside its database.`;
     // This computer's backups folder opens in the file manager.
