@@ -358,6 +358,12 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
     stop();
   });
 
+  it("takes back by default a notice it never showed without starting anything", async () => {
+    daemon = await start_daemon(app, { database_path: join(folder, "sample.db"), socket_path, on_stopped: () => undefined, default_peer_port: 0, web_folder: "/nonexistent", services: (given) => ((context = given), { stop: () => undefined, ...sample_table_services() }) });
+
+    expect(() => context!.withdraw("never-shown")).not.toThrow();
+  });
+
   it("offers this computer's AI clients the host tables through its own MCP endpoint, what only this computer may start refused", async () => {
     await start();
     await call_daemon(socket_path, "/api/local_mcp/set_local_mcp_settings", [{ enabled: true, port: 0 }]);

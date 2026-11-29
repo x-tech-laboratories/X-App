@@ -544,7 +544,8 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
     // The other computer's daemon, letting this one connect as its admin.
     const other = mkdtempSync(join(tmpdir(), "x-libs-app-other-"));
     let notify: ((notice: { kind: string; title: string; body: string; key: string; url: string }) => void) | null = null;
-    const remote_daemon = await start_daemon(sample_app_with_tables, { database_path: join(other, "sample.db"), socket_path: join(other, "daemon.sock"), on_stopped: () => undefined, default_peer_port: 0, web_folder: "/nonexistent", show_notice: () => undefined, services: (context) => ((notify = context.notify), { stop: () => undefined }) });
+    let withdraw: ((key: string) => void) | null = null;
+    const remote_daemon = await start_daemon(sample_app_with_tables, { database_path: join(other, "sample.db"), socket_path: join(other, "daemon.sock"), on_stopped: () => undefined, default_peer_port: 0, web_folder: "/nonexistent", show_notice: () => undefined, withdraw_notice: () => undefined, services: (context) => ((notify = context.notify), (withdraw = context.withdraw), { stop: () => undefined }) });
     quitters.push(() => void remote_daemon?.shut_down().then(() => rmSync(other, { recursive: true, force: true })));
     const port = await free_port();
     await call_daemon(join(other, "daemon.sock"), "/api/remote/set_remote_admin", ["root", "a long enough password"]);
@@ -552,7 +553,8 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
 
     const fake = fake_electron();
     const shown: string[] = [];
-    run_with_tables(fake, fake_daemon({ show_tray_icon: false, keep_running_in_background: true, start_at_login: true, notify_done: true }), { show_notice: (notice) => void shown.push(notice.title) });
+    const withdrawn: string[] = [];
+    run_with_tables(fake, fake_daemon({ show_tray_icon: false, keep_running_in_background: true, start_at_login: true, notify_done: true }), { show_notice: (notice) => void shown.push(notice.title), withdraw_notice: (key) => void withdrawn.push(key) });
     await until(() => fake.handlers.size > 0);
     const added = (await fake.handlers.get("x_sample_connections:add_connection")!(from_page(), `http://127.0.0.1:${port}`, { name: "root", password: "a long enough password" })) as { result: { connections: { id: string; kind: string }[] } };
     const id = added.result.connections.find((each) => each.kind === "remote")!.id;
@@ -563,5 +565,12 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(shown[0]).toBe("Job done");
+
+    // Taken back there, it goes from this computer's screen too.
+    for (let tries = 0; tries < 100 && withdrawn.length === 0; tries++) {
+      withdraw!("job-1");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(withdrawn[0]).toBe("job-1");
   });
 });
