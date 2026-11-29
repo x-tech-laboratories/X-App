@@ -57,8 +57,8 @@ let server: FastifyInstance | null = null;
 const admin_password = "route tables admin password";
 const viewer_password = "route tables viewer password";
 const backup_methods = {
-  list_backups: vi.fn(async () => [{ name: "x-sample-1.db", size: 1, created_at: "2026-11-29T00:00:00Z" }]),
-  create_backup: vi.fn(async () => ({ name: "x-sample-2.db", size: 1, created_at: "2026-11-29T00:00:00Z" })),
+  list_backups: vi.fn(async () => [{ name: "x-sample-1.db", taken_at: "2026-11-29T00:00:00Z", is_automatic: true, size_bytes: 1 }]),
+  create_backup: vi.fn(async () => ({ name: "x-sample-2.db", taken_at: "2026-11-29T00:00:00Z", is_automatic: false, size_bytes: 1 })),
   restore_backup: vi.fn(),
   remove_backup: vi.fn(),
   get_backup_schedule: vi.fn(() => ({ automatic: true, to_keep: 14 })),

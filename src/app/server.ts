@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
-import { openapi_document, positional_args } from "../api_spec.ts";
+import { openapi_document, positional_args, type MethodSpec } from "../api_spec.ts";
 import { keep_backing_up, type BackupMethods } from "../backups.ts";
 import { backup_method_names } from "../backups.ts";
 import { calls_under, register_accounts } from "../server/account_sign_in.ts";
@@ -255,11 +255,11 @@ export interface ServerOptions {
 }
 
 // The backup calls MCP offers an admin; restoring and removing stay with the user at the page.
-export const backup_tools = {
+export const backup_tools: Record<"list_backups" | "create_backup" | "get_backup_schedule", MethodSpec> = {
   list_backups: { description: "Lists the backups of the server's database, newest first.", params: [] },
   create_backup: { description: "Backs up the server's database now, and answers with the new backup.", params: [] },
   get_backup_schedule: { description: "Shows whether the server's database is backed up daily, and how many backups are kept.", params: [] },
-} as const;
+};
 
 // The server's backups and its sync peer's pairings, which only an admin reaches.
 const admin_paths = ["/api/backups/", "/api/sync/"];
