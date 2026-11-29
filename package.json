@@ -1,6 +1,6 @@
 {
   "name": "@x-tech-laboratories/x-app",
-  "version": "0.120.0",
+  "version": "0.121.0",
   "description": "Code the X-apps share: agents and their long runs, passwords and sign-in, the Fastify server pieces, durations, and the web page's helpers and widgets",
   "license": "GPL-3.0-or-later",
   "repository": {

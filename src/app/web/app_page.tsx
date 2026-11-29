@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
 import { AccountView, UsersView } from "../../web/react/accounts.tsx";
 import { SyncCertificatePrompt } from "../../web/react/certificates.tsx";
+import { ConnectionSettings } from "../../web/react/connections.tsx";
 import { PageHeading } from "../../web/react/layout.tsx";
 import { Shell, use_route, type ShellSection, type ShellView } from "../../web/react/shell.tsx";
 import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
@@ -179,9 +180,28 @@ function BrowserApp({ pages }: { pages: AppPages }) {
   return <Pages pages={pages} account={{ me: account.me, refresh, sign_out }} />;
 }
 
+// A phone that keeps no data and has no host yet adds one before anything else.
+function FirstConnection({ pages }: { pages: AppPages }) {
+  const { connections, certificates } = page();
+  const { app } = pages;
+  return (
+    <Shell brand={app.name} brand_icon={pages.brand_icon ?? "icon.svg"} theme={theme_choice(local_theme_storage(`${app.id}-theme`))}>
+      <PageHeading title={`Connect to ${app.name}`} subtitle={`Add the computer this phone works on, with its address and an admin's name and password. Turn on Let other devices connect in its Settings first.`} />
+      <ConnectionSettings client={connections!} certificates={certificates} placeholder={app.server_example} />
+    </Shell>
+  );
+}
+
 // A device that syncs asks to trust its server's certificate whenever sync fails over it.
 function DeviceApp({ pages }: { pages: AppPages }) {
-  const { certificates, device } = page();
+  const { certificates, connections, device, host } = page();
+  const portal = host === "android" && pages.app.phone === "portal" && connections !== undefined;
+  const [has_host, set_has_host] = useState<boolean | null>(portal ? null : true);
+  useEffect(() => {
+    if (portal) void connections!.list_connections().then((view) => set_has_host(view.current !== null), () => set_has_host(true));
+  }, [portal, connections]);
+  if (has_host === null) return null;
+  if (!has_host) return <FirstConnection pages={pages} />;
   return <>
     {device && certificates && <SyncCertificatePrompt device={device} certificates={certificates} subscribe={(listener) => data_watch.subscribe(listener)} />}
     <Pages pages={pages} account={null} />

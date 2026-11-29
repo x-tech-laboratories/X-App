@@ -385,6 +385,9 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   // Every page hears of a change, whether a page or another device made it, and which tables it touched.
   const changes = new EventStream({ change_data: data_change_text(app, opened.database) });
 
+  // Answers the host tables and the app's routes once started; before then they say the server is still starting.
+  let services: HostServices = no_services;
+
   // The server is one sync peer among the devices, kept beside the data so a restore leaves its pairings be.
   const sync = create_sync_peer({
     app: app.id,
@@ -393,11 +396,12 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     storage: file_sync_storage({ file: join(dirname(database_path), "sync-peers.json"), back_up_before_replace: opened.back_up }),
     device_name: `${app.name} server on ${hostname()}`,
     addresses: () => (config.sync_address ? [config.sync_address] : []),
-    on_remote_change: () => changes.announce_change(),
+    on_remote_change: () => {
+      changes.announce_change();
+      services.after_remote_change?.();
+    },
   });
 
-  // Answers the host tables and the app's routes once started; before then they say the server is still starting.
-  let services: HostServices = no_services;
   const server = await build_server(app, { database: opened.database, accounts, web_folder: server_config.web_folder, sync, changes, backup_methods: opened.backup_methods, services: () => services, ...(options.routes ? { routes: options.routes } : {}) });
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
@@ -414,6 +418,10 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
         plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
         declared_file: declared_file_of(app, options.env ?? process.env),
         announce: (client_id) => changes.announce_change(client_id),
+        wrote: () => {
+          app.record_writes(opened.database());
+          changes.announce_change();
+        },
         emit: (event, data) => changes.send(JSON.stringify(data), { event }),
         side_database: sides.open,
         back_up: opened.back_up,

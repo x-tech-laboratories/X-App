@@ -31,6 +31,9 @@ export interface HostContext {
   declared_file: string;
   // Tells every page the data changed, but the one whose client id is given.
   announce: (client_id?: string) => void;
+  // After the services wrote to the database themselves rather than through a call: the features catch up, the
+  // versions are recorded and every page hears of it.
+  wrote: () => void;
   // Sends every page a named event with its data, such as a reply as it is written.
   emit: (event: string, data: unknown) => void;
   // A database file of the app's own beside the main one, such as an index: never backed up, closed on stop.
@@ -62,6 +65,8 @@ export interface HostServices {
   tables?: Readonly<Record<string, ServedTable>>;
   // Anything else the app's own routes need from its services, such as a webhook's receiver.
   own?: unknown;
+  // After changes from another device arrived by sync, such as to act on what a paired server took in.
+  after_remote_change?: () => void;
 }
 
 export type StartServices = (context: HostContext) => HostServices | Promise<HostServices>;

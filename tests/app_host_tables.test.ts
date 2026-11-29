@@ -258,6 +258,19 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
     stop();
   });
 
+  it("records and announces what the services wrote themselves", async () => {
+    await start();
+    const seen: string[] = [];
+    const stop = follow_daemon_events(socket_path, "/api/events", (event) => void seen.push(event));
+    await until(() => seen.includes("hello"));
+    context!.database().prepare("INSERT INTO notes (id, title) VALUES ('n9', 'Written by a job')").run();
+
+    context!.wrote();
+    await until(() => seen.includes("changed"));
+    expect(seen).toContain("changed");
+    stop();
+  });
+
   it("lets other devices sign in as an admin it keeps and reach its calls and tables, but not what only this computer may do", async () => {
     await start();
     const port = await free_port();

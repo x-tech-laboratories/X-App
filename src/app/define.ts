@@ -333,6 +333,14 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     return Object.fromEntries(bound);
   }
 
+  // After the app's own work wrote to the database outside a call, such as a job's progress: the features catch up and
+  // the versions are recorded, as after a call that writes.
+  function record_writes(database: SqlDatabase): void {
+    for (const feature of features) feature.after_write?.(database);
+    for (const history of histories) history.record(database);
+    prune_daily(database);
+  }
+
   // What MCP offers: the app's own tools when it has them, otherwise the page's calls.
   const tools = options.tools;
   const mcp = {
@@ -436,6 +444,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     is_read_only,
     page_only,
     bind_methods,
+    record_writes,
     mcp,
     backup_naming: naming,
     read_backup_schedule,

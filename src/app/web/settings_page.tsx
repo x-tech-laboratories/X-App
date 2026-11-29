@@ -74,7 +74,7 @@ export interface AppChrome {
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.
 export interface AppPages {
-  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme">>;
+  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone">>;
   pages: readonly AppPage[];
   general_settings?: (props: PageSettingsProps) => SettingsSection[];
   // Categories of the app's own after General, for settings that belong to no one page, such as an assistant's.

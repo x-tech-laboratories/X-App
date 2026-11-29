@@ -76,6 +76,9 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // Every window's event stream, told when the data changed or sync's status moved.
   const changes = new EventStream({ change_data: data_change_text(app, opened.database) });
 
+  // The app's services once started, which answer its host tables and hear of sync's changes.
+  let services: HostServices = no_services;
+
   // Server certificates the user trusted, such as a home server's self-signed one, handed to Node's own fetch.
   const certificates = create_certificate_trust({ file: join(profile, "trusted-certificates.json"), use_in_node: true });
 
@@ -90,7 +93,10 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     storage: file_sync_storage({ file: join(profile, "sync-peers.json"), back_up_before_replace: opened.back_up }),
     device_name: `${app.name} on ${hostname()}`,
     addresses: () => listening.addresses(),
-    on_remote_change: () => changes.announce_change(),
+    on_remote_change: () => {
+      changes.announce_change();
+      services.after_remote_change?.();
+    },
     on_status: (status) => changes.send(JSON.stringify(status), { event: "sync_status" }),
   });
 
@@ -113,8 +119,6 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     set_window_in_front: (in_front) => void (window_in_front = in_front === true),
   };
 
-  // The app's services once started, which answer its host tables.
-  let services: HostServices = no_services;
   const services_now = (): HostServices => services;
 
   // This computer's own AI clients reach the host tables too, as callers from elsewhere do, so what only this
@@ -257,6 +261,10 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       plugins_folder: join(profile, "plugins"),
       declared_file: options.declared_file ?? `/etc/${app.id}/declared.json`,
       announce: (client_id) => changes.announce_change(client_id),
+      wrote: () => {
+        app.record_writes(opened.database());
+        changes.announce_change();
+      },
       emit: (event, data) => changes.send(JSON.stringify(data), { event }),
       side_database: sides.open,
       back_up: opened.back_up,
