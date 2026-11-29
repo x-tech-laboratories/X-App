@@ -10,6 +10,7 @@ import type { Client } from "../../electron/bridge.ts";
 import { phone_backups, type BackupFolderPlugin } from "../../phone_backups.ts";
 import { phone_certificates } from "../../phone_certificates.ts";
 import { create_sync_peer, sync_device_methods } from "../../sync_peer.ts";
+import type { SyncFileStore } from "../../sync_files.ts";
 import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/sqlite_wasm.ts";
 import { local_sync_storage } from "../../web/sync_storage.ts";
 import { tidy_database, tidy_every_ms, type SqlDatabase } from "../../sql.ts";
@@ -28,6 +29,10 @@ export interface PhoneLifecycle {
 export interface PhoneContext {
   // The open connection, which a restore replaces, so it is asked for each time.
   database: () => SqlDatabase;
+  // The app's synced files kept on the phone; null for an app without any.
+  files: SyncFileStore | null;
+  // After the services wrote to the database themselves, such as a cover they fetched: every page hears of it.
+  wrote: () => void;
 }
 
 export interface PhoneServices {
@@ -41,6 +46,8 @@ export type StartPhoneServices = (context: PhoneContext) => PhoneServices | Prom
 export interface PhoneOptions {
   lifecycle?: PhoneLifecycle;
   files?: FileStore;
+  // Where the app's synced files are kept; their own IndexedDB database unless a test hands in its own.
+  synced_files?: SyncFileStore;
   folder?: BackupFolderPlugin;
   // The app's own work beside its calls, started once the database is open.
   services?: StartPhoneServices;
@@ -102,7 +109,10 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   await database.save_now();
   const keeper = keep_backing_up(kept, () => app.read_backup_schedule(database.connection));
 
-  const services: PhoneServices = options.services ? await options.services({ database: () => database.connection }) : {};
+  // The app's synced files, such as covers, apart from the database, which is saved whole after every change.
+  const synced = app.synced_files ? (options.synced_files ?? indexed_db_files(`${app.id}-${app.synced_files.folder}`)) : null;
+
+  let services: PhoneServices = {};
   const listeners = new Set<(change: DataChange | null) => void>();
   const announce = (): void => {
     let change: DataChange | null = null;
@@ -115,12 +125,33 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
     services.changed?.();
   };
 
+  if (options.services) services = await options.services({ database: () => database.connection, files: synced, wrote: () => {
+    app.record_writes(database.connection);
+    announce();
+  } });
+
   // The paired devices and keys stay in the app's private storage; before another copy replaces this one the data is
   // backed up to the folder, or beside the database while there is none.
   const before_sync_file = app.database_file.replace(/\.db$/, "") + "-before-sync.db";
   const back_up_before_replace = async () => ((await has_folder()) ? void (await kept.create()) : files.write(before_sync_file, database.export_bytes()));
   const storage = local_sync_storage({ key: `${app.id}-sync-peers`, back_up_before_replace });
-  const sync = create_sync_peer({ app: app.id, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, on_remote_change: announce });
+  const sync = create_sync_peer({
+    app: app.id, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, on_remote_change: announce,
+    ...(synced ? { files: { store: synced, referenced: app.synced_files!.referenced } } : {}),
+  });
+
+  // Each kept file is read from IndexedDB once and shown from a blob address after; one not here yet is asked for
+  // again later, once sync or the app's services have brought it.
+  const file_sources = new Map<string, Promise<string>>();
+  const file_src = (name: string): Promise<string> => {
+    let source = file_sources.get(name);
+    if (!source) {
+      source = synced!.read(name).then((bytes) => (bytes ? URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>])) : ""));
+      file_sources.set(name, source);
+      void source.then((url) => url === "" && file_sources.delete(name));
+    }
+    return source;
+  };
 
   // A phone may close the app at any moment once it is in the background, so the database is saved straight away.
   lifecycle.addListener("pause", () => void database.save_now());
@@ -150,6 +181,7 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
         return name;
       },
     },
+    ...(synced ? { file_src } : {}),
     on_change: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -267,8 +267,16 @@ An app whose work needs a computer, such as one that runs programs on checkouts,
   webhook, mail or Apprise). `context.withdraw(key)` takes it back wherever it shows, such as a call that stopped ringing.
 - **Following changes**: the services' `after_change(change)` runs after every change the pages hear of, whoever made
   it, with the synced tables written when known, such as to follow a setting; `after_remote_change` runs only for sync's.
-- **Plugins**: the services load `context.plugins_folder`; on the server the page loads the plugins' web sides from
-  `/api/plugins/index.json`.
+- **Plugins**: the services load `context.plugins_folder`; the page loads the plugins' web sides from
+  `page().plugin_base` (`index.json` and the files it names): a browser from the server's `/api/plugins/`, and a desktop
+  window through `page().read_plugin_file(path)` from the plugins folder of the daemon it works on.
+- **Synced files**: `synced_files: { folder: "covers", referenced }` keeps files named by their content beside the
+  database on every host, the phone's in IndexedDB, and sync sends the ones `referenced(database)` still names. The
+  services keep them through `context.files`, the server and daemon serve them at `/api/files/<name>` to those signed
+  in, and the page shows one from `page().file_src(name)`: the server's route, the desktop's `<id>-file://<name>` from
+  this computer or the server in use, or a blob on the phone.
+- **Work after the answer**: a call returning `new Background(answer, finished)` answers at once; its writes so far are
+  recorded and announced, and again once `finished` settles, such as a refresh that downloads as it goes.
 - **Other devices**: `remote_access: true` lets the daemon serve its calls and host tables on the network, and
   `phone: "portal"` makes the phone a window onto a host chosen under Connections, keeping no data, its notices shown
   through `phone_notifications` (Capacitor's `LocalNotifications`).

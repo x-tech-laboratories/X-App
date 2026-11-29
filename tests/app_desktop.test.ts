@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,7 +11,8 @@ import { run_desktop, type DesktopOptions, type ElectronLike, type TrayTools } f
 import { daemon_socket_path } from "../src/local_daemon.ts";
 import { run_preload } from "../src/app/preload.ts";
 import { route_of_link } from "../src/app/links.ts";
-import { sample_app, sample_app_with_mcp, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
+import { define_app } from "../src/app/define.ts";
+import { sample_app, sample_app_options, sample_app_with_mcp, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
 import { call_daemon } from "../src/local_daemon.ts";
 import { free_port } from "../src/test_helpers.ts";
 
@@ -216,6 +218,49 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     }
 
     expect(sent()[0]).toEqual([sample_app.bridges.events.channel, { name: "app_event", payload: { event: "reply", data: { text: "Hello" } } }]);
+  });
+
+  it("shows the app's synced files from this computer's folder, and hands the page the plugins' web files", async () => {
+    const fake = fake_electron();
+    const schemes: string[] = [];
+    const handled = new Map<string, (request: Request) => Promise<Response> | Response>();
+    fake.electron.protocol = {
+      registerSchemesAsPrivileged: (list) => void schemes.push(...list.map((each) => each.scheme)),
+      handle: (scheme, handler) => void handled.set(scheme, handler),
+    };
+    const bytes = new TextEncoder().encode("a cover");
+    const name = createHash("sha256").update(bytes).digest("hex");
+    mkdirSync(join(profile, "covers"), { recursive: true });
+    writeFileSync(join(profile, "covers", name), bytes);
+    mkdirSync(join(profile, "plugins", "shelf", "dist"), { recursive: true });
+    writeFileSync(join(profile, "plugins", "shelf", "package.json"), JSON.stringify({ type: "module", "x-plugin": { web: "dist/web.js" } }));
+    writeFileSync(join(profile, "plugins", "shelf", "dist", "web.js"), "export default {};");
+    const with_files = define_app({ ...sample_app_options, synced_files: { folder: "covers", referenced: () => [] } });
+
+    run_desktop(with_files, fake.electron, { main_dir, argv: [], env: {}, cwd: profile, ...fake_daemon() });
+    await until(() => handled.size > 0 && fake.handlers.size > 0);
+    const served = await handled.get("x-sample-file")!(new Request(`x-sample-file://${name}`));
+    const missing = await handled.get("x-sample-file")!(new Request(`x-sample-file://${"0".repeat(64)}`));
+    const index = await fake.handlers.get("x_sample_desktop:read_plugin_file")!(from_page(), "index.json");
+    const entry = await fake.handlers.get("x_sample_desktop:read_plugin_file")!(from_page(), "shelf/dist/web.js");
+
+    expect(schemes).toEqual(["x-sample-file"]);
+    expect(served.status).toBe(200);
+    expect(await served.text()).toBe("a cover");
+    expect(missing.status).toBe(404);
+    expect(index).toEqual({ ok: true, result: JSON.stringify({ entries: ["shelf/dist/web.js"], problems: [] }) });
+    expect(entry).toEqual({ ok: true, result: "export default {};" });
+  });
+
+  it("registers no file scheme for an app without synced files", async () => {
+    const fake = fake_electron();
+    const schemes: string[] = [];
+    fake.electron.protocol = { registerSchemesAsPrivileged: (list) => void schemes.push(...list.map((each) => each.scheme)), handle: vi.fn() };
+
+    run(fake, fake_daemon());
+    await until(() => fake.handlers.size > 0);
+
+    expect(schemes).toEqual([]);
   });
 
   it("saves a desktop setting on the daemon and takes the login entry away once it no longer runs in the background", async () => {

@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { define_app, define_feature, is_backup_schedule, is_read_only } from "../src/app/define.ts";
+import { Background, define_app, define_feature, is_backup_schedule, is_read_only } from "../src/app/define.ts";
 import { current_caller } from "../src/caller.ts";
 import type { SqlDatabase } from "../src/sql.ts";
 import { read_desktop_settings } from "../src/app/protocol.ts";
@@ -231,6 +231,42 @@ describe("feature hooks and callers", () => {
 
     expect(notes_hooks.opened).toBe(before.opened + 1);
     expect(notes_hooks.writes).toBe(before.writes + 2);
+  });
+
+  it("answers a call that leaves work running at once, and tells of its writes again once the work has finished", async () => {
+    let finish = (): void => undefined;
+    const work = new Promise<void>((resolve) => (finish = resolve));
+    const writes = { count: 0 };
+    const refreshing = define_app({
+      ...sample_app_options,
+      features: [define_feature({
+        id: "jobs",
+        migrations: ["CREATE TABLE jobs (id TEXT PRIMARY KEY, state TEXT NOT NULL)"],
+        tables: [{ name: "jobs", key_columns: ["id"] }],
+        methods: {
+          start_refresh: (database: SqlDatabase) => {
+            database.prepare("INSERT INTO jobs (id, state) VALUES ('refresh', 'running')").run();
+            return new Background({ started: true }, work);
+          },
+        },
+        api: { start_refresh: { description: "Starts a refresh.", params: [] } },
+        after_write: () => void writes.count++,
+      })],
+    });
+    const database = new DatabaseSync(":memory:");
+    refreshing.open_store(database);
+    const on_change = vi.fn();
+
+    const answer = refreshing.bind_methods(() => database, on_change).start_refresh();
+
+    expect(answer).toEqual({ started: true });
+    expect(on_change).toHaveBeenCalledTimes(1);
+    expect(writes.count).toBe(1);
+    finish();
+    await work;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(on_change).toHaveBeenCalledTimes(2);
+    expect(writes.count).toBe(2);
   });
 
   it("keeps what opening changed as a version made on this device", () => {

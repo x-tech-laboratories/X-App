@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { desktop_api, is_android, is_desktop, web_api } from "../src/app/web/hosts.ts";
 import { calls, data_watch, host_table, page, page_hooks, set_page_api, set_page_reach } from "../src/app/web/page.ts";
 import { LoginNeeded } from "../src/web/states.ts";
-import { sample_app, sample_app_with_mcp, sample_app_with_tables } from "./app/sample_app.ts";
+import { define_app } from "../src/app/define.ts";
+import { sample_app, sample_app_options, sample_app_with_mcp, sample_app_with_tables } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -79,6 +80,20 @@ describe("desktop host", () => {
     expect(api.peer_listening).toBeDefined();
     expect(api.connections).toBeDefined();
     expect(api.desktop).toBeDefined();
+  });
+
+  it("shows the app's synced files from its own scheme and reads the plugins' web files through the main process", async () => {
+    expose("local");
+    const desktop = (window as unknown as Record<string, Record<string, unknown>>)[bridges.desktop.api_name]!;
+    desktop.read_plugin_file = vi.fn(async () => "export default {};");
+    const with_files = define_app({ ...sample_app_options, synced_files: { folder: "covers", referenced: () => [] } });
+
+    const api = await desktop_api(with_files);
+
+    expect(await api.file_src!("a".repeat(64))).toBe(`x-sample-file://${"a".repeat(64)}`);
+    expect(api.plugin_base).toBe("x-app-plugins://local/");
+    expect(await api.read_plugin_file!("shelf/dist/web.js")).toBe("export default {};");
+    expect((await desktop_api(sample_app)).file_src).toBeUndefined();
   });
 
   it("leaves device sync out on a server's daemon, and passes changes on", async () => {
@@ -175,6 +190,17 @@ describe("web host", () => {
 
     expect(FakeEventSource.made).toHaveLength(2);
     vi.useRealTimers();
+  });
+
+  it("shows the app's synced files and plugins from the server's routes", async () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const with_files = define_app({ ...sample_app_options, synced_files: { folder: "covers", referenced: () => [] } });
+
+    const api = web_api(with_files);
+
+    await expect(api.file_src!("a".repeat(64))).resolves.toBe(`api/files/${"a".repeat(64)}`);
+    expect(api.plugin_base).toBe("api/plugins/");
+    expect(web_api(sample_app).file_src).toBeUndefined();
   });
 
   it("reaches the server's sync and backups, and asks to sign in when signed out", async () => {

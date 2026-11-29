@@ -61,6 +61,9 @@ export interface DesktopMethods {
   show_data_path: (which: keyof DataPaths) => void;
   // A folder the user picks in the system's dialog, starting from the one given, or null when they cancel.
   pick_folder: (current: string) => string | null;
+  // One of the plugins' web files of the daemon the window works on, "index.json" listing their entries, as the
+  // server's /api/plugins/ serves them; "" when there is none.
+  read_plugin_file: (path: string) => string;
 }
 
 export interface DataPaths {
@@ -68,7 +71,15 @@ export interface DataPaths {
   backups: string;
 }
 
-export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder"] as const satisfies readonly (keyof DesktopMethods)[];
+export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder", "read_plugin_file"] as const satisfies readonly (keyof DesktopMethods)[];
+
+// The desktop page's scheme for the app's synced files, as <scheme>://<name>, such as x-notes-file://<name>.
+export function file_scheme_of(app_id: string): string {
+  return `${app_id}-file`;
+}
+
+// Where the desktop page pretends the plugins' web files are, so their addresses resolve against each other.
+export const desktop_plugin_base = "x-app-plugins://local/";
 
 // What the daemon answers about itself: its settings, stopping, and whether a window is in front, which the window tells.
 export interface DaemonMethods {
@@ -165,6 +176,14 @@ export interface PageApi<Methods extends Record<keyof Methods, (...args: never[]
   reread_abilities?: () => Promise<Pick<PageApi, "admin" | "tables">>;
   // The look a browser's server pins, read before the page draws; none elsewhere.
   server_theme?: ServerTheme;
+  // Where the page shows one of the app's synced files from, by its name, or "" while this device does not have it yet;
+  // unset for an app without synced files.
+  file_src?: (name: string) => Promise<string>;
+  // Where the page loads the plugins' web sides from, as "<base>index.json" and the files it names: the server's or the
+  // daemon's plugins folder; unset where there are none to load, as on a phone.
+  plugin_base?: string;
+  // Reads one of the plugins' web files under plugin_base, for a base the page's fetch cannot reach on its own.
+  read_plugin_file?: (path: string) => Promise<string>;
   // Runs whenever the data changed somewhere else, naming the synced tables written when it can; returns the function that stops listening.
   on_change: (listener: (change: DataChange | null) => void) => () => void;
   // Runs whenever the app's services emit the named event, with its data; unset where no services run, as on a phone.

@@ -14,7 +14,7 @@ import type { PeerListeningClient, SyncDeviceClient } from "../../sync_protocol.
 import { LoginNeeded } from "../../web/states.ts";
 import type { App, AppEvents } from "../define.ts";
 import type { RemoteAccessClient } from "../../remote_access_protocol.ts";
-import { data_change_of, type DataChange, type DesktopMethods, type HostAbilities, type PageApi } from "../protocol.ts";
+import { data_change_of, desktop_plugin_base, file_scheme_of, type DataChange, type DesktopMethods, type HostAbilities, type PageApi } from "../protocol.ts";
 
 // ── Host tables ──────────────────────────────────────────────────────────────
 
@@ -81,7 +81,7 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
   };
 }
 
-export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync">>): PageApi {
+export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "synced_files">>): PageApi {
   // Given by the server when the page connects, so the page is not told about its own changes.
   let client_id = "";
 
@@ -124,6 +124,8 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync">>):
     // The server's own sync peer and backups, which only an admin reaches; an app whose server is the only copy has no peer.
     device: app.sync === false ? null : bridges.device.web_rpc((method, args) => post_call(device_path, method, args)),
     backups: bridges.backups.web_rpc((method, args) => post_call(backups_path, method, args)),
+    ...(app.synced_files ? { file_src: async (name: string) => `api/files/${encodeURIComponent(name)}` } : {}),
+    plugin_base: "api/plugins/",
     on_change: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -147,7 +149,7 @@ export function is_desktop(app: Pick<App, "bridges">): boolean {
 }
 
 // The window starts again whenever another daemon is chosen, so where it runs is read once here.
-export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, "local_mcp" | "remote_access">>): Promise<PageApi> {
+export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, "id" | "local_mcp" | "remote_access" | "synced_files">>): Promise<PageApi> {
   const exposed = window as unknown as Record<string, unknown>;
   const { bridges } = app;
   const events = exposed[bridges.events.api_name] as EventsClient<AppEvents>;
@@ -155,6 +157,7 @@ export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, 
   const is_here = (await connections.list_connections()).current === LOCAL_CONNECTION_ID;
   const host = exposed[bridges.host.api_name] as { get_host_abilities: () => Promise<HostAbilities> } | undefined;
   const abilities = await read_host_abilities(async () => host?.get_host_abilities());
+  const desktop = exposed[bridges.desktop.api_name] as Client<DesktopMethods>;
   return {
     host: "desktop",
     admin: abilities.admin,
@@ -169,7 +172,10 @@ export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, 
     backups: exposed[bridges.backups.api_name] as BackupClient,
     certificates: exposed[bridges.certificates.api_name] as CertificateClient,
     connections,
-    desktop: exposed[bridges.desktop.api_name] as Client<DesktopMethods>,
+    desktop,
+    ...(app.synced_files && app.id ? { file_src: async (name: string) => `${file_scheme_of(app.id!)}://${name}` } : {}),
+    plugin_base: desktop_plugin_base,
+    read_plugin_file: (path) => desktop.read_plugin_file(path),
     on_change: (listener) => events.on("changed", listener),
     on_event: (event, listener) => events.on("app_event", (sent) => sent.event === event && listener(sent.data)),
   };

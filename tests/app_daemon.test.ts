@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { request } from "node:http";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { start_daemon, type Daemon, type DaemonOptions } from "../src/app/daemon.ts";
 import type { HostContext } from "../src/app/services.ts";
 import { call_daemon, follow_daemon_events, is_answering } from "../src/local_daemon.ts";
-import { sample_app, sample_app_with_mcp } from "./app/sample_app.ts";
+import { define_app } from "../src/app/define.ts";
+import { sample_app, sample_app_options, sample_app_with_mcp } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -101,6 +104,35 @@ describe("app daemon", { timeout: 30_000 }, () => {
     expect(await call_daemon(socket_path, "/api/certificates/list_trusted_certificates", [])).toEqual([]);
     await call_daemon(socket_path, "/api/daemon/set_desktop_setting", ["start_at_login", false]);
     expect(await call_daemon(socket_path, "/api/daemon/get_desktop_settings", [])).toEqual({ show_tray_icon: true, keep_running_in_background: true, start_at_login: false });
+  });
+
+  it("keeps the app's synced files beside the database, hands them to its services and serves them on its socket", async () => {
+    const bytes = new TextEncoder().encode("a cover");
+    const name = createHash("sha256").update(bytes).digest("hex");
+    const with_files = define_app({ ...sample_app_options, synced_files: { folder: "covers", referenced: () => [name] } });
+    let context: HostContext | null = null;
+    const daemon = await start_daemon(with_files, {
+      database_path: join(folder, "sample.db"), socket_path, on_stopped: () => undefined, default_peer_port: 0,
+      services: async (given) => {
+        context = given;
+        await given.files!.write(name, bytes);
+        return { stop: () => undefined };
+      },
+    });
+    running.push(daemon!);
+
+    const get = (path: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+      request({ socketPath: socket_path, path, method: "GET" }, (response) => {
+        let body = "";
+        response.on("data", (chunk) => (body += chunk));
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+      }).on("error", reject).end();
+    });
+
+    expect(context!.files).not.toBeNull();
+    expect(existsSync(join(folder, "covers", name))).toBe(true);
+    expect(await get(`/api/files/${name}`)).toEqual({ status: 200, body: "a cover" });
+    expect((await get(`/api/files/${"0".repeat(64)}`)).status).toBe(404);
   });
 
   it("tells other windows of a change, but not the one that made it", async () => {
