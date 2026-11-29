@@ -177,6 +177,21 @@ describe("app page", () => {
     window.location.hash = "";
   });
 
+  it("titles the window as a page names the place its route opens", async () => {
+    device_page();
+    const own: AppPages = { ...pages, pages: [{ id: "jobs", label: "Jobs", view: (parts) => <p>Job {parts[0]}</p>, title: (parts) => (parts[0] ? `Job ${parts[0]}` : null) }] };
+    render(<AppView pages={own} />);
+
+    act(() => void (window.location.hash = "/jobs/12"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(await screen.findByText("Job 12")).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Job 12 · X-Sample"));
+    act(() => void (window.location.hash = "/jobs"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(document.title).toBe("Jobs · X-Sample"));
+    window.location.hash = "";
+  });
+
   it("exports the settings as a file and imports one back", async () => {
     const exported = { app: "x-sample", kind: "settings", version: 1, settings: { theme: "dark" } };
     const import_settings = vi.fn(async () => ({ changed: 2, unchanged: 0 }));

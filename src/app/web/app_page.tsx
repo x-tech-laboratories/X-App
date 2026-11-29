@@ -127,7 +127,8 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   const shown_items = shown ? (items[listed.indexOf(shown)] ?? []) : [];
   const item = subpage ? undefined : shown_items.find((each) => each.id === rest[0]);
   const named = subpage ?? item;
-  const label = shown ? (named ? `${named.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings";
+  const own_title = shown?.title?.(rest) ?? null;
+  const label = own_title ?? (shown ? (named ? `${named.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings");
   const view_key = shown?.view_key ? [section, shown.view_key(rest)].join("/") : route.parts.join("/");
   const chrome = pages.use_chrome?.(route.parts) ?? {};
   const theme = use_theme(app);
