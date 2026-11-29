@@ -5,7 +5,7 @@
 
 import "@x-tech-laboratories/halon/halon-tokens.css";
 import "@x-tech-laboratories/halon/halon.css";
-import { Fragment, useEffect, useMemo, useRef } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
@@ -19,7 +19,7 @@ import { local_theme_storage, theme_choice, type Theme, type ThemeChoice } from 
 import type { App } from "../define.ts";
 import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
-import { calls, data_watch, page, set_page_api, use_settings } from "./page.ts";
+import { calls, data_watch, page, set_page_api, set_page_reach, use_settings } from "./page.ts";
 import { SettingsView, type AppPages } from "./settings_page.tsx";
 
 export type { AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
@@ -163,7 +163,18 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
 // A browser reaches the server's data, so it signs in; the desktop and phone apps keep their own and sign in only to sync.
 function BrowserApp({ pages }: { pages: AppPages }) {
   const { account, refresh, sign_out } = use_account(accounts);
+  // What the server lets this viewer reach is read again once they are signed in, as it was read before.
+  const [reach_read, set_reach_read] = useState<string | null>(null);
+  const signed_in_as = account.state === "signed_in" ? account.me.name : null;
+  useEffect(() => {
+    if (signed_in_as === null || reach_read === signed_in_as) return;
+    void (page().reread_abilities?.() ?? Promise.resolve({})).then((reach) => {
+      set_page_reach(reach);
+      set_reach_read(signed_in_as);
+    });
+  }, [signed_in_as, reach_read]);
   if (account.state === "checking") return null;
+  if (signed_in_as !== null && reach_read !== signed_in_as && page().reread_abilities) return null;
   if (account.state === "signed_out") return <SignInForm client={accounts} title={pages.app.name} icon={pages.brand_icon ?? "icon.svg"} on_signed_in={refresh} />;
   return <Pages pages={pages} account={{ me: account.me, refresh, sign_out }} />;
 }
@@ -184,8 +195,13 @@ export function AppView({ pages }: { pages: AppPages }) {
 // ── Start ────────────────────────────────────────────────────────────────────
 
 // The phone's code loads only on the phone, so a browser never fetches SQLite.
-async function host_api(app: App, phone_services: AppPages["phone_services"]): Promise<PageApi> {
+async function host_api(app: App, pages: AppPages): Promise<PageApi> {
   if (is_desktop(app)) return desktop_api(app);
+  if (is_android() && app.phone === "portal") {
+    const [{ portal_api }, { App: CapacitorApp }] = await Promise.all([import("./portal.ts"), import("@capacitor/app")]);
+    return portal_api(app, { lifecycle: CapacitorApp, ...(pages.phone_notifications ? { notifications: await pages.phone_notifications() } : {}) });
+  }
+  const phone_services = pages.phone_services;
   if (is_android()) {
     const { android_api } = await import("./android.ts");
     return android_api(app, phone_services ? { services: await phone_services() } : {});
@@ -195,7 +211,8 @@ async function host_api(app: App, phone_services: AppPages["phone_services"]): P
 
 // Starts the page on whichever host it runs: the desktop app, the phone app or a browser.
 export async function render_app(pages: AppPages & { app: App }, root: HTMLElement = document.getElementById("app")!): Promise<void> {
-  const api = await host_api(pages.app, pages.phone_services);
+  const api = await host_api(pages.app, pages);
+  if (api.reread_abilities) Object.assign(api, await api.reread_abilities());
   set_page_api(api);
   // A link the desktop app was opened with, or a tray row, opens its page.
   api.on_event?.("open", (route) => {

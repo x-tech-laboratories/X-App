@@ -10,6 +10,7 @@ import type { BackupClient } from "../src/backups.ts";
 import { Dialogs } from "../src/web/react/dialog.tsx";
 import { SettingRow } from "../src/web/react/layout.tsx";
 import type { SyncDeviceClient } from "../src/sync_protocol.ts";
+import { remote_access_defaults, type RemoteAccessStatus } from "../src/remote_access_protocol.ts";
 import { sample_app } from "./app/sample_app.ts";
 
 afterEach(cleanup);
@@ -95,6 +96,7 @@ describe("app settings", () => {
       set_window_theme: vi.fn(async () => undefined),
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
+      pick_folder: vi.fn(async () => null),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, connections, desktop, on_change: () => () => undefined });
     render(<><SettingsView pages={pages} /><Dialogs /></>);
@@ -118,6 +120,7 @@ describe("app settings", () => {
       set_window_theme: vi.fn(async () => undefined),
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
+      pick_folder: vi.fn(async () => null),
     };
     const backups = { list_backups: vi.fn(async () => []), get_backup_schedule: vi.fn(async () => ({ automatic: true, to_keep: 14 })) } as unknown as BackupClient;
     set_page_api({ host: "desktop", calls: fake_calls({}), device: fake_device(), backups, desktop, on_change: () => () => undefined });
@@ -164,6 +167,7 @@ describe("app settings", () => {
       set_window_theme: vi.fn(async () => undefined),
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
+      pick_folder: vi.fn(async () => null),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, desktop, on_change: () => () => undefined });
     const own: AppPages = { ...pages, app: { ...pages.app, desktop_settings: { notify_inbox: { default: true, label: "Inbox notifications", hint: "Says when something waits." } } } };
@@ -196,5 +200,56 @@ describe("app settings", () => {
     expect(await screen.findByText("Documents")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Change folder…" })).toBeTruthy();
     await waitFor(() => expect(backups.list_backups).toHaveBeenCalled());
+  });
+});
+
+// ============================================================================
+// Other devices and a phone's notices
+// ============================================================================
+
+describe("settings for other devices", () => {
+  function fake_remote() {
+    let status: RemoteAccessStatus = { settings: remote_access_defaults(7790), admins: [], listening: "", problem: "" };
+    return {
+      get_remote_access: vi.fn(async () => status),
+      set_remote_access: vi.fn(async (settings: RemoteAccessStatus["settings"]) => (status = { ...status, settings, listening: settings.enabled ? "http://0.0.0.0:7790" : "" })),
+      set_remote_admin: vi.fn(async (name: string) => (status = { ...status, admins: [name] })),
+      remove_remote_admin: vi.fn(async () => (status = { ...status, admins: [] })),
+    };
+  }
+
+  it("let this computer's daemon listen for other devices and keep the admins they sign in as", async () => {
+    const remote = fake_remote();
+    set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, remote_access: remote, on_change: () => () => undefined });
+    render(<><SettingsView pages={{ ...pages, remote_access_reach: "Other devices can start jobs here." }} /><Dialogs /></>);
+
+    expect((await screen.findAllByText("Other devices")).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/Other devices can start jobs here\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Admin name/), { target: { value: "root" } });
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "a long enough password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Admin" }));
+    await waitFor(() => expect(remote.set_remote_admin).toHaveBeenCalledWith("root", "a long enough password"));
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Let other devices connect" }));
+    expect(await screen.findByText("Listening on http://0.0.0.0:7790")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Port"), { target: { value: "7800" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(remote.set_remote_access).toHaveBeenLastCalledWith(expect.objectContaining({ port: 7800, enabled: true })));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Remove" })).at(-1)!);
+    await waitFor(() => expect(remote.remove_remote_admin).toHaveBeenCalledWith("root"));
+  });
+
+  it("let a phone that keeps no data choose which notices it shows", async () => {
+    const saved: Record<string, boolean> = { notify_done: true };
+    const notice_switches = { get: vi.fn(async () => ({ ...saved })), set: vi.fn(async (key: string, on: boolean) => void (saved[key] = on)) };
+    set_page_api({ host: "android", calls: fake_calls({}), device: null, backups: null, notice_switches, on_change: () => () => undefined });
+    render(<><SettingsView pages={{ ...pages, app: { ...pages.app, desktop_settings: { notify_done: { default: true, label: "Tell when a job is done" }, show_badge: { default: true, label: "Show a badge" } } } }} /><Dialogs /></>);
+
+    fireEvent.click(await screen.findByRole("switch", { name: "Tell when a job is done" }));
+    await waitFor(() => expect(notice_switches.set).toHaveBeenCalledWith("notify_done", false));
+    expect(screen.queryByRole("switch", { name: "Show a badge" })).toBeNull();
   });
 });

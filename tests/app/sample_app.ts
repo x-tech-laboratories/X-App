@@ -3,7 +3,7 @@
 import { create_history } from "../../src/history.ts";
 import type { SqlDatabase } from "../../src/sql.ts";
 import { current_caller } from "../../src/caller.ts";
-import { define_app, define_feature } from "../../src/app/define.ts";
+import { define_app, define_feature, type HostTable } from "../../src/app/define.ts";
 
 // ============================================================================
 // Notes
@@ -85,3 +85,52 @@ export const sample_app = define_app(sample_app_options);
 
 // The same app serving its own MCP endpoint from the desktop daemon.
 export const sample_app_with_mcp = define_app({ ...sample_app_options, local_mcp: { default_port: 7792 } });
+
+// The same app with tables its hosts answer themselves: files every host keeps for an admin, jobs only a desktop runs,
+// a status anyone signed in reads, and keys kept to this computer's own window; other devices may connect to its
+// daemon, and its phone keeps no data.
+export const sample_tables: Record<string, HostTable> = {
+  files: {
+    hosts: ["server", "desktop"],
+    api: {
+      list_files: { description: "Lists the files.", params: [] },
+      add_file: { description: "Adds a file.", params: [{ name: "name", schema: { type: "string" } }] },
+    },
+  },
+  jobs: { hosts: ["desktop"], api: { start_job: { description: "Starts a job.", params: [{ name: "program", schema: { type: "string" } }] } } },
+  status: { hosts: ["server", "desktop"], network: "any", api: { get_status: { description: "Says how the host is.", params: [] } } },
+  keys: { hosts: ["desktop"], network: "none", api: { get_key: { description: "Gives this computer's key.", params: [] } } },
+};
+
+export const sample_app_with_tables = define_app({
+  ...sample_app_options,
+  host_tables: sample_tables,
+  remote_access: true,
+  phone: "portal",
+  local_mcp: { default_port: 7793 },
+  desktop_settings: { notify_done: { default: true, label: "Tell when a job is done" } },
+  link_scheme: "x-sample",
+});
+
+// What answers the tables in tests: files kept in memory, jobs refusing from elsewhere a program other than "echo".
+export function sample_table_services() {
+  const files: string[] = [];
+  const start_job = (program: string) => `started ${program}`;
+  return {
+    files,
+    tables: {
+      files: { methods: { list_files: () => [...files], add_file: (name: string) => void files.push(name) } },
+      jobs: {
+        methods: { start_job },
+        elsewhere: {
+          start_job: (program: string) => {
+            if (program !== "echo") throw new Error(`${program} is started only from this computer`);
+            return start_job(program);
+          },
+        },
+      },
+      status: { methods: { get_status: () => "fine" } },
+      keys: { methods: { get_key: () => "key-1" } },
+    },
+  };
+}

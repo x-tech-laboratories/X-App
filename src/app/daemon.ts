@@ -7,9 +7,13 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
 import fastify from "fastify";
 
+import { Notifier } from "../agent/desktop_notify.ts";
+import { AccountStore, holds_accounts, move_accounts } from "../server/account_store.ts";
 import { create_certificate_trust } from "../certificates.ts";
 import { create_local_mcp, type LocalMcp } from "../electron/mcp.ts";
 import { DaemonRunningError, daemon_socket_path, listen_on_socket } from "../local_daemon.ts";
@@ -20,9 +24,11 @@ import { file_sync_storage } from "../sync_file_storage.ts";
 import { create_sync_peer, sync_device_methods } from "../sync_peer.ts";
 import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
-import { declared_file_of, no_services, side_databases, type HostServices, type StartServices } from "./services.ts";
-import { read_desktop_settings, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
-import { call_body_limit, data_change_text, open_app_database, register_app_calls, watch_outside_changes } from "./server.ts";
+import { mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
+import { notice_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
+import { create_remote_access, type RemoteAccess } from "./remote_access.ts";
+import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
+import { build_server, call_body_limit, data_change_text, open_app_database, register_app_calls, watch_outside_changes } from "./server.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
@@ -42,6 +48,12 @@ export interface DaemonOptions {
   declared_file?: string;
   // The app's icon, which the desktop app hands in for notifications.
   icon_path?: string | null;
+  // The app's own routes beside its calls, on the address other devices connect to.
+  routes?: AppRoutes;
+  // The built page other devices load from that address; out/renderer beside the daemon's own out/main unless set.
+  web_folder?: string;
+  // Shows a notice on this computer's screen; notify-send unless a test hands in its own.
+  show_notice?: (notice: AppNotice) => void;
 }
 
 export interface Daemon {
@@ -101,18 +113,71 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     set_window_in_front: (in_front) => void (window_in_front = in_front === true),
   };
 
+  // The app's services once started, which answer its host tables.
+  let services: HostServices = no_services;
+  const services_now = (): HostServices => services;
+
+  // This computer's own AI clients reach the host tables too, as callers from elsewhere do, so what only this
+  // computer's user may change stays refused.
+  const local_tools = mcp_tools(app, { kind: "desktop", from_network: true, is_admin: () => true }, services_now, opened.database, () => changes.announce_change());
+
   // Off until turned on in Settings; a change made through it reaches the open windows and syncs like any other.
   const local_mcp: LocalMcp | null = app.local_mcp
     ? create_local_mcp({
         name: app.id,
         version: app.version,
         instructions: app.instructions,
-        api: app.mcp.api,
+        api: local_tools.api,
         is_read_only: app.is_read_only,
         page_only: app.mcp.page_only,
         settings_file: join(profile, "mcp.json"),
         default_port: app.local_mcp.default_port,
-        call: (method, args) => app.mcp.call(opened.database, () => changes.announce_change(), method, args),
+        call: (method, args) => local_tools.call(method, args),
+      })
+    : null;
+
+  // ── Notices ────────────────────────────────────────────────────────
+
+  const notifier = new Notifier({ app_name: app.name, icons: options.icon_path ? { app: options.icon_path } : {}, on_error: (message) => console.error(`${app.id} notifications: ${message}`) });
+  const show_notice = options.show_notice ?? ((notice: AppNotice) => void notifier.show({ title: notice.title, body: notice.body, key: notice.key, ...(notice.url ? { url: notice.url } : {}), icon: "app" }));
+
+  // Shown here where this computer's switch for its kind is on, and sent to every window, for those working on this
+  // daemon from another computer to show there.
+  function notify(notice: AppNotice): void {
+    if (notice_is_on(notice.kind, read_desktop())) show_notice(notice);
+    changes.send(JSON.stringify(notice), { event: notice_event });
+  }
+
+  // ── Other devices ──────────────────────────────────────────────────
+
+  // Accounts that sign other devices in are a file of their own beside the data, as on the server.
+  const accounts_database = app.remote_access ? new DatabaseSync(join(profile, "accounts.db")) : null;
+  // An older version kept them in the data's own file; they move out once, after a backup of the file as it was.
+  if (accounts_database && holds_accounts(opened.database()) && !holds_accounts(accounts_database)) {
+    await opened.back_up();
+    move_accounts(opened.database(), accounts_database);
+  }
+  // The daemon runs as out/main/daemon.js, beside the desktop app's built page.
+  const web_folder = options.web_folder ?? join(dirname(process.argv[1] ?? "."), "../renderer");
+
+  // Off until turned on; then other devices sign in as an admin this computer added and reach the same calls and the
+  // host tables but those kept to this computer.
+  const remote: RemoteAccess | null = accounts_database
+    ? create_remote_access({
+        profile,
+        default_port: app.ports.server,
+        build: (admins, https) =>
+          build_server(app, {
+            database: opened.database,
+            accounts: new AccountStore({ database: accounts_database, app_name: app.name, declared: admins, ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}) }),
+            web_folder,
+            changes,
+            backup_methods: opened.backup_methods,
+            kind: "desktop",
+            services: services_now,
+            ...(options.routes ? { routes: options.routes } : {}),
+            ...(https ? { https } : {}),
+          }),
       })
     : null;
 
@@ -134,6 +199,10 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       register_call_table(api, "/certificates", certificates.methods, { is_read_only });
       if (local_mcp) register_call_table(api, "/local_mcp", local_mcp.methods, { is_read_only });
       register_call_table(api, "/daemon", daemon_methods, { is_read_only, on_change: tell_others });
+      if (remote) register_call_table(api, "/remote", remote.methods, { is_read_only });
+      // This computer's own window reaches every host table, those kept to it included.
+      const reach: HostReach = { kind: "desktop", from_network: false, is_admin: () => true };
+      register_host_tables(api, app, reach, services_now, changes);
     },
     { prefix: "/api" },
   );
@@ -143,12 +212,12 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   let stopping: Promise<void> | null = null;
   let unused_timer: ReturnType<typeof setInterval> | undefined;
   const sides = side_databases(database_path);
-  let services: HostServices = no_services;
 
   function shut_down(): Promise<void> {
     stopping ??= (async () => {
       clearInterval(unused_timer);
       stop_watching();
+      await remote?.stop();
       await services.stop();
       sync.stop();
       await local_mcp?.stop();
@@ -156,6 +225,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       await listening.stop();
       sides.close_all();
       opened.close();
+      accounts_database?.close();
       options.on_stopped();
     })();
     return stopping;
@@ -166,6 +236,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   } catch (error) {
     await daemon.close();
     opened.close();
+    accounts_database?.close();
     // Another daemon on this database got there first, which is all that was asked for.
     if (error instanceof DaemonRunningError) return null;
     throw error;
@@ -191,9 +262,12 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       back_up: opened.back_up,
       window_in_front: () => window_in_front,
       icon_path: options.icon_path ?? null,
+      notify,
     });
-    opened.on_restore({ before: () => services.before_restore?.(), after: () => services.after_restore?.() });
   }
+  // Devices signed in from elsewhere follow the restored data too.
+  opened.on_restore({ before: () => services.before_restore?.(), after: () => (services.after_restore?.(), void remote?.restart()) });
+  await remote?.restart();
 
   // Without "Keep running in the background", the daemon stops a while after its last window has gone.
   let unused_since = Date.now();
@@ -209,7 +283,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 
 // Starts the daemon on the database and socket the window names in <PREFIX>_DB and <PREFIX>_SOCKET, and ends the
 // process once it stops.
-export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env, extra: { services?: StartServices } = {}): Promise<void> {
+export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env, extra: { services?: StartServices; routes?: AppRoutes; web_folder?: URL } = {}): Promise<void> {
   const database_path = env[`${app.env_prefix}_DB`];
   if (!database_path) {
     console.error(`${app.id} daemon: ${app.env_prefix}_DB must name the database`);
@@ -219,7 +293,7 @@ export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env,
   const socket_path = env[`${app.env_prefix}_SOCKET`] || daemon_socket_path({ app: app.id, data_file: database_path });
 
   try {
-    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...extra });
+    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
     // Another daemon on this database got there first, which is all that was asked for.
     if (!daemon) process.exit(0);
     console.log(`${app.id} daemon on ${socket_path}, using ${database_path}`);

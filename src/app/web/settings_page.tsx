@@ -15,7 +15,9 @@ import type { IconGlyph } from "../../web/react/icons.tsx";
 import { PageHeading, SettingRow, SettingsPage, type SettingsCategory, type SettingsSection } from "../../web/react/layout.tsx";
 import type { ShellSidePane, SidebarWidth } from "../../web/react/shell.tsx";
 import { Loaded } from "../../web/react/states.tsx";
+import { RemoteAccessSettings } from "../../web/react/remote_access_settings.tsx";
 import { PeerListeningSettings, SyncSettings } from "../../web/react/sync_settings.tsx";
+import type { LocalNotificationsLike } from "../../phone_notices.ts";
 import { attempt } from "../../web/react/toasts.tsx";
 import type { App } from "../define.ts";
 import type { StartPhoneServices } from "./android.ts";
@@ -85,6 +87,10 @@ export interface AppPages {
   use_chrome?: (parts: readonly string[]) => AppChrome;
   // The app's own work on the phone, such as reminders handed to Android, loaded only there.
   phone_services?: () => Promise<StartPhoneServices>;
+  // Capacitor's local notifications, loaded only on a phone that keeps no data, for the notices its host tells of.
+  phone_notifications?: () => Promise<LocalNotificationsLike>;
+  // What other devices can do once let connect to this computer's daemon, for the switch's hint.
+  remote_access_reach?: string;
 }
 
 // ── Sections ─────────────────────────────────────────────────────────────────
@@ -150,19 +156,43 @@ function DataFolder({ desktop }: { desktop: NonNullable<ReturnType<typeof page>[
   );
 }
 
-// A desktop window on a server's daemon works on the server's data, as a browser does.
-function storage_category(app: AppPages["app"], is_admin: boolean): SettingsCategory[] {
-  const { backups, backup_folder, certificates, connections, desktop, device, host, local_mcp, peer_listening } = page();
+// Which kinds of notice this phone shows, of those the host it works on tells of.
+function NoticeSwitches({ app, switches }: { app: AppPages["app"]; switches: NonNullable<ReturnType<typeof page>["notice_switches"]> }) {
+  const [values, set_values] = useState<Record<string, boolean> | null>(null);
+  useEffect(() => void switches.get().then(set_values, () => undefined), [switches]);
+  if (!values) return null;
+  const notice_specs = Object.entries(app.desktop_settings ?? {}).filter(([key]) => key.startsWith("notify_"));
+  return (
+    <>
+      {notice_specs.map(([key, spec]) => (
+        <SettingRow key={key} label={spec.label} {...(spec.hint ? { hint: spec.hint } : {})} as_label>
+          <Switch label={spec.label} checked={values[key] ?? spec.default} on_change={(on) => {
+            set_values({ ...values, [key]: on });
+            attempt(switches.set(key, on));
+          }} />
+        </SettingRow>
+      ))}
+    </>
+  );
+}
+
+// A desktop window on a server's daemon, or a phone that keeps no data, works on the host's data, as a browser does.
+function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[] {
+  const { app } = pages;
+  const { backups, backup_folder, certificates, connections, desktop, device, host, local_mcp, notice_switches, peer_listening, remote_access } = page();
   const { data_name, name } = app;
-  const on_server = host === "web" || (host === "desktop" && !device);
+  const on_server = host === "web" || !device;
   const sections: SettingsSection[] = [];
   if (connections) {
-    sections.push({ id: "connections", heading: "Connections", hint: `The ${data_name} this window works on: This computer's own, or an ${name} server's.`, content: <>
+    const hint = host === "android" ? `The ${name} daemon or server this phone works on, signed in once as this phone.` : `The ${data_name} this window works on: This computer's own, or an ${name} server's.`;
+    sections.push({ id: "connections", heading: "Connections", hint, content: <>
       <ConnectionSettings client={connections} certificates={certificates} placeholder={app.server_example} />
       {!device && certificates && <TrustedCertificates certificates={certificates} />}
     </> });
   }
   if (desktop) sections.push({ id: "desktop", heading: "Desktop app", content: <Desktop app_name={name} own={app.desktop_settings ?? {}} /> });
+  if (notice_switches) sections.push({ id: "notices", heading: "Notifications", hint: `What this phone tells you of from the ${name} it works on.`, content: <NoticeSwitches app={app} switches={notice_switches} /> });
+  if (remote_access) sections.push({ id: "remote", heading: "Other devices", hint: `Let phones, browsers and other computers work on this computer's ${data_name}.`, content: <RemoteAccessSettings remote={remote_access} {...(pages.remote_access_reach ? { reach: pages.remote_access_reach } : {})} /> });
   if (local_mcp) sections.push({ id: "mcp", heading: "MCP server", hint: `Let AI assistants such as Claude Code reach this computer's ${data_name} without the server.`, content: <LocalMcpSettings device={local_mcp} name={name} /> });
   if (device && (!on_server || is_admin)) {
     const hint = on_server ? `Keep the server's ${data_name} alike with the devices paired with it.` : `Keep this device's ${data_name} alike with your other devices and your ${name} server.`;
@@ -204,7 +234,7 @@ export function SettingsView({ pages, is_admin = true }: { pages: AppPages; is_a
                 ...pages.pages
                   .map((each) => ({ heading: each.label, sections: each.settings?.(props) ?? [] }))
                   .filter((category) => category.sections.length > 0),
-                ...storage_category(pages.app, is_admin),
+                ...storage_category(pages, is_admin && page().admin !== false),
               ]}
             />
           );

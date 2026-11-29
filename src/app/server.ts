@@ -10,7 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
-import fastify, { type FastifyInstance } from "fastify";
+import fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
 import { openapi_document, positional_args } from "../api_spec.ts";
 import { keep_backing_up, type BackupMethods } from "../backups.ts";
@@ -20,19 +20,22 @@ import { caller_of, use_caller_scope } from "../caller.ts";
 import { node_caller_scope } from "../node_caller_scope.ts";
 import { AccountStore, holds_accounts, move_accounts } from "../server/account_store.ts";
 import { register_call_table } from "../server/call_table.ts";
+import { register_open_cors } from "../server/cors.ts";
 import { read_server_config } from "../server/config.ts";
 import { EventStream } from "../server/events.ts";
 import { register_mcp_route } from "../server/mcp.ts";
 import { load_accounts } from "../server/passwords.ts";
 import { BAD_JSON, register_error_replies, register_lenient_json_body, send_text } from "../server/replies.ts";
 import { sqlite_backups } from "../server/sqlite_backups.ts";
-import { register_sync_peer_routes } from "../server/sync_peer_routes.ts";
+import { register_sync_peer_routes, sync_peer_headers } from "../server/sync_peer_routes.ts";
 import { register_web_folder } from "../server/web_folder.ts";
 import { tidy_database, tidy_every_ms, type SqlDatabase } from "../sql.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
-import type { App } from "./define.ts";
-import { declared_file_of, no_services, side_databases, type StartServices } from "./services.ts";
+import type { App, HostKind } from "./define.ts";
+import { call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
+import { notice_event, type AppNotice } from "./protocol.ts";
+import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 
 
 // The server and the daemon run on Node, so a call's caller holds across its awaits.
@@ -207,12 +210,21 @@ export interface ServerOptions {
   // Who may sign in: browsers with a session, and desktop apps working on this server with a token of their own.
   accounts: AccountStore;
   web_folder: string;
-  // The server's copy as a sync peer, which other devices pair with and send their sealed changes to.
-  sync: SyncPeer;
+  // The server's copy as a sync peer, which other devices pair with and send their sealed changes to; a daemon other
+  // devices connect to leaves it out, as sync listens apart.
+  sync?: SyncPeer;
   // Every page's event stream, also told when another device's changes arrived.
   changes: EventStream;
   // The server's own backups, which only an admin reaches.
   backup_methods: BackupMethods;
+  // Which host this is, for the host tables it answers: the web server unless a daemon other devices connect to.
+  kind?: HostKind;
+  // The app's services once they started, which answer its host tables and its own routes.
+  services?: () => HostServices;
+  // The app's own routes beside its calls.
+  routes?: AppRoutes;
+  // The certificate and key to serve https with; plain http without them.
+  https?: { cert: Buffer; key: Buffer };
 }
 
 // The server's backups and its sync peer's pairings, which only an admin reaches.
@@ -222,17 +234,31 @@ const admin_paths = ["/api/backups/", "/api/sync/"];
 export const user_only_backup_calls: ReadonlySet<string> = new Set(["restore_backup", "remove_backup", "set_backup_schedule"]);
 
 export async function build_server(app: App, options: ServerOptions): Promise<FastifyInstance> {
-  const server = fastify({ forceCloseConnections: true });
+  const server = fastify({ forceCloseConnections: true, ...(options.https ? { https: options.https } : {}) } as FastifyServerOptions);
   register_lenient_json_body(server);
   register_error_replies(server);
+  const kind = options.kind ?? "server";
+  const services = options.services ?? (() => no_services);
+  // A phone that keeps no data calls from a page of its own with a token, the sign-in included; the event stream
+  // writes its own head, so it carries the open origin itself.
+  if (app.phone === "portal") {
+    await register_open_cors(server, { allowed_headers: sync_peer_headers });
+    server.addHook("onRequest", async (request, reply) => {
+      if (request.url.split("?")[0] === "/api/events") reply.raw.setHeader("access-control-allow-origin", "*");
+    });
+  }
+  const admin_tables = app.tables_on(kind, true).filter((name) => app.host_tables[name]!.network !== "any").map((name) => `/api/${name}/`);
+  const is_admin = (request: FastifyRequest): boolean => request.viewer !== null && request.viewer !== undefined && options.accounts.has_role(request.viewer.role, options.accounts.top_role);
+  const reach: HostReach = { kind, from_network: true, is_admin };
   await register_accounts(server, {
     accounts: options.accounts,
     cookie_name: `${app.id.replaceAll("-", "_")}_session`,
-    // Each peer call is sealed between the two devices, so it needs no sign-in.
-    open_paths: ["/api/sync/peer"],
+    // Each peer call is sealed between the two devices, so it needs no sign-in, and the app's open routes check their
+    // callers themselves.
+    open_paths: ["/api/sync/peer", ...(options.routes?.open_paths ?? [])],
     // A read-only token may still list and read through MCP, which posts every request.
     read_only_paths: ["/api/mcp"],
-    needed: (_method, path) => (admin_paths.some((admin_path) => path.startsWith(admin_path)) ? { role: options.accounts.top_role } : "any"),
+    needed: (_method, path) => ([...admin_paths, ...admin_tables].some((admin_path) => path.startsWith(admin_path)) ? { role: options.accounts.top_role } : "any"),
     // A token is refused the calls only the user at the page may make; a read-only one may make the calls that only read.
     call_of: calls_under("/api/call"),
     is_read_only: app.is_read_only,
@@ -241,23 +267,26 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
 
   const { changes, database } = options;
   const description = { title: app.name, version: app.version, description: app.instructions };
+  // A change made through MCP is announced to every page, since no page made it.
+  const tools = mcp_tools(app, reach, services, database, () => changes.announce_change());
+  const documented = Object.assign({}, app.api_spec, ...app.tables_on(kind, true).map((name) => app.host_tables[name]!.api));
 
   await server.register(
     async (api) => {
       changes.register(api, "/events");
       register_app_calls(api, app, database, changes);
+      register_host_tables(api, app, reach, services, changes);
 
-      api.get("/openapi.json", async () => openapi_document(app.api_spec, { ...description, path_of: (method) => `/api/call/${method}`, is_read_only: app.is_read_only }));
+      api.get("/openapi.json", async () => openapi_document(documented, { ...description, path_of: call_path_of(app, kind), is_read_only: app.is_read_only }));
 
-      // A change made through MCP is announced to every page, since no page made it.
       await register_mcp_route(api, {
         name: app.id,
         version: app.version,
         instructions: app.instructions,
-        api: app.mcp.api,
+        api: tools.api,
         is_read_only: app.is_read_only,
         page_only: app.mcp.page_only,
-        call: (method, args) => app.mcp.call(database, () => changes.announce_change(), method, args),
+        call: (method, args, request) => tools.call(method, args, request),
       });
 
       // The server's backups, as the page's Settings reach them.
@@ -272,12 +301,15 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
         return reply.type("application/json").header("cache-control", "no-store").send(JSON.stringify(result));
       });
 
-      register_sync_peer_routes(api, options.sync);
-      register_call_table(api, "/sync", sync_device_methods(options.sync), { is_read_only: app.is_read_only });
+      if (options.sync) {
+        register_sync_peer_routes(api, options.sync);
+        register_call_table(api, "/sync", sync_device_methods(options.sync), { is_read_only: app.is_read_only });
+      }
     },
     { prefix: "/api" },
   );
 
+  await options.routes?.register(server, services);
   await register_web_folder(server, { folder: options.web_folder });
   return server;
 }
@@ -302,6 +334,8 @@ export interface RunServerOptions {
   env?: NodeJS.ProcessEnv;
   // The app's own work beside its calls, started once the server listens and stopped before sync and the database.
   services?: StartServices;
+  // The app's own routes beside its calls, such as a webhook's.
+  routes?: AppRoutes;
 }
 
 export interface RunningServer {
@@ -362,13 +396,15 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     on_remote_change: () => changes.announce_change(),
   });
 
-  const server = await build_server(app, { database: opened.database, accounts, web_folder: server_config.web_folder, sync, changes, backup_methods: opened.backup_methods });
+  // Answers the host tables and the app's routes once started; before then they say the server is still starting.
+  let services: HostServices = no_services;
+  const server = await build_server(app, { database: opened.database, accounts, web_folder: server_config.web_folder, sync, changes, backup_methods: opened.backup_methods, services: () => services, ...(options.routes ? { routes: options.routes } : {}) });
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
   sync.start();
 
   const sides = side_databases(database_path);
-  const services = options.services
+  services = options.services
     ? await options.services({
         kind: "server",
         database: opened.database,
@@ -383,6 +419,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
         back_up: opened.back_up,
         window_in_front: () => false,
         icon_path: null,
+        // The server shows no notice itself; the pages and phones working on it show them.
+        notify: (notice: AppNotice) => changes.send(JSON.stringify(notice), { event: notice_event }),
       })
     : no_services;
   opened.on_restore({ before: () => services.before_restore?.(), after: () => services.after_restore?.() });

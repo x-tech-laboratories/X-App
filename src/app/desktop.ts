@@ -9,6 +9,7 @@ import { homedir, hostname } from "node:os";
 import { writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
+import { Notifier } from "../agent/desktop_notify.ts";
 import { launch_command, set_autostart, type AutostartOptions } from "../autostart.ts";
 import { backup_method_names } from "../backups.ts";
 import { certificate_method_names } from "../certificate_protocol.ts";
@@ -27,7 +28,8 @@ import { call_daemon, daemon_log_path, daemon_socket_path, start_daemon } from "
 import { peer_listening_method_names, sync_device_method_names } from "../sync_protocol.ts";
 import type { App } from "./define.ts";
 import { route_of_link } from "./links.ts";
-import type { DesktopMethods, DesktopSettings } from "./protocol.ts";
+import { remote_access_method_names } from "../remote_access_protocol.ts";
+import { host_ability_method_names, notice_event, notice_is_on, type AppNotice, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
 
 // ── Electron's shapes ────────────────────────────────────────────────────────
 
@@ -51,6 +53,8 @@ export interface ElectronLike {
     showErrorBox(title: string, content: string): void;
     // For Save as; without it a save is refused.
     showSaveDialog?(options: SaveDialogOptionsLike): Promise<{ canceled: boolean; filePath?: string }>;
+    // For picking a folder; without it a pick is refused.
+    showOpenDialog?(options: { properties: "openDirectory"[]; defaultPath?: string }): Promise<{ canceled: boolean; filePaths: string[] }>;
   };
   // For how long this computer has gone without input; 0 without it.
   powerMonitor?: { getSystemIdleTime(): number };
@@ -109,6 +113,10 @@ export interface DesktopOptions {
   tray?: AppTrayRows;
   // The page a link opens, where the app maps its links its own way; the app's link_scheme as "#/<path>" unless set.
   route_of_link?: (link: string) => string | null;
+  // More of the daemon's environment, such as a folder of its own for a dev run's profile, which is_own_profile says.
+  daemon_env?: (profile: { path: string; is_own_profile: boolean }) => Record<string, string>;
+  // Shows a notice on this computer's screen; notify-send unless a test hands in its own.
+  show_notice?: (notice: AppNotice) => void;
 }
 
 // ── Desktop ──────────────────────────────────────────────────────────────────
@@ -148,7 +156,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   function ensure_daemon(replace_other_build = false): Promise<unknown> {
     // Only the user's own daemon reads what this computer's configuration declares, unless a run names a file itself.
     const declared = is_own_profile ? {} : { [`${prefix}_DECLARED_FILE`]: env[`${prefix}_DECLARED_FILE`] ?? "" };
-    return start({ socket_path, script: join(options.main_dir, "daemon.js"), env: { [`${prefix}_DB`]: database_path, [`${prefix}_SOCKET`]: socket_path, [`${prefix}_ICON`]: icon_path, ...declared }, log_file, replace_other_build });
+    const own_env = options.daemon_env?.({ path: profile, is_own_profile }) ?? {};
+    return start({ socket_path, script: join(options.main_dir, "daemon.js"), env: { [`${prefix}_DB`]: database_path, [`${prefix}_SOCKET`]: socket_path, [`${prefix}_ICON`]: icon_path, ...declared, ...own_env }, log_file, replace_other_build });
   }
 
   // Saves the text where the user picks, starting in Downloads; false when the dialog was cancelled.
@@ -173,13 +182,26 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   const link = create_daemon_link({ connections, socket_path });
   const windows = (): DesktopWindow[] => BrowserWindow.getAllWindows();
 
+  // A daemon elsewhere tells of its notices as events; this computer shows them by its own switches, as its own
+  // daemon shows its own.
+  const notifier = new Notifier({ app_name: app.name, icons: { app: icon_path }, on_error: (message) => console.error(`${app.id} notifications: ${message}`) });
+  const show_notice = options.show_notice ?? ((notice: AppNotice) => void notifier.show({ title: notice.title, body: notice.body, key: notice.key, ...(notice.url ? { url: notice.url } : {}), icon: "app" }));
+  async function notice_from_elsewhere(data: string): Promise<void> {
+    if (router.is_here()) return;
+    const notice = JSON.parse(data) as AppNotice;
+    if (notice_is_on(notice.kind, await get_desktop_settings())) show_notice(notice);
+  }
+
+  // Host tables kept to this computer stay with its own daemon, as does who may connect to it.
+  const own_tables = Object.entries(app.host_tables).filter(([, table]) => table.network === "none").map(([name]) => name);
+
   // Calls and change events go to the chosen daemon; another daemon chosen reloads every window.
   const router = create_daemon_router({
     connections,
     link,
     call_local: (path, args, headers) => call_socket(socket_path, path, args, headers),
     restart_local: () => ensure_daemon(),
-    local_tables: [...default_local_tables, "peer_listening"],
+    local_tables: [...default_local_tables, "peer_listening", "remote", ...own_tables],
     is_read_only: app.is_read_only,
     on_change: (change) => {
       app.bridges.events.emit(windows(), "changed", change);
@@ -188,7 +210,10 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     },
     on_sync_status: (status) => app.bridges.events.emit(windows(), "sync_status", status),
     // The app's own events, such as a reply as it is written, go to every window by name.
-    on_event: (event, data) => app.bridges.events.emit(windows(), "app_event", { event, data: data === "" ? null : JSON.parse(data) }),
+    on_event: (event, data) => {
+      if (event === notice_event) void notice_from_elsewhere(data).catch(() => undefined);
+      app.bridges.events.emit(windows(), "app_event", { event, data: data === "" ? null : JSON.parse(data) });
+    },
     on_switch: () => {
       for (const window of windows()) window.webContents.reload();
     },
@@ -326,6 +351,9 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     bridges.certificates.handle(ipcMain, forwarded(certificate_method_names, "certificates") as never, handle_options);
     bridges.connections.handle(ipcMain, connections.methods, handle_options);
     if (app.local_mcp) bridges.local_mcp.handle(ipcMain, forwarded(local_mcp_method_names, "local_mcp") as never, handle_options);
+    if (app.remote_access) bridges.remote_access.handle(ipcMain, forwarded(remote_access_method_names, "remote") as never, handle_options);
+    bridges.host.handle(ipcMain, forwarded(host_ability_method_names, "host") as never, handle_options);
+    for (const [name, bridge] of Object.entries(bridges.host_tables)) bridge.handle(ipcMain, forwarded(Object.keys(app.host_tables[name]!.api), name) as never, handle_options);
     const desktop: Implementation<DesktopMethods> = {
       get_desktop_settings,
       set_desktop_setting: async (key, value) => {
@@ -339,6 +367,11 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         if (theme === "system" || theme === "light" || theme === "dark") electron.nativeTheme.themeSource = theme;
       },
       get_data_paths: () => ({ database: database_path, backups: join(profile, "backups") }),
+      pick_folder: async (current) => {
+        if (!dialog.showOpenDialog) throw new Error("This desktop app cannot show a folder dialog.");
+        const picked = await dialog.showOpenDialog({ properties: ["openDirectory"], ...(current ? { defaultPath: current } : {}) });
+        return picked.canceled ? null : (picked.filePaths[0] ?? null);
+      },
       show_data_path: async (which) => {
         if (which === "database") electron.shell.showItemInFolder?.(database_path);
         else await electron.shell.openPath?.(join(profile, "backups"));

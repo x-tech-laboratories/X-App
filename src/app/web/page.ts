@@ -18,10 +18,10 @@ export const data_watch = create_watch();
 
 let page_api: PageApi | null = null;
 
-// A write tells this page's views too, since the host only tells the other pages.
-export function set_page_api<Methods extends Record<keyof Methods, (...args: never[]) => unknown>>(api: PageApi<Methods>): void {
-  const calls = Object.fromEntries(
-    Object.entries(api.calls).map(([name, call]) => [
+// Each call of a table, a write telling this page's views too, since the host only tells the other pages.
+function watched(table: object): Client<AnyMethods> {
+  return Object.fromEntries(
+    Object.entries(table).map(([name, call]) => [
       name,
       async (...args: unknown[]) => {
         const result: unknown = await (call as (...args: unknown[]) => Promise<unknown>)(...args);
@@ -30,8 +30,24 @@ export function set_page_api<Methods extends Record<keyof Methods, (...args: nev
       },
     ]),
   ) as Client<AnyMethods>;
-  page_api = { ...(api as unknown as PageApi), calls };
+}
+
+let following_changes = false;
+
+export function set_page_api<Methods extends Record<keyof Methods, (...args: never[]) => unknown>>(api: PageApi<Methods>): void {
+  const tables = api.tables ? Object.fromEntries(Object.entries(api.tables).map(([name, table]) => [name, watched(table)])) : undefined;
+  page_api = { ...(api as unknown as PageApi), calls: watched(api.calls), ...(tables ? { tables } : {}) };
+  // Set again when what the host lets the page reach changed, such as after signing in, but followed once.
+  if (following_changes) return;
+  following_changes = true;
   api.on_change(() => data_watch.bump());
+}
+
+// What the host lets the page reach, read again, such as once a browser signed in.
+export function set_page_reach(reach: Pick<PageApi, "admin" | "tables">): void {
+  const api = page();
+  const tables = reach.tables ? Object.fromEntries(Object.entries(reach.tables).map(([name, table]) => [name, watched(table)])) : api.tables;
+  page_api = { ...api, ...(reach.admin === undefined ? {} : { admin: reach.admin }), ...(tables ? { tables } : {}) };
 }
 
 export function page(): PageApi {
@@ -42,6 +58,12 @@ export function page(): PageApi {
 // Every data call, such as calls().get_settings().
 export function calls(): Client<AnyMethods> {
   return page().calls;
+}
+
+// One of the app's host tables, such as host_table("stages"), or null where the host does not answer it or does not
+// let this viewer reach it.
+export function host_table<Methods extends Record<keyof Methods, (...args: never[]) => unknown> = AnyMethods>(name: string): Client<Methods> | null {
+  return (page().tables?.[name] as Client<Methods> | undefined) ?? null;
 }
 
 // ── Hooks ────────────────────────────────────────────────────────────────────
@@ -63,5 +85,6 @@ export function page_hooks<Methods extends Record<keyof Methods, (...args: never
     calls: calls as unknown as () => Client<Methods>,
     use_data: use_data as unknown as <Data>(load: (api: Client<Methods>) => Promise<Data>, dependencies?: unknown[]) => Resource<Data>,
     use_settings,
+    host_table,
   };
 }

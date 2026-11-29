@@ -13,7 +13,26 @@ import type { LocalMcpClient } from "../../local_mcp_protocol.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../../sync_protocol.ts";
 import { LoginNeeded } from "../../web/states.ts";
 import type { App, AppEvents } from "../define.ts";
-import { data_change_of, type DataChange, type DesktopMethods, type PageApi } from "../protocol.ts";
+import type { RemoteAccessClient } from "../../remote_access_protocol.ts";
+import { data_change_of, type DataChange, type DesktopMethods, type HostAbilities, type PageApi } from "../protocol.ts";
+
+// ── Host tables ──────────────────────────────────────────────────────────────
+
+// What the host lets the page reach, or nothing while it cannot be asked, such as before signing in.
+export async function read_host_abilities(read: () => Promise<unknown>): Promise<HostAbilities> {
+  try {
+    const found = (await read()) as Partial<HostAbilities> | undefined;
+    return { admin: found?.admin === true, tables: Array.isArray(found?.tables) ? found.tables.filter((name): name is string => typeof name === "string") : [] };
+  } catch {
+    return { admin: false, tables: [] };
+  }
+}
+
+// The host tables the abilities name, each a client built by the host's own way of calling.
+export function host_tables_of(app: Pick<App, "bridges">, abilities: HostAbilities, client_of: (name: string) => unknown): NonNullable<PageApi["tables"]> {
+  const known = abilities.tables.filter((name) => Object.hasOwn(app.bridges.host_tables, name));
+  return Object.fromEntries(known.map((name) => [name, client_of(name) as NonNullable<PageApi["tables"]>[string]]));
+}
 
 // ── Web ──────────────────────────────────────────────────────────────────────
 
@@ -23,6 +42,7 @@ const backups_path = "api/backups/";
 // The server's own sync calls sit beside the route paired devices sync through.
 const device_path = "api/sync/";
 const events_path = "api/events";
+const host_path = "api/host/";
 const client_id_header = "x-client-id";
 const reconnect_delay_ms = 5000;
 
@@ -88,8 +108,18 @@ export function web_api(app: Pick<App, "bridges">): PageApi {
     named,
   );
   const { bridges } = app;
+  // What this viewer reaches on the server, read again once they sign in.
+  const read_abilities = () => read_host_abilities(() => post_call(host_path, "get_host_abilities", []));
+  const reach = (abilities: HostAbilities) => ({
+    admin: abilities.admin,
+    tables: host_tables_of(app, abilities, (name) => bridges.host_tables[name]!.web_rpc((method, args) => post_call(`api/${name}/`, method, args))),
+  });
   return {
     host: "web",
+    // None until read, which render_app does before the page shows, and again once the viewer signs in.
+    tables: {},
+    admin: false,
+    reread_abilities: async () => reach(await read_abilities()),
     calls: bridges.calls.web_rpc((method, args) => post_call(call_path, method, args)) as PageApi["calls"],
     // The server's own sync peer and backups, which only an admin reaches.
     device: bridges.device.web_rpc((method, args) => post_call(device_path, method, args)),
@@ -117,14 +147,20 @@ export function is_desktop(app: Pick<App, "bridges">): boolean {
 }
 
 // The window starts again whenever another daemon is chosen, so where it runs is read once here.
-export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, "local_mcp">>): Promise<PageApi> {
+export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, "local_mcp" | "remote_access">>): Promise<PageApi> {
   const exposed = window as unknown as Record<string, unknown>;
   const { bridges } = app;
   const events = exposed[bridges.events.api_name] as EventsClient<AppEvents>;
   const connections = exposed[bridges.connections.api_name] as ConnectionClient;
   const is_here = (await connections.list_connections()).current === LOCAL_CONNECTION_ID;
+  const host = exposed[bridges.host.api_name] as { get_host_abilities: () => Promise<HostAbilities> } | undefined;
+  const abilities = await read_host_abilities(async () => host?.get_host_abilities());
   return {
     host: "desktop",
+    admin: abilities.admin,
+    tables: host_tables_of(app, abilities, (name) => exposed[bridges.host_tables[name]!.api_name]),
+    daemon_is_here: is_here,
+    ...(is_here && app.remote_access && exposed[bridges.remote_access.api_name] ? { remote_access: exposed[bridges.remote_access.api_name] as RemoteAccessClient } : {}),
     calls: exposed[bridges.calls.api_name] as PageApi["calls"],
     // Sync belongs to this computer's own daemon, so it shows only while that daemon is in use.
     device: is_here ? (exposed[bridges.device.api_name] as SyncDeviceClient) : null,
