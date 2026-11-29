@@ -275,6 +275,8 @@ An app whose work needs a computer, such as one that runs programs on checkouts,
   services keep them through `context.files`, the server and daemon serve them at `/api/files/<name>` to those signed
   in, and the page shows one from `page().file_src(name)`: the server's route, the desktop's `<id>-file://<name>` from
   this computer or the server in use, or a blob on the phone.
+- **Keys in a settings export**: `render_app`'s `exports_secrets: true` offers "Include keys and tokens" on exporting
+  the settings, for an app whose settings hold other services' keys.
 - **Links to other apps**: `run_desktop`'s `external_schemes`, such as `["stremio:", "steam:"]`, opens those links in
   the apps installed for them, beside http and mailto.
 - **Work after the answer**: a call returning `new Background(answer, finished)` answers at once; its writes so far are

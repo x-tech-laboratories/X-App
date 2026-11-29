@@ -103,6 +103,8 @@ export interface AppPages {
   phone_notifications?: () => Promise<LocalNotificationsLike>;
   // What other devices can do once let connect to this computer's daemon, for the switch's hint.
   remote_access_reach?: string;
+  // Offers "Include keys and tokens" on exporting the settings, for an app whose settings hold other services' keys.
+  exports_secrets?: boolean;
   // What each of the app's roles may do, shown where an admin picks a user's role, such as { viewer: "Reads everything." }.
   role_text?: Readonly<Record<string, string>>;
 }
@@ -191,10 +193,11 @@ function NoticeSwitches({ app, switches }: { app: AppPages["app"]; switches: Non
 }
 
 // Every setting but this device's own, as a file to take to another device or install, and read back.
-function SettingsFile({ app_id }: { app_id: string }) {
-  const settings_calls = calls() as unknown as { export_settings: () => Promise<unknown>; import_settings: (file: string) => Promise<{ changed: number }> };
+function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean }) {
+  const settings_calls = calls() as unknown as { export_settings: (include_secrets?: boolean) => Promise<unknown>; import_settings: (file: string) => Promise<{ changed: number }> };
+  const [with_secrets, set_with_secrets] = useState(false);
   const export_file = async (): Promise<void> => {
-    const file = await attempt_value(() => settings_calls.export_settings());
+    const file = await attempt_value(() => settings_calls.export_settings(secrets && with_secrets));
     if (file) save_text(`${app_id}-settings-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(file, null, 2));
   };
   const import_file = async (text: string | null): Promise<void> => {
@@ -203,7 +206,8 @@ function SettingsFile({ app_id }: { app_id: string }) {
     if (result) toast(result.changed === 1 ? "1 setting set." : `${result.changed} settings set.`, { tone: "good" });
   };
   return (
-    <SettingRow label="Settings file" hint="Every setting but this device's own, such as its notifications; keys for other services stay out.">
+    <SettingRow label="Settings file" hint={with_secrets ? "Every setting but this device's own, with your keys and tokens for other services; keep the file private." : "Every setting but this device's own, such as its notifications; keys for other services stay out."}>
+      {secrets && <Switch label="Include keys and tokens" show_label checked={with_secrets} on_change={set_with_secrets} />}
       <div className="button-list">
         <button type="button" onClick={() => void export_file()}>Export</button>
         <label className="button">
@@ -238,7 +242,7 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
     sections.push({ id: "sync", heading: "Sync", hint, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
   }
   if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
-  sections.push({ id: "settings-file", heading: "Import and export", hint: `Take ${name}'s settings to another device, or bring them back.`, content: <SettingsFile app_id={app.id} /> });
+  sections.push({ id: "settings-file", heading: "Import and export", hint: `Take ${name}'s settings to another device, or bring them back.`, content: <SettingsFile app_id={app.id} secrets={pages.exports_secrets === true} /> });
   if (backups && (!on_server || is_admin)) {
     const hint = backup_folder ? `This device's ${data_name}, kept in a folder of the phone's storage.` : on_server ? `The server's ${data_name}, kept in its data folder.` : `This device's ${data_name}, kept beside its database.`;
     // This computer's backups folder opens in the file manager.
