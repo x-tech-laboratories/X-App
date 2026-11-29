@@ -127,6 +127,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // The database file and the start of each backup's name, such as "budget.db" and "budget".
   database_file: string;
   backup_prefix: string;
+  // The end of each backup's name, ".db" unless set, such as ".sqlite" for an app whose older backups were named so.
+  backup_suffix?: string;
   // The web server's port, and the port other devices reach a desktop's sync on once it lets them connect.
   ports: { server: number; peer: number };
   // A server address as an example, such as "https://budget.example.org".
@@ -383,7 +385,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   // ── Backups ──────────────────────────────────────────────────────────
 
   // Names such as budget-2026-06-10T09-30-00Z-auto.db.
-  const naming: BackupNaming = backup_naming(options.backup_prefix, ".db");
+  const naming: BackupNaming = backup_naming(options.backup_prefix, options.backup_suffix ?? ".db");
 
   // This device's schedule, kept in a settings row that never syncs.
   function read_backup_schedule(database: SqlDatabase): BackupSchedule {

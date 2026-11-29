@@ -162,3 +162,11 @@ describe("the base server's hardening", () => {
     expect(answer.headers["x-frame-options"]).toBe("DENY");
   });
 });
+
+describe("an app whose older backups end otherwise", () => {
+  it("names its backups with the end it gives", () => {
+    const named = define_app({ ...sample_app_options, backup_prefix: "x-nix", backup_suffix: ".sqlite" });
+
+    expect(named.backup_naming.name_for(new Date("2026-11-29T08:00:00Z"), true)).toMatch(/^x-nix-.*\.sqlite$/);
+  });
+});
