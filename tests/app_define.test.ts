@@ -84,6 +84,21 @@ describe("app store", () => {
     expect(sample_app.sync_engine.collect_changes_since(database, 0, "").changes.some((change) => change.table === "notes")).toBe(true);
   });
 
+  it("names the tables each change since the last one wrote, and cannot tell on a connection's first call or after a restore", () => {
+    const database = open_database();
+    const methods = sample_app.bind_methods(() => database, () => undefined);
+    expect(sample_app.take_data_change(database)).toBeNull();
+
+    methods.add_note("Groceries");
+    const tables = sample_app.take_data_change(database)?.tables ?? [];
+    expect(tables).toContain("notes");
+    expect(tables).toContain("note_versions");
+    expect(sample_app.take_data_change(database)?.tables).not.toContain("notes");
+
+    sample_app.sync_engine.forget_history(database);
+    expect(sample_app.take_data_change(database)).toBeNull();
+  });
+
   it("describes every call of every feature once", () => {
     expect(sample_app.method_names).toEqual(expect.arrayContaining(["get_settings", "set_setting", "list_notes", "add_note"]));
     expect(Object.keys(sample_app.api_spec)).toEqual(expect.arrayContaining(sample_app.method_names));

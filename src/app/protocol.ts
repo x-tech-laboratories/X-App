@@ -9,6 +9,9 @@ import type { ConnectionClient } from "../connection_protocol.ts";
 import type { LocalMcpClient } from "../local_mcp_protocol.ts";
 import type { Client } from "../electron/bridge.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../sync_protocol.ts";
+import type { DataChange } from "../sync_protocol.ts";
+
+export { data_change_of, type DataChange } from "../sync_protocol.ts";
 
 // ── Desktop settings ─────────────────────────────────────────────────────────
 
@@ -99,8 +102,8 @@ export interface PageApi<Methods extends Record<keyof Methods, (...args: never[]
   desktop?: Client<DesktopMethods>;
   // Set on the desktop while it works on this computer's daemon, when the app serves its own MCP endpoint there.
   local_mcp?: LocalMcpClient;
-  // Runs whenever the data changed somewhere else; returns the function that stops listening.
-  on_change: (listener: () => void) => () => void;
+  // Runs whenever the data changed somewhere else, naming the synced tables written when it can; returns the function that stops listening.
+  on_change: (listener: (change: DataChange | null) => void) => () => void;
   // Runs whenever the app's services emit the named event, with its data; unset where no services run, as on a phone.
   on_event?: (event: string, listener: (data: unknown) => void) => () => void;
 }

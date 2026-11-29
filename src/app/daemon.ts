@@ -22,7 +22,7 @@ import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
 import { declared_file_of, no_services, side_databases, type HostServices, type StartServices } from "./services.ts";
 import { read_desktop_settings, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
-import { call_body_limit, open_app_database, register_app_calls, watch_outside_changes } from "./server.ts";
+import { call_body_limit, data_change_text, open_app_database, register_app_calls, watch_outside_changes } from "./server.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
@@ -62,7 +62,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   const opened = open_app_database(app, database_path, join(profile, "backups"));
 
   // Every window's event stream, told when the data changed or sync's status moved.
-  const changes = new EventStream();
+  const changes = new EventStream({ change_data: data_change_text(app, opened.database) });
 
   // Server certificates the user trusted, such as a home server's self-signed one, handed to Node's own fetch.
   const certificates = create_certificate_trust({ file: join(profile, "trusted-certificates.json"), use_in_node: true });

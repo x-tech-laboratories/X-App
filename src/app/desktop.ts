@@ -181,8 +181,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     restart_local: () => ensure_daemon(),
     local_tables: [...default_local_tables, "peer_listening"],
     is_read_only: app.is_read_only,
-    on_change: () => {
-      app.bridges.events.emit(windows(), "changed", null);
+    on_change: (change) => {
+      app.bridges.events.emit(windows(), "changed", change);
       void apply_window_settings().catch(() => undefined);
       void tray?.refresh();
     },

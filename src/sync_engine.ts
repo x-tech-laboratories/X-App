@@ -21,6 +21,8 @@ export interface SyncedTable {
   local_keys?: readonly string[];
   // JSON object columns whose keys sync one by one, so two devices adding different keys keep both; a removed key is null.
   map_columns?: string[];
+  // Rows written once and never changed, such as an item's saved versions, keep one version for the whole row instead of one per column.
+  rows_never_change?: boolean;
 }
 
 export interface SyncEngineOptions {
@@ -136,7 +138,13 @@ interface CellRow {
 // ── Engine ───────────────────────────────────────────────────────────────────
 
 export function create_sync_engine(options: SyncEngineOptions) {
-  const tables = options.tables.map((table) => ({ ...table, local_columns: table.local_columns ?? [], local_keys: table.local_keys ?? [], map_columns: table.map_columns ?? [] }));
+  const tables = options.tables.map((table) => ({
+    ...table,
+    local_columns: table.local_columns ?? [],
+    local_keys: table.local_keys ?? [],
+    map_columns: table.map_columns ?? [],
+    rows_never_change: table.rows_never_change ?? false,
+  }));
   const tables_by_name = new Map(tables.map((table) => [table.name, table]));
   type Table = (typeof tables)[number];
   interface KnownColumns {
@@ -163,6 +171,11 @@ export function create_sync_engine(options: SyncEngineOptions) {
 
   function column_names(database: SqlDatabase, table: Table): string[] {
     return (database.prepare(`PRAGMA table_info("${table.name}")`).all() as { name: string }[]).map((column) => column.name);
+  }
+
+  // The columns that keep a version of their own; a row that never changes keeps only the one saying it exists.
+  function stamped_columns(database: SqlDatabase, table: Table): string[] {
+    return table.rows_never_change ? [] : synced_columns(database, table);
   }
 
   // The columns that sync as one value each.
@@ -233,8 +246,8 @@ export function create_sync_engine(options: SyncEngineOptions) {
     const is_local = "(SELECT is_applying FROM sync_state) = 0";
 
     for (const table of tables) {
-      const columns = synced_columns(database, table);
-      const map_columns = synced_map_columns(database, table);
+      const columns = stamped_columns(database, table);
+      const map_columns = table.rows_never_change ? [] : synced_map_columns(database, table);
       const new_key = key_sql(table, "NEW");
       const old_key = key_sql(table, "OLD");
 
@@ -249,7 +262,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
         ...columns.map((column) => stamp_cell_sql(table, new_key, column, `OLD."${column}" IS NOT NEW."${column}"`)),
         ...map_columns.map((column) => stamp_map_sql(table, new_key, column, changed_keys_sql(column))),
       ];
-      database.exec(`CREATE TRIGGER ${trigger_name(table, "update")} AFTER UPDATE ON "${table.name}"
+      if (update_steps.length > 0) database.exec(`CREATE TRIGGER ${trigger_name(table, "update")} AFTER UPDATE ON "${table.name}"
         WHEN ${is_local} AND ${filter_sql(table, "NEW")}
         BEGIN ${update_steps.join("\n")} END`);
 
@@ -259,12 +272,30 @@ export function create_sync_engine(options: SyncEngineOptions) {
     }
 
     backfill_cells(database);
+    compact_unchanging_rows(database);
+  }
+
+  // A row that never changes needs only its existence cell, which takes the newest version any of its cells had.
+  function compact_unchanging_rows(database: SqlDatabase): void {
+    for (const table of tables.filter((each) => each.rows_never_change)) {
+      const has_extra = database.prepare("SELECT 1 FROM sync_cells WHERE table_name = ? AND column_name != ? LIMIT 1").get(table.name, exists_column);
+      if (!has_extra) continue;
+      database
+        .prepare(
+          `UPDATE sync_cells AS row_cell SET
+             ts = (SELECT max(ts) FROM sync_cells AS cell WHERE cell.table_name = row_cell.table_name AND cell.row_key = row_cell.row_key),
+             seq = (SELECT max(seq) FROM sync_cells AS cell WHERE cell.table_name = row_cell.table_name AND cell.row_key = row_cell.row_key)
+           WHERE table_name = ? AND column_name = ?`,
+        )
+        .run(table.name, exists_column);
+      database.prepare("DELETE FROM sync_cells WHERE table_name = ? AND column_name != ?").run(table.name, exists_column);
+    }
   }
 
   // Rows written before sync existed, and columns added since, get a version older than any real write.
   function backfill_cells(database: SqlDatabase): void {
     for (const table of tables) {
-      for (const column of [exists_column, ...synced_columns(database, table)]) {
+      for (const column of [exists_column, ...stamped_columns(database, table)]) {
         database
           .prepare(
             `INSERT OR IGNORE INTO sync_cells (table_name, row_key, column_name, ts, site, seq)
@@ -273,7 +304,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
           .run();
       }
       // A column that has just become a map column gives each of its keys the version the whole value had.
-      for (const column of synced_map_columns(database, table)) {
+      for (const column of table.rows_never_change ? [] : synced_map_columns(database, table)) {
         const row_key = key_sql(table, "row");
         database
           .prepare(
@@ -366,6 +397,14 @@ export function create_sync_engine(options: SyncEngineOptions) {
 
   // ── Reading changes ──────────────────────────────────────────────────────
 
+  // The synced tables with a change after the cursor, and how far that reaches; tables with rows kept on one device always count, as those rows' writes leave no version.
+  function changed_tables_since(database: SqlDatabase, cursor: number): { tables: string[]; up_to_seq: number } {
+    const { last_seq } = read_state(database);
+    const stamped = (database.prepare("SELECT DISTINCT table_name FROM sync_cells WHERE seq > ? AND seq <= ?").all(cursor, last_seq) as { table_name: string }[]).map((row) => row.table_name);
+    const unstamped = tables.filter((table) => table.local_keys.length > 0).map((table) => table.name);
+    return { tables: [...new Set([...stamped, ...unstamped])], up_to_seq: last_seq };
+  }
+
   function read_row(database: SqlDatabase, table: Table, row_key: string): Record<string, unknown> | undefined {
     return database.prepare(`SELECT * FROM "${table.name}" AS row WHERE ${key_sql(table, "row")} = ? AND ${filter_sql(table, "row")}`).get(row_key) as
       | Record<string, unknown>
@@ -386,8 +425,13 @@ export function create_sync_engine(options: SyncEngineOptions) {
 
       const base = { table: cell.table_name, key: cell.row_key, column: cell.column_name, ts: cell.ts, site: cell.site };
       const map_cell = split_map_cell(table, cell.column_name);
-      if (cell.column_name === exists_column) changes.push({ ...base, value: row ? 1 : 0 });
-      else if (map_cell) {
+      if (cell.column_name === exists_column) {
+        changes.push({ ...base, value: row ? 1 : 0 });
+        // A row that never changes sends all its values under the version of its existence.
+        if (row && table.rows_never_change) {
+          for (const column of Object.keys(row).filter((name) => !table.local_columns.includes(name))) changes.push({ ...base, column, value: row[column] });
+        }
+      } else if (map_cell) {
         if (row && map_cell.column in row) changes.push({ ...base, value: object_of(row[map_cell.column])[map_cell.key] ?? null });
       }
       else if (row && cell.column_name in row) changes.push({ ...base, value: row[cell.column_name] });
@@ -456,18 +500,30 @@ export function create_sync_engine(options: SyncEngineOptions) {
       if (exists_change.value === 1 && !exists) {
         const values: [string, SqlValue][] = [
           ...changes.filter((change) => change.column !== exists_column && known_columns.includes(change.column)).map((change) => [change.column, change.value as SqlValue] as [string, SqlValue]),
-          ...known_map_columns.map((column) => [column, "{}"] as [string, SqlValue]),
+          ...known_map_columns.map((column) => [column, table.rows_never_change ? ((changes.find((change) => change.column === column)?.value ?? "{}") as SqlValue) : "{}"] as [string, SqlValue]),
         ];
         database
           .prepare(`INSERT INTO "${table.name}" (${values.map(([column]) => `"${column}"`).join(", ")}) VALUES (${values.map(() => "?").join(", ")})`)
           .run(...values.map(([, value]) => value));
         exists = true;
       }
+      // A newer version of a row that never changes replaces its values, so devices that each wrote it end alike.
+      else if (exists_change.value === 1 && table.rows_never_change) {
+        const values = changes.filter((change) => change.column !== exists_column && known_columns.includes(change.column));
+        for (const change of values) {
+          database
+            .prepare(`UPDATE "${table.name}" SET "${change.column}" = ? WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`)
+            .run(change.value as SqlValue, row_key);
+        }
+      }
       if (exists_change.value === 0 && exists) {
         database.prepare(`DELETE FROM "${table.name}" WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`).run(row_key);
         exists = false;
       }
     }
+
+    // A row that never changes took its values with its existence above.
+    if (table.rows_never_change) return applied;
 
     for (const change of changes) {
       const map_cell = split_map_cell(table, change.column);
@@ -549,7 +605,8 @@ export function create_sync_engine(options: SyncEngineOptions) {
       const add_cell = database.prepare("INSERT OR IGNORE INTO sync_cells (table_name, row_key, column_name, ts, site, seq) VALUES (?, ?, ?, ?, '', 0)");
       for (const change of theirs) {
         const table = tables_by_name.get(change.table);
-        if (table && !table.local_keys.includes(change.key)) add_cell.run(change.table, change.key, change.column, change.ts);
+        const is_unstamped = table?.rows_never_change && change.column !== exists_column;
+        if (table && !table.local_keys.includes(change.key) && !is_unstamped) add_cell.run(change.table, change.key, change.column, change.ts);
       }
       const newest_here = (database.prepare("SELECT coalesce(max(ts), 0) AS ts FROM sync_cells").get() as { ts: number }).ts;
       const newest = Math.max(Date.now(), newest_here + 1, ...theirs.map((change) => change.ts + 1));
@@ -577,6 +634,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     has_unsent_changes,
     count_unsent_rows,
     collect_changes_since,
+    changed_tables_since,
     collect_snapshot,
     apply_changes,
     claim_everything,

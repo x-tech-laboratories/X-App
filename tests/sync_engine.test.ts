@@ -264,3 +264,101 @@ describe("sync engine map columns", () => {
     expect(other_ids(desktop)).toEqual({ shelfdb: "7" });
   });
 });
+
+describe("sync engine rows that never change", () => {
+  const versions_engine = create_sync_engine({ tables: [{ name: "versions", key_columns: ["uid"], local_columns: ["id"], rows_never_change: true }] });
+  const per_column_engine = create_sync_engine({ tables: [{ name: "versions", key_columns: ["uid"], local_columns: ["id"] }] });
+
+  function open_versions(using = versions_engine): SqlDatabase {
+    const database = new DatabaseSync(":memory:");
+    database.exec("CREATE TABLE versions (id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, item_id TEXT NOT NULL, snapshot TEXT NOT NULL, extra TEXT NOT NULL DEFAULT '{}')");
+    using.install(database);
+    return database;
+  }
+
+  function cell_names(database: SqlDatabase): unknown[] {
+    return rows(database, "SELECT row_key, column_name FROM sync_cells ORDER BY row_key, column_name");
+  }
+
+  it("keeps one version for each row and carries the whole row to another device", () => {
+    const phone = open_versions();
+    const desktop = open_versions();
+
+    phone.exec(`INSERT INTO versions (uid, item_id, snapshot, extra) VALUES ('v1', 'i1', '{"title":"Bench"}', '{"tag":"push"}')`);
+    expect(cell_names(phone)).toEqual([{ row_key: "v1", column_name: "_exists" }]);
+
+    push(phone, desktop, versions_engine);
+    expect(rows(desktop, "SELECT uid, item_id, snapshot, extra FROM versions")).toEqual([{ uid: "v1", item_id: "i1", snapshot: '{"title":"Bench"}', extra: '{"tag":"push"}' }]);
+    expect(cell_names(desktop)).toEqual([{ row_key: "v1", column_name: "_exists" }]);
+  });
+
+  it("carries a removed row", () => {
+    const phone = open_versions();
+    const desktop = open_versions();
+    phone.exec(`INSERT INTO versions (uid, item_id, snapshot) VALUES ('v1', 'i1', '{}')`);
+    push(phone, desktop, versions_engine);
+
+    phone.exec("DELETE FROM versions WHERE uid = 'v1'");
+    push(phone, desktop, versions_engine);
+    expect(rows(desktop, "SELECT * FROM versions")).toEqual([]);
+  });
+
+  it("ends alike when two devices each wrote the same row, taking the later one's values", () => {
+    const phone = open_versions();
+    const desktop = open_versions();
+    phone.exec(`INSERT INTO versions (uid, item_id, snapshot) VALUES ('first_seen:i1', 'i1', '{"title":"Older"}')`);
+    desktop.exec(`INSERT INTO versions (uid, item_id, snapshot) VALUES ('first_seen:i1', 'i1', '{"title":"Newer"}')`);
+    desktop.exec("UPDATE sync_cells SET ts = ts + 1000");
+
+    push(phone, desktop, versions_engine);
+    push(desktop, phone, versions_engine);
+    expect(rows(phone, "SELECT snapshot FROM versions")).toEqual([{ snapshot: '{"title":"Newer"}' }]);
+    expect(rows(desktop, "SELECT snapshot FROM versions")).toEqual([{ snapshot: '{"title":"Newer"}' }]);
+  });
+
+  it("drops the per-column versions a table kept before, giving its row the newest of them", () => {
+    const database = open_versions(per_column_engine);
+    database.exec(`INSERT INTO versions (uid, item_id, snapshot) VALUES ('v1', 'i1', '{}')`);
+    const newest = database.prepare("SELECT max(ts) AS ts, max(seq) AS seq FROM sync_cells").get() as { ts: number; seq: number };
+    expect(cell_names(database).length).toBeGreaterThan(1);
+
+    versions_engine.install(database);
+    expect(rows(database, "SELECT row_key, column_name, ts, seq FROM sync_cells")).toEqual([{ row_key: "v1", column_name: "_exists", ts: newest.ts, seq: newest.seq }]);
+  });
+
+  it("still takes rows from a device that keeps a version for each column", () => {
+    const old_device = open_versions(per_column_engine);
+    const new_device = open_versions();
+    old_device.exec(`INSERT INTO versions (uid, item_id, snapshot) VALUES ('v1', 'i1', '{"title":"Bench"}')`);
+
+    push(old_device, new_device, versions_engine);
+    expect(rows(new_device, "SELECT uid, snapshot FROM versions")).toEqual([{ uid: "v1", snapshot: '{"title":"Bench"}' }]);
+    expect(cell_names(new_device)).toEqual([{ row_key: "v1", column_name: "_exists" }]);
+  });
+
+  it("sends the whole row in a snapshot and keeps only existence versions when claiming", () => {
+    const phone = open_versions();
+    const desktop = open_versions();
+    phone.exec(`INSERT INTO versions (uid, item_id, snapshot) VALUES ('v1', 'i1', '{}')`);
+
+    const snapshot = versions_engine.collect_snapshot(phone);
+    expect(snapshot.changes.map((change) => change.column).sort()).toEqual(["_exists", "extra", "item_id", "snapshot", "uid"]);
+
+    versions_engine.claim_everything(desktop, snapshot.changes);
+    expect(cell_names(desktop)).toEqual([{ row_key: "v1", column_name: "_exists" }]);
+  });
+});
+
+describe("sync engine changed tables", () => {
+  it("names the synced tables written after the cursor, and always the tables with rows kept on one device", () => {
+    const database = open_device();
+    const { last_seq } = engine.read_state(database);
+
+    database.exec("INSERT INTO lists VALUES ('l1', 'Push day')");
+    const changed = engine.changed_tables_since(database, last_seq);
+    expect([...changed.tables].sort()).toEqual(["lists", "settings"]);
+    expect(changed.up_to_seq).toBe(engine.read_state(database).last_seq);
+
+    expect(engine.changed_tables_since(database, changed.up_to_seq).tables).toEqual(["settings"]);
+  });
+});

@@ -21,6 +21,8 @@ export interface EventStreamOptions {
   changed_event?: string;
   // The header a page sends its client id back in, so its own changes are not announced to it.
   client_id_header?: string;
+  // What each change event carries, such as which tables changed; empty unless set.
+  change_data?: () => string;
 }
 
 export interface StreamClient {
@@ -49,6 +51,7 @@ export class EventStream {
   readonly hello_event: string | null;
   readonly changed_event: string;
   readonly client_id_header: string;
+  private readonly change_data: () => string;
   private readonly streams = new Map<string, { client: StreamClient; response: ServerResponse }>();
 
   constructor(options: EventStreamOptions = {}) {
@@ -57,6 +60,7 @@ export class EventStream {
     this.hello_event = options.hello_event === undefined ? "hello" : options.hello_event;
     this.changed_event = options.changed_event ?? "changed";
     this.client_id_header = options.client_id_header ?? default_client_id_header;
+    this.change_data = options.change_data ?? (() => "");
   }
 
   get client_count(): number {
@@ -80,7 +84,7 @@ export class EventStream {
 
   // The page that made a change already shows it, so only the others are told.
   announce_change(except_client_id = ""): void {
-    this.send("", { event: this.changed_event, except_client_id });
+    this.send(this.change_data(), { event: this.changed_event, except_client_id });
   }
 
   // Serves the stream on the path, and ends every stream when the app closes, since one never ends by itself.
