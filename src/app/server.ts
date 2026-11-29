@@ -273,7 +273,8 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
   // A path the router would read differently from how it is spelled is refused before sign-in or any route sees it.
   register_canonical_paths(server);
   if (app.security_headers) register_security_headers(server, app.security_headers === true ? {} : app.security_headers);
-  register_lenient_json_body(server);
+  // A body that is not JSON is refused before any route takes it for no arguments.
+  register_lenient_json_body(server, { refuse_bad_json: "text" });
   register_error_replies(server);
   const kind = options.kind ?? "server";
   const services = options.services ?? (() => no_services);
