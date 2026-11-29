@@ -57,14 +57,19 @@ interface SectionProps {
   on_context_menu?: (event: MouseEvent<HTMLElement>) => void;
   // The title's heading level, 2 on a page and 3 or 4 inside a dialog or under another section.
   level?: 2 | 3 | 4;
+  // A section that folds: whether it is open, and what a click on its head or its chevron does. The app keeps the
+  // state, and leaves out its children while it is shut.
+  fold?: { open: boolean; on_toggle: () => void };
   children?: ReactNode;
 }
 
-export function Section({ title, tools, class_name, on_context_menu, level = 2, children }: SectionProps) {
+export function Section({ title, tools, class_name, on_context_menu, level = 2, fold, children }: SectionProps) {
   const Title = `h${level}` as const;
+  const classes = ["panel", fold && "folds", fold && !fold.open && "folded", class_name].filter(Boolean).join(" ");
   return (
-    <section className={class_name ? `panel ${class_name}` : "panel"} onContextMenu={on_context_menu}>
-      <div className="panel-head">
+    <section className={classes} onContextMenu={on_context_menu}>
+      <div className="panel-head" onClick={fold ? (event) => { if (!(event.target as HTMLElement).closest(".panel-tools, button")) fold.on_toggle(); } : undefined}>
+        {fold && <button type="button" className="tree-toggle" aria-expanded={fold.open} aria-label={fold.open ? "Fold" : "Open"} onClick={fold.on_toggle}>{fold.open ? "▾" : "▸"}</button>}
         <Title>{title}</Title>
         {tools && <div className="panel-tools">{tools}</div>}
       </div>
