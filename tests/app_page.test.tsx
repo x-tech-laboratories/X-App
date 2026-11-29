@@ -214,7 +214,8 @@ describe("app page theme and sidebar", () => {
     const { container } = render(<AppView pages={{ ...pages, app: { ...sample_app, synced_theme: true } }} />);
 
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
-    act(() => within(container).getByRole("button", { name: "Dark theme" }).click());
+    const button = await within(container).findByRole("button", { name: "Dark theme" });
+    act(() => button.click());
     expect(set_setting).toHaveBeenCalledWith("theme", "system");
     expect(set_window_theme).toHaveBeenLastCalledWith("system");
     expect(document.documentElement.dataset.theme).toBeUndefined();
