@@ -105,6 +105,32 @@ describe("a phone that keeps no data", () => {
   });
 });
 
+describe("a phone that keeps no data, once a host is chosen", () => {
+  it("leaves out the notices this phone switched off, stops hearing an event once asked, and reads again on coming back", async () => {
+    choose_host();
+    localStorage.setItem("x-sample-notice-kinds", JSON.stringify({ notify_done: false }));
+    const notice = JSON.stringify({ kind: "done", title: "Job done", body: "", key: "job-1", url: "" });
+    const notifications = fake_notifications();
+    const resume: (() => void)[] = [];
+    const lifecycle_with_resume = { addListener: vi.fn((event: string, listener: () => void) => void (event === "resume" && resume.push(listener))) };
+    const api = await portal_api(app, { lifecycle: lifecycle_with_resume as never, fetch: fake_host(`event: notice\ndata: ${notice}\n\nevent: reply\ndata: 1\n\n`, { "/api/host/get_host_abilities": { admin: true, tables: [] } }), notifications, reload: vi.fn() });
+    const replies: unknown[] = [];
+    const stop = api.on_event!("reply", (data) => void replies.push(data));
+    stop();
+    const changed = vi.fn();
+    api.on_change(changed)();
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(notifications.shown).toEqual([]);
+    expect(replies).toEqual([]);
+    const again = vi.fn();
+    api.on_change(again);
+    resume[0]!();
+    expect(again).toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+  });
+});
+
 describe("a phone's notice switches", () => {
   it("are the app's notify_ switches at their defaults, read by kind as an older phone kept them too", () => {
     expect(read_notice_switches(app, null)).toEqual({ notify_done: true });

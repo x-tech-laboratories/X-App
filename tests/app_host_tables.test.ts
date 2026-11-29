@@ -258,6 +258,23 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
     stop();
   });
 
+  it("offers this computer's AI clients the host tables through its own MCP endpoint, what only this computer may start refused", async () => {
+    await start();
+    await call_daemon(socket_path, "/api/local_mcp/set_local_mcp_settings", [{ enabled: true, port: 0 }]);
+    await until(async () => ((await call_daemon(socket_path, "/api/local_mcp/get_local_mcp_status")) as { url: string }).url !== "");
+    const { url, token } = (await call_daemon(socket_path, "/api/local_mcp/get_local_mcp_status")) as { url: string; token?: string };
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+      const text = await response.text();
+      return (JSON.parse(/^data: (.+)$/m.exec(text)?.[1] ?? text) as { result: { isError?: boolean; content: { text: string }[] } }).result;
+    };
+
+    expect((await tool("start_job", { program: "echo" })).content[0]!.text).toContain("started echo");
+    expect((await tool("start_job", { program: "make" })).isError).toBe(true);
+    await tool("add_file", { name: "b.txt" });
+    expect(JSON.parse((await tool("list_files", {})).content[0]!.text)).toEqual(["b.txt"]);
+  });
+
   it("records and announces what the services wrote themselves", async () => {
     await start();
     const seen: string[] = [];
