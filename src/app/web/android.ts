@@ -14,7 +14,7 @@ import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/
 import { local_sync_storage } from "../../web/sync_storage.ts";
 import type { SqlDatabase } from "../../sql.ts";
 import type { App } from "../define.ts";
-import type { PageApi } from "../protocol.ts";
+import type { DataChange, PageApi } from "../protocol.ts";
 
 // ── Api ──────────────────────────────────────────────────────────────────────
 
@@ -100,9 +100,15 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   const keeper = keep_backing_up(kept, () => app.read_backup_schedule(database.connection));
 
   const services: PhoneServices = options.services ? await options.services({ database: () => database.connection }) : {};
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(change: DataChange | null) => void>();
   const announce = (): void => {
-    for (const listener of listeners) listener();
+    let change: DataChange | null = null;
+    try {
+      change = app.take_data_change(database.connection);
+    } catch {
+      // A database closed mid-restore cannot tell, so the page fetches everything.
+    }
+    for (const listener of listeners) listener(change);
     services.changed?.();
   };
 

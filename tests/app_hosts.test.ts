@@ -207,7 +207,7 @@ describe("the page's api", () => {
   });
 
   it("bumps the data watch after a write and a change from elsewhere, but not after a read", async () => {
-    let elsewhere = (): void => {};
+    let elsewhere: (change: { tables: readonly string[] } | null) => void = () => {};
     const list_notes = vi.fn(async () => []);
     const add_note = vi.fn(async () => "note-1");
     set_page_api({ host: "web", calls: { list_notes, add_note } as never, device: null, backups: null, on_change: (listener) => ((elsewhere = listener), () => undefined) });
@@ -217,7 +217,7 @@ describe("the page's api", () => {
     await calls().list_notes!();
     expect(bumped).not.toHaveBeenCalled();
     await calls().add_note!("Groceries" as never);
-    elsewhere();
+    elsewhere(null);
 
     expect(bumped).toHaveBeenCalledTimes(2);
     expect(page().host).toBe("web");

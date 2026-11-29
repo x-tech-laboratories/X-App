@@ -8,7 +8,7 @@
 
 import type { Connections } from "./connections.ts";
 import type { DaemonLink } from "./daemon_link.ts";
-import type { SyncStatus } from "./sync_protocol.ts";
+import { data_change_of, type DataChange, type SyncStatus } from "./sync_protocol.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
@@ -27,7 +27,7 @@ export interface DaemonRouterOptions {
   events_path?: string;
   api_prefix?: string;
   // The windows hear that the data changed, also after a reconnect that may have missed changes.
-  on_change: () => void;
+  on_change: (change: DataChange | null) => void;
   on_sync_status?: (status: SyncStatus) => void;
   // Any other event the daemon sends, such as one of the app's own.
   on_event?: (event: string, data: string) => void;
@@ -89,12 +89,12 @@ export function create_daemon_router(options: DaemonRouterOptions) {
       events_path,
       (event, data) => {
         if (event === "hello") client_id = data;
-        else if (event === "changed") options.on_change();
+        else if (event === "changed") options.on_change(data_change_of(data));
         else if (event === "sync_status") options.on_sync_status?.(JSON.parse(data) as SyncStatus);
         else options.on_event?.(event, data);
       },
       {
-        on_connect: options.on_change,
+        on_connect: () => options.on_change(null),
         on_disconnect: () => {
           if (!is_quitting && is_here() && options.restart_local) void options.restart_local().catch(on_error);
         },

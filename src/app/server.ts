@@ -114,6 +114,17 @@ function adopt_schedule_file(app: App, database: SqlDatabase, file: string): voi
   rmSync(file, { force: true });
 }
 
+// What a change event carries: the tables written since the last one, or nothing when that cannot be told, as mid-restore.
+export function data_change_text(app: Pick<App, "take_data_change">, database: () => SqlDatabase): () => string {
+  return () => {
+    try {
+      return JSON.stringify(app.take_data_change(database()));
+    } catch {
+      return "";
+    }
+  };
+}
+
 // Another program, such as an older build of the app, may write the database file; SQLite moves data_version only
 // for another connection's commits, so this one's own writes never count. Checked every second; returns how to stop.
 export function watch_outside_changes(database: () => SqlDatabase, on_change: () => void, every_ms = 1000): () => void {
@@ -324,8 +335,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     declared: load_accounts(`${prefix}_PASSWORD_HASH_FILE`, server_config.values.password_hash_file),
   });
 
-  // Every page hears of a change, whether a page or another device made it.
-  const changes = new EventStream();
+  // Every page hears of a change, whether a page or another device made it, and which tables it touched.
+  const changes = new EventStream({ change_data: data_change_text(app, opened.database) });
 
   // The server is one sync peer among the devices, kept beside the data so a restore leaves its pairings be.
   const sync = create_sync_peer({

@@ -217,3 +217,21 @@ export interface PeerListeningMethods {
 export const peer_listening_method_names = ["get_peer_listening", "set_peer_listening"] as const satisfies readonly (keyof PeerListeningMethods)[];
 
 export type PeerListeningClient = { [Name in keyof PeerListeningMethods]: (...args: Parameters<PeerListeningMethods[Name]>) => Promise<Awaited<ReturnType<PeerListeningMethods[Name]>>> };
+
+// ── Data changes ─────────────────────────────────────────────────────────────
+
+// The synced tables a change touched, so a page fetches only what it shows from them; null means anything may have changed.
+export interface DataChange {
+  tables: readonly string[];
+}
+
+// A change event's data as sent; anything else, such as an older daemon's empty data, means anything may have changed.
+export function data_change_of(text: string): DataChange | null {
+  try {
+    const parsed = JSON.parse(text) as { tables?: unknown } | null;
+    const tables = parsed?.tables;
+    return Array.isArray(tables) && tables.every((table) => typeof table === "string") ? { tables } : null;
+  } catch {
+    return null;
+  }
+}

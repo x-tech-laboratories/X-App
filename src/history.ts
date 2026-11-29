@@ -102,7 +102,8 @@ export function create_history<Snapshot>(options: HistoryOptions<Snapshot>) {
      CREATE TABLE IF NOT EXISTS ${pending} (${item_column} TEXT PRIMARY KEY) WITHOUT ROWID`;
 
   // For the sync engine's tables, so every device has every version.
-  const synced_table: SyncedTable = { name: versions, key_columns: ["uid"], local_columns: ["id"] };
+  // A version is never changed once saved, so it syncs as one value rather than one per column.
+  const synced_table: SyncedTable = { name: versions, key_columns: ["uid"], local_columns: ["id"], rows_never_change: true };
 
   // ── Triggers ─────────────────────────────────────────────────────────────
 
@@ -124,6 +125,7 @@ export function create_history<Snapshot>(options: HistoryOptions<Snapshot>) {
   // a first version as it stands now, with an id every device gives it alike.
   function install(database: SqlDatabase): void {
     database.exec(schema);
+    drop_duplicate_indexes(database);
     drop_triggers(database);
     for (const trigger of triggers) database.exec(`CREATE TRIGGER ${trigger.name} ${trigger.sql}`);
 
@@ -133,6 +135,17 @@ export function create_history<Snapshot>(options: HistoryOptions<Snapshot>) {
       const snapshot = read(database, String(id));
       if (!snapshot) continue;
       insert(database, `first_seen:${id}`, String(id), options.created_at?.(snapshot) ?? new Date().toISOString(), "first_seen", site, null, snapshot);
+    }
+  }
+
+  // An index an app made itself on the same columns as the item index only slows every write, so it goes.
+  function drop_duplicate_indexes(database: SqlDatabase): void {
+    const columns_of = (index: string): string => (database.prepare(`PRAGMA index_info("${index}")`).all() as { name: string }[]).map((column) => column.name).join(",");
+    const indexes = database.prepare(`PRAGMA index_list("${versions}")`).all() as { name: string; unique: number; origin: string }[];
+    const item_index = `${versions}_by_item`;
+    const item_columns = columns_of(item_index);
+    for (const index of indexes) {
+      if (index.name !== item_index && index.origin === "c" && index.unique === 0 && columns_of(index.name) === item_columns) database.exec(`DROP INDEX "${index.name}"`);
     }
   }
 

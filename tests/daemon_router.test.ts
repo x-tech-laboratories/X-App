@@ -154,13 +154,24 @@ describe("events", () => {
     expect(on_event).toHaveBeenCalledWith("run_finished", "r1");
   });
 
-  it("treats a reconnect as a change, since changes may have been missed", () => {
+  it("treats a reconnect as a change to anything, since changes may have been missed", () => {
     const { router, options, follow_options } = setup();
     router.start();
 
     follow_options().on_connect!();
 
-    expect(options.on_change).toHaveBeenCalledTimes(1);
+    expect(options.on_change).toHaveBeenCalledWith(null);
+  });
+
+  it("passes on which tables a change wrote, and anything for data it cannot read", () => {
+    const { router, options, emit } = setup();
+    router.start();
+
+    emit("changed", JSON.stringify({ tables: ["notes"] }));
+    emit("changed", "");
+
+    expect(options.on_change).toHaveBeenNthCalledWith(1, { tables: ["notes"] });
+    expect(options.on_change).toHaveBeenNthCalledWith(2, null);
   });
 
   it("starts this computer's daemon again when it went away, but not while quitting or on another daemon", () => {

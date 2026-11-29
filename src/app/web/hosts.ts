@@ -13,7 +13,7 @@ import type { LocalMcpClient } from "../../local_mcp_protocol.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../../sync_protocol.ts";
 import { LoginNeeded } from "../../web/states.ts";
 import type { App, AppEvents } from "../define.ts";
-import type { DesktopMethods, PageApi } from "../protocol.ts";
+import { data_change_of, type DataChange, type DesktopMethods, type PageApi } from "../protocol.ts";
 
 // ── Web ──────────────────────────────────────────────────────────────────────
 
@@ -31,7 +31,7 @@ type NamedListeners = Map<string, Set<(data: unknown) => void>>;
 
 // A greeting after the first means the stream reconnected and may have missed changes, so the page reloads too.
 // Returns how to listen for one of the app's own events on the stream as it is now and after every reconnect.
-function follow_changes(on_change: () => void, on_client_id: (client_id: string) => void, named: NamedListeners): (event: string) => void {
+function follow_changes(on_change: (change: DataChange | null) => void, on_client_id: (client_id: string) => void, named: NamedListeners): (event: string) => void {
   let has_connected = false;
   let current: EventSource | null = null;
   const listen = (events: EventSource, event: string): void =>
@@ -46,10 +46,10 @@ function follow_changes(on_change: () => void, on_client_id: (client_id: string)
     for (const event of named.keys()) listen(events, event);
     events.addEventListener("hello", (event) => {
       on_client_id((event as MessageEvent<string>).data);
-      if (has_connected) on_change();
+      if (has_connected) on_change(null);
       has_connected = true;
     });
-    events.addEventListener("changed", on_change);
+    events.addEventListener("changed", (message) => on_change(data_change_of((message as MessageEvent<string>).data)));
     // The browser retries a dropped stream by itself but gives up on a refused one, so the page tries again later.
     events.addEventListener("error", () => {
       if (events.readyState === EventSource.CLOSED) setTimeout(connect, reconnect_delay_ms);
@@ -78,11 +78,11 @@ export function web_api(app: Pick<App, "bridges">): PageApi {
     return text === "" ? undefined : JSON.parse(text);
   }
 
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(change: DataChange | null) => void>();
   const named: NamedListeners = new Map();
   const listen_for = follow_changes(
-    () => {
-      for (const listener of listeners) listener();
+    (change) => {
+      for (const listener of listeners) listener(change);
     },
     (given) => (client_id = given),
     named,

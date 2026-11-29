@@ -167,3 +167,17 @@ test("an upsert on a watched table records its item, even one already noted, and
 
   expect(history.read_versions(database, "a").map((version) => [version.kind, version.snapshot.title])).toEqual([["created", "Three"]]);
 });
+
+test("an app's own index on the same columns as the item index goes, while its other indexes stay", () => {
+  const database = open();
+  history.install(database);
+  database.exec("CREATE INDEX task_versions_by_task ON task_versions (item_id, changed_at); CREATE INDEX task_versions_by_kind ON task_versions (kind)");
+
+  history.install(database);
+  const names = (database.prepare("PRAGMA index_list(task_versions)").all() as { name: string; origin: string }[]).filter((index) => index.origin === "c").map((index) => index.name);
+  expect(names.sort()).toEqual(["task_versions_by_item", "task_versions_by_kind", "task_versions_by_time"]);
+});
+
+test("versions sync as rows that never change", () => {
+  expect(history.synced_table.rows_never_change).toBe(true);
+});

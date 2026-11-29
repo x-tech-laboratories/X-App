@@ -81,6 +81,20 @@ describe("event stream", () => {
     admin.close();
   });
 
+  it("carries what the change data says with each change", async () => {
+    app = fastify({ forceCloseConnections: true });
+    const stream = new EventStream({ hello_event: null, heartbeat_ms: 60_000, change_data: () => JSON.stringify({ tables: ["notes"] }) });
+    stream.register(app);
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const client = await open_stream(`${address}/events`);
+    await client.read();
+    await wait_for(() => stream.client_count === 1);
+
+    stream.announce_change();
+    expect(await client.read()).toBe('event: changed\ndata: {"tables":["notes"]}\n\n');
+    client.close();
+  });
+
   it("sends a heartbeat comment", async () => {
     app = fastify({ forceCloseConnections: true });
     const stream = new EventStream({ heartbeat_ms: 20, hello_event: null });

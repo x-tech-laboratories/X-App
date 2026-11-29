@@ -20,7 +20,7 @@ import { migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { create_sync_engine, type SyncedTable } from "../sync_engine.ts";
 import { backup_method_names } from "../backups.ts";
 import { peer_listening_method_names, sync_device_method_names, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
-import { desktop_method_names, type DesktopMethods, type DesktopSettingSpec } from "./protocol.ts";
+import { desktop_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec } from "./protocol.ts";
 
 // ── Features ─────────────────────────────────────────────────────────────────
 
@@ -155,7 +155,7 @@ export interface Restorable extends Backups {
 
 // The events the desktop app's main process sends its pages: the data changed elsewhere, sync's status moved, or one
 // of the app's own events its services emitted, by name.
-export type AppEvents = { changed: null; sync_status: SyncStatus; app_event: { event: string; data: unknown } };
+export type AppEvents = { changed: DataChange | null; sync_status: SyncStatus; app_event: { event: string; data: unknown } };
 
 export interface AppBridges<Methods extends Record<keyof Methods, (...args: never[]) => unknown>> {
   calls: Bridge<Methods>;
@@ -195,6 +195,19 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     tables: [...features.flatMap((feature) => feature.tables), ...histories.map((history) => history.synced_table)],
     after_apply: (database) => histories.forEach((history) => history.forget_touched(database)),
   });
+
+  // Where each open connection's last announced change reached, so the next one names only the tables written since.
+  const announced = new WeakMap<SqlDatabase, { generation: string; seq: number }>();
+
+  // The synced tables changed since the last call for this connection; the first call, and any after a restore, cannot tell.
+  function take_data_change(database: SqlDatabase): DataChange | null {
+    const { generation, last_seq } = sync_engine.read_state(database);
+    const since = announced.get(database);
+    const { tables, up_to_seq } = sync_engine.changed_tables_since(database, since?.seq ?? last_seq);
+    announced.set(database, { generation, seq: up_to_seq });
+    if (!since || since.generation !== generation || since.seq > last_seq) return null;
+    return { tables };
+  }
 
   // ── Opening ──────────────────────────────────────────────────────────
 
@@ -361,6 +374,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     settings_store,
     setting_defaults: settings_store.defaults,
     sync_engine,
+    take_data_change,
     needs_upgrade,
     open_store,
     method_names,
