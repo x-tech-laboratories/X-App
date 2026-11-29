@@ -293,6 +293,19 @@ describe("app database", { timeout: 30_000 }, () => {
     expect(listed.every((backup) => /^sample-.*\.db$/.test(backup.name))).toBe(true);
   });
 
+  it("tidies a file a clean-up left mostly empty when it opens", () => {
+    const { folder, data } = open_in_temp();
+    const connection = data.database();
+    const add = connection.prepare("INSERT INTO notes (id, title) VALUES (?, ?)");
+    for (let row = 0; row < 2000; row += 1) add.run(`n${row}`, "x".repeat(500));
+    connection.exec("DELETE FROM notes");
+    expect((connection.prepare("PRAGMA freelist_count").get() as { freelist_count: number }).freelist_count).toBeGreaterThan(0);
+    data.close();
+
+    opened = open_app_database(sample_app, join(folder, "sample.db"), join(folder, "backups"));
+    expect((opened.database().prepare("PRAGMA freelist_count").get() as { freelist_count: number }).freelist_count).toBe(0);
+  });
+
   it("restores a backup, backing up the current data first, and keeps answering on the new connection", async () => {
     const { data } = open_in_temp();
     const methods = sample_app.bind_methods(data.database, () => undefined);

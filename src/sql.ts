@@ -69,3 +69,30 @@ export function migrate(database: SqlDatabase, steps: readonly MigrationStep[], 
     });
   }
 }
+
+// ── Upkeep ───────────────────────────────────────────────────────────────────
+
+// How often an app keeps its open database tidy.
+export const tidy_every_ms = 24 * 60 * 60 * 1000;
+
+export interface TidyOptions {
+  // The share of the file left empty, as after a large clean-up, from which it is rewritten smaller; a tenth unless set.
+  free_share?: number;
+}
+
+// Refreshes the query planner's statistics, and rewrites the file without its empty pages once enough of it is empty;
+// says whether it rewrote it. A rewrite held up by another connection's write is left for next time.
+export function tidy_database(database: SqlDatabase, options: TidyOptions = {}): boolean {
+  database.exec("PRAGMA optimize");
+  const { page_count } = database.prepare("PRAGMA page_count").get() as { page_count: number };
+  const { freelist_count } = database.prepare("PRAGMA freelist_count").get() as { freelist_count: number };
+  if (page_count === 0 || freelist_count / page_count < (options.free_share ?? 0.1)) return false;
+  try {
+    database.exec("VACUUM");
+  } catch {
+    return false;
+  }
+  // The rewrite passes through the write-ahead log, which is emptied so it does not keep the old size on disk.
+  database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  return true;
+}

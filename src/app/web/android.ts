@@ -12,7 +12,7 @@ import { phone_certificates } from "../../phone_certificates.ts";
 import { create_sync_peer, sync_device_methods } from "../../sync_peer.ts";
 import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/sqlite_wasm.ts";
 import { local_sync_storage } from "../../web/sync_storage.ts";
-import type { SqlDatabase } from "../../sql.ts";
+import { tidy_database, tidy_every_ms, type SqlDatabase } from "../../sql.ts";
 import type { App } from "../define.ts";
 import type { DataChange, PageApi } from "../protocol.ts";
 
@@ -96,6 +96,9 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   if (app.needs_upgrade(database.connection) && (await has_folder())) await kept.create();
   app.open_store(database.connection);
   adopt_stored_schedule(app, database.connection, options.storage ?? page_storage());
+  // Tidied on opening and on coming back after a day or more, so freed space leaves the phone's storage too.
+  let tidied_at = Date.now();
+  tidy_database(database.connection);
   await database.save_now();
   const keeper = keep_backing_up(kept, () => app.read_backup_schedule(database.connection));
 
@@ -122,6 +125,10 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   // A phone may close the app at any moment once it is in the background, so the database is saved straight away.
   lifecycle.addListener("pause", () => void database.save_now());
   lifecycle.addListener("resume", () => {
+    if (Date.now() - tidied_at >= tidy_every_ms) {
+      tidied_at = Date.now();
+      if (tidy_database(database.connection)) void database.save_now();
+    }
     void sync.sync_now();
     services.changed?.();
   });
