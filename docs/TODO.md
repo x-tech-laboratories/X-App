@@ -15,6 +15,8 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 ## Candidates for the next X-App and Halon round
 
 - For X-Monitor, X-Nix and X-Backups (2026-11-29): a portal desktop app, `desktop: "portal"` beside `phone: "portal"`, whose `run_desktop` starts no daemon of its own and offers no "This computer" (`create_connections({ offers_local: false })`), keeping its desktop settings (tray, theme) in the profile rather than asking a local daemon. X-Monitor runs on the base app's server without a desktop or Android app until then; its unmerged `worktree-portal-apps` branch did both before the base app.
+- From X-Control and X-Dev: the History section's "Keep changes for" row on `history_days`, which each app writes under General; the base Settings could own it.
+- From X-Control: a server's notice switches, so its `notify_channels` send only the kinds turned on, as a desktop's `notify_<kind>` switches do.
 - From X-Music: the page-view tabs clipped under the header on first open.
 - From X-Music: playlist files (`src/shared/import/playlist_files.ts`): M3U/M3U8, PLS and XSPF read into paths (relative entries joined to the playlist's folder, `file://` URLs decoded) and written from entries with title, artist and length; X-Stream or any app with lists of media could share it.
 - From CODEX: Electron sidecar (autostart, starting the daemon and the tray are in `autostart`, `local_daemon` and `electron/tray`; CODEX can move onto them); reducer/effects store; NumberField; caption heading; the data-empty pattern; StepLog; a scrollIntoView stub; adopt use_shortcuts; a yes/no-with-note dialog.
