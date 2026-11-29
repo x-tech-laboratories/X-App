@@ -72,9 +72,10 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
   - Labels for the side pane's buttons through `AppChrome`, such as "Close details" in place of "Close Task details".
   - A docs site on `x-app-site`: X-Tasks' `docs/` still builds with `x-libs-site` 0.56.
 - A widget gallery: a demo page that shows the `web/react` widgets (shell, tables, dialogs, settings panels, tiles) on Halon, with example data, so X-App has a screenshot for the Projects page of x-tech-laboratories.github.io (`src/content/docs/projects.mdx`) and a place to see a widget before using it. The `x-app-site` generator could publish it as X-App's own Pages site.
-- From X-Dev (2026-11-20), left after `diff_rows`, `web/react/diff`, `web/react/file_tree`, `agent/claude_stream`, `agent_transcript`, `web/react/transcript`, `agent/git`, `agent/worktree_files`, `agent/github`, `server/github_webhook`, `frontmatter` and `CopyButton` moved over:
+- From X-Dev, still in X-Dev after its port onto the base app (2026-11-28), which moved its diffs, transcripts, stream driver, git, gh, webhook receiver, frontmatter, copy button, remote access, portal phone and run notices here:
   - The changes view composing `FileTree` and `FileDiff` with a layout toggle, a reviewed mark and Revert (`src/web/changes/ChangesView.tsx`) and the reading of a branch's changes since a commit, untracked files included, with content fingerprints (`read_changes`, `read_file_change` and `revert_file` in `src/server/item_diff.ts`), as a `ChangesPane` widget and an `agent/git` `read_branch_changes`; blocked on its scopes (a run's or an item's changes) being X-Dev's, which need turning into a plain base commit.
   - Allowing a tool for the rest of a session in the runner itself (`src/server/live_run.ts`, which answers later `can_use_tool` requests a rule covers without asking), on `agent/claude_stream` and `rule_covers`; blocked on `live_run.ts` also holding X-Dev's run store and its interrupt and mode switch.
+  - Notices on a phone that is closed: a portal phone hears its host's `notice` events only while open or in the background, as X-Dev's did; a push channel (UnifiedPush or a foreground service) would reach it closed.
 
 ## Settings, History and Users in Settings (Application Standard, 2026-11-13)
 
