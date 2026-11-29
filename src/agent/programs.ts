@@ -32,6 +32,8 @@ export interface ProgramOptions {
   signal?: AbortSignal;
   // Whether the program gets a process group of its own, so stopping it stops everything it started.
   own_group?: boolean;
+  // Runs the computer's own program even from inside a Flatpak, whose sandbox has none of them, through flatpak-spawn.
+  on_host?: boolean;
 }
 
 export interface ProgramResult {
@@ -132,6 +134,26 @@ export function whole_lines(sink: Sink): Sink & { flush(): void } {
   };
 }
 
+// ── The computer's programs ──────────────────────────────────────────────────
+
+// Whether this process runs in a Flatpak's sandbox, which has its own programs rather than the computer's.
+export function in_flatpak(variables: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(variables.FLATPAK_ID);
+}
+
+// The command that runs a program on the computer itself: through flatpak-spawn --host from inside a Flatpak, in the
+// folder given, which the Flatpak needs --talk-name=org.freedesktop.Flatpak for; the program as given otherwise.
+export function host_argv(argv: readonly string[], cwd?: string, variables: NodeJS.ProcessEnv = process.env): string[] {
+  if (!in_flatpak(variables)) return [...argv];
+  return ["flatpak-spawn", "--host", "--watch-bus", ...(cwd ? [`--directory=${cwd}`] : []), ...argv];
+}
+
+// What to start, and where: the program as asked, or flatpak-spawn starting it on the computer, which takes the folder itself.
+function spawned(argv: readonly string[], on_host: boolean | undefined, cwd: string | undefined): { command: string[]; cwd: string | undefined } {
+  if (!on_host || !in_flatpak()) return { command: [...argv], cwd };
+  return { command: host_argv(argv, cwd), cwd: undefined };
+}
+
 // ── Running ──────────────────────────────────────────────────────────────────
 
 // Runs the program to its end and never rejects: a program that cannot start answers 127 or -1 with why.
@@ -143,11 +165,12 @@ export function run_program(argv: readonly string[], options: ProgramOptions = {
       resolve({ exit_code: -1, stdout: "", stderr: "Stopped before it started" });
       return;
     }
-    const child = spawn(argv[0], argv.slice(1), {
+    const start = spawned(argv, options.on_host, options.cwd);
+    const child = spawn(start.command[0]!, start.command.slice(1), {
       detached: options.own_group ?? false,
       stdio: [options.stdin == null ? "ignore" : "pipe", "pipe", "pipe"],
       env: options.env,
-      cwd: options.cwd,
+      cwd: start.cwd,
     });
     if (options.stdin != null) {
       child.stdin!.on("error", () => {});
@@ -182,7 +205,7 @@ export function run_program(argv: readonly string[], options: ProgramOptions = {
     };
     child.on("error", (error: NodeJS.ErrnoException) => {
       const missing = error.code === "ENOENT";
-      const message = missing ? `${argv[0]} is not installed on this host` : `Could not start ${argv[0]}: ${error.message}`;
+      const message = missing ? `${start.command[0]} is not installed on this host` : `Could not start ${start.command[0]}: ${error.message}`;
       if (shows(stderr_use)) options.err?.write(`${message}\n`);
       settle({ exit_code: missing ? not_installed_exit_code : -1, stdout: "", stderr: message });
     });
@@ -199,6 +222,8 @@ export interface LineProgramOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
+  // Runs the computer's own program even from inside a Flatpak, through flatpak-spawn.
+  on_host?: boolean;
   // Called with each whole line the program prints, without its line break.
   on_line: (line: string) => void;
 }
@@ -223,7 +248,8 @@ export interface LineProgram {
 // arrives, whole even across chunks, lines can be written to it until its input closes, and the signal stops it.
 export function start_line_program(argv: readonly string[], options: LineProgramOptions): LineProgram {
   if (options.signal?.aborted) return { write_line: () => undefined, end_input: () => undefined, is_open: () => false, finished: Promise.resolve({ exit_code: -1, stderr: "Stopped before it started" }) };
-  const child = spawn(argv[0]!, argv.slice(1), { detached: true, stdio: ["pipe", "pipe", "pipe"], env: options.env, cwd: options.cwd });
+  const start = spawned(argv, options.on_host, options.cwd);
+  const child = spawn(start.command[0]!, start.command.slice(1), { detached: true, stdio: ["pipe", "pipe", "pipe"], env: options.env, cwd: start.cwd });
   let open = true;
   child.stdin.on("error", () => (open = false));
   const stderr = new BoundedBuffer(stderr_limit_in_bytes);
