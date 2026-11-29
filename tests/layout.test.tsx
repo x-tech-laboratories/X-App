@@ -70,6 +70,24 @@ describe("panels and settings", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Advanced" })).toBeTruthy();
   });
 
+  test("a section folds from its head or its chevron, but not from its tools", () => {
+    const on_toggle = vi.fn();
+    const { rerender } = render(<Section title="CPU" tools={<button type="button">Poll</button>} fold={{ open: false, on_toggle }} />);
+    const panel = screen.getByRole("heading", { name: "CPU" }).closest("section")!;
+    const chevron = screen.getByRole("button", { name: "Open" });
+
+    expect(panel.className).toBe("panel folds folded");
+    expect(chevron.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByRole("heading", { name: "CPU" }));
+    fireEvent.click(chevron);
+    fireEvent.click(screen.getByRole("button", { name: "Poll" }));
+    expect(on_toggle).toHaveBeenCalledTimes(2);
+
+    rerender(<Section title="CPU" fold={{ open: true, on_toggle }}>Readings</Section>);
+    expect(panel.className).toBe("panel folds");
+    expect(screen.getByRole("button", { name: "Fold" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
   test("a settings group takes any heading, and a row a class", () => {
     render(<SettingsGroup heading={<em>Views</em>}><SettingRow label="Order" class_name="list-row">x</SettingRow></SettingsGroup>);
 
