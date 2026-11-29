@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppView, render_app } from "../src/app/web/app_page.tsx";
@@ -255,5 +256,25 @@ describe("app page on a phone that keeps no data", () => {
     render(<AppView pages={portal_pages} />);
 
     expect(await screen.findByText("Every note")).toBeTruthy();
+  });
+});
+
+describe("app page views", () => {
+  it("keep a view's state between route parts its view_key names alike", async () => {
+    device_page();
+    let mounts = 0;
+    function Counted({ parts }: { parts: string[] }) {
+      const [mounted] = useState(() => ++mounts);
+      return <p>Mounted {mounted} at {parts.join("/") || "start"}</p>;
+    }
+    const keyed: AppPages = { ...pages, pages: [{ id: "notes", label: "Notes", view: (parts) => <Counted parts={parts} />, view_key: (parts) => (parts[0] === "board" || parts[0] === "list" ? "" : parts.join("/")) }] };
+    window.location.hash = "#/notes/board";
+    const { container } = render(<AppView pages={keyed} />);
+    expect(await within(container).findByText("Mounted 1 at board")).toBeTruthy();
+
+    act(() => void (window.location.hash = "#/notes/list"));
+    expect(await within(container).findByText("Mounted 1 at list")).toBeTruthy();
+    act(() => void (window.location.hash = "#/notes/n1"));
+    expect(await within(container).findByText("Mounted 2 at n1")).toBeTruthy();
   });
 });

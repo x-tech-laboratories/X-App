@@ -109,7 +109,7 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   const children = shown?.children && shown.children.length > 1 ? shown.children : [];
   const subpage = children.find((child) => child.id === rest[0]) ?? children[0];
   const label = shown ? (subpage ? `${subpage.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings";
-  const view_key = route.parts.join("/");
+  const view_key = shown?.view_key ? [section, shown.view_key(rest)].join("/") : route.parts.join("/");
   const chrome = pages.use_chrome?.(route.parts) ?? {};
   const theme = use_theme(app);
 

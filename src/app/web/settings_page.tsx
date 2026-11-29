@@ -45,6 +45,9 @@ export interface AppPage {
   // False for a page reached only by its route, such as one item's page, which lights up `active_as` instead.
   in_sidebar?: boolean;
   active_as?: string;
+  // What names one view among the route's parts after its id, so moving between parts that name the same view, such as a
+  // board and a list of the same items, keeps its state; every part counts unless set.
+  view_key?: (parts: string[]) => string;
   // Its own pages, rows folding open under it in the sidebar, such as "log" for #/workouts/log; the view gets the
   // route's parts after its own id, and the first child is shown when none is named.
   children?: readonly AppSubpage[];
