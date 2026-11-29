@@ -275,7 +275,7 @@ The rest of an app's files are short calls into X-App too:
   An app with git dependencies names each lock entry's https URL in `git_dependencies`, which the packages fetch and
   copy in, and `link_scheme`, such as `"codex"`, makes the desktop entry open its links; `desktop_path`, such as
   `pkgs: [ pkgs.libnotify ]`, puts programs the desktop app runs on its PATH, and `state_name` keeps an older service's
-  data folder `/var/lib/<state_name>`; the desktop wrapper sets
+  data folder `/var/lib/<state_name>`, and `server_config`, such as `dir: { stages_folder = "${dir}/stages"; }`, adds the app's own keys to the server's config file; the desktop wrapper sets
   `<PREFIX>_LAUNCHER` so the login entry runs the installed command. `android_emulator_shell nixpkgs system app` adds an
   Android 36 emulator to the Android shell, with `<name>-emulator` to start it and `<name>-emulator-install` to build
   and open the app on it, never on a connected phone.

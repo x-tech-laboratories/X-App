@@ -240,6 +240,8 @@ in
           database = "${state_directory}/${app.database_file}";
           backups_folder = "${state_directory}/backups";
         }
+        # The app's own keys, such as a folder of its own in the state directory.
+        // (app.server_config or (_: { })) state_directory
         // lib.optionalAttrs (cfg.syncAddress != null) { sync_address = cfg.syncAddress; }
       );
     in
