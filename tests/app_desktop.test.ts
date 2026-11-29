@@ -514,6 +514,19 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
     expect(socket.calls.map((each) => each.path)).toEqual(expect.arrayContaining(["/api/keys/get_key", "/api/remote/get_remote_access"]));
   });
 
+  it("lets a tray row reach a host table by its name", async () => {
+    const database_path = join(profile, "dev-data", "sample.db");
+    const daemon = await start_daemon(sample_app_with_tables, { database_path, socket_path: daemon_socket_path({ app: "x-sample", data_file: database_path }), on_stopped: () => undefined, default_peer_port: 0, services: () => ({ stop: () => undefined, ...sample_table_services() }) });
+    quitters.push(() => void daemon?.shut_down());
+    const fake = fake_electron();
+    let tools: TrayTools | null = null;
+    run_with_tables(fake, fake_daemon({ show_tray_icon: true, keep_running_in_background: true, start_at_login: true }), { env: { X_SAMPLE_USER_DATA: "dev-data" }, tray: async (given) => ((tools = given), { rows: [] }) });
+    await until(() => tools !== null);
+
+    await tools!.call("files/add_file", ["From the tray"]);
+    expect(await tools!.call("files/list_files")).toEqual(["From the tray"]);
+  });
+
   it("picks a folder in the system's dialog, and hands the daemon the app's own environment", async () => {
     const fake = fake_electron();
     const show = vi.fn(async () => ({ canceled: false, filePaths: ["/home/me/code"] }));

@@ -84,7 +84,8 @@ export function save_dialog_options(file_name: string, downloads: string): SaveD
 
 // What the app adds to its tray menu, above Show, Quit and Quit completely, worked out from its calls.
 export interface TrayTools {
-  // One of the app's calls on the daemon the window works on.
+  // One of the app's calls on the daemon the window works on, or one of its host tables' as "<table>/<call>", such as
+  // "devices/list_devices".
   call: (method: string, args?: unknown[]) => Promise<unknown>;
   // Brings the window forward on a page, such as "#/inbox".
   open: (route: string) => void;
@@ -297,8 +298,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
 
   // A write from a tray row reaches every window and the tray at once, as the daemon tells this process of no change it made.
   async function tray_call(method: string, args: unknown[] = []): Promise<unknown> {
-    const result = await call(`call/${method}`, args);
-    if (!app.is_read_only(method)) {
+    const result = await call(method.includes("/") ? method : `call/${method}`, args);
+    if (!app.is_read_only(method.slice(method.lastIndexOf("/") + 1))) {
       app.bridges.events.emit(windows(), "changed", null);
       void tray?.refresh();
     }
