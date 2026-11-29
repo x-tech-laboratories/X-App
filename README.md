@@ -248,6 +248,8 @@ run_preload(app, { contextBridge, ipcRenderer });
 void render_app({ app, pages: [{ id: "plan", label: "Plan", view: () => <PlanView />, settings: plan_settings }], general_settings: money_section });
 ```
 
+Each backup is named `<backup_prefix>-<time>.db`, or with the `backup_suffix` given, such as `.sqlite` where an app's older backups were named so.
+
 A change an app needs in the base goes into the base, so no app keeps a copy of a base file.
 
 An app whose work needs a computer, such as one that runs programs on checkouts, adds to that:
