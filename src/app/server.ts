@@ -28,7 +28,7 @@ import { BAD_JSON, register_error_replies, register_lenient_json_body, send_text
 import { sqlite_backups } from "../server/sqlite_backups.ts";
 import { register_sync_peer_routes } from "../server/sync_peer_routes.ts";
 import { register_web_folder } from "../server/web_folder.ts";
-import type { SqlDatabase } from "../sql.ts";
+import { tidy_database, tidy_every_ms, type SqlDatabase } from "../sql.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
 import type { App } from "./define.ts";
@@ -71,6 +71,7 @@ export function open_app_database(app: App, path: string, backups_folder: string
     open: () => {
       database = new DatabaseSync(path);
       start(database);
+      tidy_database(database);
       restore_hooks.after?.();
     },
     // The restored data no longer matches other devices', so sync asks again which copy wins.
@@ -89,6 +90,17 @@ export function open_app_database(app: App, path: string, backups_folder: string
 
   const keeper = keep_backing_up(kept, () => app.read_backup_schedule(database));
 
+  // The file is tidied on opening and once a day, so space freed by pruning and clean-ups goes back to the disk.
+  tidy_database(database);
+  const tidy_timer = setInterval(() => {
+    try {
+      tidy_database(database);
+    } catch {
+      // Closed for a restore, which tidies the copy it opens.
+    }
+  }, tidy_every_ms);
+  tidy_timer.unref?.();
+
   return {
     database: () => database,
     back_up: async () => void (await kept.create()),
@@ -96,6 +108,7 @@ export function open_app_database(app: App, path: string, backups_folder: string
     on_restore: (hooks) => void (restore_hooks = hooks),
     close: () => {
       keeper.stop();
+      clearInterval(tidy_timer);
       database.close();
     },
   };
