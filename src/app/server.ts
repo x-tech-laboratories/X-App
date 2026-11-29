@@ -333,7 +333,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
 
       // A route table's calls are documented as the routes they run, the rest as the calls posted under /api.
       api.get("/openapi.json", async () => {
-        const called = Object.fromEntries(Object.entries(documented).filter(([method]) => !route_calls.has(method)));
+        const called = Object.fromEntries(Object.entries(documented).filter(([method]) => !route_calls.has(method))) as Record<string, MethodSpec>;
         const document = openapi_document(called, { ...description, path_of: call_path_of(app, kind), is_read_only: app.is_read_only }) as { paths: Record<string, unknown> };
         const routed = route_openapi_document(Object.fromEntries([...route_calls].map((method) => [method, documented[method]])) as never, description) as { paths: Record<string, unknown> };
         return { ...document, paths: { ...document.paths, ...routed.paths } };
