@@ -24,7 +24,9 @@ import { AccountStore, holds_accounts, move_accounts } from "../server/account_s
 import { register_call_table } from "../server/call_table.ts";
 import { register_open_cors } from "../server/cors.ts";
 import { read_server_config } from "../server/config.ts";
+import { register_canonical_paths } from "../server/canonical_paths.ts";
 import { read_channels, type Channel } from "../server/notify/channels.ts";
+import { register_security_headers } from "../server/security_headers.ts";
 import { EventStream } from "../server/events.ts";
 import { register_mcp_route } from "../server/mcp.ts";
 import { register_plugin_files } from "../server/plugin_files.ts";
@@ -248,7 +250,16 @@ export interface ServerOptions {
   theme?: ServerTheme;
   // The plugins folder, whose plugins' page side is served under /api/plugins for the page to load.
   plugins_folder?: string | null;
+  // The role that must set up a second factor before it changes anything, such as "admin"; nobody unless set.
+  second_factor_from?: string | null;
 }
+
+// The backup calls MCP offers an admin; restoring and removing stay with the user at the page.
+export const backup_tools = {
+  list_backups: { description: "Lists the backups of the server's database, newest first.", params: [] },
+  create_backup: { description: "Backs up the server's database now, and answers with the new backup.", params: [] },
+  get_backup_schedule: { description: "Shows whether the server's database is backed up daily, and how many backups are kept.", params: [] },
+} as const;
 
 // The server's backups and its sync peer's pairings, which only an admin reaches.
 const admin_paths = ["/api/backups/", "/api/sync/"];
@@ -257,7 +268,11 @@ const admin_paths = ["/api/backups/", "/api/sync/"];
 export const user_only_backup_calls: ReadonlySet<string> = new Set(["restore_backup", "remove_backup", "set_backup_schedule"]);
 
 export async function build_server(app: App, options: ServerOptions): Promise<FastifyInstance> {
-  const server = fastify({ forceCloseConnections: true, ...(options.https ? { https: options.https } : {}) } as FastifyServerOptions);
+  // A reverse proxy on this machine passes on the visitor's address and whether they came over https.
+  const server = fastify({ forceCloseConnections: true, trustProxy: ["127.0.0.1", "::1"], ...(options.https ? { https: options.https } : {}) } as FastifyServerOptions);
+  // A path the router would read differently from how it is spelled is refused before sign-in or any route sees it.
+  register_canonical_paths(server);
+  if (app.security_headers) register_security_headers(server, app.security_headers === true ? {} : app.security_headers);
   register_lenient_json_body(server);
   register_error_replies(server);
   const kind = options.kind ?? "server";
@@ -270,6 +285,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
       if (request.url.split("?")[0] === "/api/events") reply.raw.setHeader("access-control-allow-origin", "*");
     });
   }
+  const table_paths = app.tables_on(kind, true).map((name) => `/api/${name}/`);
   const admin_tables = app.tables_on(kind, true).filter((name) => app.host_tables[name]!.network !== "any").map((name) => `/api/${name}/`);
   const is_admin = (request: FastifyRequest): boolean => request.viewer !== null && request.viewer !== undefined && options.accounts.has_role(request.viewer.role, options.accounts.top_role);
   const has_role = (request: FastifyRequest, role: string): boolean => request.viewer !== null && request.viewer !== undefined && options.accounts.has_role(request.viewer.role, role);
@@ -285,11 +301,14 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     oidc: options.oidc ?? null,
     ...(options.session_seconds !== undefined ? { session_seconds: options.session_seconds } : {}),
     ...(options.remembered_seconds !== undefined ? { remembered_seconds: options.remembered_seconds } : {}),
+    ...(options.second_factor_from ? { second_factor_from: options.second_factor_from } : {}),
     // A read-only token may still list and read through MCP, which posts every request.
     read_only_paths: ["/api/mcp"],
-    needed: (method, path) => {
+    needed: (method, path, route) => {
       if ([...admin_paths, ...admin_tables].some((admin_path) => path.startsWith(admin_path))) return { role: options.accounts.top_role };
-      return options.routes?.needed?.(method, path) ?? "any";
+      // A host table's calls follow its own reach, and a route table's each run its route, which the app's rule checks.
+      if (table_paths.some((table_path) => path.startsWith(table_path))) return "any";
+      return options.routes?.needed?.(method, path, route) ?? "any";
     },
     // A token is refused the calls only the user at the page may make; a read-only one may make the calls that only read.
     call_of: calls_under("/api/call"),
@@ -316,10 +335,14 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
         name: app.id,
         version: app.version,
         instructions: app.instructions,
-        api: tools.api,
-        is_read_only: app.is_read_only,
+        api: { ...tools.api, ...backup_tools },
+        is_read_only: (method) => method === "list_backups" || method === "get_backup_schedule" || app.is_read_only(method),
         page_only: app.mcp.page_only,
-        call: (method, args, request) => tools.call(method, args, request),
+        call: async (method, args, request) => {
+          if (!Object.hasOwn(backup_tools, method)) return tools.call(method, args, request);
+          if (!is_admin(request)) throw new Error(`${method} needs an admin's token.`);
+          return app.bridges.backups.dispatch(options.backup_methods, method, []);
+        },
       });
 
       // The server's backups, as the page's Settings reach them.
@@ -365,6 +388,10 @@ interface ServerConfig {
   theme?: unknown;
   // Where the server's notices go beside its pages, such as ntfy or a webhook, each secret read from a file.
   notify_channels?: unknown;
+  // The role that must set up a second factor before it changes anything, such as "admin".
+  second_factor_from?: string;
+  // The longest a token lasts, in whole days; null for no limit, which is the default.
+  token_days?: number | null;
 }
 
 // A notice the server passes on through each of its channels; a channel that fails is only logged.
@@ -434,6 +461,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     app_name: app.name,
     ...(app.roles ? { roles: app.roles } : {}),
     ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}),
+    ...(config.token_days !== undefined ? { longest_token_days: config.token_days } : {}),
     declared: load_accounts(`${prefix}_PASSWORD_HASH_FILE`, server_config.values.password_hash_file),
     declared_tokens: declared_tokens.filter((token) => token.role !== null),
   });
@@ -468,6 +496,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     ...(oidc_settings ? { oidc: new OidcClient(oidc_settings) } : {}),
     ...(config.session_seconds !== undefined ? { session_seconds: config.session_seconds } : {}),
     ...(config.remembered_seconds !== undefined ? { remembered_seconds: config.remembered_seconds } : {}),
+    ...(config.second_factor_from ? { second_factor_from: config.second_factor_from } : {}),
     theme: read_server_theme(config.theme),
     plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
   });

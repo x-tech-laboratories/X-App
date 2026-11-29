@@ -22,6 +22,7 @@ import { create_sync_engine, type SyncedTable } from "../sync_engine.ts";
 import { backup_method_names } from "../backups.ts";
 import { peer_listening_method_names, sync_device_method_names, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
 import { remote_access_method_names, type RemoteAccessMethods } from "../remote_access_protocol.ts";
+import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
 
 // ── Features ─────────────────────────────────────────────────────────────────
@@ -80,6 +81,16 @@ export interface HostTable<Methods = Record<string, (...args: never[]) => unknow
   // The role a call needs from the network or MCP beyond the table's own reach, such as an operator's for the calls that
   // change something; any role the table's reach allows unless it names one.
   needs?: (method: string) => string | null | undefined;
+  // Answered by the app's own REST routes rather than by its services: each call's spec names its route, such as
+  // "GET /api/hosts/:name", which runs as the caller with their own sign-in, a GET only reading.
+  routes?: boolean;
+}
+
+// The route a call of a route table runs, such as "GET /api/hosts/:name", or null for a call no route answers.
+export function route_of(table: HostTable, method: string): string | null {
+  if (!table.routes) return null;
+  const route = (table.api as Record<string, { route?: unknown } | undefined>)[method]?.route;
+  return typeof route === "string" ? route : null;
 }
 
 // The path a host table's calls are posted under, such as /api/stages/.
@@ -165,6 +176,9 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // Tokens a server's config declares under this key, each taking one of these scopes, as server/declared_tokens reads
   // them, so a script's or a scraper's token can live in a NixOS config.
   declared_tokens?: { key: string; scopes: Record<string, ScopeSpec>; limit_key?: string };
+  // The server's answers carry a content security policy loading scripts only from the app, and refuse framing by
+  // other sites, as server/security_headers sets them, with any directives of its own; off unless set.
+  security_headers?: boolean | SecurityHeadersOptions;
 }
 
 // The settings every app keeps: how long its history reaches back, and this device's backup schedule.
@@ -437,6 +451,13 @@ export function define_app<const Features extends readonly Feature[]>(options: A
       .map(([name]) => name);
   }
 
+  // A route table's call only reads when its route is a GET; any other call by its name.
+  const route_reads = new Map(Object.values(host_tables).flatMap((table) => Object.keys(table.api).flatMap((method) => {
+    const route = route_of(table, method);
+    return route === null ? [] : [[method, route.startsWith("GET ")] as const];
+  })));
+  const app_is_read_only = (method: string): boolean => route_reads.get(method) ?? is_read_only(method);
+
   // The table one of the host tables' calls belongs to, or null for any other call.
   function table_of_call(method: string, kind: HostKind): string | null {
     return tables_on(kind, true).find((name) => Object.hasOwn(host_tables[name]!.api, method)) ?? null;
@@ -453,7 +474,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     open_store,
     method_names,
     api_spec,
-    is_read_only,
+    is_read_only: app_is_read_only,
     page_only,
     bind_methods,
     record_writes,

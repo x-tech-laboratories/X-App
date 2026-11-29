@@ -97,7 +97,7 @@ export interface AppRoutes {
   guarded_paths?: readonly string[];
   // What the one asking needs for a route of the app's own, such as an operator's role to poll a monitor; signing in
   // unless it says, or null to leave it to the base.
-  needed?: (method: string, path: string) => Need | null;
+  needed?: (method: string, path: string, route: string | null) => Need | null;
   register: (server: FastifyInstance, services: () => HostServices) => void | Promise<void>;
 }
 
