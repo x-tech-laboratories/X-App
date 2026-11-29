@@ -53,6 +53,9 @@ export interface AppPage {
   // Its own pages, rows folding open under it in the sidebar, such as "log" for #/workouts/log; the view gets the
   // route's parts after its own id, and the first child is shown when none is named.
   children?: readonly AppSubpage[];
+  // A hook giving the page's items as rows folding open under it, such as each paired device for #/devices/<id>; the
+  // view gets the item's id as the route's first part, as any other.
+  use_items?: () => readonly AppSubpage[] | null;
 }
 
 export interface AppSubpage {

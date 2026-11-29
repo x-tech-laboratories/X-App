@@ -156,6 +156,27 @@ describe("app page", () => {
     expect(screen.queryByRole("treeitem", { name: /Only/ })).toBeNull();
   });
 
+  it("folds a page's items under its row, each opening the page on its id", async () => {
+    device_page();
+    const own: AppPages = {
+      ...pages,
+      pages: [
+        { id: "devices", label: "Devices", view: (parts) => <p>{parts[0] ? `Device ${parts[0]}` : "Every device"}</p>, use_items: () => [{ id: "phone", label: "Pixel" }, { id: "tablet", label: "Tab" }] },
+        { id: "computer", label: "This computer", view: () => <p>Readings</p>, use_items: () => null },
+      ],
+    };
+    render(<AppView pages={own} />);
+
+    expect(await screen.findByText("Every device")).toBeTruthy();
+    expect(screen.getAllByRole("treeitem", { name: /Pixel/ }).length).toBeGreaterThan(0);
+
+    act(() => void (window.location.hash = "/devices/phone"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(await screen.findByText("Device phone")).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Pixel · Devices · X-Sample"));
+    window.location.hash = "";
+  });
+
   it("asks a browser to sign in to the server first", async () => {
     browser_page(null);
 
