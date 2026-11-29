@@ -24,6 +24,8 @@ export interface LocalNotificationsLike {
     }[];
   }): Promise<unknown>;
   addListener(event: "localNotificationActionPerformed", listener: (action: { notification: { extra?: unknown } }) => void): Promise<unknown>;
+  // Takes notices already shown off the screen, by id.
+  removeDeliveredNotifications?(options: { notifications: { id: number; title: string; body: string }[] }): Promise<void>;
 }
 
 // ── Notices ──────────────────────────────────────────────────────────────────

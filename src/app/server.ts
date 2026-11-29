@@ -24,6 +24,7 @@ import { AccountStore, holds_accounts, move_accounts } from "../server/account_s
 import { register_call_table } from "../server/call_table.ts";
 import { register_open_cors } from "../server/cors.ts";
 import { read_server_config } from "../server/config.ts";
+import { read_channels, type Channel } from "../server/notify/channels.ts";
 import { EventStream } from "../server/events.ts";
 import { register_mcp_route } from "../server/mcp.ts";
 import { register_plugin_files } from "../server/plugin_files.ts";
@@ -36,9 +37,10 @@ import { tidy_database, tidy_every_ms, type SqlDatabase } from "../sql.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { read_server_theme, type ServerTheme } from "../web/theme.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
+import { data_change_of, type DataChange } from "../sync_protocol.ts";
 import type { App, HostKind } from "./define.ts";
 import { call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
-import { notice_event, type AppNotice } from "./protocol.ts";
+import { notice_event, notice_withdrawn_event, type AppNotice } from "./protocol.ts";
 import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 
 
@@ -134,14 +136,22 @@ function adopt_schedule_file(app: App, database: SqlDatabase, file: string): voi
   rmSync(file, { force: true });
 }
 
-// What a change event carries: the tables written since the last one, or nothing when that cannot be told, as mid-restore.
-export function data_change_text(app: Pick<App, "take_data_change">, database: () => SqlDatabase): () => string {
+// What a change event carries: the tables written since the last one, or nothing when that cannot be told, as
+// mid-restore. after hears of each change as it is announced, such as the app's services following a setting.
+export function data_change_text(app: Pick<App, "take_data_change">, database: () => SqlDatabase, after?: (change: DataChange | null) => void): () => string {
   return () => {
+    let text = "";
     try {
-      return JSON.stringify(app.take_data_change(database()));
+      text = JSON.stringify(app.take_data_change(database()));
     } catch {
-      return "";
+      text = "";
     }
+    try {
+      after?.(data_change_of(text));
+    } catch (error) {
+      console.error(`after a change: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return text;
   };
 }
 
@@ -353,6 +363,14 @@ interface ServerConfig {
   remembered_seconds?: number;
   // A scheme pinned for every browser and Halon tokens set to other colours: { scheme: "dark", colors: { accent: "#7c3aed" } }.
   theme?: unknown;
+  // Where the server's notices go beside its pages, such as ntfy or a webhook, each secret read from a file.
+  notify_channels?: unknown;
+}
+
+// A notice the server passes on through each of its channels; a channel that fails is only logged.
+export function notify_through(channels: readonly Channel[], notice: AppNotice): void {
+  const level = notice.urgency === "critical" ? "warning" : "info";
+  for (const channel of channels) void channel({ title: notice.title, body: notice.body, level }).catch((error: unknown) => console.warn(`notify: ${error instanceof Error ? error.message : String(error)}`));
 }
 
 export interface RunServerOptions {
@@ -422,10 +440,11 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const oidc_settings = oidc_from_environment(prefix, options.env ?? process.env);
 
   // Every page hears of a change, whether a page or another device made it, and which tables it touched.
-  const changes = new EventStream({ change_data: data_change_text(app, opened.database) });
-
   // Answers the host tables and the app's routes once started; before then they say the server is still starting.
   let services: HostServices = no_services;
+  const changes = new EventStream({ change_data: data_change_text(app, opened.database, (change) => services.after_change?.(change)) });
+  // A mistake in a channel, or a secret file that cannot be read, stops the server starting.
+  const channels = read_channels(config.notify_channels, { name: "notify_channels" });
 
   // The server is one sync peer among the devices, kept beside the data so a restore leaves its pairings be; an app
   // whose server is the only copy keeps none.
@@ -482,8 +501,13 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
         back_up: opened.back_up,
         window_in_front: () => false,
         icon_path: null,
-        // The server shows no notice itself; the pages and phones working on it show them.
-        notify: (notice: AppNotice) => changes.send(JSON.stringify(notice), { event: notice_event }),
+        // The server shows no notice itself: it goes out through the config's channels, and the pages and phones
+        // working on the server show it.
+        notify: (notice: AppNotice) => {
+          notify_through(channels, notice);
+          changes.send(JSON.stringify(notice), { event: notice_event });
+        },
+        withdraw: (key) => changes.send(JSON.stringify(key), { event: notice_withdrawn_event }),
       })
     : no_services;
   opened.on_restore({ before: () => services.before_restore?.(), after: () => services.after_restore?.() });

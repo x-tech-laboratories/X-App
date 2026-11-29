@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { phone_notice_shower, portal_api, read_notice_switches } from "../src/app/web/portal.ts";
+import { phone_notice_shower, phone_notice_withdrawer, portal_api, read_notice_switches } from "../src/app/web/portal.ts";
 import type { LocalNotificationsLike } from "../src/phone_notices.ts";
 import { sample_app_with_tables } from "./app/sample_app.ts";
 
@@ -137,6 +137,17 @@ describe("a phone's notice switches", () => {
     expect(read_notice_switches(app, JSON.stringify({ done: false }))).toEqual({ notify_done: false });
     expect(read_notice_switches(app, JSON.stringify({ notify_done: false }))).toEqual({ notify_done: false });
     expect(read_notice_switches(app, "not json")).toEqual({ notify_done: true });
+  });
+
+  it("take a withdrawn notice off the screen and out of those still to show", async () => {
+    const cancelled: unknown[] = [];
+    const removed: unknown[] = [];
+    const notifications = { ...fake_notifications(), cancel: async (options: unknown) => void cancelled.push(options), removeDeliveredNotifications: async (options: unknown) => void removed.push(options) };
+
+    phone_notice_withdrawer(notifications)("job-1");
+
+    await vi.waitFor(() => expect(removed).toHaveLength(1));
+    expect(cancelled).toEqual(removed);
   });
 
   it("show a notice at once without an exact alarm", async () => {

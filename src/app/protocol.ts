@@ -108,10 +108,15 @@ export interface AppNotice {
   key: string;
   // A link of the app's own, opened on a click, such as x-dev://items/<id>; "" for none.
   url: string;
+  // How much it asks for attention; "normal" unless set.
+  urgency?: "low" | "normal" | "critical";
 }
 
 // The named event a host sends its pages with each notice.
 export const notice_event = "notice";
+
+// The named event a host sends its pages when a notice is taken back, its data the notice's key.
+export const notice_withdrawn_event = "notice_withdrawn";
 
 // Whether this device shows a notice of the kind given: its switch, where the app has one, or always.
 export function notice_is_on(kind: string, switches: Readonly<Record<string, boolean>>): boolean {

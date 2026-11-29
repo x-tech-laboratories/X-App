@@ -25,7 +25,7 @@ import { create_sync_peer, sync_device_methods } from "../sync_peer.ts";
 import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
 import { mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
-import { notice_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
+import { notice_event, notice_withdrawn_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
 import { create_remote_access, type RemoteAccess } from "./remote_access.ts";
 import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 import { build_server, call_body_limit, data_change_text, open_app_database, register_app_calls, watch_outside_changes } from "./server.ts";
@@ -52,8 +52,9 @@ export interface DaemonOptions {
   routes?: AppRoutes;
   // The built page other devices load from that address; out/renderer beside the daemon's own out/main unless set.
   web_folder?: string;
-  // Shows a notice on this computer's screen; notify-send unless a test hands in its own.
+  // Shows a notice on this computer's screen, and takes one back by its key; notify-send unless a test hands in its own.
   show_notice?: (notice: AppNotice) => void;
+  withdraw_notice?: (key: string) => void;
 }
 
 export interface Daemon {
@@ -73,11 +74,11 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // Backed up before an upgrade, before another copy replaces it, and daily, beside the database.
   const opened = open_app_database(app, database_path, join(profile, "backups"));
 
-  // Every window's event stream, told when the data changed or sync's status moved.
-  const changes = new EventStream({ change_data: data_change_text(app, opened.database) });
-
-  // The app's services once started, which answer its host tables and hear of sync's changes.
+  // The app's services once started, which answer its host tables and hear of every change.
   let services: HostServices = no_services;
+
+  // Every window's event stream, told when the data changed or sync's status moved.
+  const changes = new EventStream({ change_data: data_change_text(app, opened.database, (change) => services.after_change?.(change)) });
 
   // Server certificates the user trusted, such as a home server's self-signed one, handed to Node's own fetch.
   const certificates = create_certificate_trust({ file: join(profile, "trusted-certificates.json"), use_in_node: true });
@@ -143,13 +144,20 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // ── Notices ────────────────────────────────────────────────────────
 
   const notifier = new Notifier({ app_name: app.name, icons: options.icon_path ? { app: options.icon_path } : {}, on_error: (message) => console.error(`${app.id} notifications: ${message}`) });
-  const show_notice = options.show_notice ?? ((notice: AppNotice) => void notifier.show({ title: notice.title, body: notice.body, key: notice.key, ...(notice.url ? { url: notice.url } : {}), icon: "app" }));
+  const show_notice = options.show_notice ?? ((notice: AppNotice) => void notifier.show({ title: notice.title, body: notice.body, key: notice.key, urgency: notice.urgency ?? "normal", ...(notice.url ? { url: notice.url } : {}), icon: "app" }));
+  const withdraw_notice = options.withdraw_notice ?? ((key: string) => void notifier.dismiss({ key }));
 
   // Shown here where this computer's switch for its kind is on, and sent to every window, for those working on this
   // daemon from another computer to show there.
   function notify(notice: AppNotice): void {
     if (notice_is_on(notice.kind, read_desktop())) show_notice(notice);
     changes.send(JSON.stringify(notice), { event: notice_event });
+  }
+
+  // Taken back here and in every window that showed it.
+  function withdraw(key: string): void {
+    withdraw_notice(key);
+    changes.send(JSON.stringify(key), { event: notice_withdrawn_event });
   }
 
   // ── Other devices ──────────────────────────────────────────────────
@@ -274,6 +282,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       window_in_front: () => window_in_front,
       icon_path: options.icon_path ?? null,
       notify,
+      withdraw,
     });
   }
   // Devices signed in from elsewhere follow the restored data too.

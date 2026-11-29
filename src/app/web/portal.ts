@@ -12,7 +12,7 @@ import { local_connection_storage } from "../../web/connection_storage.ts";
 import { call_remote, follow_remote, type RemoteLink } from "../../web/remote_daemon.ts";
 import type { App } from "../define.ts";
 import { route_of_link } from "../links.ts";
-import { data_change_of, notice_event, notice_is_on, type AppNotice, type DataChange, type PageApi } from "../protocol.ts";
+import { data_change_of, notice_event, notice_is_on, notice_withdrawn_event, type AppNotice, type DataChange, type PageApi } from "../protocol.ts";
 import { host_tables_of, read_host_abilities } from "./hosts.ts";
 import type { PhoneLifecycle } from "./android.ts";
 
@@ -43,6 +43,15 @@ export function phone_notice_shower(plugin: LocalNotificationsLike, open_link: (
   void plugin.checkPermissions().then(({ display }) => (display === "granted" || display === "denied" ? undefined : plugin.requestPermissions()));
   return (notice) =>
     void plugin.schedule({ notifications: [{ id: notice_id(notice.key), title: notice.title, body: notice.body, extra: { url: notice.url }, isExactNotification: false }] }).catch((error: unknown) => console.error("could not show a notice", error));
+}
+
+// Takes a notice the host withdrew off the screen, and out of those still to show.
+export function phone_notice_withdrawer(plugin: LocalNotificationsLike): (key: string) => void {
+  return (key) => {
+    const notifications = [{ id: notice_id(key), title: "", body: "" }];
+    void plugin.cancel({ notifications }).catch(() => undefined);
+    void plugin.removeDeliveredNotifications?.({ notifications }).catch(() => undefined);
+  };
 }
 
 // ── Api ──────────────────────────────────────────────────────────────────────
@@ -89,6 +98,7 @@ export async function portal_api(app: App, options: PortalOptions): Promise<Page
     if (route) location.hash = route;
   };
   const show = options.notifications ? phone_notice_shower(options.notifications, open_link) : null;
+  const withdraw = options.notifications ? phone_notice_withdrawer(options.notifications) : null;
 
   if (link.daemon()) {
     follow_remote(
@@ -99,6 +109,7 @@ export async function portal_api(app: App, options: PortalOptions): Promise<Page
         else {
           const parsed: unknown = data === "" ? null : JSON.parse(data);
           if (event === notice_event && show && notice_is_on((parsed as AppNotice).kind, switches())) show(parsed as AppNotice);
+          if (event === notice_withdrawn_event && withdraw && typeof parsed === "string") withdraw(parsed);
           for (const listener of named.get(event) ?? []) listener(parsed);
         }
       },

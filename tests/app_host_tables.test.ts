@@ -283,12 +283,16 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
   let daemon: Daemon | null;
   let context: HostContext | null;
   const shown: AppNotice[] = [];
+  const withdrawn: string[] = [];
+  const changes: unknown[] = [];
 
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "x-libs-host-tables-"));
     socket_path = join(folder, "daemon.sock");
     context = null;
     shown.length = 0;
+    withdrawn.length = 0;
+    changes.length = 0;
   });
 
   afterEach(async () => {
@@ -304,9 +308,10 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
       default_peer_port: 0,
       web_folder: "/nonexistent",
       show_notice: (notice) => void shown.push(notice),
+      withdraw_notice: (key) => void withdrawn.push(key),
       services: (given) => {
         context = given;
-        return { stop: () => undefined, ...sample_table_services() };
+        return { stop: () => undefined, after_change: (change) => void changes.push(change), ...sample_table_services() };
       },
     });
   }
@@ -335,6 +340,21 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
     context!.notify({ ...notice, key: "job-2" });
     await until(() => seen.length > 1);
     expect(shown).toHaveLength(1);
+    stop();
+  });
+
+  it("takes a notice back here and in every window, and tells the services of each change", async () => {
+    await start();
+    const seen: string[] = [];
+    const stop = follow_daemon_events(socket_path, "/api/events", (event, data) => event === "notice_withdrawn" && seen.push(data));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    context!.withdraw("job-1");
+    context!.wrote();
+    await until(() => seen.length > 0);
+    expect(withdrawn).toEqual(["job-1"]);
+    expect(JSON.parse(seen[0]!)).toBe("job-1");
+    expect(changes).toHaveLength(1);
     stop();
   });
 

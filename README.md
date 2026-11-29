@@ -254,9 +254,14 @@ An app whose work needs a computer, such as one that runs programs on checkouts,
 - **Host tables**: `host_tables: { stages: { hosts: ["server", "desktop"], api: stages_api } }` names calls the hosts
   answer themselves; the services return `tables: { stages: { methods, elsewhere } }`. The page reaches them with
   `host_table("stages")`, null where the host it works on does not answer them or does not let its viewer.
-- **Notices**: `context.notify({ kind, title, body, key, url })` from the services; the desktop daemon shows it where
-  `notify_<kind>` in `desktop_settings` is on, and every window and phone working on that host from elsewhere shows it
-  by its own switch.
+- **Notices**: `context.notify({ kind, title, body, key, url, urgency })` from the services; the desktop daemon shows it
+  where `notify_<kind>` in `desktop_settings` is on, and every window and phone working on that host from elsewhere
+  shows it by its own switch. The server sends it through the channels its config's `notify_channels` lists (ntfy,
+  webhook, mail or Apprise). `context.withdraw(key)` takes it back wherever it shows, such as a call that stopped ringing.
+- **Following changes**: the services' `after_change(change)` runs after every change the pages hear of, whoever made
+  it, with the synced tables written when known, such as to follow a setting; `after_remote_change` runs only for sync's.
+- **Plugins**: the services load `context.plugins_folder`; on the server the page loads the plugins' web sides from
+  `/api/plugins/index.json`.
 - **Other devices**: `remote_access: true` lets the daemon serve its calls and host tables on the network, and
   `phone: "portal"` makes the phone a window onto a host chosen under Connections, keeping no data, its notices shown
   through `phone_notifications` (Capacitor's `LocalNotifications`).
@@ -277,7 +282,10 @@ The rest of an app's files are short calls into X-App too:
   An app with git dependencies names each lock entry's https URL in `git_dependencies`, which the packages fetch and
   copy in, and `link_scheme`, such as `"codex"`, makes the desktop entry open its links; `desktop_path`, such as
   `pkgs: [ pkgs.libnotify ]`, puts programs the desktop app runs on its PATH, and `state_name` keeps an older service's
-  data folder `/var/lib/<state_name>`, and `server_config`, such as `dir: { stages_folder = "${dir}/stages"; }`, adds the app's own keys to the server's config file; `sources`, such as `[ "src/core" "src/monitors" ]`, are more folders the server package runs from, and `programs`, such as `{ x-monitor-agent = "src/agent/main.ts"; }`, more commands it installs; the module's `settings` option adds keys of the machine's own to that file, winning over the module's; the desktop wrapper sets
+  data folder `/var/lib/<state_name>`, and `server_config`, such as `dir: { stages_folder = "${dir}/stages"; }`, adds the app's own keys to the server's config file; `sources`, such as `[ "src/core" "src/monitors" ]`, are more folders the server package runs from, and `programs`, such as `{ x-monitor-agent = "src/agent/main.ts"; }`, more commands it installs; `native_modules`, such as `[ "usocket" ]`, are built for Node in the server package and for Electron in the desktop one;
+  the module's `notifyChannels` and `settings` options add to that file, `settings` with keys of the machine's own,
+  winning over the module's, so an app's own module can set its keys from options of its own, its credentials and
+  firewall ports merging as in any module; the desktop wrapper sets
   `<PREFIX>_LAUNCHER` so the login entry runs the installed command. `android_emulator_shell nixpkgs system app` adds an
   Android 36 emulator to the Android shell, with `<name>-emulator` to start it and `<name>-emulator-install` to build
   and open the app on it, never on a connected phone.
