@@ -10,7 +10,9 @@ import { run_desktop, type DesktopOptions, type ElectronLike, type TrayTools } f
 import { daemon_socket_path } from "../src/local_daemon.ts";
 import { run_preload } from "../src/app/preload.ts";
 import { route_of_link } from "../src/app/links.ts";
-import { sample_app, sample_app_with_mcp } from "./app/sample_app.ts";
+import { sample_app, sample_app_with_mcp, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
+import { call_daemon } from "../src/local_daemon.ts";
+import { free_port } from "../src/test_helpers.ts";
 
 // ============================================================================
 // A fake Electron
@@ -482,6 +484,71 @@ describe("app preload", () => {
 
     run_preload(sample_app, { contextBridge: { exposeInMainWorld: (name) => void exposed.push(name) }, ipcRenderer: { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() } });
 
-    expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_events"]);
+    expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_host", "x_sample_events"]);
+  });
+});
+
+// ============================================================================
+// Host tables, notices and other devices
+// ============================================================================
+
+describe("app desktop window with host tables", { timeout: 30_000 }, () => {
+  const run_with_tables = (fake: Fake, daemon: ReturnType<typeof fake_daemon>, options: Partial<DesktopOptions> = {}) =>
+    run_desktop(sample_app_with_tables, fake.electron, { main_dir, argv: [], env: {}, cwd: profile, start_daemon: daemon.start_daemon, call_daemon: daemon.call_daemon, set_autostart: daemon.set_autostart, ...options });
+
+  it("passes each host table, who may connect and what the daemon lets it reach to this computer's daemon", async () => {
+    const database_path = join(profile, "dev-data", "sample.db");
+    const daemon = await start_daemon(sample_app_with_tables, { database_path, socket_path: daemon_socket_path({ app: "x-sample", data_file: database_path }), on_stopped: () => undefined, default_peer_port: 0, services: () => ({ stop: () => undefined, ...sample_table_services() }) });
+    quitters.push(() => void daemon?.shut_down());
+    const fake = fake_electron();
+    const socket = fake_daemon();
+    run_with_tables(fake, socket, { env: { X_SAMPLE_USER_DATA: "dev-data" } });
+    await until(() => fake.handlers.size > 0);
+
+    expect(await fake.handlers.get("x_sample_files:add_file")!(from_page(), "a.txt")).toMatchObject({ ok: true });
+    expect(await fake.handlers.get("x_sample_files:list_files")!(from_page())).toEqual({ ok: true, result: ["a.txt"] });
+    expect(await fake.handlers.get("x_sample_host:get_host_abilities")!(from_page())).toEqual({ ok: true, result: { admin: true, tables: ["files", "jobs", "status", "keys"] } });
+    // The tables kept to this computer and who may connect always go to its own daemon over the socket.
+    await fake.handlers.get("x_sample_keys:get_key")!(from_page());
+    await fake.handlers.get("x_sample_remote:get_remote_access")!(from_page());
+    expect(socket.calls.map((each) => each.path)).toEqual(expect.arrayContaining(["/api/keys/get_key", "/api/remote/get_remote_access"]));
+  });
+
+  it("picks a folder in the system's dialog, and hands the daemon the app's own environment", async () => {
+    const fake = fake_electron();
+    const show = vi.fn(async () => ({ canceled: false, filePaths: ["/home/me/code"] }));
+    (fake.electron.dialog as { showOpenDialog?: unknown }).showOpenDialog = show;
+    const daemon = fake_daemon();
+    run_with_tables(fake, daemon, { daemon_env: ({ is_own_profile, path }): Record<string, string> => (is_own_profile ? {} : { X_SAMPLE_STAGES: join(path, "stages") }), env: { X_SAMPLE_USER_DATA: "dev-data" } });
+    await until(() => fake.handlers.size > 0);
+
+    expect(await fake.handlers.get("x_sample_desktop:pick_folder")!(from_page(), "/home/me")).toEqual({ ok: true, result: "/home/me/code" });
+    expect(show).toHaveBeenCalledWith({ properties: ["openDirectory"], defaultPath: "/home/me" });
+    expect(daemon.start_daemon).toHaveBeenCalledWith(expect.objectContaining({ env: expect.objectContaining({ X_SAMPLE_STAGES: join(profile, "dev-data", "stages") }) }));
+  });
+
+  it("shows the notices of a daemon on another computer by this computer's own switches, but leaves its own daemon's to it", async () => {
+    // The other computer's daemon, letting this one connect as its admin.
+    const other = mkdtempSync(join(tmpdir(), "x-libs-app-other-"));
+    let notify: ((notice: { kind: string; title: string; body: string; key: string; url: string }) => void) | null = null;
+    const remote_daemon = await start_daemon(sample_app_with_tables, { database_path: join(other, "sample.db"), socket_path: join(other, "daemon.sock"), on_stopped: () => undefined, default_peer_port: 0, web_folder: "/nonexistent", show_notice: () => undefined, services: (context) => ((notify = context.notify), { stop: () => undefined }) });
+    quitters.push(() => void remote_daemon?.shut_down().then(() => rmSync(other, { recursive: true, force: true })));
+    const port = await free_port();
+    await call_daemon(join(other, "daemon.sock"), "/api/remote/set_remote_admin", ["root", "a long enough password"]);
+    await call_daemon(join(other, "daemon.sock"), "/api/remote/set_remote_access", [{ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" }]);
+
+    const fake = fake_electron();
+    const shown: string[] = [];
+    run_with_tables(fake, fake_daemon({ show_tray_icon: false, keep_running_in_background: true, start_at_login: true, notify_done: true }), { show_notice: (notice) => void shown.push(notice.title) });
+    await until(() => fake.handlers.size > 0);
+    const added = (await fake.handlers.get("x_sample_connections:add_connection")!(from_page(), `http://127.0.0.1:${port}`, { name: "root", password: "a long enough password" })) as { result: { connections: { id: string; kind: string }[] } };
+    const id = added.result.connections.find((each) => each.kind === "remote")!.id;
+    await fake.handlers.get("x_sample_connections:choose_connection")!(from_page(), id);
+
+    for (let tries = 0; tries < 100 && shown.length === 0; tries++) {
+      notify!({ kind: "done", title: "Job done", body: "", key: "job-1", url: "" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(shown[0]).toBe("Job done");
   });
 });

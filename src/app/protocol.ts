@@ -8,6 +8,7 @@ import type { CertificateClient } from "../certificate_protocol.ts";
 import type { ConnectionClient } from "../connection_protocol.ts";
 import type { LocalMcpClient } from "../local_mcp_protocol.ts";
 import type { Client } from "../electron/bridge.ts";
+import type { RemoteAccessClient } from "../remote_access_protocol.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../sync_protocol.ts";
 import type { DataChange } from "../sync_protocol.ts";
 
@@ -57,6 +58,8 @@ export interface DesktopMethods {
   // This computer's database file and backups folder, and showing either in the file manager.
   get_data_paths: () => DataPaths;
   show_data_path: (which: keyof DataPaths) => void;
+  // A folder the user picks in the system's dialog, starting from the one given, or null when they cancel.
+  pick_folder: (current: string) => string | null;
 }
 
 export interface DataPaths {
@@ -64,7 +67,7 @@ export interface DataPaths {
   backups: string;
 }
 
-export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path"] as const satisfies readonly (keyof DesktopMethods)[];
+export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder"] as const satisfies readonly (keyof DesktopMethods)[];
 
 // What the daemon answers about itself: its settings, stopping, and whether a window is in front, which the window tells.
 export interface DaemonMethods {
@@ -72,6 +75,46 @@ export interface DaemonMethods {
   set_desktop_setting: (key: keyof DesktopSettings, value: boolean) => void;
   stop_daemon: () => void;
   set_window_in_front: (in_front: boolean) => void;
+}
+
+// ── Host abilities ───────────────────────────────────────────────────────────
+
+// What the host a page works on lets the one asking reach.
+export interface HostAbilities {
+  // Whether they hold the top role there, which reaches its backups and the tables only an admin may; always on this
+  // computer's own daemon and phone.
+  admin: boolean;
+  // The host tables it answers and they may reach, by name.
+  tables: string[];
+}
+
+export interface HostAbilityMethods {
+  get_host_abilities: () => HostAbilities;
+}
+
+export const host_ability_method_names = ["get_host_abilities"] as const satisfies readonly (keyof HostAbilityMethods)[];
+
+// ── Notices ──────────────────────────────────────────────────────────────────
+
+// Something the app's services tell the user of, such as a long job that finished: the desktop daemon shows it on its
+// computer, and every window and phone working on that host from elsewhere shows it too, each where its own switch
+// `notify_<kind>` is on.
+export interface AppNotice {
+  kind: string;
+  title: string;
+  body: string;
+  // A newer notice with the same key replaces the older, such as one per item.
+  key: string;
+  // A link of the app's own, opened on a click, such as x-dev://items/<id>; "" for none.
+  url: string;
+}
+
+// The named event a host sends its pages with each notice.
+export const notice_event = "notice";
+
+// Whether this device shows a notice of the kind given: its switch, where the app has one, or always.
+export function notice_is_on(kind: string, switches: Readonly<Record<string, boolean>>): boolean {
+  return switches[`notify_${kind}`] ?? true;
 }
 
 // ── The page's api ───────────────────────────────────────────────────────────
@@ -102,6 +145,18 @@ export interface PageApi<Methods extends Record<keyof Methods, (...args: never[]
   desktop?: Client<DesktopMethods>;
   // Set on the desktop while it works on this computer's daemon, when the app serves its own MCP endpoint there.
   local_mcp?: LocalMcpClient;
+  // The host tables the host the page works on answers, each by name, the ones its viewer may reach alone.
+  tables?: Readonly<Record<string, Client<Record<string, (...args: never[]) => unknown>>>>;
+  // Whether the viewer is an admin on that host, which a browser and a phone working elsewhere are only sometimes.
+  admin?: boolean;
+  // Set on the desktop while it works on this computer's daemon, when the app lets other devices connect to it.
+  remote_access?: RemoteAccessClient;
+  // Set when the host runs on the computer showing the page, so a folder can be picked in its own dialog.
+  daemon_is_here?: boolean;
+  // Which kinds of notice a phone working on a host elsewhere shows, kept on the phone.
+  notice_switches?: { get: () => Promise<Record<string, boolean>>; set: (key: string, on: boolean) => Promise<void> };
+  // Reads again what the host lets the page reach, such as once a browser signed in.
+  reread_abilities?: () => Promise<Pick<PageApi, "admin" | "tables">>;
   // Runs whenever the data changed somewhere else, naming the synced tables written when it can; returns the function that stops listening.
   on_change: (listener: (change: DataChange | null) => void) => () => void;
   // Runs whenever the app's services emit the named event, with its data; unset where no services run, as on a phone.

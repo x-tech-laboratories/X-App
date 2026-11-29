@@ -2,9 +2,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { desktop_api, is_android, is_desktop, web_api } from "../src/app/web/hosts.ts";
-import { calls, data_watch, page, page_hooks, set_page_api } from "../src/app/web/page.ts";
+import { calls, data_watch, host_table, page, page_hooks, set_page_api, set_page_reach } from "../src/app/web/page.ts";
 import { LoginNeeded } from "../src/web/states.ts";
-import { sample_app, sample_app_with_mcp } from "./app/sample_app.ts";
+import { sample_app, sample_app_with_mcp, sample_app_with_tables } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -222,5 +222,69 @@ describe("the page's api", () => {
     expect(bumped).toHaveBeenCalledTimes(2);
     expect(page().host).toBe("web");
     expect(page_hooks().calls()).toBe(calls());
+  });
+});
+
+// ============================================================================
+// Host tables
+// ============================================================================
+
+describe("host tables on the page", () => {
+  const tables_app = sample_app_with_tables;
+
+  it("on the desktop, are the ones the daemon in use lets the page reach, with who may connect on this computer's own", async () => {
+    expose("local");
+    const exposed = {
+      x_sample_host: { get_host_abilities: vi.fn(async () => ({ admin: true, tables: ["files", "keys", "unknown"] })) },
+      x_sample_files: { list_files: vi.fn(async () => ["a.txt"]) },
+      x_sample_keys: { get_key: vi.fn(async () => "key-1") },
+      x_sample_remote: { get_remote_access: vi.fn() },
+    };
+    Object.assign(window, exposed);
+    window_keys.push(...Object.keys(exposed));
+
+    const api = await desktop_api(tables_app);
+
+    expect(Object.keys(api.tables!)).toEqual(["files", "keys"]);
+    expect(api.admin).toBe(true);
+    expect(api.daemon_is_here).toBe(true);
+    expect(api.remote_access).toBe(exposed.x_sample_remote);
+    set_page_api(api);
+    const before = data_watch.version();
+    expect(await host_table<{ list_files: () => string[] }>("files")!.list_files()).toEqual(["a.txt"]);
+    expect(data_watch.version()).toBe(before);
+    expect(host_table("jobs")).toBeNull();
+  });
+
+  it("on the desktop, are none and leave who may connect out on another computer's daemon that cannot be asked", async () => {
+    expose("home-server");
+    const exposed = { x_sample_host: { get_host_abilities: vi.fn(async () => Promise.reject(new Error("refused"))) }, x_sample_remote: { get_remote_access: vi.fn() } };
+    Object.assign(window, exposed);
+    window_keys.push(...Object.keys(exposed));
+
+    const api = await desktop_api(tables_app);
+
+    expect(api.tables).toEqual({});
+    expect(api.admin).toBe(false);
+    expect(api.daemon_is_here).toBe(false);
+    expect(api.remote_access).toBeUndefined();
+  });
+
+  it("in a browser, are read from the server, a write telling the page's views", async () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const fetch = vi.fn(async (path: string) => (path.endsWith("get_host_abilities") ? new Response(JSON.stringify({ admin: true, tables: ["files", "status"] })) : new Response(null, { status: 204 })));
+    vi.stubGlobal("fetch", fetch);
+
+    const api = web_api(tables_app);
+    expect(api.tables).toEqual({});
+    const reach = await api.reread_abilities!();
+    expect(reach.admin).toBe(true);
+    expect(Object.keys(reach.tables!)).toEqual(["files", "status"]);
+    set_page_api(api);
+    set_page_reach(reach);
+    const before = data_watch.version();
+    await host_table<{ add_file: (name: string) => void }>("files")!.add_file("a.txt");
+    expect(fetch).toHaveBeenLastCalledWith("api/files/add_file", expect.objectContaining({ body: JSON.stringify(["a.txt"]) }));
+    expect(data_watch.version()).toBe(before + 1);
   });
 });

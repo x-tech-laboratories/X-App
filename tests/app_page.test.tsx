@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppView, render_app } from "../src/app/web/app_page.tsx";
@@ -8,7 +9,7 @@ import type { AppPages } from "../src/app/web/settings_page.tsx";
 import { set_page_api } from "../src/app/web/page.ts";
 import type { PageApi } from "../src/app/protocol.ts";
 import { HomeIcon } from "../src/web/react/icons.tsx";
-import { sample_app } from "./app/sample_app.ts";
+import { sample_app, sample_app_with_tables } from "./app/sample_app.ts";
 
 afterEach(() => {
   cleanup();
@@ -151,7 +152,7 @@ describe("app page", () => {
     render(<AppView pages={pages} />);
 
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
-    expect(screen.queryByText("Every note")).toBeNull();
+    expect(screen.queryByText("Every note")?.outerHTML ?? null).toBeNull();
   });
 
   it("shows a signed-in browser its pages and its account", async () => {
@@ -231,5 +232,49 @@ describe("app page theme and sidebar", () => {
     const on_change = vi.fn();
     const { container } = render(<AppView pages={{ ...pages, use_chrome: () => ({ sidebar_width: { default_width: 300, min: 200, max: 400, width: 320, on_change } }) }} />);
     await waitFor(() => expect(within(container).getAllByRole("separator", { name: /sidebar/i }).map((each) => each.getAttribute("aria-valuenow"))).toEqual(["320"]));
+  });
+});
+
+// ============================================================================
+// A phone that keeps no data
+// ============================================================================
+
+describe("app page on a phone that keeps no data", () => {
+  const portal_pages: AppPages = { ...pages, app: sample_app_with_tables };
+  const connections = (current: string | null) => ({ list_connections: vi.fn(async () => ({ connections: [], current })), add_connection: vi.fn(), rename_connection: vi.fn(), remove_connection: vi.fn(), choose_connection: vi.fn() });
+
+  it("asks for the computer it works on before anything else", async () => {
+    set_page_api({ host: "android", calls, device: null, backups: null, connections: connections(null), on_change: () => () => undefined });
+    const { container } = render(<AppView pages={portal_pages} />);
+
+    expect(await within(container).findByText("Connect to X-Sample")).toBeTruthy();
+    expect(within(container).queryByText("Every note")).toBeNull();
+  });
+
+  it("opens on its pages once a computer is chosen", async () => {
+    set_page_api({ host: "android", calls, device: null, backups: null, connections: connections("home"), on_change: () => () => undefined });
+    render(<AppView pages={portal_pages} />);
+
+    expect(await screen.findByText("Every note")).toBeTruthy();
+  });
+});
+
+describe("app page views", () => {
+  it("keep a view's state between route parts its view_key names alike", async () => {
+    device_page();
+    let mounts = 0;
+    function Counted({ parts }: { parts: string[] }) {
+      const [mounted] = useState(() => ++mounts);
+      return <p>Mounted {mounted} at {parts.join("/") || "start"}</p>;
+    }
+    const keyed: AppPages = { ...pages, pages: [{ id: "notes", label: "Notes", view: (parts) => <Counted parts={parts} />, view_key: (parts) => (parts[0] === "board" || parts[0] === "list" ? "" : parts.join("/")) }] };
+    window.location.hash = "#/notes/board";
+    const { container } = render(<AppView pages={keyed} />);
+    expect(await within(container).findByText("Mounted 1 at board")).toBeTruthy();
+
+    act(() => void (window.location.hash = "#/notes/list"));
+    expect(await within(container).findByText("Mounted 1 at list")).toBeTruthy();
+    act(() => void (window.location.hash = "#/notes/n1"));
+    expect(await within(container).findByText("Mounted 2 at n1")).toBeTruthy();
   });
 });

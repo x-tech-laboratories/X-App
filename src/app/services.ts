@@ -7,7 +7,10 @@
 
 import { DatabaseSync } from "node:sqlite";
 
+import type { FastifyInstance } from "fastify";
+
 import type { App } from "./define.ts";
+import type { AppNotice } from "./protocol.ts";
 
 // ── Context ──────────────────────────────────────────────────────────────────
 
@@ -28,6 +31,9 @@ export interface HostContext {
   declared_file: string;
   // Tells every page the data changed, but the one whose client id is given.
   announce: (client_id?: string) => void;
+  // After the services wrote to the database themselves rather than through a call: the features catch up, the
+  // versions are recorded and every page hears of it.
+  wrote: () => void;
   // Sends every page a named event with its data, such as a reply as it is written.
   emit: (event: string, data: unknown) => void;
   // A database file of the app's own beside the main one, such as an index: never backed up, closed on stop.
@@ -38,6 +44,16 @@ export interface HostContext {
   window_in_front: () => boolean;
   // The app's icon for a notification, which the desktop app hands its daemon; null on the server.
   icon_path: string | null;
+  // Tells the user: the desktop daemon shows it where this computer's switch for its kind is on, and every page
+  // working on this host from elsewhere hears of it to show it there; the server only passes it on.
+  notify: (notice: AppNotice) => void;
+}
+
+// What answers one of the app's host tables: its calls, and the same calls as a caller elsewhere reaches them, such as
+// refusing what only this computer's own user may change.
+export interface ServedTable {
+  methods: object;
+  elsewhere?: object;
 }
 
 export interface HostServices {
@@ -45,9 +61,24 @@ export interface HostServices {
   before_restore?: () => void;
   after_restore?: () => void;
   stop: () => void | Promise<void>;
+  // What answers each of the app's host tables this host serves, by name.
+  tables?: Readonly<Record<string, ServedTable>>;
+  // Anything else the app's own routes need from its services, such as a webhook's receiver.
+  own?: unknown;
+  // After changes from another device arrived by sync, such as to act on what a paired server took in.
+  after_remote_change?: () => void;
 }
 
 export type StartServices = (context: HostContext) => HostServices | Promise<HostServices>;
+
+// ── Routes ───────────────────────────────────────────────────────────────────
+
+// Routes of the app's own beside its calls on the web server and a daemon other devices connect to, such as one that
+// takes a forge's webhooks; each open path is reached without signing in, so the route checks its caller itself.
+export interface AppRoutes {
+  open_paths?: readonly string[];
+  register: (server: FastifyInstance, services: () => HostServices) => void | Promise<void>;
+}
 
 // ── Files ────────────────────────────────────────────────────────────────────
 

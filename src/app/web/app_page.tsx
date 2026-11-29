@@ -5,12 +5,13 @@
 
 import "@x-tech-laboratories/halon/halon-tokens.css";
 import "@x-tech-laboratories/halon/halon.css";
-import { Fragment, useEffect, useMemo, useRef } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
 import { AccountView, UsersView } from "../../web/react/accounts.tsx";
 import { SyncCertificatePrompt } from "../../web/react/certificates.tsx";
+import { ConnectionSettings } from "../../web/react/connections.tsx";
 import { PageHeading } from "../../web/react/layout.tsx";
 import { Shell, use_route, type ShellSection, type ShellView } from "../../web/react/shell.tsx";
 import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
@@ -19,7 +20,7 @@ import { local_theme_storage, theme_choice, type Theme, type ThemeChoice } from 
 import type { App } from "../define.ts";
 import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
-import { calls, data_watch, page, set_page_api, use_settings } from "./page.ts";
+import { calls, data_watch, page, set_page_api, set_page_reach, use_settings } from "./page.ts";
 import { SettingsView, type AppPages } from "./settings_page.tsx";
 
 export type { AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
@@ -108,7 +109,7 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   const children = shown?.children && shown.children.length > 1 ? shown.children : [];
   const subpage = children.find((child) => child.id === rest[0]) ?? children[0];
   const label = shown ? (subpage ? `${subpage.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings";
-  const view_key = route.parts.join("/");
+  const view_key = shown?.view_key ? [section, shown.view_key(rest)].join("/") : route.parts.join("/");
   const chrome = pages.use_chrome?.(route.parts) ?? {};
   const theme = use_theme(app);
 
@@ -163,14 +164,44 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
 // A browser reaches the server's data, so it signs in; the desktop and phone apps keep their own and sign in only to sync.
 function BrowserApp({ pages }: { pages: AppPages }) {
   const { account, refresh, sign_out } = use_account(accounts);
+  // What the server lets this viewer reach is read again once they are signed in, as it was read before.
+  const [reach_read, set_reach_read] = useState<string | null>(null);
+  const signed_in_as = account.state === "signed_in" ? account.me.name : null;
+  useEffect(() => {
+    if (signed_in_as === null || reach_read === signed_in_as) return;
+    void (page().reread_abilities?.() ?? Promise.resolve({})).then((reach) => {
+      set_page_reach(reach);
+      set_reach_read(signed_in_as);
+    });
+  }, [signed_in_as, reach_read]);
   if (account.state === "checking") return null;
+  if (signed_in_as !== null && reach_read !== signed_in_as && page().reread_abilities) return null;
   if (account.state === "signed_out") return <SignInForm client={accounts} title={pages.app.name} icon={pages.brand_icon ?? "icon.svg"} on_signed_in={refresh} />;
   return <Pages pages={pages} account={{ me: account.me, refresh, sign_out }} />;
 }
 
+// A phone that keeps no data and has no host yet adds one before anything else.
+function FirstConnection({ pages }: { pages: AppPages }) {
+  const { connections, certificates } = page();
+  const { app } = pages;
+  return (
+    <Shell brand={app.name} brand_icon={pages.brand_icon ?? "icon.svg"} theme={theme_choice(local_theme_storage(`${app.id}-theme`))}>
+      <PageHeading title={`Connect to ${app.name}`} subtitle={`Add the computer this phone works on, with its address and an admin's name and password. Turn on Let other devices connect in its Settings first.`} />
+      <ConnectionSettings client={connections!} certificates={certificates} placeholder={app.server_example} />
+    </Shell>
+  );
+}
+
 // A device that syncs asks to trust its server's certificate whenever sync fails over it.
 function DeviceApp({ pages }: { pages: AppPages }) {
-  const { certificates, device } = page();
+  const { certificates, connections, device, host } = page();
+  const portal = host === "android" && pages.app.phone === "portal" && connections !== undefined;
+  const [has_host, set_has_host] = useState<boolean | null>(portal ? null : true);
+  useEffect(() => {
+    if (portal) void connections!.list_connections().then((view) => set_has_host(view.current !== null), () => set_has_host(true));
+  }, [portal, connections]);
+  if (has_host === null) return null;
+  if (!has_host) return <FirstConnection pages={pages} />;
   return <>
     {device && certificates && <SyncCertificatePrompt device={device} certificates={certificates} subscribe={(listener) => data_watch.subscribe(listener)} />}
     <Pages pages={pages} account={null} />
@@ -184,8 +215,13 @@ export function AppView({ pages }: { pages: AppPages }) {
 // ── Start ────────────────────────────────────────────────────────────────────
 
 // The phone's code loads only on the phone, so a browser never fetches SQLite.
-async function host_api(app: App, phone_services: AppPages["phone_services"]): Promise<PageApi> {
+async function host_api(app: App, pages: AppPages): Promise<PageApi> {
   if (is_desktop(app)) return desktop_api(app);
+  if (is_android() && app.phone === "portal") {
+    const [{ portal_api }, { App: CapacitorApp }] = await Promise.all([import("./portal.ts"), import("@capacitor/app")]);
+    return portal_api(app, { lifecycle: CapacitorApp, ...(pages.phone_notifications ? { notifications: await pages.phone_notifications() } : {}) });
+  }
+  const phone_services = pages.phone_services;
   if (is_android()) {
     const { android_api } = await import("./android.ts");
     return android_api(app, phone_services ? { services: await phone_services() } : {});
@@ -195,7 +231,8 @@ async function host_api(app: App, phone_services: AppPages["phone_services"]): P
 
 // Starts the page on whichever host it runs: the desktop app, the phone app or a browser.
 export async function render_app(pages: AppPages & { app: App }, root: HTMLElement = document.getElementById("app")!): Promise<void> {
-  const api = await host_api(pages.app, pages.phone_services);
+  const api = await host_api(pages.app, pages);
+  if (api.reread_abilities) Object.assign(api, await api.reread_abilities());
   set_page_api(api);
   // A link the desktop app was opened with, or a tray row, opens its page.
   api.on_event?.("open", (route) => {

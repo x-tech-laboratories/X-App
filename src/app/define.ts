@@ -20,7 +20,8 @@ import { migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { create_sync_engine, type SyncedTable } from "../sync_engine.ts";
 import { backup_method_names } from "../backups.ts";
 import { peer_listening_method_names, sync_device_method_names, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
-import { desktop_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec } from "./protocol.ts";
+import { remote_access_method_names, type RemoteAccessMethods } from "../remote_access_protocol.ts";
+import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
 
 // ── Features ─────────────────────────────────────────────────────────────────
 
@@ -59,6 +60,26 @@ export function define_feature<Methods extends Record<string, StoreMethod>>(feat
 export function is_read_only(method: string): boolean {
   return /^(list|get|search|lookup|export)_/.test(method);
 }
+
+// ── Host tables ──────────────────────────────────────────────────────────────
+
+// Where an app's work runs beside its data: the web server, or the desktop app's daemon.
+export type HostKind = "server" | "desktop";
+
+// A table of the app's own calls that a host answers itself rather than on the database, such as files it keeps or
+// programs it runs. Its calls are described here, so every host, the page, MCP and OpenAPI know them; the app's
+// services hand in what answers them as they start.
+export interface HostTable<Methods = Record<string, (...args: never[]) => unknown>> {
+  api: ApiSpec<Methods>;
+  // The hosts that answer it.
+  hosts: readonly HostKind[];
+  // Who reaches it from the network or MCP: the top role alone ("admin", the default), anyone signed in ("any"), or
+  // nobody, so only this computer's own window reaches it over the daemon's socket ("none").
+  network?: "admin" | "any" | "none";
+}
+
+// The path a host table's calls are posted under, such as /api/stages/.
+const host_table_route = (name: string) => `/api/${name}/`;
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -124,6 +145,14 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // Keeps the light, dark or system theme as a synced setting, theme, so every device shows the one picked last;
   // otherwise each browser and window keeps its own.
   synced_theme?: boolean;
+  // Tables of calls the hosts answer themselves, by name, such as "stages" for /api/stages/<call>.
+  host_tables?: Readonly<Record<string, HostTable>>;
+  // The desktop daemon's "Let other devices connect": its calls, and its host tables but those kept to this computer,
+  // served on its own address behind a sign-in for the admins this computer adds.
+  remote_access?: boolean;
+  // "portal" makes the phone a window onto a daemon or server chosen under Connections, keeping no data of its own,
+  // such as for an app whose work needs a computer; a phone keeps its own synced copy unless set.
+  phone?: "device" | "portal";
 }
 
 // The settings every app keeps: how long its history reaches back, and this device's backup schedule.
@@ -167,6 +196,11 @@ export interface AppBridges<Methods extends Record<keyof Methods, (...args: neve
   connections: Bridge<ConnectionMethods>;
   local_mcp: Bridge<LocalMcpMethods>;
   events: EventsBridge<AppEvents>;
+  // What the host the page works on lets it reach: whether it is an admin there, and which host tables it answers.
+  host: Bridge<HostAbilityMethods>;
+  remote_access: Bridge<RemoteAccessMethods>;
+  // One per host table, by its name.
+  host_tables: Readonly<Record<string, Bridge<Record<string, (...args: never[]) => unknown>>>>;
 }
 
 export function define_app<const Features extends readonly Feature[]>(options: AppOptions<Features>) {
@@ -299,6 +333,14 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     return Object.fromEntries(bound);
   }
 
+  // After the app's own work wrote to the database outside a call, such as a job's progress: the features catch up and
+  // the versions are recorded, as after a call that writes.
+  function record_writes(database: SqlDatabase): void {
+    for (const feature of features) feature.after_write?.(database);
+    for (const history of histories) history.record(database);
+    prune_daily(database);
+  }
+
   // What MCP offers: the app's own tools when it has them, otherwise the page's calls.
   const tools = options.tools;
   const mcp = {
@@ -366,7 +408,27 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     // The desktop app's own MCP endpoint, for AI clients on the same computer.
     local_mcp: define_bridge<LocalMcpMethods>(`${prefix}_local_mcp`, local_mcp_method_names),
     events: define_events<AppEvents>(`${prefix}_events`),
+    host: define_bridge<HostAbilityMethods>(`${prefix}_host`, host_ability_method_names),
+    // Letting other devices reach this computer's daemon, answered over its socket alone.
+    remote_access: define_bridge<RemoteAccessMethods>(`${prefix}_remote`, remote_access_method_names),
+    host_tables: Object.fromEntries(Object.entries(options.host_tables ?? {}).map(([name, table]) => [name, define_bridge(`${prefix}_${name}`, Object.keys(table.api) as never)])),
   };
+
+  // ── Host tables ──────────────────────────────────────────────────────
+
+  const host_tables: Readonly<Record<string, HostTable>> = options.host_tables ?? {};
+
+  // The tables a kind of host answers, and of those, the ones the network and MCP reach.
+  function tables_on(kind: HostKind, from_network: boolean): string[] {
+    return Object.entries(host_tables)
+      .filter(([, table]) => table.hosts.includes(kind) && !(from_network && table.network === "none"))
+      .map(([name]) => name);
+  }
+
+  // The table one of the host tables' calls belongs to, or null for any other call.
+  function table_of_call(method: string, kind: HostKind): string | null {
+    return tables_on(kind, true).find((name) => Object.hasOwn(host_tables[name]!.api, method)) ?? null;
+  }
 
   return {
     ...options,
@@ -382,12 +444,17 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     is_read_only,
     page_only,
     bind_methods,
+    record_writes,
     mcp,
     backup_naming: naming,
     read_backup_schedule,
     adopt_backup_schedule,
     backup_methods,
     bridges,
+    host_tables,
+    tables_on,
+    table_of_call,
+    host_table_path: host_table_route,
   };
 }
 
