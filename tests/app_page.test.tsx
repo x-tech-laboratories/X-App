@@ -9,7 +9,8 @@ import type { AppPages } from "../src/app/web/settings_page.tsx";
 import { set_page_api } from "../src/app/web/page.ts";
 import type { PageApi } from "../src/app/protocol.ts";
 import { HomeIcon } from "../src/web/react/icons.tsx";
-import { sample_app, sample_app_with_tables } from "./app/sample_app.ts";
+import { define_app } from "../src/app/define.ts";
+import { sample_app, sample_app_options, sample_app_with_tables } from "./app/sample_app.ts";
 
 afterEach(() => {
   cleanup();
@@ -60,6 +61,15 @@ describe("app page", () => {
     expect(await screen.findByText("Every note")).toBeTruthy();
     expect(screen.getAllByRole("link", { name: "Trash" }).length).toBeGreaterThan(0);
     await waitFor(() => expect(document.title).toBe("Notes · X-Sample"));
+  });
+
+  it("keeps the pages' rows above a sidebar of the app's own, such as a tree", async () => {
+    device_page();
+
+    render(<AppView pages={{ ...pages, use_chrome: () => ({ sidebar: <p>Tree of notes</p> }) }} />);
+
+    expect(await screen.findByText("Tree of notes")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "Trash" }).length).toBeGreaterThan(0);
   });
 
   it("goes to a page, passing it the rest of the route, and to Settings", async () => {
@@ -166,6 +176,21 @@ describe("app page", () => {
     expect((await screen.findAllByRole("heading", { name: "Your account" })).length).toBeGreaterThan(0);
   });
 
+  it("gives a signed-in admin the server's users and tokens in Settings, and nobody else", async () => {
+    browser_page(admin);
+    window.location.hash = "/settings";
+    render(<AppView pages={pages} />);
+    expect(await screen.findByRole("heading", { name: "Tokens" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add user" })).toBeTruthy();
+    cleanup();
+
+    browser_page({ ...admin, name: "ula", role: "user" });
+    render(<AppView pages={pages} />);
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Tokens" })).toBeNull();
+    window.location.hash = "";
+  });
+
   it("starts on the desktop host when the preload put its calls on the window", async () => {
     const exposed = window as unknown as Record<string, unknown>;
     const { bridges } = sample_app;
@@ -182,6 +207,32 @@ describe("app page", () => {
     expect(await screen.findByText("Every note")).toBeTruthy();
     expect(location.hash).toBe("#/settings");
     for (const name of [bridges.calls.api_name, bridges.connections.api_name, bridges.events.api_name]) delete exposed[name];
+  });
+
+  it("takes the look a browser's server pins before drawing, and offers no theme switch then", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      if (path.endsWith("api/theme")) return new Response(JSON.stringify({ scheme: "dark", colors: { accent: "#7c3aed" } }), { status: 200 });
+      if (path.endsWith("/me")) return new Response(JSON.stringify(admin), { status: 200 });
+      if (path.endsWith("get_host_abilities")) return new Response(JSON.stringify({ admin: true, tables: [] }), { status: 200 });
+      return new Response("[]", { status: 200 });
+    }));
+    // The page follows the server's changes; nothing changes here.
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} onerror = null; onmessage = null; });
+    const root = document.createElement("div");
+    document.body.append(root);
+
+    // An app whose server is the only copy, so the browser shows no sync button either.
+    await act(() => render_app({ ...pages, app: define_app({ ...sample_app_options, sync: false }) as unknown as typeof sample_app }, root));
+
+    const page_root = within(root);
+    expect(await page_root.findByText("Every note")).toBeTruthy();
+    expect(page_root.queryByText(/Sync not set up|Synced/)).toBeNull();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#7c3aed");
+    expect(page_root.queryByTitle("Click to change the theme")).toBeNull();
+    root.remove();
+    document.documentElement.removeAttribute("style");
+    delete document.documentElement.dataset.theme;
   });
 });
 

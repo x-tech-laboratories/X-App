@@ -9,8 +9,9 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { positional_args, type ApiSpec, type NamedParams } from "../api_spec.ts";
 import type { EventStream } from "../server/events.ts";
 import { send_text } from "../server/replies.ts";
+import { with_viewer } from "../server/viewer_scope.ts";
 import type { SqlDatabase } from "../sql.ts";
-import type { App, HostKind } from "./define.ts";
+import type { App, HostKind, HostTable } from "./define.ts";
 import type { HostAbilities } from "./protocol.ts";
 import type { HostServices } from "./services.ts";
 
@@ -22,6 +23,15 @@ export interface HostReach {
   from_network: boolean;
   // Whether the request comes from someone holding the top role; always true on the socket.
   is_admin: (request: FastifyRequest) => boolean;
+  // Whether the one asking holds the role given or a more able one; always true on the socket.
+  has_role: (request: FastifyRequest, role: string) => boolean;
+}
+
+// Why the one asking may not make a call of a table's that needs a role of its own, or null when they may.
+function role_refusal(table: HostTable, reach: HostReach, method: string, request: FastifyRequest | undefined): string | null {
+  const role = table.needs?.(method);
+  if (!role || !request || reach.has_role(request, role)) return null;
+  return `${method} needs the ${role} role.`;
 }
 
 // The tables the one asking may reach on this host, as the page reads them to know what it can offer.
@@ -52,6 +62,8 @@ export function register_host_tables(api: FastifyInstance, app: App, reach: Host
       const { method } = request.params;
       if (!Object.hasOwn(table.api, method)) return send_text(reply, 404, `no call named ${method}`);
       if (reach.from_network && table.network !== "any" && !reach.is_admin(request)) return send_text(reply, 403, `${method} needs an admin.`);
+      const refusal = reach.from_network ? role_refusal(table, reach, method, request) : null;
+      if (refusal) return send_text(reply, 403, refusal);
       const methods = served_methods(services, name, reach.from_network);
       if (!methods || typeof methods[method] !== "function") return send_text(reply, 503, `${app.name} is still starting; try ${method} again in a moment.`);
       const body: unknown = request.body ?? [];
@@ -64,7 +76,7 @@ export function register_host_tables(api: FastifyInstance, app: App, reach: Host
           return send_text(reply, 400, (error as Error).message);
         }
       } else return send_text(reply, 400, "send the arguments as a JSON list or object");
-      const result: unknown = await methods[method]!(...args);
+      const result: unknown = await with_viewer(request.viewer, () => methods[method]!(...args));
       const read_only = app.is_read_only(method);
       if (!read_only) changes.announce_change(changes.client_id_of(request));
       if (result === undefined) return reply.code(204).send();
@@ -93,9 +105,11 @@ export function mcp_tools(app: App, reach: HostReach, services: () => HostServic
       const name = names.find((each) => Object.hasOwn(app.host_tables[each]!.api, method));
       if (name === undefined) return app.mcp.call(database, announce, method, args);
       if (app.host_tables[name]!.network !== "any" && request && !reach.is_admin(request)) throw new Error(`${method} needs an admin's token`);
+      const refusal = role_refusal(app.host_tables[name]!, reach, method, request);
+      if (refusal) throw new Error(refusal);
       const methods = served_methods(services, name, true);
       if (!methods || typeof methods[method] !== "function") throw new Error(`${app.name} is still starting; try ${method} again in a moment.`);
-      const result = await methods[method]!(...args);
+      const result = await with_viewer(request?.viewer, () => methods[method]!(...args));
       if (!app.is_read_only(method)) announce();
       return result;
     },

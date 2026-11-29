@@ -14,6 +14,7 @@ import type { HostContext } from "../src/app/services.ts";
 import type { SqlDatabase } from "../src/sql.ts";
 import { AccountStore } from "../src/server/account_store.ts";
 import { EventStream } from "../src/server/events.ts";
+import { token_hash } from "../src/server/declared_tokens.ts";
 import { hash_password } from "../src/server/passwords.ts";
 import { file_sync_storage } from "../src/sync_file_storage.ts";
 import { create_sync_peer } from "../src/sync_peer.ts";
@@ -279,6 +280,48 @@ describe("run_server", { timeout: 30_000 }, () => {
     expect(context!.device_name).toMatch(/^X-Sample server on /);
     expect(stopped).toHaveBeenCalledWith({ open: 1 });
     expect(existsSync(join(folder, "data", "sample-index.db"))).toBe(true);
+  });
+});
+
+describe("run_server for an app whose server is the only copy", () => {
+  it("keeps no sync peer, serves the config's theme openly, reads its tokens and hands its services the config file", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-portal-"));
+    const config = join(folder, "config.json");
+    const scraper = "scraper-token-0123456789abcdef";
+    writeFileSync(config, JSON.stringify({
+      database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), plugins_folder: join(folder, "plugins"), session_seconds: 600, theme: { scheme: "dark", colors: { accent: "#7c3aed" } },
+      tokens: [{ name: "prometheus", token_hash: token_hash(scraper), scope: "read" }, { name: "cron", token_hash: token_hash("push-token-0123456789abcdef"), scope: "push" }],
+    }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    let context: HostContext | null = null;
+    const watched = define_app({
+      ...sample_app_options,
+      sync: false,
+      declared_tokens: { key: "tokens", scopes: { read: { role: "user", read_only: true }, push: { role: null, read_only: true } } },
+    }) as unknown as App;
+
+    running = await run_server(watched, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
+      services: (given) => ((context = given), { stop: () => undefined }),
+    });
+    const as_scraper = { authorization: `Bearer ${scraper}` };
+    const admin = ((await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password, device: "tests" } })).json() as { token: string }).token;
+
+    expect((await running.server.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: as_scraper })).statusCode).toBe(200);
+    expect((await running.server.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers: { authorization: `Bearer ${admin}` } })).statusCode).toBe(404);
+    expect(existsSync(join(folder, "data", "sync-peers.json"))).toBe(false);
+    expect((await running.server.inject({ method: "GET", url: "/api/theme" })).json()).toEqual({ scheme: "dark", colors: { accent: "#7c3aed" } });
+    expect((await running.server.inject({ method: "GET", url: "/api/plugins/index.json", headers: { authorization: `Bearer ${admin}` } })).json()).toEqual({ entries: [], problems: [] });
+    expect(context!.config_file).toBe(config);
+    expect(context!.declared_tokens().map((token) => [token.name, token.role])).toEqual([["prometheus", "user"], ["cron", null]]);
+
+    context!.reread_declared_tokens({ tokens: [] });
+    expect((await running.server.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: as_scraper })).statusCode).toBe(401);
+    expect(context!.declared_tokens()).toEqual([]);
   });
 });
 

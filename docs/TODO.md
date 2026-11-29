@@ -14,6 +14,7 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 
 ## Candidates for the next X-App and Halon round
 
+- For X-Monitor, X-Nix and X-Backups (2026-11-29): a portal desktop app, `desktop: "portal"` beside `phone: "portal"`, whose `run_desktop` starts no daemon of its own and offers no "This computer" (`create_connections({ offers_local: false })`), keeping its desktop settings (tray, theme) in the profile rather than asking a local daemon. X-Monitor runs on the base app's server without a desktop or Android app until then; its unmerged `worktree-portal-apps` branch did both before the base app.
 - From X-Music: the page-view tabs clipped under the header on first open.
 - From X-Music: playlist files (`src/shared/import/playlist_files.ts`): M3U/M3U8, PLS and XSPF read into paths (relative entries joined to the playlist's folder, `file://` URLs decoded) and written from entries with title, artist and length; X-Stream or any app with lists of media could share it.
 - From CODEX: Electron sidecar (autostart, starting the daemon and the tray are in `autostart`, `local_daemon` and `electron/tray`; CODEX can move onto them); reducer/effects store; NumberField; caption heading; the data-empty pattern; StepLog; a scrollIntoView stub; adopt use_shortcuts; a yes/no-with-note dialog.
@@ -48,6 +49,7 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 - From X-Media-Tracker's merge window (2026-11-18, `src/web/merging.tsx`): `MergeGrid` options for a field the survivor leaves empty to default to the first record that has it, for `combine` to be offered without being the default (catalogues name the same genres differently), and for records that can lend values but not survive (catalogue answers beside tracked rows); and a `MergeWindow` over it with fields that write several columns, such as a book's authors with their ids, and a second grid for the records' own data.
 - A shared History page or dialog and a helper telling what changed between two snapshots, since X-Media-Tracker, X-Tasks and X-Music each build their own.
 - From X-Monitor: a log search table over entries from many hosts (sort, filter, group by a field with collapsible parent rows, a priority badge per entry) with a search bar of time range, priority, unit and text.
+- From X-Monitor on the base app (2026-11-29): a starting page (`src/server/startup.ts`) that answers every request while an app's services load what they keep, as HTML that reloads itself for a browser and `{ status: "starting" }` with Retry-After for the API, as a `run_server` option for apps whose services start slowly.
 - From X-Monitor's TypeScript port (`worktree-ts-port`), too big or app-shaped to move in the first round:
   - The pooled SSH transport with trust on first use, `src/core/connectors/ssh_connector.ts`: `SSHConnection` (one connection per host kept and reused, `execute(command, timeout) -> [exit_code, stdout, stderr]`), `TofuVerifier` (a host key trusted on first use and refused once it changes), `Semaphore` and `measure_channel_wait`, as an `agent/ssh` module beside `agent/programs`.
   - The batched SQLite writer in `src/core/database/sqlite_persistence.ts` (`SqlitePersistence`: writes buffered and flushed in one transaction every few seconds, pruning and downsampling by age) and its `distinct_keys`, the distinct keys of a large table by skip-scan rather than a full scan; a `batched_writer(database, { flush_every_seconds })` with `write(table, rows)`, `flush()` and `close()` for `sql`.
@@ -102,7 +104,7 @@ Every app signs in through `server/account_sign_in`, `server/account_store` and 
 
 - `server/password_sign_in` and `web/react/login`, the accounts-file sessions a restart forgets.
 - `server/login_page` and the one-secret half of `server/sign_in` (the login page, the cookie derived from the token and the bearer check). Keep `register_sign_in_guard` and `path_of`, which `account_sign_in` and X-Backups' `auth.ts` use.
-- Their README rows, the ones marked "For apps not yet on…". X-Monitor is the last app outside the shared accounts, and its TypeScript port should start on them rather than on these.
+- Their README rows, the ones marked "For apps not yet on…". X-Monitor, the last app outside the shared accounts, signs in through the base app since 0.122.0, so nothing uses these any more.
 
 ## Peer-to-peer sync (next steps)
 

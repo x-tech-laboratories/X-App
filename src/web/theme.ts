@@ -9,6 +9,8 @@ export interface ThemeChoice {
   on_change(listener: (theme: Theme) => void): () => void;
   // Sets the theme on the page, the saved one when none is given.
   apply(theme?: Theme): void;
+  // True when the server pins the theme, so the page offers no way to change it.
+  readonly pinned?: boolean;
 }
 
 // Where the choice is kept, such as the app's own settings; nothing read means the system theme.
@@ -73,4 +75,38 @@ export function follow_host_theme(): boolean {
   const is_hosted = getComputedStyle(document.documentElement).getPropertyValue("--sidebar-bg").trim() !== "";
   document.documentElement.classList.toggle("follows-host-theme", is_hosted);
   return is_hosted;
+}
+
+// ── Server theme ─────────────────────────────────────────────────────────────
+
+// What a server's config says of the page's look: a scheme pinned for every browser, and Halon tokens set to other
+// colours, such as { accent: "#7c3aed" }, in both schemes.
+export interface ServerTheme {
+  scheme: Theme | null;
+  colors: Record<string, string>;
+}
+
+const token_name = /^[a-z][a-z0-9-]*$/;
+
+// The config's theme block as a server theme, leaving out what is not a scheme, a token name or a colour.
+export function read_server_theme(value: unknown): ServerTheme {
+  const block = typeof value === "object" && value !== null ? (value as { scheme?: unknown; colors?: unknown }) : {};
+  const scheme = block.scheme === "light" || block.scheme === "dark" || block.scheme === "system" ? block.scheme : null;
+  const colors: Record<string, string> = {};
+  if (typeof block.colors === "object" && block.colors !== null) {
+    for (const [name, color] of Object.entries(block.colors)) {
+      if (token_name.test(name) && typeof color === "string" && /^[#a-zA-Z0-9(),.%\s-]+$/.test(color)) colors[name] = color.trim();
+    }
+  }
+  return { scheme, colors };
+}
+
+// The scheme the server pins, which a pick does not change, so the page shows that scheme alone and no theme switch.
+export function pinned_theme_choice(theme: Theme): ThemeChoice {
+  return { ...theme_choice({ read: () => (theme === "system" ? undefined : theme), write: () => undefined }), pinned: true };
+}
+
+// Sets the server's colours on the page's root, where they win over both schemes' tokens.
+export function apply_theme_colors(colors: Readonly<Record<string, string>>, root: HTMLElement = document.documentElement): void {
+  for (const [name, color] of Object.entries(colors)) root.style.setProperty(`--${name}`, color);
 }

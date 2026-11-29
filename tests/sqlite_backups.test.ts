@@ -63,6 +63,34 @@ test("restoring puts the backup's data back, after backing up what was there, an
   database.close();
 });
 
+test("restoring waits for an app's own closing and opening, such as a writer flushing first", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "sqlite-backups-"));
+  const path = join(folder, "tasks.db");
+  let database = new DatabaseSync(path);
+  database.exec("CREATE TABLE tasks (title TEXT); INSERT INTO tasks VALUES ('before')");
+  const steps: string[] = [];
+  const kept = sqlite_backups({
+    folder: () => join(folder, "backups"), naming, database: () => database, database_path: () => path,
+    close: async () => {
+      await Promise.resolve();
+      steps.push("flushed");
+      database.close();
+    },
+    open: async () => {
+      database = new DatabaseSync(path);
+      await Promise.resolve();
+      steps.push(`reopened on ${(database.prepare("SELECT title FROM tasks").get() as { title: string }).title}`);
+    },
+  });
+
+  const first = await kept.create();
+  database.exec("UPDATE tasks SET title = 'after'");
+  await kept.restore(first.name);
+
+  expect(steps).toEqual(["flushed", "reopened on before"]);
+  database.close();
+});
+
 test("restoring within the same second as the backup it restores still backs up what was there", async () => {
   vi.useFakeTimers({ now: new Date("2026-11-10T09:00:00Z"), toFake: ["Date"] });
   const folder = mkdtempSync(join(tmpdir(), "sqlite-backups-"));
