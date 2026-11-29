@@ -153,14 +153,14 @@ describe("a host table answered by the app's own routes", () => {
 
 describe("the base server's hardening", () => {
   it("refuses a path spelled two ways and a body that is not JSON, trusts a proxy on this machine for the visitor's address, and sends an app's security headers", async () => {
-    const { viewer } = await start();
+    const { admin, viewer } = await start();
 
     expect((await server!.inject({ method: "GET", url: "/api/th%69ngs", headers: { cookie: viewer } })).statusCode).toBe(400);
     expect((await server!.inject({ method: "GET", url: "/api/address", headers: { cookie: viewer, "x-forwarded-for": "203.0.113.7" }, remoteAddress: "127.0.0.1" })).body).toBe("203.0.113.7");
     const answer = await server!.inject({ method: "GET", url: "/api/things", headers: { cookie: viewer } });
     expect(answer.headers["content-security-policy"]).toContain("script-src 'self'");
     expect(answer.headers["x-frame-options"]).toBe("DENY");
-    const bad = await server!.inject({ method: "POST", url: "/api/things/a/poke", headers: { cookie: viewer, "content-type": "application/json" }, payload: "{hard" });
+    const bad = await server!.inject({ method: "POST", url: "/api/things/a/poke", headers: { cookie: admin, "content-type": "application/json" }, payload: "{hard" });
     expect(bad.statusCode).toBe(400);
     expect(poked).toEqual([]);
   });
