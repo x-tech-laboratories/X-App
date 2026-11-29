@@ -325,6 +325,28 @@ describe("run_server for an app whose server is the only copy", () => {
   });
 });
 
+describe("a server's sign-in rules from its config", { timeout: 30_000 }, () => {
+  it("makes the role named set up a second factor first, and keeps tokens to the longest the config allows", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-sign-in-"));
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), second_factor_from: "admin", token_days: 30 }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+
+    running = await run_server(sample_app, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
+    });
+    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+    const session = signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
+    const me = (await running.server.inject({ method: "GET", url: "/api/me", headers: { cookie: session } })).json() as { second_factor_needed: boolean; longest_token_days: number | null };
+
+    expect(me).toMatchObject({ second_factor_needed: true, longest_token_days: 30 });
+  });
+});
+
 describe("a server's own notices, changes and plugins", { timeout: 30_000 }, () => {
   it("tells the services of each change, serves the plugins' page sides and reads the config's notice channels", async () => {
     const folder = mkdtempSync(join(tmpdir(), "x-libs-app-notices-"));
@@ -395,7 +417,7 @@ describe("app server tools", () => {
     await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } });
     const { tools: listed } = (await mcp("tools/list")) as { tools: { name: string }[] };
 
-    expect(listed.map((each) => each.name)).toEqual(["count_notes"]);
+    expect(listed.map((each) => each.name)).toEqual(["count_notes", "list_backups", "create_backup", "get_backup_schedule"]);
     expect(await mcp("tools/call", { name: "count_notes", arguments: {} })).toMatchObject({ content: [{ text: "0" }] });
     expect((await call("list_notes", [])).statusCode).toBe(200);
   });

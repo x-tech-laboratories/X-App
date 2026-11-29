@@ -8,10 +8,11 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 
 import { positional_args, type ApiSpec, type NamedParams } from "../api_spec.ts";
 import type { EventStream } from "../server/events.ts";
+import { route_tools, type RouteToolSpec } from "../server/mcp.ts";
 import { send_text } from "../server/replies.ts";
 import { with_viewer } from "../server/viewer_scope.ts";
 import type { SqlDatabase } from "../sql.ts";
-import type { App, HostKind, HostTable } from "./define.ts";
+import { route_of, type App, type HostKind, type HostTable } from "./define.ts";
 import type { HostAbilities } from "./protocol.ts";
 import type { HostServices } from "./services.ts";
 
@@ -32,6 +33,12 @@ function role_refusal(table: HostTable, reach: HostReach, method: string, reques
   const role = table.needs?.(method);
   if (!role || !request || reach.has_role(request, role)) return null;
   return `${method} needs the ${role} role.`;
+}
+
+// Runs a route table's call as its route, inside the server, as the one asking, so their sign-in and the route's own
+// rules decide as they would for the page's request.
+function run_route(table: HostTable, method: string, args: unknown[], request: FastifyRequest): Promise<unknown> {
+  return route_tools(request.server, table.api as unknown as Record<string, RouteToolSpec>).call(method, args, request) as Promise<unknown>;
 }
 
 // The tables the one asking may reach on this host, as the page reads them to know what it can offer.
@@ -64,8 +71,8 @@ export function register_host_tables(api: FastifyInstance, app: App, reach: Host
       if (reach.from_network && table.network !== "any" && !reach.is_admin(request)) return send_text(reply, 403, `${method} needs an admin.`);
       const refusal = reach.from_network ? role_refusal(table, reach, method, request) : null;
       if (refusal) return send_text(reply, 403, refusal);
-      const methods = served_methods(services, name, reach.from_network);
-      if (!methods || typeof methods[method] !== "function") return send_text(reply, 503, `${app.name} is still starting; try ${method} again in a moment.`);
+      const methods = route_of(table, method) ? null : served_methods(services, name, reach.from_network);
+      if (!route_of(table, method) && (!methods || typeof methods[method] !== "function")) return send_text(reply, 503, `${app.name} is still starting; try ${method} again in a moment.`);
       const body: unknown = request.body ?? [];
       let args: unknown[];
       if (Array.isArray(body)) args = body;
@@ -76,7 +83,14 @@ export function register_host_tables(api: FastifyInstance, app: App, reach: Host
           return send_text(reply, 400, (error as Error).message);
         }
       } else return send_text(reply, 400, "send the arguments as a JSON list or object");
-      const result: unknown = await with_viewer(request.viewer, () => methods[method]!(...args));
+      let result: unknown;
+      try {
+        result = route_of(table, method) ? await run_route(table, method, args, request) : await with_viewer(request.viewer, () => methods![method]!(...args));
+      } catch (error) {
+        // A route's refusal comes back in its own words and status.
+        if (route_of(table, method)) return send_text(reply, (error as { status?: number }).status ?? 500, (error as Error).message);
+        throw error;
+      }
       const read_only = app.is_read_only(method);
       if (!read_only) changes.announce_change(changes.client_id_of(request));
       if (result === undefined) return reply.code(204).send();
@@ -107,6 +121,10 @@ export function mcp_tools(app: App, reach: HostReach, services: () => HostServic
       if (app.host_tables[name]!.network !== "any" && request && !reach.is_admin(request)) throw new Error(`${method} needs an admin's token`);
       const refusal = role_refusal(app.host_tables[name]!, reach, method, request);
       if (refusal) throw new Error(refusal);
+      if (route_of(app.host_tables[name]!, method)) {
+        if (!request) throw new Error(`${method} is answered only on the server.`);
+        return run_route(app.host_tables[name]!, method, args, request);
+      }
       const methods = served_methods(services, name, true);
       if (!methods || typeof methods[method] !== "function") throw new Error(`${app.name} is still starting; try ${method} again in a moment.`);
       const result = await with_viewer(request?.viewer, () => methods[method]!(...args));

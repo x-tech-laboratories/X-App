@@ -57,6 +57,9 @@ export interface AppPage {
   // A hook giving the page's items as rows folding open under it, such as each paired device for #/devices/<id>; the
   // view gets the item's id as the route's first part, as any other.
   use_items?: () => readonly AppSubpage[] | null;
+  // The window's title for the route's parts after its id, such as "Job 12", before " · <app>"; the label as the
+  // sidebar names the place unless it gives one.
+  title?: (parts: string[]) => string | null;
 }
 
 export interface AppSubpage {

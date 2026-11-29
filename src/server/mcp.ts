@@ -134,7 +134,8 @@ export function route_tools(app: FastifyInstance, routes: Record<string, RouteTo
       });
       const is_json = String(answer.headers["content-type"] ?? "").includes("json") && answer.body !== "";
       const body: unknown = is_json ? JSON.parse(answer.body) : answer.body;
-      if (answer.statusCode >= 400) throw new Error(refusal_of(body, answer.statusCode));
+      // The refusal keeps the route's status, for a caller that passes it on.
+      if (answer.statusCode >= 400) throw Object.assign(new Error(refusal_of(body, answer.statusCode)), { status: answer.statusCode });
       return body === "" ? undefined : body;
     },
   };
