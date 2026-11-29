@@ -29,7 +29,7 @@ import { peer_listening_method_names, sync_device_method_names } from "../sync_p
 import type { App } from "./define.ts";
 import { route_of_link } from "./links.ts";
 import { remote_access_method_names } from "../remote_access_protocol.ts";
-import { host_ability_method_names, notice_event, notice_is_on, type AppNotice, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
+import { host_ability_method_names, notice_event, notice_is_on, notice_withdrawn_event, type AppNotice, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
 
 // ── Electron's shapes ────────────────────────────────────────────────────────
 
@@ -84,7 +84,8 @@ export function save_dialog_options(file_name: string, downloads: string): SaveD
 
 // What the app adds to its tray menu, above Show, Quit and Quit completely, worked out from its calls.
 export interface TrayTools {
-  // One of the app's calls on the daemon the window works on.
+  // One of the app's calls on the daemon the window works on, or one of its host tables' as "<table>/<call>", such as
+  // "devices/list_devices".
   call: (method: string, args?: unknown[]) => Promise<unknown>;
   // Brings the window forward on a page, such as "#/inbox".
   open: (route: string) => void;
@@ -115,8 +116,9 @@ export interface DesktopOptions {
   route_of_link?: (link: string) => string | null;
   // More of the daemon's environment, such as a folder of its own for a dev run's profile, which is_own_profile says.
   daemon_env?: (profile: { path: string; is_own_profile: boolean }) => Record<string, string>;
-  // Shows a notice on this computer's screen; notify-send unless a test hands in its own.
+  // Shows a notice on this computer's screen, and takes one back by its key; notify-send unless a test hands in its own.
   show_notice?: (notice: AppNotice) => void;
+  withdraw_notice?: (key: string) => void;
 }
 
 // ── Desktop ──────────────────────────────────────────────────────────────────
@@ -185,7 +187,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   // A daemon elsewhere tells of its notices as events; this computer shows them by its own switches, as its own
   // daemon shows its own.
   const notifier = new Notifier({ app_name: app.name, icons: { app: icon_path }, on_error: (message) => console.error(`${app.id} notifications: ${message}`) });
-  const show_notice = options.show_notice ?? ((notice: AppNotice) => void notifier.show({ title: notice.title, body: notice.body, key: notice.key, ...(notice.url ? { url: notice.url } : {}), icon: "app" }));
+  const show_notice = options.show_notice ?? ((notice: AppNotice) => void notifier.show({ title: notice.title, body: notice.body, key: notice.key, urgency: notice.urgency ?? "normal", ...(notice.url ? { url: notice.url } : {}), icon: "app" }));
+  const withdraw_notice = options.withdraw_notice ?? ((key: string) => void notifier.dismiss({ key }));
   async function notice_from_elsewhere(data: string): Promise<void> {
     if (router.is_here()) return;
     const notice = JSON.parse(data) as AppNotice;
@@ -212,6 +215,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     // The app's own events, such as a reply as it is written, go to every window by name.
     on_event: (event, data) => {
       if (event === notice_event) void notice_from_elsewhere(data).catch(() => undefined);
+      if (event === notice_withdrawn_event && !router.is_here()) withdraw_notice(JSON.parse(data) as string);
       app.bridges.events.emit(windows(), "app_event", { event, data: data === "" ? null : JSON.parse(data) });
     },
     on_switch: () => {
@@ -294,8 +298,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
 
   // A write from a tray row reaches every window and the tray at once, as the daemon tells this process of no change it made.
   async function tray_call(method: string, args: unknown[] = []): Promise<unknown> {
-    const result = await call(`call/${method}`, args);
-    if (!app.is_read_only(method)) {
+    const result = await call(method.includes("/") ? method : `call/${method}`, args);
+    if (!app.is_read_only(method.slice(method.lastIndexOf("/") + 1))) {
       app.bridges.events.emit(windows(), "changed", null);
       void tray?.refresh();
     }

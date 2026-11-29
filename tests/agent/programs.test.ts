@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { BoundedBuffer, on_path, run_program, whole_lines, type Sink } from "../../src/agent/programs.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BoundedBuffer, host_argv, in_flatpak, on_path, run_program, whole_lines, type Sink } from "../../src/agent/programs.ts";
 
 function collector(): Sink & { text: () => string } {
   const chunks: string[] = [];
@@ -91,5 +91,26 @@ describe("programs", () => {
     lined.flush();
 
     expect(written).toEqual(["one\ntwo\n"]);
+  });
+});
+
+describe("the computer's own programs", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("are run as given outside a Flatpak, and through flatpak-spawn on the computer from inside one", () => {
+    expect(in_flatpak({})).toBe(false);
+    expect(host_argv(["pactl", "info"], "/home/me", {})).toEqual(["pactl", "info"]);
+    expect(in_flatpak({ FLATPAK_ID: "com.xtechlaboratories.xcontrol" })).toBe(true);
+    expect(host_argv(["pactl", "info"], "/home/me", { FLATPAK_ID: "com.xtechlaboratories.xcontrol" })).toEqual(["flatpak-spawn", "--host", "--watch-bus", "--directory=/home/me", "pactl", "info"]);
+  });
+
+  it("runs a program asked for on the computer as it is outside a Flatpak, and through flatpak-spawn inside one", async () => {
+    expect(await run_program(["printf", "here"], { on_host: true, cwd: "/" })).toEqual({ exit_code: 0, stdout: "here", stderr: "" });
+
+    vi.stubEnv("FLATPAK_ID", "com.xtechlaboratories.xcontrol");
+    vi.stubEnv("PATH", "/nonexistent");
+    const result = await run_program(["printf", "here"], { on_host: true });
+
+    expect(result).toMatchObject({ exit_code: 127, stderr: "flatpak-spawn is not installed on this host" });
   });
 });

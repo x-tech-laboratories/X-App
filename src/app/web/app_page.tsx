@@ -21,7 +21,7 @@ import type { App } from "../define.ts";
 import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_settings } from "./page.ts";
-import { SettingsView, type AppPages } from "./settings_page.tsx";
+import { SettingsView, type AppPage, type AppPages, type AppSubpage } from "./settings_page.tsx";
 
 export type { AppChrome, AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
 
@@ -121,7 +121,13 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   // A page with pages of its own shows the one the route names, or its first; with only one it is the page itself.
   const children = shown?.children && shown.children.length > 1 ? shown.children : [];
   const subpage = children.find((child) => child.id === rest[0]) ?? children[0];
-  const label = shown ? (subpage ? `${subpage.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings";
+  // Each listed page's items, such as paired devices, from its hook, called in the same order every time.
+  const listed = pages.pages.filter((each) => each.in_sidebar !== false);
+  const items = listed.map((each) => each.use_items?.() ?? null);
+  const shown_items = shown ? (items[listed.indexOf(shown)] ?? []) : [];
+  const item = subpage ? undefined : shown_items.find((each) => each.id === rest[0]);
+  const named = subpage ?? item;
+  const label = shown ? (named ? `${named.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings";
   const view_key = shown?.view_key ? [section, shown.view_key(rest)].join("/") : route.parts.join("/");
   const chrome = pages.use_chrome?.(route.parts) ?? {};
   const theme = use_theme(app);
@@ -131,18 +137,16 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   }, [label, app.name]);
 
   // Each listed page's badge, such as how many things wait, from its hook, called in the same order every time.
-  const listed = pages.pages.filter((each) => each.in_sidebar !== false);
   const badges = listed.map((each) => each.use_badge?.() ?? null);
   const row_label = (index: number): string => (badges[index] ? `${listed[index]!.label} · ${badges[index]}` : listed[index]!.label);
   const with_icons = listed.some((each) => each.icon);
   // An app's own sidebar content, such as a tree, takes the place of plain sections, so the pages show as rows above it.
-  const folding = listed.some((each) => each.children && each.children.length > 1);
-  const sections: ShellSection[] = listed.map((each, index) => ({
-    id: each.id,
-    label: row_label(index),
-    href: `#/${each.id}`,
-    ...(each.children && each.children.length > 1 ? { children: each.children.map((child) => ({ id: child.id, label: child.label, href: `#/${each.id}/${child.id}` })) } : {}),
-  }));
+  const rows_under = (each: AppPage, index: number): readonly AppSubpage[] => (each.children && each.children.length > 1 ? each.children : (items[index] ?? []));
+  const folding = listed.some((each, index) => rows_under(each, index).length > 0);
+  const sections: ShellSection[] = listed.map((each, index) => {
+    const under = rows_under(each, index);
+    return { id: each.id, label: row_label(index), href: `#/${each.id}`, ...(under.length ? { children: under.map((child) => ({ id: child.id, label: child.label, href: `#/${each.id}/${child.id}` })) } : {}) };
+  });
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
   const view = shown ? shown.view(rest) : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} is_admin={account === null || is_admin(account.me)} viewer={account ? { client: accounts, me: account.me } : null} />;
   const framed = <Fragment key={view_key}>{view}</Fragment>;
@@ -153,7 +157,7 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
       brand_icon={pages.brand_icon ?? "icon.svg"}
       {...(with_icons || (chrome.sidebar && !folding) ? { views } : { sections })}
       active={shown?.active_as ?? section}
-      active_item={subpage?.id ?? null}
+      active_item={named?.id ?? null}
       sections_pref={`${app.id}-sidebar-collapsed`}
       {...(chrome.sidebar ? { sidebar: chrome.sidebar } : {})}
       {...(chrome.tools ? { tools: chrome.tools } : {})}

@@ -11,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 
 import type { Need } from "../server/account_sign_in.ts";
 import type { DeclaredToken } from "../server/declared_tokens.ts";
+import type { DataChange } from "../sync_protocol.ts";
 import type { App } from "./define.ts";
 import type { AppNotice } from "./protocol.ts";
 
@@ -55,6 +56,8 @@ export interface HostContext {
   // Tells the user: the desktop daemon shows it where this computer's switch for its kind is on, and every page
   // working on this host from elsewhere hears of it to show it there; the server only passes it on.
   notify: (notice: AppNotice) => void;
+  // Takes back the notice with the key given, such as a call that stopped ringing, wherever it shows.
+  withdraw: (key: string) => void;
 }
 
 // What answers one of the app's host tables: its calls, and the same calls as a caller elsewhere reaches them, such as
@@ -75,6 +78,9 @@ export interface HostServices {
   own?: unknown;
   // After changes from another device arrived by sync, such as to act on what a paired server took in.
   after_remote_change?: () => void;
+  // After every change the pages hear of, whoever made it: a call, a program, another device or the services
+  // themselves, naming the synced tables written when that is known, such as to follow a setting.
+  after_change?: (change: DataChange | null) => void;
 }
 
 export type StartServices = (context: HostContext) => HostServices | Promise<HostServices>;

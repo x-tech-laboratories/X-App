@@ -16,7 +16,16 @@
 # as "x-tasks-server", keeps an older service's data folder /var/lib/<state_name> in place of /var/lib/<name>.
 # sources, such as [ "src/core" "src/monitors" ], are more folders the server runs from beside src/server and
 # src/shared, and programs, such as { x-monitor-agent = "src/agent/main.ts"; }, are more commands the package runs.
+# native_modules, such as [ "usocket" ], are npm packages with native code: built for Node in the server package and
+# for Electron's own Node in the desktop package.
 let
+  # The node-gyp rebuilds that build each of the app's native modules for Electron's headers.
+  electron_rebuilds =
+    pkgs: app: electron:
+    pkgs.lib.concatMapStrings (module: ''
+      npm_config_nodedir=${electron.headers} node ${pkgs.node-gyp}/lib/node_modules/node-gyp/bin/node-gyp.js rebuild --directory=node_modules/${module} --nodedir=${electron.headers}
+    '') (app.native_modules or [ ]);
+
   # The app's npm packages, read from package-lock.json so there is no deps hash to keep in step with it.
   npm_deps =
     pkgs: app:
@@ -118,7 +127,8 @@ in
       makeCacheWritable = (app.git_dependencies or { }) != { };
       env.ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
 
-      nativeBuildInputs = [ pkgs.makeWrapper ];
+      # npm's own node-gyp builds the native modules, which needs Python.
+      nativeBuildInputs = [ pkgs.makeWrapper ] ++ lib.optional ((app.native_modules or [ ]) != [ ]) pkgs.python3;
 
       installPhase = ''
         runHook preInstall
@@ -183,7 +193,14 @@ in
       nativeBuildInputs = [
         pkgs.makeWrapper
         pkgs.copyDesktopItems
+      ]
+      ++ lib.optionals ((app.native_modules or [ ]) != [ ]) [
+        pkgs.python3
+        pkgs.node-gyp
       ];
+
+      # The daemon runs on Electron's own Node, so each native module is built again for it.
+      preBuild = electron_rebuilds pkgs app electron;
 
       npmBuildScript = "build:desktop";
 
@@ -256,6 +273,7 @@ in
         # The app's own keys, such as a folder of its own in the state directory.
         // (app.server_config or (_: { })) state_directory
         // lib.optionalAttrs (cfg.syncAddress != null) { sync_address = cfg.syncAddress; }
+        // lib.optionalAttrs (cfg.notifyChannels != [ ]) { notify_channels = cfg.notifyChannels; }
         // cfg.settings
       );
     in
@@ -293,6 +311,13 @@ in
           type = types.bool;
           default = false;
           description = "Open the port in the firewall.";
+        };
+
+        notifyChannels = mkOption {
+          type = types.listOf types.attrs;
+          default = [ ];
+          example = literalExpression ''[ { type = "ntfy"; url = "https://ntfy.sh"; topic = "my-devices"; } ]'';
+          description = "Where the server's notices go beside its pages: ntfy, webhook, mail or Apprise entries, each secret read from a file.";
         };
 
         settings = mkOption {

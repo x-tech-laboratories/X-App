@@ -9,7 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { define_app, define_feature, type App } from "../src/app/define.ts";
-import { build_server, call_args, run_server, watch_outside_changes, type RunningServer } from "../src/app/server.ts";
+import { build_server, call_args, notify_through, run_server, watch_outside_changes, type RunningServer } from "../src/app/server.ts";
 import type { HostContext } from "../src/app/services.ts";
 import type { SqlDatabase } from "../src/sql.ts";
 import { AccountStore } from "../src/server/account_store.ts";
@@ -322,6 +322,59 @@ describe("run_server for an app whose server is the only copy", () => {
     context!.reread_declared_tokens({ tokens: [] });
     expect((await running.server.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: as_scraper })).statusCode).toBe(401);
     expect(context!.declared_tokens()).toEqual([]);
+  });
+});
+
+describe("a server's own notices, changes and plugins", { timeout: 30_000 }, () => {
+  it("tells the services of each change, serves the plugins' page sides and reads the config's notice channels", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-notices-"));
+    mkdirSync(join(folder, "plugins"));
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), plugins_folder: join(folder, "plugins"), notify_channels: [] }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const changes: unknown[] = [];
+    let context: HostContext | null = null;
+
+    running = await run_server(sample_app, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
+      services: (given) => ((context = given), { stop: () => undefined, after_change: (change) => void changes.push(change) }),
+    });
+    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+    const cookie = String(signed_in.headers["set-cookie"]).split(";")[0]!;
+    await running.server.inject({ method: "POST", url: "/api/call/add_note", payload: ["Groceries"], headers: { cookie } });
+    await running.server.inject({ method: "POST", url: "/api/call/add_note", payload: ["Errands"], headers: { cookie } });
+    const plugins = await running.server.inject({ method: "GET", url: "/api/plugins/index.json", headers: { cookie } });
+
+    // The first change since opening cannot say what it touched.
+    expect(changes).toEqual([null, { tables: expect.arrayContaining(["notes"]) }]);
+    expect(plugins.statusCode).toBe(200);
+    expect(plugins.json()).toMatchObject({ entries: [] });
+
+    // With no channels, a notice and its withdrawal only reach the pages.
+    context!.notify({ kind: "done", title: "Done", body: "", key: "job-1", url: "" });
+    context!.withdraw("job-1");
+  });
+
+  it("passes a notice through every channel, a critical one as a warning, a failing channel only logged", async () => {
+    const sent: unknown[] = [];
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const working = async (notification: unknown) => void sent.push(notification);
+    const failing = async () => {
+      throw new Error("offline");
+    };
+
+    notify_through([working, failing], { kind: "pair", title: "Pairing", body: "A phone asks to pair.", key: "pair-1", url: "", urgency: "critical" });
+    notify_through([working], { kind: "ping", title: "Ping", body: "", key: "ping-1", url: "" });
+    await vi.waitFor(() => expect(warned).toHaveBeenCalledWith("notify: offline"));
+
+    expect(sent).toEqual([
+      { title: "Pairing", body: "A phone asks to pair.", level: "warning" },
+      { title: "Ping", body: "", level: "info" },
+    ]);
   });
 });
 
