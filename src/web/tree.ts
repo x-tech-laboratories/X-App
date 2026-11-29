@@ -24,6 +24,49 @@ export interface DropOptions {
   by_list_order?: boolean;
 }
 
+// ── Lookups ──────────────────────────────────────────────────────────────────
+
+interface TreeIndex {
+  length: number;
+  by_id: Map<string, TreeItem>;
+  child_ids: Map<string | null, string[]>;
+}
+
+// Made once per list and reused while it keeps its length; a list whose items are edited in place must be copied first.
+const indexes = new WeakMap<readonly TreeItem[], TreeIndex>();
+
+function index_of(items: readonly TreeItem[]): TreeIndex {
+  const kept = indexes.get(items);
+  if (kept && kept.length === items.length) return kept;
+  const index: TreeIndex = { length: items.length, by_id: new Map(), child_ids: new Map() };
+  for (const item of items) {
+    index.by_id.set(item.id, item);
+    const siblings = index.child_ids.get(item.parent_id);
+    if (siblings) siblings.push(item.id);
+    else index.child_ids.set(item.parent_id, [item.id]);
+  }
+  indexes.set(items, index);
+  return index;
+}
+
+// The item with the id, found without walking the list each time.
+export function item_by_id<Item extends TreeItem>(items: readonly Item[], id: string | null): Item | undefined {
+  return id === null ? undefined : (index_of(items).by_id.get(id) as Item | undefined);
+}
+
+// The item and every item above it, nearest first; stops at a missing parent or a loop.
+export function with_ancestors<Item extends TreeItem>(item: Item, items: readonly Item[]): Item[] {
+  const chain = [item];
+  const seen = new Set([item.id]);
+  let parent = item_by_id(items, item.parent_id);
+  while (parent && !seen.has(parent.id)) {
+    chain.push(parent);
+    seen.add(parent.id);
+    parent = item_by_id(items, parent.parent_id);
+  }
+  return chain;
+}
+
 // ── Shape ────────────────────────────────────────────────────────────────────
 
 export function by_position<Item extends { position: number }>(first: Item, second: Item): number {
@@ -35,11 +78,12 @@ export function children_of<Item extends TreeItem>(parent_id: string | null, ite
 }
 
 // The item itself plus everything below it, at any depth.
-export function subtree_ids(item_id: string, items: TreeItem[]): Set<string> {
+export function subtree_ids(item_id: string, items: readonly TreeItem[]): Set<string> {
+  const { child_ids } = index_of(items);
   const ids = new Set([item_id]);
 
   for (const id of ids) {
-    for (const child of children_of(id, items)) ids.add(child.id);
+    for (const child_id of child_ids.get(id) ?? []) ids.add(child_id);
   }
 
   return ids;
@@ -78,14 +122,7 @@ export function in_tree_order<Item extends TreeItem>(items: Item[], reversed = f
 
 // The names from the top of the tree down to the item, such as ["Work", "Clients"]; stops at a missing parent or a loop.
 export function path_names<Item extends TreeItem>(item: Item, items: Item[], name_of: (item: Item) => string): string[] {
-  const item_by_id = new Map(items.map((each) => [each.id, each]));
-  const path = [item];
-  let parent = item.parent_id === null ? undefined : item_by_id.get(item.parent_id);
-  while (parent && !path.includes(parent)) {
-    path.unshift(parent);
-    parent = parent.parent_id === null ? undefined : item_by_id.get(parent.parent_id);
-  }
-  return path.map(name_of);
+  return with_ancestors(item, items).reverse().map(name_of);
 }
 
 // ── Dropping ─────────────────────────────────────────────────────────────────

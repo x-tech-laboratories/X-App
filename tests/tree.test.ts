@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
-  by_position, can_drop, children_of, in_tree_order, move_for_drop, move_for_key, moves_for_drop, nest, path_names, placement_at, position_for_drop, subtree_ids,
+  by_position, can_drop, children_of, in_tree_order, item_by_id, move_for_drop, move_for_key, moves_for_drop, nest, path_names, placement_at, position_for_drop, subtree_ids, with_ancestors,
   type TreeItem,
 } from "../src/web/tree.ts";
 
@@ -148,5 +148,33 @@ describe("dropping by list order", () => {
     expect(position_for_drop(w, x, "after", listed, { by_list_order: true })).toBe(3);
     expect(move_for_drop(w, x, "after", listed, { by_list_order: true })).toEqual({ parent_id: null, position: 3 });
     expect(moves_for_drop([w], x, "after", listed, { by_list_order: true })).toEqual([{ parent_id: null, position: 3 }]);
+  });
+});
+
+// ── Lookups ──────────────────────────────────────────────────────────────────
+
+describe("tree lookups", () => {
+  test("finds an item by id, and none for a missing or empty id", () => {
+    expect(item_by_id(items, "c")).toBe(item("c"));
+    expect(item_by_id(items, "z")).toBeUndefined();
+    expect(item_by_id(items, null)).toBeUndefined();
+  });
+
+  test("gives the item and every item above it, nearest first, stopping at a loop", () => {
+    expect(with_ancestors(item("d"), items).map((each) => each.id)).toEqual(["d", "c", "a"]);
+    const looped: TreeItem[] = [
+      { id: "x", parent_id: "y", position: 1 },
+      { id: "y", parent_id: "x", position: 1 },
+    ];
+    expect(with_ancestors(looped[0]!, looped).map((each) => each.id)).toEqual(["x", "y"]);
+  });
+
+  test("sees items added to a list after it was first looked up", () => {
+    const growing: TreeItem[] = [{ id: "p", parent_id: null, position: 1 }];
+    expect([...subtree_ids("p", growing)]).toEqual(["p"]);
+
+    growing.push({ id: "q", parent_id: "p", position: 1 });
+    expect([...subtree_ids("p", growing)]).toEqual(["p", "q"]);
+    expect(item_by_id(growing, "q")?.id).toBe("q");
   });
 });
