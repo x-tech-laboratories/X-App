@@ -67,9 +67,7 @@ function is_theme(value: unknown): value is Theme {
 
 // The theme kept in this browser, or for an app with synced_theme in its synced setting, which a change on another
 // device applies here too; this browser's copy shows it before the settings arrive.
-// The look a browser's server pins, read once before the page draws; nothing pinned elsewhere.
-let server_theme: ServerTheme = read_server_theme(null);
-
+// The look a browser's server pins, read once before the page draws.
 async function read_theme_of_server(): Promise<ServerTheme> {
   try {
     const reply = await fetch("api/theme", { cache: "no-store" });
@@ -81,7 +79,7 @@ async function read_theme_of_server(): Promise<ServerTheme> {
 
 // A scheme the server pins wins over both, and the page then offers no way to change it.
 function use_theme(app: AppPages["app"]): ThemeChoice {
-  const pinned = server_theme.scheme;
+  const pinned = page().server_theme?.scheme ?? null;
   const settings = use_settings();
   const synced = app.synced_theme === true;
   const stored = synced ? settings.data?.theme : undefined;
@@ -251,7 +249,8 @@ export async function render_app(pages: AppPages & { app: App }, root: HTMLEleme
   const api = await host_api(pages.app, pages);
   // A browser takes the look its server pins before anything draws, the sign-in page included.
   if (api.host === "web") {
-    server_theme = await read_theme_of_server();
+    const server_theme = await read_theme_of_server();
+    api.server_theme = server_theme;
     apply_theme_colors(server_theme.colors);
     if (server_theme.scheme) pinned_theme_choice(server_theme.scheme).apply();
   }

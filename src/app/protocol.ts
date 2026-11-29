@@ -11,6 +11,7 @@ import type { Client } from "../electron/bridge.ts";
 import type { RemoteAccessClient } from "../remote_access_protocol.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../sync_protocol.ts";
 import type { DataChange } from "../sync_protocol.ts";
+import type { ServerTheme } from "../web/theme.ts";
 
 export { data_change_of, type DataChange } from "../sync_protocol.ts";
 
@@ -157,6 +158,8 @@ export interface PageApi<Methods extends Record<keyof Methods, (...args: never[]
   notice_switches?: { get: () => Promise<Record<string, boolean>>; set: (key: string, on: boolean) => Promise<void> };
   // Reads again what the host lets the page reach, such as once a browser signed in.
   reread_abilities?: () => Promise<Pick<PageApi, "admin" | "tables">>;
+  // The look a browser's server pins, read before the page draws; none elsewhere.
+  server_theme?: ServerTheme;
   // Runs whenever the data changed somewhere else, naming the synced tables written when it can; returns the function that stops listening.
   on_change: (listener: (change: DataChange | null) => void) => () => void;
   // Runs whenever the app's services emit the named event, with its data; unset where no services run, as on a phone.

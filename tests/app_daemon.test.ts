@@ -75,7 +75,10 @@ describe("app daemon", { timeout: 30_000 }, () => {
 
     await daemon.shut_down();
 
-    expect(context).toMatchObject({ kind: "desktop", profile: folder, plugins_folder: join(folder, "plugins"), declared_file: join(folder, "declared.json"), config: {} });
+    expect(context).toMatchObject({ kind: "desktop", profile: folder, plugins_folder: join(folder, "plugins"), declared_file: join(folder, "declared.json"), config: {}, config_file: null });
+    // The desktop reads no config, so it declares no tokens, and reading them again leaves none.
+    context!.reread_declared_tokens({ tokens: [{ name: "ignored" }] });
+    expect(context!.declared_tokens()).toEqual([]);
     expect(seen).toEqual(["start desktop", "before restore", "after restore", "stop with 1 notes"]);
     expect(existsSync(join(folder, "sample-index.db"))).toBe(true);
   });
