@@ -1,6 +1,6 @@
 {
   "name": "@x-tech-laboratories/x-app",
-  "version": "0.127.0",
+  "version": "0.128.0",
   "description": "Code the X-apps share: agents and their long runs, passwords and sign-in, the Fastify server pieces, durations, and the web page's helpers and widgets",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -61,7 +61,6 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "fastify": "^5.12.7",
-    "mermaid": "^11.0.0",
     "nodemailer": "^10.3.1",
     "pagefind": "^1.6.0",
     "react": "^19",
@@ -136,9 +135,6 @@
       "optional": true
     },
     "fastify": {
-      "optional": true
-    },
-    "mermaid": {
       "optional": true
     },
     "nodemailer": {
