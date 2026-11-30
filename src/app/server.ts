@@ -288,7 +288,8 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
   // A phone that keeps no data calls from a page of its own with a token, the sign-in included; the event stream
   // writes its own head, so it carries the open origin itself.
   if (app.phone === "portal") {
-    await register_open_cors(server, { allowed_headers: sync_peer_headers });
+    // An app built on its REST routes takes PUT and DELETE from its portals too.
+    await register_open_cors(server, { allowed_headers: sync_peer_headers, methods: ["GET", "POST", "PUT", "DELETE"] });
     server.addHook("onRequest", async (request, reply) => {
       if (request.url.split("?")[0] === "/api/events") reply.raw.setHeader("access-control-allow-origin", "*");
     });
