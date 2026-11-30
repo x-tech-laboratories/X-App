@@ -279,7 +279,15 @@ export class AccountStore {
     this.app_name = options.app_name;
     this.roles = options.roles ?? default_roles;
     this.declared = options.declared ?? new Map();
-    this.check_access = options.check_access ?? only_everything;
+    // An app's own check may throw a plain Error, such as one defined beside its page; it is refused as an account error.
+    const check = options.check_access ?? only_everything;
+    this.check_access = (value) => {
+      try {
+        return check(value);
+      } catch (error) {
+        throw error instanceof AccountError ? error : new AccountError(error instanceof Error ? error.message : String(error));
+      }
+    };
     this.token_prefix = options.token_prefix ?? "xt";
     this.shortest_password = options.shortest_password ?? 12;
     this.declared_token_list = options.declared_tokens ?? [];

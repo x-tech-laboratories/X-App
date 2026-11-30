@@ -196,7 +196,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // The accounts' roles from least to most able, the last managing users; ["user", "admin"] unless set.
   roles?: readonly string[];
   // Checks what a user's access holds when an admin sets it, such as a list of the jobs they may see, answering it as
-  // kept or throwing an AccountError; only null, for everything, unless set.
+  // kept or throwing an Error, which the server refuses as an account error; only null, for everything, unless set.
   check_access?: (value: unknown) => unknown;
   // False for an app whose one server is the only copy of its data, such as one watching other machines: the server
   // keeps no sync peer and Settings shows no Sync section.
