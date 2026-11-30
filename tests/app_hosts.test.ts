@@ -109,6 +109,26 @@ describe("desktop host", () => {
     expect(http_fetch).toHaveBeenCalledWith(expect.objectContaining({ url: "http://localhost/api/repositories", method: "GET" }));
   });
 
+  it("streams the app's outside sites through the main process, chunk by chunk", async () => {
+    const { send } = expose("home");
+    const outside_app = define_app({ ...sample_app_options, outside: { hosts: ["www.example.org"] } });
+    const outside_stream = vi.fn(async ({ stream_id }: { stream_id: string }) => {
+      setTimeout(() => {
+        send("outside_chunk", { stream_id, bytes: new TextEncoder().encode("hello") });
+        send("outside_chunk", { stream_id, done: true });
+      });
+      return { status: 200, status_text: "OK", headers: [["content-type", "text/plain"]] };
+    });
+    Object.assign(window, { [outside_app.bridges.outside.api_name]: { outside_stream, outside_stream_cancel: vi.fn() } });
+    window_keys.push(outside_app.bridges.outside.api_name);
+
+    const api = await desktop_api(outside_app);
+    const answer = await api.outside_fetch!("https://www.example.org/feed");
+
+    expect(await answer.text()).toBe("hello");
+    expect((await desktop_api(sample_app)).outside_fetch).toBeUndefined();
+  });
+
   it("leaves device sync out on a server's daemon, and passes changes on", async () => {
     const { changed } = expose("home-server");
     const listener = vi.fn();

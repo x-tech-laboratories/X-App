@@ -30,7 +30,8 @@ import type { App } from "./define.ts";
 import { route_of_link } from "./links.ts";
 import { remote_access_method_names } from "../remote_access_protocol.ts";
 import { file_response, register_file_scheme, type ProtocolLike } from "../electron/file_protocol.ts";
-import { create_main_fetch, type FetchAnswer, type FetchRequest } from "../electron/fetch.ts";
+import { create_main_fetch, create_main_stream_fetch, type FetchAnswer, type FetchRequest } from "../electron/fetch.ts";
+import { with_site_headers } from "./outside_fetch.ts";
 import { no_server_text, server_headers, server_url } from "./server_fetch.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import { read_plugin_file } from "../plugin_folder.ts";
@@ -422,6 +423,12 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     if (app.remote_access) bridges.remote_access.handle(ipcMain, forwarded(remote_access_method_names, "remote") as never, handle_options);
     bridges.host.handle(ipcMain, forwarded(host_ability_method_names, "host") as never, handle_options);
     bridges.fetch.handle(ipcMain, { http_fetch }, handle_options);
+    // The app's outside sites, sent from here whichever host the window works on, each answer streamed to the windows.
+    const outside = app.outside;
+    if (outside) {
+      const stream = create_main_stream_fetch({ hosts: outside.hosts }, (chunk) => app.bridges.events.emit(windows(), "outside_chunk", chunk));
+      bridges.outside.handle(ipcMain, { outside_stream: (request) => stream.start({ ...request, headers: with_site_headers(request.headers, outside) }), outside_stream_cancel: stream.cancel }, handle_options);
+    }
     for (const [name, bridge] of Object.entries(bridges.host_tables)) bridge.handle(ipcMain, forwarded(Object.keys(app.host_tables[name]!.api), name) as never, handle_options);
     const desktop: Implementation<DesktopMethods> = {
       get_desktop_settings,

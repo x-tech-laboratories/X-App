@@ -95,6 +95,9 @@ export interface AppPages {
   brand_icon?: string;
   // The page an empty route opens; the first page unless set.
   default_page?: string;
+  // A setting naming the page an empty route opens, such as "stream.startup_page", which the user picks; default_page
+  // while it names none of the pages.
+  default_page_setting?: string;
   // A hook, called on every render with the route's parts, for what the app shows around its pages.
   use_chrome?: (parts: readonly string[]) => AppChrome;
   // The app's own work on the phone, such as reminders handed to Android, loaded only there.

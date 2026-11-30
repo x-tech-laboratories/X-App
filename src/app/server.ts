@@ -31,6 +31,7 @@ import { EventStream } from "../server/events.ts";
 import { register_mcp_route } from "../server/mcp.ts";
 import { register_plugin_files } from "../server/plugin_files.ts";
 import { register_synced_files } from "../server/synced_file_route.ts";
+import { register_outside_route } from "./outside_route.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import type { SyncFileStore } from "../sync_files.ts";
 import { load_accounts } from "../server/passwords.ts";
@@ -340,6 +341,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
       register_app_calls(api, app, database, changes);
       register_host_tables(api, app, reach, services, changes);
       if (options.files) register_synced_files(api, options.files);
+      if (app.outside) register_outside_route(api, app.outside);
 
       // A route table's calls are documented as the routes they run, the rest as the calls posted under /api.
       api.get("/openapi.json", async () => {
