@@ -4,7 +4,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { unwatchFile, watchFile } from "node:fs";
+import { existsSync, readFileSync, unwatchFile, watchFile } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
@@ -30,9 +30,11 @@ import type { App } from "./define.ts";
 import { route_of_link } from "./links.ts";
 import { remote_access_method_names } from "../remote_access_protocol.ts";
 import { file_response, register_file_scheme, type ProtocolLike } from "../electron/file_protocol.ts";
+import { create_main_fetch, type FetchAnswer, type FetchRequest } from "../electron/fetch.ts";
+import { no_server_text, server_headers, server_url } from "./server_fetch.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import { read_plugin_file } from "../plugin_folder.ts";
-import { file_scheme_of, host_ability_method_names, notice_event, notice_is_on, notice_withdrawn_event, type AppNotice, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
+import { file_scheme_of, host_ability_method_names, notice_event, read_desktop_settings, notice_is_on, notice_withdrawn_event, type AppNotice, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
 
 // ── Electron's shapes ────────────────────────────────────────────────────────
 
@@ -139,6 +141,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   const start = options.start_daemon ?? start_daemon;
   const call_socket = options.call_daemon ?? call_daemon;
   const write_autostart = options.set_autostart ?? set_autostart;
+  // A portal runs no daemon and keeps no data: it works on a server chosen under Connections.
+  const portal = app.desktop === "portal";
 
   // ── Profile ──────────────────────────────────────────────────────────
 
@@ -164,6 +168,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   // Opening the app replaces a daemon another build left running, such as one from before an upgrade. Only opening does:
   // two windows of different builds that both replaced on reconnecting would stop each other's daemon in turn.
   function ensure_daemon(replace_other_build = false): Promise<unknown> {
+    if (portal) return Promise.resolve("portal");
     // Only the user's own daemon reads what this computer's configuration declares, unless a run names a file itself.
     const declared = is_own_profile ? {} : { [`${prefix}_DECLARED_FILE`]: env[`${prefix}_DECLARED_FILE`] ?? "" };
     const own_env = options.daemon_env?.({ path: profile, is_own_profile }) ?? {};
@@ -188,7 +193,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   watchFile(certificates_file, { interval: 2000 }, trust_certificates);
 
   // This computer's daemon, and servers each signed in once with a token of this device's own.
-  const connections = create_connections({ storage: connection_file_storage(join(profile, "connections.json")), offers_local: true, device_name: `${app.name} on ${hostname()}` });
+  const connections = create_connections({ storage: connection_file_storage(join(profile, "connections.json")), offers_local: !portal, device_name: `${app.name} on ${hostname()}` });
   const link = create_daemon_link({ connections, socket_path });
   const windows = (): DesktopWindow[] => BrowserWindow.getAllWindows();
 
@@ -210,9 +215,11 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   const router = create_daemon_router({
     connections,
     link,
-    call_local: (path, args, headers) => call_socket(socket_path, path, args, headers),
-    restart_local: () => ensure_daemon(),
-    local_tables: [...default_local_tables, "peer_listening", "remote", ...own_tables],
+    ...(portal ? {} : {
+      call_local: (path: string, args: unknown[], headers: Record<string, string>) => call_socket(socket_path, path, args, headers),
+      restart_local: () => ensure_daemon(),
+    }),
+    local_tables: portal ? [] : [...default_local_tables, "peer_listening", "remote", ...own_tables],
     is_read_only: app.is_read_only,
     on_change: (change) => {
       app.bridges.events.emit(windows(), "changed", change);
@@ -258,15 +265,37 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   if (synced_files && electron.protocol) register_file_scheme(electron.protocol, file_scheme_of(app.id));
 
   // This computer's own settings, always from its own daemon.
-  function get_desktop_settings(): Promise<DesktopSettings> {
-    return call("daemon/get_desktop_settings") as Promise<DesktopSettings>;
+  // A portal keeps them in the profile itself, as it runs no daemon to keep them.
+  const portal_settings_file = join(profile, "desktop.json");
+  async function get_desktop_settings(): Promise<DesktopSettings> {
+    if (!portal) return call("daemon/get_desktop_settings") as Promise<DesktopSettings>;
+    return read_desktop_settings(existsSync(portal_settings_file) ? JSON.parse(readFileSync(portal_settings_file, "utf8")) : null, app.desktop_settings);
+  }
+  async function set_desktop_setting(key: string, value: unknown): Promise<void> {
+    if (!portal) return void (await call("daemon/set_desktop_setting", [key, value]));
+    await writeFile(portal_settings_file, JSON.stringify(read_desktop_settings({ ...(await get_desktop_settings()), [key]: value }, app.desktop_settings), null, 2));
+  }
+
+  // The page's request to its server's routes, sent to the server the window works on with this device's token.
+  const main_fetch = create_main_fetch({
+    get hosts() {
+      const daemon = connections.current();
+      return daemon?.kind === "remote" ? [new URL(daemon.address).host] : [];
+    },
+    allow_http: true,
+  });
+  function http_fetch(request: FetchRequest): Promise<FetchAnswer> {
+    const daemon = connections.current();
+    if (daemon?.kind !== "remote") throw new Error(no_server_text);
+    return main_fetch({ ...request, url: server_url(daemon.address, request.url), headers: server_headers(request.headers, daemon.token) });
   }
 
   // The tray as its setting says, and, for the user's own profile only, the login entry; a dev run never writes it.
   async function apply_window_settings(): Promise<void> {
     const settings = await get_desktop_settings();
     tray?.set_shown(settings.show_tray_icon);
-    if (!is_own_profile) return;
+    // A portal has no daemon to start at login.
+    if (!is_own_profile || portal) return;
     write_autostart(
       { id: `${app.id}-daemon`, name: `${app.name} in the background`, comment: `Sync and backups for ${app.name}`, icon: icon_path, command: own_command(["--daemon"]) },
       settings.start_at_login && settings.keep_running_in_background,
@@ -282,6 +311,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
 
   // The daemon's services keep quiet, such as about notifications, while a window is in front.
   function tell_in_front(): void {
+    if (portal) return;
     const in_front = windows().some((each) => each.isFocused() && each.isVisible());
     void call("daemon/set_window_in_front", [in_front]).catch(() => undefined);
   }
@@ -324,7 +354,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   // Stops the daemon as well, so nothing runs until the app is opened again.
   async function quit_completely(): Promise<void> {
     router.quitting();
-    await call("daemon/stop_daemon").catch(() => undefined);
+    if (!portal) await call("daemon/stop_daemon").catch(() => undefined);
     electron.app.quit();
   }
 
@@ -391,11 +421,12 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     if (app.local_mcp) bridges.local_mcp.handle(ipcMain, forwarded(local_mcp_method_names, "local_mcp") as never, handle_options);
     if (app.remote_access) bridges.remote_access.handle(ipcMain, forwarded(remote_access_method_names, "remote") as never, handle_options);
     bridges.host.handle(ipcMain, forwarded(host_ability_method_names, "host") as never, handle_options);
+    bridges.fetch.handle(ipcMain, { http_fetch }, handle_options);
     for (const [name, bridge] of Object.entries(bridges.host_tables)) bridge.handle(ipcMain, forwarded(Object.keys(app.host_tables[name]!.api), name) as never, handle_options);
     const desktop: Implementation<DesktopMethods> = {
       get_desktop_settings,
       set_desktop_setting: async (key, value) => {
-        await call("daemon/set_desktop_setting", [key, value]);
+        await set_desktop_setting(String(key), value);
         await apply_window_settings();
       },
       quit_completely,

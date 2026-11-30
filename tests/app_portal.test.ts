@@ -75,6 +75,17 @@ describe("a phone that keeps no data", () => {
     expect(api.connections).toBeDefined();
   });
 
+  it("reaches the host's own routes for a page built on them, with the phone's token", async () => {
+    choose_host();
+    const fetch = fake_host("", { "/api/host/get_host_abilities": { admin: false, tables: [] }, "/api/repositories": [{ name: "home" }] });
+
+    const api = await portal_api(app, { lifecycle, fetch, reload: vi.fn() });
+    const answer = await api.fetch!("api/repositories");
+
+    expect(await answer.json()).toEqual([{ name: "home" }]);
+    expect(fetch).toHaveBeenCalledWith(`${daemon.address}/api/repositories`, expect.objectContaining({ headers: expect.arrayContaining([["authorization", `Bearer ${daemon.token}`]]) }));
+  });
+
   it("reaches nothing until a host is chosen, and offers its backups only to an admin there", async () => {
     expect((await portal_api(app, { lifecycle, fetch: vi.fn(), reload: vi.fn() })).tables).toEqual({});
     choose_host();

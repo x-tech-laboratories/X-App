@@ -6,6 +6,7 @@
 
 import type { BackupClient } from "../../backups.ts";
 import type { CertificateClient } from "../../certificate_protocol.ts";
+import { create_page_fetch, type FetchAnswer, type FetchRequest } from "../../electron/fetch.ts";
 import { LOCAL_CONNECTION_ID, type ConnectionClient } from "../../connection_protocol.ts";
 import type { Client } from "../../electron/bridge.ts";
 import type { EventsClient } from "../../electron/events.ts";
@@ -126,6 +127,8 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     backups: bridges.backups.web_rpc((method, args) => post_call(backups_path, method, args)),
     ...(app.synced_files ? { file_src: async (name: string) => `api/files/${encodeURIComponent(name)}` } : {}),
     plugin_base: "api/plugins/",
+    // The server's own routes, with the browser's sign-in.
+    fetch: (input, init) => fetch(input, init),
     on_change: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -176,6 +179,8 @@ export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, 
     ...(app.synced_files && app.id ? { file_src: async (name: string) => `${file_scheme_of(app.id!)}://${name}` } : {}),
     plugin_base: desktop_plugin_base,
     read_plugin_file: (path) => desktop.read_plugin_file(path),
+    // The routes of the server the window works on, sent on by the main process with this device's token.
+    ...(exposed[bridges.fetch.api_name] ? { fetch: create_page_fetch((request) => (exposed[bridges.fetch.api_name] as { http_fetch: (request: FetchRequest) => Promise<FetchAnswer> }).http_fetch(request)) } : {}),
     on_change: (listener) => events.on("changed", listener),
     on_event: (event, listener) => events.on("app_event", (sent) => sent.event === event && listener(sent.data)),
   };

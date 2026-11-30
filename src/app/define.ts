@@ -12,6 +12,7 @@ import { as_caller, type Caller } from "../caller.ts";
 import { certificate_method_names, type CertificateMethods } from "../certificate_protocol.ts";
 import { connection_method_names, type ConnectionMethods } from "../connection_protocol.ts";
 import { define_bridge, type Bridge } from "../electron/bridge.ts";
+import type { FetchMethod } from "../electron/fetch.ts";
 import { define_events, type EventsBridge } from "../electron/events.ts";
 import type { History } from "../history.ts";
 import type { ScopeSpec } from "../server/declared_tokens.ts";
@@ -186,11 +187,17 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // The desktop daemon's "Let other devices connect": its calls, and its host tables but those kept to this computer,
   // served on its own address behind a sign-in for the admins this computer adds.
   remote_access?: boolean;
+  // "portal" makes the desktop app a window onto a server chosen under Connections, running no daemon and keeping no
+  // data, such as for an app whose one server holds everything; it keeps its own copy in a daemon unless set.
+  desktop?: "daemon" | "portal";
   // "portal" makes the phone a window onto a daemon or server chosen under Connections, keeping no data of its own,
   // such as for an app whose work needs a computer; a phone keeps its own synced copy unless set.
   phone?: "device" | "portal";
   // The accounts' roles from least to most able, the last managing users; ["user", "admin"] unless set.
   roles?: readonly string[];
+  // Checks what a user's access holds when an admin sets it, such as a list of the jobs they may see, answering it as
+  // kept or throwing an AccountError; only null, for everything, unless set.
+  check_access?: (value: unknown) => unknown;
   // False for an app whose one server is the only copy of its data, such as one watching other machines: the server
   // keeps no sync peer and Settings shows no Sync section.
   sync?: boolean;
@@ -246,6 +253,8 @@ export interface AppBridges<Methods extends Record<keyof Methods, (...args: neve
   // What the host the page works on lets it reach: whether it is an admin there, and which host tables it answers.
   host: Bridge<HostAbilityMethods>;
   remote_access: Bridge<RemoteAccessMethods>;
+  // The page's requests to its own server's routes, sent on by the main process with this device's token.
+  fetch: Bridge<{ http_fetch: FetchMethod }>;
   // One per host table, by its name.
   host_tables: Readonly<Record<string, Bridge<Record<string, (...args: never[]) => unknown>>>>;
 }
@@ -461,6 +470,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     local_mcp: define_bridge<LocalMcpMethods>(`${prefix}_local_mcp`, local_mcp_method_names),
     events: define_events<AppEvents>(`${prefix}_events`),
     host: define_bridge<HostAbilityMethods>(`${prefix}_host`, host_ability_method_names),
+    fetch: define_bridge<{ http_fetch: FetchMethod }>(`${prefix}_fetch`, ["http_fetch"]),
     // Letting other devices reach this computer's daemon, answered over its socket alone.
     remote_access: define_bridge<RemoteAccessMethods>(`${prefix}_remote`, remote_access_method_names),
     host_tables: Object.fromEntries(Object.entries(options.host_tables ?? {}).map(([name, table]) => [name, define_bridge(`${prefix}_${name}`, Object.keys(table.api) as never)])),

@@ -14,6 +14,7 @@ import type { App } from "../define.ts";
 import { route_of_link } from "../links.ts";
 import { data_change_of, notice_event, notice_is_on, notice_withdrawn_event, type AppNotice, type DataChange, type PageApi } from "../protocol.ts";
 import { host_tables_of, read_host_abilities } from "./hosts.ts";
+import { server_fetch } from "../server_fetch.ts";
 import type { PhoneLifecycle } from "./android.ts";
 
 // ── Switches ─────────────────────────────────────────────────────────────────
@@ -123,6 +124,8 @@ export async function portal_api(app: App, options: PortalOptions): Promise<Page
   return {
     host: "android",
     calls: bridges.calls.web_rpc(rpc("call")) as PageApi["calls"],
+    // The routes of the host this phone works on, with its token.
+    fetch: server_fetch(link.daemon, options.fetch ?? ((input, init) => fetch(input, init))),
     device: null,
     // The host's backups, which only an admin there reaches.
     backups: abilities.admin ? bridges.backups.web_rpc(rpc("backups")) : null,
