@@ -275,6 +275,14 @@ An app whose work needs a computer, such as one that runs programs on checkouts,
   services keep them through `context.files`, the server and daemon serve them at `/api/files/<name>` to those signed
   in, and the page shows one from `page().file_src(name)`: the server's route, the desktop's `<id>-file://<name>` from
   this computer or the server in use, or a blob on the phone.
+- **A desktop portal**: `desktop: "portal"` makes the desktop app a window onto a server chosen under Connections, as
+  `phone: "portal"` does the phone: it runs no daemon, keeps no data and keeps its own switches in its profile.
+- **Pages on REST routes**: `page().fetch("api/runs")` reaches the app's own server routes from every host: the
+  browser's own sign-in, and on a portal the server chosen under Connections with this device's token, the desktop's
+  through its main process (`app/server_fetch` does the rewriting).
+- **Sign-in from the config**: `admin_name` names the admin a bare hash in the accounts file signs in as, and
+  `proxy_user_header` (with `trusted_proxies`, 127.0.0.1 and ::1 unless set) signs in whoever a reverse proxy on those
+  addresses names; `define_app`'s `check_access` checks a user's access when an admin sets it, such as a list of grants.
 - **Keys in a settings export**: `render_app`'s `exports_secrets: true` offers "Include keys and tokens" on exporting
   the settings, for an app whose settings hold other services' keys.
 - **Links to other apps**: `run_desktop`'s `external_schemes`, such as `["stremio:", "steam:"]`, opens those links in

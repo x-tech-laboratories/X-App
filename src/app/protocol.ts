@@ -176,6 +176,9 @@ export interface PageApi<Methods extends Record<keyof Methods, (...args: never[]
   reread_abilities?: () => Promise<Pick<PageApi, "admin" | "tables">>;
   // The look a browser's server pins, read before the page draws; none elsewhere.
   server_theme?: ServerTheme;
+  // A fetch of the app's own server routes, such as fetch("api/runs"), for a page built on its REST routes: the
+  // browser's own, and on a portal the server chosen under Connections, with this device's token.
+  fetch?: typeof fetch;
   // Where the page shows one of the app's synced files from, by its name, or "" while this device does not have it yet;
   // unset for an app without synced files.
   file_src?: (name: string) => Promise<string>;

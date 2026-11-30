@@ -13,7 +13,7 @@ import { LocalMcpSettings } from "../../web/react/local_mcp_settings.tsx";
 import { Switch } from "../../web/react/controls.tsx";
 import type { IconGlyph } from "../../web/react/icons.tsx";
 import type { AccountsClient, Me } from "../../web/accounts.ts";
-import { users_settings } from "../../web/react/accounts.tsx";
+import { users_settings, type AccessEditor } from "../../web/react/accounts.tsx";
 import { PageHeading, SettingRow, SettingsPage, type SettingsCategory, type SettingsSection } from "../../web/react/layout.tsx";
 import type { ShellSidePane, SidebarWidth } from "../../web/react/shell.tsx";
 import { Loaded } from "../../web/react/states.tsx";
@@ -107,6 +107,10 @@ export interface AppPages {
   exports_secrets?: boolean;
   // What each of the app's roles may do, shown where an admin picks a user's role, such as { viewer: "Reads everything." }.
   role_text?: Readonly<Record<string, string>>;
+  // How a user's access reads, and how an admin picks it, for an app whose users reach only part of it, such as the
+  // jobs they are granted; every user reaches everything unless set.
+  access_text?: (access: unknown) => string;
+  access_editor?: AccessEditor;
 }
 
 // ── Sections ─────────────────────────────────────────────────────────────────
@@ -262,7 +266,12 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
 // The server's users and every token, for its admin in a browser; nobody else sees the category.
 function users_category(pages: AppPages, viewer: SettingsViewer | null): SettingsCategory[] {
   if (viewer === null) return [];
-  const sections = users_settings({ client: viewer.client, me: viewer.me, ...(pages.role_text ? { role_text: pages.role_text } : {}) });
+  const sections = users_settings({
+    client: viewer.client, me: viewer.me,
+    ...(pages.role_text ? { role_text: pages.role_text } : {}),
+    ...(pages.access_text ? { access_text: pages.access_text } : {}),
+    ...(pages.access_editor ? { access_editor: pages.access_editor } : {}),
+  });
   return sections.length > 0 ? [{ heading: "Users", sections }] : [];
 }
 

@@ -265,6 +265,25 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(fake.electron.shell.openExternal).not.toHaveBeenCalledWith("steam://run/440");
   });
 
+  it("runs no daemon as a portal, keeps its own settings in the profile, and sends the page's routes nowhere until a server is chosen", async () => {
+    const fake = fake_electron();
+    const daemon = fake_daemon();
+    const portal_app = define_app({ ...sample_app_options, desktop: "portal" });
+
+    run_desktop(portal_app, fake.electron, { main_dir, argv: [], env: {}, cwd: profile, ...daemon });
+    await until(() => FakeWindow.made.length > 0 && fake.handlers.size > 0);
+    await fake.handlers.get("x_sample_desktop:set_desktop_setting")!(from_page(), "show_tray_icon", false);
+    const settings = await fake.handlers.get("x_sample_desktop:get_desktop_settings")!(from_page());
+    const fetched = await fake.handlers.get("x_sample_fetch:http_fetch")!(from_page(), { url: "file:///app/api/runs", method: "GET", headers: [] });
+
+    expect(daemon.start_daemon).not.toHaveBeenCalled();
+    expect(daemon.calls).toEqual([]);
+    expect(settings).toMatchObject({ ok: true, result: { show_tray_icon: false } });
+    expect(JSON.parse(readFileSync(join(profile, "desktop.json"), "utf8"))).toMatchObject({ show_tray_icon: false });
+    expect(daemon.set_autostart).not.toHaveBeenCalled();
+    expect(fetched).toMatchObject({ ok: false });
+  });
+
   it("registers no file scheme for an app without synced files", async () => {
     const fake = fake_electron();
     const schemes: string[] = [];
@@ -542,7 +561,7 @@ describe("app preload", () => {
 
     run_preload(sample_app, { contextBridge: { exposeInMainWorld: (name) => void exposed.push(name) }, ipcRenderer: { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() } });
 
-    expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_host", "x_sample_events"]);
+    expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_host", "x_sample_fetch", "x_sample_events"]);
   });
 });
 

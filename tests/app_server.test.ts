@@ -284,6 +284,46 @@ describe("run_server", { timeout: 30_000 }, () => {
   });
 });
 
+describe("run_server's sign-in from its config", { timeout: 30_000 }, () => {
+  it("signs a bare hash in as the admin the config names, believes a trusted proxy's header, and checks each user's access", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-signin-"));
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), admin_name: "Root", proxy_user_header: "X-Remote-User" }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const with_grants = define_app({
+      ...sample_app_options,
+      check_access: (value) => {
+        if (value === null || (Array.isArray(value) && value.every((item) => typeof item === "string"))) return value;
+        throw new Error("Access is a list of notebook names, or null for everything.");
+      },
+    });
+
+    running = await run_server(with_grants, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
+    });
+    const app_server = running.server;
+
+    const as_root = await app_server.inject({ method: "POST", url: "/api/login", payload: { name: "root", password: test_password } });
+    const session = as_root.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
+    const proxied = await app_server.inject({ method: "GET", url: "/api/me", headers: { "x-remote-user": "root" } });
+    const from_elsewhere = await app_server.inject({ method: "GET", url: "/api/me", headers: { "x-remote-user": "root" }, remoteAddress: "192.168.1.20" });
+    const good = await app_server.inject({ method: "POST", url: "/api/users", headers: { cookie: session }, payload: { name: "reader", role: "user", access: ["work"], password: "a long enough password" } });
+    const bad = await app_server.inject({ method: "POST", url: "/api/users", headers: { cookie: session }, payload: { name: "other", role: "user", access: [{ any: 1 }], password: "a long enough password" } });
+
+    expect(as_root.statusCode).toBe(204);
+    expect(proxied.statusCode).toBe(200);
+    expect(proxied.json()).toMatchObject({ name: "root" });
+    expect(from_elsewhere.statusCode).toBe(401);
+    expect(good.statusCode).toBe(201);
+    expect(good.json()).toMatchObject({ access: ["work"] });
+    expect(bad.statusCode).toBeGreaterThanOrEqual(400);
+  });
+});
+
 describe("run_server for an app with synced files", { timeout: 30_000 }, () => {
   it("keeps them beside the data, hands them to its services and serves them by name to those signed in", async () => {
     const folder = mkdtempSync(join(tmpdir(), "x-libs-app-files-"));

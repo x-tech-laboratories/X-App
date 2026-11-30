@@ -15,7 +15,7 @@ import fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerO
 import { openapi_document, positional_args, route_openapi_document, type MethodSpec } from "../api_spec.ts";
 import { keep_backing_up, type BackupMethods } from "../backups.ts";
 import { backup_method_names } from "../backups.ts";
-import { calls_under, register_accounts } from "../server/account_sign_in.ts";
+import { calls_under, register_accounts, type ProxySignIn } from "../server/account_sign_in.ts";
 import { read_declared_tokens, type DeclaredToken } from "../server/declared_tokens.ts";
 import { OidcClient, oidc_from_environment } from "../server/oidc.ts";
 import { caller_of, use_caller_scope } from "../caller.ts";
@@ -257,6 +257,8 @@ export interface ServerOptions {
   files?: SyncFileStore | null;
   // The role that must set up a second factor before it changes anything, such as "admin"; nobody unless set.
   second_factor_from?: string | null;
+  // A reverse proxy's sign-in, by the header it names the user in; none unless set.
+  proxy?: ProxySignIn | null;
 }
 
 // The backup calls MCP offers an admin; restoring and removing stay with the user at the page.
@@ -286,7 +288,8 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
   // A phone that keeps no data calls from a page of its own with a token, the sign-in included; the event stream
   // writes its own head, so it carries the open origin itself.
   if (app.phone === "portal") {
-    await register_open_cors(server, { allowed_headers: sync_peer_headers });
+    // An app built on its REST routes takes PUT and DELETE from its portals too.
+    await register_open_cors(server, { allowed_headers: sync_peer_headers, methods: ["GET", "POST", "PUT", "DELETE"] });
     server.addHook("onRequest", async (request, reply) => {
       if (request.url.split("?")[0] === "/api/events") reply.raw.setHeader("access-control-allow-origin", "*");
     });
@@ -305,6 +308,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     open_prefixes: options.routes?.open_prefixes ?? [],
     guarded_paths: options.routes?.guarded_paths ?? [],
     oidc: options.oidc ?? null,
+    proxy: options.proxy ?? null,
     ...(options.session_seconds !== undefined ? { session_seconds: options.session_seconds } : {}),
     ...(options.remembered_seconds !== undefined ? { remembered_seconds: options.remembered_seconds } : {}),
     ...(options.second_factor_from ? { second_factor_from: options.second_factor_from } : {}),
@@ -406,6 +410,12 @@ interface ServerConfig {
   second_factor_from?: string;
   // The longest a token lasts, in whole days; null for no limit, which is the default.
   token_days?: number | null;
+  // The user a line of the accounts file holding a hash alone signs in as; "admin" unless set.
+  admin_name?: string;
+  // A reverse proxy that has signed someone in already names them in this header, such as "x-remote-user", believed
+  // only from the trusted addresses, 127.0.0.1 and ::1 unless set.
+  proxy_user_header?: string;
+  trusted_proxies?: string[];
 }
 
 // A notice the server passes on through each of its channels; a channel that fails is only logged.
@@ -475,8 +485,9 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     app_name: app.name,
     ...(app.roles ? { roles: app.roles } : {}),
     ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}),
+    ...(app.check_access ? { check_access: app.check_access } : {}),
     ...(config.token_days !== undefined ? { longest_token_days: config.token_days } : {}),
-    declared: load_accounts(`${prefix}_PASSWORD_HASH_FILE`, server_config.values.password_hash_file),
+    declared: load_accounts(`${prefix}_PASSWORD_HASH_FILE`, server_config.values.password_hash_file, config.admin_name?.toLowerCase()),
     declared_tokens: declared_tokens.filter((token) => token.role !== null),
   });
   const oidc_settings = oidc_from_environment(prefix, options.env ?? process.env);
@@ -515,6 +526,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     ...(config.session_seconds !== undefined ? { session_seconds: config.session_seconds } : {}),
     ...(config.remembered_seconds !== undefined ? { remembered_seconds: config.remembered_seconds } : {}),
     ...(config.second_factor_from ? { second_factor_from: config.second_factor_from } : {}),
+    ...(config.proxy_user_header ? { proxy: { header: config.proxy_user_header.toLowerCase(), trusted: new Set(config.trusted_proxies ?? ["127.0.0.1", "::1"]) } } : {}),
     theme: read_server_theme(config.theme),
     plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
     files,

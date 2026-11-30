@@ -128,13 +128,13 @@ export const shared_password_hashes = new PasswordHashSlots();
 // ── Accounts file ────────────────────────────────────────────────────────────
 
 // Reads `name:hash` lines, skipping blank lines and `#` comments.
-export function parse_accounts(text: string, source = "the accounts file"): Accounts {
+export function parse_accounts(text: string, source = "the accounts file", bare_name = default_account_name): Accounts {
   const accounts: Accounts = new Map();
   for (const [index, raw_line] of text.split("\n").entries()) {
     const line = raw_line.trim();
     if (line === "" || line.startsWith("#")) continue;
     const separator = line.indexOf(":");
-    const name = separator === -1 ? default_account_name : line.slice(0, separator);
+    const name = separator === -1 ? bare_name : line.slice(0, separator);
     const stored = separator === -1 ? line : line.slice(separator + 1);
     const where = `${source} line ${index + 1}`;
     if (!account_name_pattern.test(name)) throw new Error(`${where}: '${name}' is not a user name of lowercase letters, digits, '.', '_' and '-'.`);
@@ -146,9 +146,10 @@ export function parse_accounts(text: string, source = "the accounts file"): Acco
 }
 
 // The accounts in the file the environment variable names, such as X_NIX_PASSWORD_HASH_FILE.
-export function load_accounts(variable: string, file_path: string | undefined = process.env[variable]): Accounts {
+// A line holding a hash alone is the admin named bare_name, "admin" unless set.
+export function load_accounts(variable: string, file_path: string | undefined = process.env[variable], bare_name = default_account_name): Accounts {
   if (!file_path) throw new Error(`${variable} is not set; create one with \`npm run hash-password -- <name> <file>\`.`);
-  const accounts = parse_accounts(readFileSync(file_path, "utf8"), file_path);
+  const accounts = parse_accounts(readFileSync(file_path, "utf8"), file_path, bare_name);
   if (accounts.size === 0) throw new Error(`${file_path} holds no users; add one with \`npm run hash-password -- <name> ${file_path}\`.`);
   return accounts;
 }

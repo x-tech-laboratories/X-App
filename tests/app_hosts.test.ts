@@ -96,6 +96,19 @@ describe("desktop host", () => {
     expect((await desktop_api(sample_app)).file_src).toBeUndefined();
   });
 
+  it("sends the page's requests to its server's routes through the main process", async () => {
+    expose("home");
+    const http_fetch = vi.fn(async () => ({ status: 200, status_text: "OK", headers: [["content-type", "application/json"]], body: new TextEncoder().encode("[1]") }));
+    Object.assign(window, { [bridges.fetch.api_name]: { http_fetch } });
+    window_keys.push(bridges.fetch.api_name);
+
+    const api = await desktop_api(sample_app);
+    const answer = await api.fetch!("http://localhost/api/repositories");
+
+    expect(await answer.json()).toEqual([1]);
+    expect(http_fetch).toHaveBeenCalledWith(expect.objectContaining({ url: "http://localhost/api/repositories", method: "GET" }));
+  });
+
   it("leaves device sync out on a server's daemon, and passes changes on", async () => {
     const { changed } = expose("home-server");
     const listener = vi.fn();
@@ -201,6 +214,10 @@ describe("web host", () => {
     await expect(api.file_src!("a".repeat(64))).resolves.toBe(`api/files/${"a".repeat(64)}`);
     expect(api.plugin_base).toBe("api/plugins/");
     expect(web_api(sample_app).file_src).toBeUndefined();
+    const fetch = vi.fn(async () => new Response("[]"));
+    vi.stubGlobal("fetch", fetch);
+    await api.fetch!("api/repositories");
+    expect(fetch).toHaveBeenCalledWith("api/repositories", undefined);
   });
 
   it("reaches the server's sync and backups, and asks to sign in when signed out", async () => {
