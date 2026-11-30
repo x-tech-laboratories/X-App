@@ -561,7 +561,7 @@ describe("app preload", () => {
 
     run_preload(sample_app, { contextBridge: { exposeInMainWorld: (name) => void exposed.push(name) }, ipcRenderer: { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() } });
 
-    expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_host", "x_sample_events"]);
+    expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_host", "x_sample_fetch", "x_sample_events"]);
   });
 });
 
