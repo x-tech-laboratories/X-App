@@ -97,6 +97,7 @@ describe("app settings", () => {
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
       pick_folder: vi.fn(async () => null),
+      read_plugin_file: vi.fn(async () => ""),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, connections, desktop, on_change: () => () => undefined });
     render(<><SettingsView pages={pages} /><Dialogs /></>);
@@ -121,6 +122,7 @@ describe("app settings", () => {
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
       pick_folder: vi.fn(async () => null),
+      read_plugin_file: vi.fn(async () => ""),
     };
     const backups = { list_backups: vi.fn(async () => []), get_backup_schedule: vi.fn(async () => ({ automatic: true, to_keep: 14 })) } as unknown as BackupClient;
     set_page_api({ host: "desktop", calls: fake_calls({}), device: fake_device(), backups, desktop, on_change: () => () => undefined });
@@ -168,6 +170,7 @@ describe("app settings", () => {
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
       pick_folder: vi.fn(async () => null),
+      read_plugin_file: vi.fn(async () => ""),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, desktop, on_change: () => () => undefined });
     const own: AppPages = { ...pages, app: { ...pages.app, desktop_settings: { notify_inbox: { default: true, label: "Inbox notifications", hint: "Says when something waits." } } } };

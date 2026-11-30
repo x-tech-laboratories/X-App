@@ -29,7 +29,10 @@ import { peer_listening_method_names, sync_device_method_names } from "../sync_p
 import type { App } from "./define.ts";
 import { route_of_link } from "./links.ts";
 import { remote_access_method_names } from "../remote_access_protocol.ts";
-import { host_ability_method_names, notice_event, notice_is_on, notice_withdrawn_event, type AppNotice, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
+import { file_response, register_file_scheme, type ProtocolLike } from "../electron/file_protocol.ts";
+import { folder_file_store } from "../node_file_store.ts";
+import { read_plugin_file } from "../plugin_folder.ts";
+import { file_scheme_of, host_ability_method_names, notice_event, notice_is_on, notice_withdrawn_event, type AppNotice, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
 
 // ── Electron's shapes ────────────────────────────────────────────────────────
 
@@ -69,6 +72,8 @@ export interface ElectronLike {
   Tray?: new (image: never) => TrayLike;
   Menu?: TrayElectronLike<unknown>["Menu"];
   nativeImage?: { createFromPath(path: string): { resize(size: { width: number; height: number }): unknown } };
+  // Electron's protocol, for showing the app's synced files from <app>-file://<name>; an app with synced files needs it.
+  protocol?: ProtocolLike;
 }
 
 export interface SaveDialogOptionsLike {
@@ -102,6 +107,9 @@ export interface DesktopOptions {
   // The first window's size, or how to work it out from the screen's free area; the window keeps its size after.
   default_size?: { width: number; height: number } | ((work_area: { width: number; height: number }) => { width: number; height: number });
   min_size?: { width: number; height: number };
+  // Link schemes the window hands to the apps installed for them, with their colon, such as "stremio:" or "steam:",
+  // beside http and mailto.
+  external_schemes?: string[];
   // The command line, environment and folder dev runs are relative to, which a test hands in.
   argv?: string[];
   env?: NodeJS.ProcessEnv;
@@ -222,7 +230,32 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       for (const window of windows()) window.webContents.reload();
     },
   });
-  const { call, forwarded } = router;
+  const { call, forwarded, is_here } = router;
+
+  // A file a server serves by GET under its /api/, such as a synced file or a plugin's web side, fetched with this
+  // device's token; 404 while the window works on this computer.
+  async function fetch_from_server(path: string): Promise<Response> {
+    const daemon = connections.current();
+    if (daemon?.kind !== "remote") return new Response(null, { status: 404 });
+    const escaped = path.split("/").map((part) => encodeURIComponent(part)).join("/");
+    return fetch(`${daemon.address.replace(/\/+$/, "")}/api/${escaped}`, { headers: { authorization: `Bearer ${daemon.token}` } }).catch(() => new Response(null, { status: 502 }));
+  }
+
+  // The app's synced files come from this computer's folder, or from the server the window works on.
+  const synced_files = app.synced_files ? folder_file_store(join(profile, app.synced_files.folder)) : null;
+  function file_answer(request: Request): Promise<Response> {
+    return is_here() ? file_response(synced_files!, request.url) : fetch_from_server(`files/${new URL(request.url).hostname}`);
+  }
+
+  // The plugins' web files of the daemon the window works on: this computer's plugins folder, or the server's.
+  async function read_plugin_web_file(path: string): Promise<string> {
+    if (is_here()) return read_plugin_file(join(profile, "plugins"), path);
+    const response = await fetch_from_server(`plugins/${path}`);
+    return response.ok ? response.text() : "";
+  }
+
+  // Named before the app is ready, as Electron asks, so the page may load the files from it.
+  if (synced_files && electron.protocol) register_file_scheme(electron.protocol, file_scheme_of(app.id));
 
   // This computer's own settings, always from its own daemon.
   function get_desktop_settings(): Promise<DesktopSettings> {
@@ -265,6 +298,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       min_size: options.min_size ?? { width: 360, height: 480 },
       native_theme: electron.nativeTheme,
       shell: electron.shell,
+      ...(options.external_schemes ? { external_schemes: options.external_schemes } : {}),
       screen: electron.screen,
       state_file: join(profile, "window.json"),
     });
@@ -376,6 +410,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         const picked = await dialog.showOpenDialog({ properties: ["openDirectory"], ...(current ? { defaultPath: current } : {}) });
         return picked.canceled ? null : (picked.filePaths[0] ?? null);
       },
+      read_plugin_file: read_plugin_web_file,
       show_data_path: async (which) => {
         if (which === "database") electron.shell.showItemInFolder?.(database_path);
         else await electron.shell.openPath?.(join(profile, "backups"));
@@ -395,6 +430,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         electron.app.exit(1);
         return;
       }
+      if (synced_files && electron.protocol) electron.protocol.handle(file_scheme_of(app.id), file_answer);
       register_bridges();
       router.start();
       await apply_window_settings().catch(() => undefined);

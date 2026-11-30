@@ -30,6 +30,9 @@ import { register_security_headers } from "../server/security_headers.ts";
 import { EventStream } from "../server/events.ts";
 import { register_mcp_route } from "../server/mcp.ts";
 import { register_plugin_files } from "../server/plugin_files.ts";
+import { register_synced_files } from "../server/synced_file_route.ts";
+import { folder_file_store } from "../node_file_store.ts";
+import type { SyncFileStore } from "../sync_files.ts";
 import { load_accounts } from "../server/passwords.ts";
 import { BAD_JSON, register_error_replies, register_lenient_json_body, send_text } from "../server/replies.ts";
 import { sqlite_backups } from "../server/sqlite_backups.ts";
@@ -250,6 +253,8 @@ export interface ServerOptions {
   theme?: ServerTheme;
   // The plugins folder, whose plugins' page side is served under /api/plugins for the page to load.
   plugins_folder?: string | null;
+  // The app's synced files, served under /api/files/ to those signed in.
+  files?: SyncFileStore | null;
   // The role that must set up a second factor before it changes anything, such as "admin"; nobody unless set.
   second_factor_from?: string | null;
 }
@@ -330,6 +335,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
       api.get("/theme", async () => options.theme ?? read_server_theme(null));
       register_app_calls(api, app, database, changes);
       register_host_tables(api, app, reach, services, changes);
+      if (options.files) register_synced_files(api, options.files);
 
       // A route table's calls are documented as the routes they run, the rest as the calls posted under /api.
       api.get("/openapi.json", async () => {
@@ -484,11 +490,15 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
 
   // The server is one sync peer among the devices, kept beside the data so a restore leaves its pairings be; an app
   // whose server is the only copy keeps none.
+  // The app's synced files, such as covers, kept beside the data.
+  const files = app.synced_files ? folder_file_store(join(dirname(database_path), app.synced_files.folder)) : null;
+
   const sync = app.sync === false ? null : create_sync_peer({
     app: app.id,
     engine: app.sync_engine,
     database: opened.database,
     storage: file_sync_storage({ file: join(dirname(database_path), "sync-peers.json"), back_up_before_replace: opened.back_up }),
+    ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} server on ${hostname()}`,
     addresses: () => (config.sync_address ? [config.sync_address] : []),
     on_remote_change: () => {
@@ -507,6 +517,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     ...(config.second_factor_from ? { second_factor_from: config.second_factor_from } : {}),
     theme: read_server_theme(config.theme),
     plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
+    files,
   });
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
@@ -527,6 +538,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
           accounts.set_declared_tokens(declared_tokens.filter((token) => token.role !== null));
         },
         plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
+        files,
         declared_file: declared_file_of(app, options.env ?? process.env),
         announce: (client_id) => changes.announce_change(client_id),
         wrote: () => {

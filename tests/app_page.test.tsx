@@ -218,6 +218,28 @@ describe("app page", () => {
     window.location.hash = "";
   });
 
+  it("offers the keys and tokens in an export only for an app whose settings hold them", async () => {
+    const export_settings = vi.fn(async () => ({ app: "x-sample", kind: "settings", version: 1, settings: {} }));
+    const own_calls = { ...calls, export_settings } as unknown as PageApi["calls"];
+    set_page_api({ host: "desktop", calls: own_calls, device: null, backups: null, on_change: () => () => undefined });
+    vi.stubGlobal("URL", Object.assign(Object.create(URL) as typeof URL, { createObjectURL: () => "blob:settings", revokeObjectURL: () => undefined }));
+    const view = render(<AppView pages={{ ...pages, exports_secrets: true }} />);
+    act(() => void (window.location.hash = "/settings"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+    const secrets = await screen.findByRole("switch", { name: "Include keys and tokens" });
+    act(() => secrets.click());
+    act(() => screen.getByRole("button", { name: "Export" }).click());
+    await waitFor(() => expect(export_settings).toHaveBeenCalledWith(true));
+    view.unmount();
+
+    render(<AppView pages={pages} />);
+    await screen.findByRole("button", { name: "Export" });
+    expect(screen.queryByRole("switch", { name: "Include keys and tokens" })).toBeNull();
+    vi.unstubAllGlobals();
+    window.location.hash = "";
+  });
+
   it("asks a browser to sign in to the server first", async () => {
     browser_page(null);
 

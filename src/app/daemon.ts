@@ -25,6 +25,8 @@ import { create_sync_peer, sync_device_methods } from "../sync_peer.ts";
 import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
 import { mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
+import { folder_file_store } from "../node_file_store.ts";
+import { register_synced_files } from "../server/synced_file_route.ts";
 import { notice_event, notice_withdrawn_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
 import { create_remote_access, type RemoteAccess } from "./remote_access.ts";
 import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
@@ -86,12 +88,16 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // Off until "Let other devices connect" is turned on; then other devices reach this computer's sync on its port.
   const listening = keep_listening_for_peers({ peer: () => sync, app: app.id, file: join(profile, "sync-listening.json"), default_port: options.default_peer_port ?? app.ports.peer });
 
+  // The app's synced files, such as covers, kept beside the database.
+  const files = app.synced_files ? folder_file_store(join(profile, app.synced_files.folder)) : null;
+
   // This computer is one sync peer among the devices, reaching out to the ones it is paired with.
   const sync = create_sync_peer({
     app: app.id,
     engine: app.sync_engine,
     database: opened.database,
     storage: file_sync_storage({ file: join(profile, "sync-peers.json"), back_up_before_replace: opened.back_up }),
+    ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} on ${hostname()}`,
     addresses: () => listening.addresses(),
     on_remote_change: () => {
@@ -187,6 +193,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
             backup_methods: opened.backup_methods,
             kind: "desktop",
             services: services_now,
+            files,
             ...(options.routes ? { routes: options.routes } : {}),
             ...(https ? { https } : {}),
           }),
@@ -215,6 +222,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       // This computer's own window reaches every host table, those kept to it included.
       const reach: HostReach = { kind: "desktop", from_network: false, is_admin: () => true, has_role: () => true };
       register_host_tables(api, app, reach, services_now, changes);
+      if (files) register_synced_files(api, files);
     },
     { prefix: "/api" },
   );
@@ -270,6 +278,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       declared_tokens: () => [],
       reread_declared_tokens: () => undefined,
       plugins_folder: join(profile, "plugins"),
+      files,
       declared_file: options.declared_file ?? `/etc/${app.id}/declared.json`,
       announce: (client_id) => changes.announce_change(client_id),
       wrote: () => {

@@ -100,8 +100,23 @@ const host_table_route = (name: string) => `/api/${name}/`;
 
 type UnionToIntersection<Union> = (Union extends unknown ? (value: Union) => void : never) extends (value: infer Both) => void ? Both : never;
 
+// A call's answer while its work goes on, such as a library refresh: the caller has the answer at once, and the
+// features' catch-up, the history and the other pages follow once the work has finished, as after any write.
+export class Background<Answer> {
+  readonly answer: Answer;
+  readonly finished: Promise<unknown>;
+
+  constructor(answer: Answer, finished: Promise<unknown>) {
+    this.answer = answer;
+    this.finished = finished;
+  }
+}
+
+// What a call answers as the page makes it: a Background's answer, the call's own result otherwise.
+type Answer<Result> = Result extends Background<infer Carried> ? Carried : Result;
+
 type Bound<Methods> = {
-  [Name in keyof Methods]: Methods[Name] extends (database: SqlDatabase, ...args: infer Args) => infer Result ? (...args: Args) => Result : never;
+  [Name in keyof Methods]: Methods[Name] extends (database: SqlDatabase, ...args: infer Args) => infer Result ? (...args: Args) => Answer<Result> : never;
 };
 
 type StoreMethodsOf<Features extends readonly Feature[]> = UnionToIntersection<Features[number]["methods"]>;
@@ -159,6 +174,10 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // The desktop app's own MCP endpoint on 127.0.0.1 for AI clients on the same computer, off until turned on in
   // Settings, on its own default port so several apps can run at once.
   local_mcp?: { default_port: number };
+  // Files kept beside the database that travel with sync, such as covers: the folder they are kept in, and which of them
+  // the data still names, so sync sends those and forgets the rest. The page shows one with file_src(name), and the
+  // services keep them through context.files.
+  synced_files?: { folder: string; referenced: (database: SqlDatabase) => string[] };
   // Keeps the light, dark or system theme as a synced setting, theme, so every device shows the one picked last;
   // otherwise each browser and window keeps its own.
   synced_theme?: boolean;
@@ -354,7 +373,12 @@ export function define_app<const Features extends readonly Feature[]>(options: A
           on_change();
           return value;
         };
-        return result instanceof Promise ? result.then(done) : done(result);
+        if (result instanceof Promise) return result.then(done);
+        if (!(result instanceof Background)) return done(result);
+        // The write so far is announced now, and again once the work it left running has finished.
+        done(undefined);
+        void result.finished.then(() => done(undefined), () => done(undefined));
+        return result.answer;
       };
       return [name, call];
     });

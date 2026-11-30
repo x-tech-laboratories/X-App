@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -280,6 +281,49 @@ describe("run_server", { timeout: 30_000 }, () => {
     expect(context!.device_name).toMatch(/^X-Sample server on /);
     expect(stopped).toHaveBeenCalledWith({ open: 1 });
     expect(existsSync(join(folder, "data", "sample-index.db"))).toBe(true);
+  });
+});
+
+describe("run_server for an app with synced files", { timeout: 30_000 }, () => {
+  it("keeps them beside the data, hands them to its services and serves them by name to those signed in", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-files-"));
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups") }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const bytes = new TextEncoder().encode("a cover");
+    const name = createHash("sha256").update(bytes).digest("hex");
+    const with_files = define_app({ ...sample_app_options, synced_files: { folder: "covers", referenced: () => [name] } });
+    let context: HostContext | null = null;
+
+    running = await run_server(with_files, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
+      services: async (given) => {
+        context = given;
+        await given.files!.write(name, bytes);
+        return { stop: () => undefined };
+      },
+    });
+    const app_server = running.server;
+    const signed_in = await app_server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+    const session = signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
+
+    const served = await app_server.inject({ method: "GET", url: `/api/files/${name}`, headers: { cookie: session } });
+    const missing = await app_server.inject({ method: "GET", url: `/api/files/${"0".repeat(64)}`, headers: { cookie: session } });
+    const not_a_name = await app_server.inject({ method: "GET", url: "/api/files/cover.jpg", headers: { cookie: session } });
+    const anonymous = await app_server.inject({ method: "GET", url: `/api/files/${name}` });
+
+    expect(context!.files).not.toBeNull();
+    expect(existsSync(join(folder, "data", "covers"))).toBe(true);
+    expect(served.statusCode).toBe(200);
+    expect(served.rawPayload.toString()).toBe("a cover");
+    expect(served.headers["cache-control"]).toContain("immutable");
+    expect(missing.statusCode).toBe(404);
+    expect(not_a_name.statusCode).toBe(404);
+    expect(anonymous.statusCode).toBe(401);
   });
 });
 

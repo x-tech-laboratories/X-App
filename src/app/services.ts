@@ -11,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 
 import type { Need } from "../server/account_sign_in.ts";
 import type { DeclaredToken } from "../server/declared_tokens.ts";
+import type { SyncFileStore } from "../sync_files.ts";
 import type { DataChange } from "../sync_protocol.ts";
 import type { App } from "./define.ts";
 import type { AppNotice } from "./protocol.ts";
@@ -34,6 +35,8 @@ export interface HostContext {
   // included; and reading them again from a changed config. None on the desktop.
   declared_tokens: () => readonly DeclaredToken[];
   reread_declared_tokens: (config: Readonly<Record<string, unknown>>) => void;
+  // The app's synced_files, kept beside the database; null for an app without any.
+  files: SyncFileStore | null;
   // Each subfolder a plugin: the config's plugins_folder on the server, the profile's plugins folder on the desktop.
   plugins_folder: string | null;
   // The file this computer's configuration declares the app's settings in, such as /etc/x-notes/declared.json.

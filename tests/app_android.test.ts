@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { android_api, type PhoneLifecycle } from "../src/app/web/android.ts";
 import type { BackupFolderPlugin } from "../src/phone_backups.ts";
 import type { FileStore } from "../src/web/sqlite_wasm.ts";
-import { sample_app } from "./app/sample_app.ts";
+import { define_app } from "../src/app/define.ts";
+import { sample_app, sample_app_options } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -60,6 +61,32 @@ describe("phone host", { timeout: 30_000 }, () => {
     expect(api.host).toBe("android");
     expect(await api.calls.list_notes!()).toEqual([expect.objectContaining({ title: "Groceries" })]);
     await vi.waitFor(() => expect(files.saved.has("sample.db")).toBe(true));
+  });
+
+  it("keeps the app's synced files apart from the database, hands them to its services and shows them from blobs", async () => {
+    const synced = { ...memory_files(), has: async (name: string) => synced.saved.has(name) };
+    const with_files = define_app({ ...sample_app_options, synced_files: { folder: "covers", referenced: () => [] } });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:cover" }));
+    const wrote = vi.fn();
+    const api = await android_api(with_files, {
+      files: memory_files(), synced_files: synced, folder: fake_folder(), lifecycle: fake_lifecycle(),
+      services: async (context) => {
+        await context.files!.write("a".repeat(64), new TextEncoder().encode("a cover"));
+        wrote();
+        context.wrote();
+        return {};
+      },
+    });
+
+    expect(wrote).toHaveBeenCalled();
+    expect(await api.file_src!("a".repeat(64))).toBe("blob:cover");
+    expect(await api.file_src!("b".repeat(64))).toBe("");
+  });
+
+  it("offers no synced files for an app without any", async () => {
+    const api = await android_api(sample_app, { files: memory_files(), folder: fake_folder(), lifecycle: fake_lifecycle() });
+
+    expect(api.file_src).toBeUndefined();
   });
 
   it("keeps sync on the phone itself and backups in the folder the user picks", async () => {
