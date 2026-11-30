@@ -13,7 +13,7 @@ import type { Plugin } from "vite";
 
 // What the base app takes from each package, none of which a page off the phone ever calls.
 const stand_ins: Record<string, string> = {
-  "@capacitor/core": `export function registerPlugin() { throw new Error("Capacitor is not installed in this app."); }\nexport const Capacitor = { getPlatform: () => "web", isNativePlatform: () => false };\n`,
+  "@capacitor/core": `export function registerPlugin() { throw new Error("Capacitor is not installed in this app."); }\nexport const Capacitor = { getPlatform: () => "web", isNativePlatform: () => false };\nexport const CapacitorHttp = { request() { throw new Error("Capacitor is not installed in this app."); } };\n`,
   "@capacitor/app": `export const App = { addListener: () => { throw new Error("Capacitor is not installed in this app."); } };\n`,
 };
 

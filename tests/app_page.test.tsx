@@ -111,6 +111,20 @@ describe("app page", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: /Notes/ }).getAttribute("aria-current")).toBe("page"));
   });
 
+  it("opens on the page a setting names, and on the default when it names none", async () => {
+    const chosen = { get_settings: vi.fn(async () => ({ "notes.start": "trash" })) } as unknown as PageApi["calls"];
+    set_page_api({ host: "desktop", calls: chosen, device: null, backups: null, on_change: () => () => undefined });
+    render(<AppView pages={{ ...pages, default_page_setting: "notes.start" }} />);
+
+    expect(await screen.findByText("Thrown away")).toBeTruthy();
+    cleanup();
+
+    device_page();
+    render(<AppView pages={{ ...pages, default_page_setting: "notes.start" }} />);
+
+    expect(await screen.findByText("Every note")).toBeTruthy();
+  });
+
   it("wraps the page as the app asks, in a window where only the page scrolls", async () => {
     device_page();
     const own: AppPages = { ...pages, use_chrome: () => ({ contained: true, main_class: "tasks-main", around: (view) => <section aria-label="Around">{view}<p>Dialog over the page</p></section> }) };

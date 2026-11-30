@@ -12,7 +12,7 @@ import { as_caller, type Caller } from "../caller.ts";
 import { certificate_method_names, type CertificateMethods } from "../certificate_protocol.ts";
 import { connection_method_names, type ConnectionMethods } from "../connection_protocol.ts";
 import { define_bridge, type Bridge } from "../electron/bridge.ts";
-import type { FetchMethod } from "../electron/fetch.ts";
+import type { FetchMethod, StreamCancelMethod, StreamChunk, StreamStartMethod } from "../electron/fetch.ts";
 import { define_events, type EventsBridge } from "../electron/events.ts";
 import type { History } from "../history.ts";
 import type { ScopeSpec } from "../server/declared_tokens.ts";
@@ -24,6 +24,7 @@ import { backup_method_names } from "../backups.ts";
 import { peer_listening_method_names, sync_device_method_names, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
 import { remote_access_method_names, type RemoteAccessMethods } from "../remote_access_protocol.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
+import type { OutsideSites } from "./outside_fetch.ts";
 import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
 
 // ── Features ─────────────────────────────────────────────────────────────────
@@ -207,6 +208,10 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // The server's answers carry a content security policy loading scripts only from the app, and refuse framing by
   // other sites, as server/security_headers sets them, with any directives of its own; off unless set.
   security_headers?: boolean | SecurityHeadersOptions;
+  // Outside sites the page reaches with page().outside_fetch, such as a video site's API, which a browser's
+  // cross-origin rules would block: sent from the desktop's main process, by the server for a browser, and with
+  // Android's own HTTP on a phone.
+  outside?: OutsideSites;
 }
 
 // The settings every app keeps: how long its history reaches back, and this device's backup schedule.
@@ -238,7 +243,14 @@ export interface Restorable extends Backups {
 
 // The events the desktop app's main process sends its pages: the data changed elsewhere, sync's status moved, or one
 // of the app's own events its services emitted, by name.
-export type AppEvents = { changed: DataChange | null; sync_status: SyncStatus; app_event: { event: string; data: unknown } };
+// outside_chunk carries the pieces of an outside site's answer as they arrive.
+export type AppEvents = { changed: DataChange | null; sync_status: SyncStatus; app_event: { event: string; data: unknown }; outside_chunk: StreamChunk };
+
+// The desktop main process's requests to the app's outside sites, the answer's body following as outside_chunk events.
+export interface OutsideMethods {
+  outside_stream: StreamStartMethod;
+  outside_stream_cancel: StreamCancelMethod;
+}
 
 export interface AppBridges<Methods extends Record<keyof Methods, (...args: never[]) => unknown>> {
   calls: Bridge<Methods>;
@@ -255,6 +267,8 @@ export interface AppBridges<Methods extends Record<keyof Methods, (...args: neve
   remote_access: Bridge<RemoteAccessMethods>;
   // The page's requests to its own server's routes, sent on by the main process with this device's token.
   fetch: Bridge<{ http_fetch: FetchMethod }>;
+  // The page's requests to the app's outside sites, sent by the main process.
+  outside: Bridge<OutsideMethods>;
   // One per host table, by its name.
   host_tables: Readonly<Record<string, Bridge<Record<string, (...args: never[]) => unknown>>>>;
 }
@@ -471,6 +485,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     events: define_events<AppEvents>(`${prefix}_events`),
     host: define_bridge<HostAbilityMethods>(`${prefix}_host`, host_ability_method_names),
     fetch: define_bridge<{ http_fetch: FetchMethod }>(`${prefix}_fetch`, ["http_fetch"]),
+    outside: define_bridge<OutsideMethods>(`${prefix}_outside`, ["outside_stream", "outside_stream_cancel"]),
     // Letting other devices reach this computer's daemon, answered over its socket alone.
     remote_access: define_bridge<RemoteAccessMethods>(`${prefix}_remote`, remote_access_method_names),
     host_tables: Object.fromEntries(Object.entries(options.host_tables ?? {}).map(([name, table]) => [name, define_bridge(`${prefix}_${name}`, Object.keys(table.api) as never)])),

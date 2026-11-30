@@ -283,6 +283,13 @@ An app whose work needs a computer, such as one that runs programs on checkouts,
 - **Sign-in from the config**: `admin_name` names the admin a bare hash in the accounts file signs in as, and
   `proxy_user_header` (with `trusted_proxies`, 127.0.0.1 and ::1 unless set) signs in whoever a reverse proxy on those
   addresses names; `define_app`'s `check_access` checks a user's access when an admin sets it, such as a list of grants.
+- **Outside sites**: `outside: { hosts, headers }` names the sites the page reaches with `page().outside_fetch`, such
+  as a video site's API, which a browser's cross-origin rules would block: the desktop sends each request from its main
+  process with the answer streamed back, the server for a signed-in browser at `POST /api/outside`, and a phone with
+  Android's own HTTP (`app/outside_fetch`). Each host refuses any other host and sets `headers` last, such as an
+  `Origin` the site insists on, which a page cannot set itself.
+- **A start page the user picks**: `render_app`'s `default_page_setting` names the setting holding the page an empty
+  route opens, such as `"stream.startup_page"`; `default_page` while it names none of the pages.
 - **Keys in a settings export**: `render_app`'s `exports_secrets: true` offers "Include keys and tokens" on exporting
   the settings, for an app whose settings hold other services' keys.
 - **Links to other apps**: `run_desktop`'s `external_schemes`, such as `["stremio:", "steam:"]`, opens those links in

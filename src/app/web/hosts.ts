@@ -6,14 +6,15 @@
 
 import type { BackupClient } from "../../backups.ts";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { create_page_fetch, type FetchAnswer, type FetchRequest } from "../../electron/fetch.ts";
+import { create_page_fetch, create_page_stream_fetch, type FetchAnswer, type FetchRequest } from "../../electron/fetch.ts";
+import { web_outside_fetch } from "../outside_fetch.ts";
 import { LOCAL_CONNECTION_ID, type ConnectionClient } from "../../connection_protocol.ts";
 import type { Client } from "../../electron/bridge.ts";
 import type { EventsClient } from "../../electron/events.ts";
 import type { LocalMcpClient } from "../../local_mcp_protocol.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../../sync_protocol.ts";
 import { LoginNeeded } from "../../web/states.ts";
-import type { App, AppEvents } from "../define.ts";
+import type { App, AppEvents, OutsideMethods } from "../define.ts";
 import type { RemoteAccessClient } from "../../remote_access_protocol.ts";
 import { data_change_of, desktop_plugin_base, file_scheme_of, type DataChange, type DesktopMethods, type HostAbilities, type PageApi } from "../protocol.ts";
 
@@ -82,7 +83,7 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
   };
 }
 
-export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "synced_files">>): PageApi {
+export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "synced_files" | "outside">>): PageApi {
   // Given by the server when the page connects, so the page is not told about its own changes.
   let client_id = "";
 
@@ -129,6 +130,7 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     plugin_base: "api/plugins/",
     // The server's own routes, with the browser's sign-in.
     fetch: (input, init) => fetch(input, init),
+    ...(app.outside ? { outside_fetch: web_outside_fetch() } : {}),
     on_change: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -152,7 +154,7 @@ export function is_desktop(app: Pick<App, "bridges">): boolean {
 }
 
 // The window starts again whenever another daemon is chosen, so where it runs is read once here.
-export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, "id" | "local_mcp" | "remote_access" | "synced_files">>): Promise<PageApi> {
+export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, "id" | "local_mcp" | "remote_access" | "synced_files" | "outside">>): Promise<PageApi> {
   const exposed = window as unknown as Record<string, unknown>;
   const { bridges } = app;
   const events = exposed[bridges.events.api_name] as EventsClient<AppEvents>;
@@ -181,9 +183,19 @@ export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, 
     read_plugin_file: (path) => desktop.read_plugin_file(path),
     // The routes of the server the window works on, sent on by the main process with this device's token.
     ...(exposed[bridges.fetch.api_name] ? { fetch: create_page_fetch((request) => (exposed[bridges.fetch.api_name] as { http_fetch: (request: FetchRequest) => Promise<FetchAnswer> }).http_fetch(request)) } : {}),
+    ...(app.outside && exposed[bridges.outside.api_name] ? { outside_fetch: desktop_outside_fetch(exposed[bridges.outside.api_name] as Client<OutsideMethods>, events) } : {}),
     on_change: (listener) => events.on("changed", listener),
     on_event: (event, listener) => events.on("app_event", (sent) => sent.event === event && listener(sent.data)),
   };
+}
+
+// The outside sites through the main process, the answer's body streaming in as its chunks land.
+function desktop_outside_fetch(outside: Client<OutsideMethods>, events: EventsClient<AppEvents>): NonNullable<PageApi["outside_fetch"]> {
+  return create_page_stream_fetch({
+    start: (request) => outside.outside_stream(request),
+    cancel: (stream_id) => outside.outside_stream_cancel(stream_id),
+    on_chunk: (handler) => events.on("outside_chunk", handler),
+  });
 }
 
 // ── Phone ────────────────────────────────────────────────────────────────────

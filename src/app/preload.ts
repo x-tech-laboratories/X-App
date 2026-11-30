@@ -22,6 +22,7 @@ export function run_preload(app: App, { contextBridge, ipcRenderer }: PreloadEle
   if (app.remote_access) bridges.remote_access.expose(contextBridge, ipcRenderer, { envelopes: true });
   bridges.host.expose(contextBridge, ipcRenderer, { envelopes: true });
   bridges.fetch.expose(contextBridge, ipcRenderer, { envelopes: true });
+  if (app.outside) bridges.outside.expose(contextBridge, ipcRenderer, { envelopes: true });
   for (const bridge of Object.values(bridges.host_tables)) bridge.expose(contextBridge, ipcRenderer, { envelopes: true });
   bridges.events.expose(contextBridge, ipcRenderer);
 }

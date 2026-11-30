@@ -18,9 +18,10 @@ import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
 import { SyncButton } from "../../web/react/sync_settings.tsx";
 import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
 import type { App } from "../define.ts";
+import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
-import { calls, data_watch, page, set_page_api, set_page_reach, use_settings } from "./page.ts";
+import { calls, data_watch, page, set_page_api, set_page_reach, use_data, use_settings } from "./page.ts";
 import { SettingsView, type AppPage, type AppPages, type AppSubpage } from "./settings_page.tsx";
 
 export type { AppChrome, AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
@@ -112,10 +113,28 @@ function use_theme(app: AppPages["app"]): ThemeChoice {
   return theme;
 }
 
+// The page an empty route opens: the one the app's setting names, once read, or its default; null while still reading.
+function use_default_page(pages: AppPages): string | null {
+  const key = pages.default_page_setting;
+  const chosen = use_data(async (api) => (key ? ((await api.get_settings!()) as Record<string, unknown>)[key] : null), [key]);
+  const fallback = pages.default_page ?? pages.pages[0]?.id ?? "settings";
+  if (!key) return fallback;
+  if (chosen.status === "loading" && chosen.data === null) return null;
+  return pages.pages.some((each) => each.id === chosen.data) ? String(chosen.data) : fallback;
+}
+
 function Pages({ pages, account }: { pages: AppPages; account: Account | null }) {
+  const default_page = use_default_page(pages);
+  const route = use_route();
+  // An empty route waits for the page the setting names, rather than showing another first.
+  if (default_page === null && route.parts.length === 0) return null;
+  return <RoutedPages pages={pages} account={account} default_page={default_page ?? pages.default_page ?? pages.pages[0]?.id ?? "settings"} />;
+}
+
+function RoutedPages({ pages, account, default_page }: { pages: AppPages; account: Account | null; default_page: string }) {
   const { app } = pages;
   const route = use_route();
-  const [section = pages.default_page ?? pages.pages[0]?.id ?? "settings", ...rest] = route.parts;
+  const [section = default_page, ...rest] = route.parts;
   const shown = pages.pages.find((candidate) => candidate.id === section);
   const is_account = account !== null && section === "account";
   // A page with pages of its own shows the one the route names, or its first; with only one it is the page itself.
@@ -239,14 +258,23 @@ async function host_api(app: App, pages: AppPages): Promise<PageApi> {
   if (is_desktop(app)) return desktop_api(app);
   if (is_android() && app.phone === "portal") {
     const [{ portal_api }, { App: CapacitorApp }] = await Promise.all([import("./portal.ts"), import("@capacitor/app")]);
-    return portal_api(app, { lifecycle: CapacitorApp, ...(pages.phone_notifications ? { notifications: await pages.phone_notifications() } : {}) });
+    const api = await portal_api(app, { lifecycle: CapacitorApp, ...(pages.phone_notifications ? { notifications: await pages.phone_notifications() } : {}) });
+    return { ...api, ...(await phone_outside(app)) };
   }
   const phone_services = pages.phone_services;
   if (is_android()) {
     const { android_api } = await import("./android.ts");
-    return android_api(app, phone_services ? { services: await phone_services() } : {});
+    const api = await android_api(app, phone_services ? { services: await phone_services() } : {});
+    return { ...api, ...(await phone_outside(app)) };
   }
   return web_api(app);
+}
+
+// A phone reaches the app's outside sites with Android's own HTTP, whether it keeps its own copy or works elsewhere.
+async function phone_outside(app: App): Promise<Pick<PageApi, "outside_fetch">> {
+  if (!app.outside) return {};
+  const { CapacitorHttp } = await import("@capacitor/core");
+  return { outside_fetch: phone_outside_fetch(CapacitorHttp as unknown as NativeHttp, app.outside) };
 }
 
 // Starts the page on whichever host it runs: the desktop app, the phone app or a browser.

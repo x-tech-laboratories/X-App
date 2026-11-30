@@ -284,6 +284,32 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(fetched).toMatchObject({ ok: false });
   });
 
+  it("sends the page's requests to the app's outside sites from the main process, their own headers set, and streams the answer", async () => {
+    const fake = fake_electron();
+    const sent: Request[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      sent.push(new Request(url, init));
+      return new Response("video bytes", { status: 206, headers: { "content-type": "video/mp4" } });
+    }));
+    const outside_app = define_app({ ...sample_app_options, outside: { hosts: ["*.example.org"], headers: { origin: "https://www.example.org" } } });
+
+    try {
+      run_desktop(outside_app, fake.electron, { main_dir, argv: [], env: {}, cwd: profile, ...fake_daemon() });
+      await until(() => FakeWindow.made.length > 0 && fake.handlers.has("x_sample_outside:outside_stream"));
+      const head = await fake.handlers.get("x_sample_outside:outside_stream")!(from_page(), { stream_id: "s1", url: "https://media.example.org/clip", method: "GET", headers: [["origin", "file://"]] });
+      const refused = await fake.handlers.get("x_sample_outside:outside_stream")!(from_page(), { stream_id: "s2", url: "https://elsewhere.net/", method: "GET", headers: [] });
+      await until(() => FakeWindow.made[0]!.webContents.send.mock.calls.some(([, message]) => (message as { payload?: { done?: boolean } }).payload?.done === true));
+
+      expect(head).toMatchObject({ ok: true, result: { status: 206, headers: [["content-type", "video/mp4"]] } });
+      expect(refused).toMatchObject({ ok: false });
+      expect(sent.map((request) => request.headers.get("origin"))).toEqual(["https://www.example.org"]);
+      const chunks = FakeWindow.made[0]!.webContents.send.mock.calls.map(([, message]) => message as { name: string; payload: { bytes?: Uint8Array } }).filter((message) => message.name === "outside_chunk");
+      expect(new TextDecoder().decode(chunks.find((chunk) => chunk.payload.bytes)!.payload.bytes)).toBe("video bytes");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("registers no file scheme for an app without synced files", async () => {
     const fake = fake_electron();
     const schemes: string[] = [];
@@ -562,6 +588,14 @@ describe("app preload", () => {
     run_preload(sample_app, { contextBridge: { exposeInMainWorld: (name) => void exposed.push(name) }, ipcRenderer: { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() } });
 
     expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_host", "x_sample_fetch", "x_sample_events"]);
+  });
+
+  it("puts the outside sites' bridge on the window only for an app naming some", () => {
+    const exposed: string[] = [];
+
+    run_preload(define_app({ ...sample_app_options, outside: { hosts: ["example.org"] } }), { contextBridge: { exposeInMainWorld: (name) => void exposed.push(name) }, ipcRenderer: { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() } });
+
+    expect(exposed).toContain("x_sample_outside");
   });
 });
 

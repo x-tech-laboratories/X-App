@@ -1,0 +1,142 @@
+// The page's requests to the outside sites an app names, such as a video site's API, which a browser's cross-origin
+// rules would block: the desktop app sends them from its main process, a browser through its server's signed-in route,
+// and a phone with Android's own HTTP. Each host sets the site's own headers last, such as an Origin the site insists
+// on, which a page cannot set itself.
+
+// ── Imports ──────────────────────────────────────────────────────────────────
+
+import { is_allowed_url, type HeaderList } from "../electron/fetch.ts";
+
+// ── Sites ────────────────────────────────────────────────────────────────────
+
+export interface OutsideSites {
+  // Host names the page may reach, where "*.example.com" stands for every subdomain of example.com; https only.
+  hosts: readonly string[];
+  // Headers set on every request over whatever the page gave, such as { Origin: "https://www.example.com" }.
+  headers?: Readonly<Record<string, string>>;
+}
+
+// The page's headers with the sites' own set over them.
+export function with_site_headers(headers: HeaderList, sites: OutsideSites): HeaderList {
+  const pinned = Object.entries(sites.headers ?? {});
+  const names = new Set(pinned.map(([name]) => name.toLowerCase()));
+  return [...headers.filter(([name]) => !names.has(name.toLowerCase())), ...pinned];
+}
+
+// ── Envelope ─────────────────────────────────────────────────────────────────
+
+// A request as a browser posts it to its server, its body in base64.
+export interface OutsideRequest {
+  url: string;
+  method: string;
+  headers: HeaderList;
+  body?: string;
+}
+
+// The server's route under /api, and where a page posts to it.
+export const outside_route = "/outside";
+export const outside_path = "api/outside";
+
+// The site's own status and headers travel in these, so they are never taken for the server's own.
+export const status_header = "x-outside-status";
+export const status_text_header = "x-outside-status-text";
+export const headers_header = "x-outside-headers";
+
+export const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+// The body arrives unpacked, so the headers describing the packed body go.
+export const DROPPED_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding", "connection"]);
+
+export function is_outside_request(value: unknown): value is OutsideRequest {
+  const request = value as Partial<OutsideRequest> | null;
+  return (
+    typeof request?.url === "string" &&
+    typeof request.method === "string" &&
+    Array.isArray(request.headers) &&
+    request.headers.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every((part) => typeof part === "string")) &&
+    (request.body === undefined || typeof request.body === "string")
+  );
+}
+
+export function bytes_of_base64(text: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+export function base64_of_bytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += 0x8000) binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
+  return btoa(binary);
+}
+
+// ── Page ─────────────────────────────────────────────────────────────────────
+
+type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+// The parts of a request a host sends on, its body read into bytes.
+async function read_request(input: string | URL | Request, init: RequestInit | undefined): Promise<{ request: Request; headers: HeaderList; body: Uint8Array<ArrayBuffer> | undefined }> {
+  const request = new Request(input, init);
+  const body = request.method === "GET" || request.method === "HEAD" ? undefined : new Uint8Array(await request.arrayBuffer());
+  return { request, headers: [...new Headers(request.headers).entries()], body };
+}
+
+// A browser's fetch of the sites, through its server's route with its own sign-in; the answer's body streams.
+export function web_outside_fetch(post: typeof fetch = (input, init) => fetch(input, init)): Fetch {
+  return async (input, init) => {
+    const { request, headers, body } = await read_request(input, init);
+    const envelope: OutsideRequest = { url: request.url, method: request.method, headers, ...(body ? { body: base64_of_bytes(body) } : {}) };
+    const response = await post(outside_path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(envelope),
+      signal: init?.signal ?? request.signal,
+    });
+    const status = response.headers.get(status_header);
+    if (status === null) throw new TypeError((await response.text()) || `The server refused the request (${response.status}).`);
+    const site_status = Number(status);
+    return new Response(NULL_BODY_STATUSES.has(site_status) ? null : response.body, {
+      status: site_status,
+      statusText: decodeURIComponent(response.headers.get(status_text_header) ?? ""),
+      headers: JSON.parse(decodeURIComponent(response.headers.get(headers_header) ?? "%5B%5D")) as HeaderList,
+    });
+  };
+}
+
+// Android's HTTP as Capacitor offers it: a binary body goes as base64 marked as a file, and an answer read as an
+// arraybuffer comes back in base64, or parsed when the site answered JSON.
+export interface NativeHttp {
+  request(options: {
+    url: string;
+    method: string;
+    headers: Record<string, string>;
+    data?: string;
+    dataType?: "file";
+    responseType: "arraybuffer";
+  }): Promise<{ status: number; headers: Record<string, string>; data: unknown }>;
+}
+
+// A phone's fetch of the sites with Android's own HTTP, which no cross-origin rule stops; the answer comes whole.
+export function phone_outside_fetch(http: NativeHttp, sites: OutsideSites): Fetch {
+  return async (input, init) => {
+    const { request, headers, body } = await read_request(input, init);
+    const url = request.url;
+    if (!is_allowed_url(url, { hosts: sites.hosts })) throw new TypeError(`Fetching ${url} is not allowed.`);
+    const answer = await http.request({
+      url,
+      method: request.method,
+      headers: Object.fromEntries(with_site_headers(headers, sites)),
+      ...(body ? { data: base64_of_bytes(body), dataType: "file" as const } : {}),
+      responseType: "arraybuffer",
+    });
+    const bytes =
+      NULL_BODY_STATUSES.has(answer.status) || request.method === "HEAD"
+        ? null
+        : typeof answer.data === "string"
+          ? bytes_of_base64(answer.data)
+          : new TextEncoder().encode(JSON.stringify(answer.data ?? null));
+    const answer_headers = Object.entries(answer.headers).filter(([name]) => !DROPPED_HEADERS.has(name.toLowerCase()));
+    return new Response(bytes, { status: answer.status, headers: answer_headers });
+  };
+}
