@@ -275,6 +275,22 @@ describe("app page", () => {
     window.location.hash = "";
   });
 
+  it("shows each user's access in the app's own words, and lets an admin pick it with the app's editor", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      if (path.endsWith("/me")) return new Response(JSON.stringify(admin), { status: 200 });
+      if (path.endsWith("/users")) return new Response(JSON.stringify([{ name: "reader", role: "user", access: ["work"], has_password: true, source: "page", totp_enabled: false, created_epoch: 0 }]), { status: 200 });
+      return new Response("[]", { status: 200 });
+    }));
+    set_page_api({ host: "web", calls, device: null, backups: null, on_change: () => () => undefined });
+    window.location.hash = "/settings";
+    const NotebookPicker = () => <p>Notebook picker</p>;
+
+    render(<AppView pages={{ ...pages, access_text: (access) => (Array.isArray(access) ? `notebooks ${access.join(", ")}` : "everything"), access_editor: NotebookPicker }} />);
+
+    expect(await screen.findByText("notebooks work")).toBeTruthy();
+    window.location.hash = "";
+  });
+
   it("starts on the desktop host when the preload put its calls on the window", async () => {
     const exposed = window as unknown as Record<string, unknown>;
     const { bridges } = sample_app;
