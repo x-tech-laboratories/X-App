@@ -320,6 +320,8 @@ The rest of an app's files are short calls into X-App too:
 - **Nix**: X-App's flake has a `lib` with `package`, `desktop_package`, `module`, `shell` and `android_shell`, each
   taking the app's package set and its `nix/app.nix` (name, display name, variables' prefix, port, database file and
   words); the app's `nix/flake.nix` takes `github:x-tech-laboratories/X-App` as an input and calls them.
+  `webview_package`, given the app's `github:x-tech-laboratories/X-WebView` input first, builds the desktop app on
+  X-WebView for Linux phones such as the PinePhone, under the same `<name>-desktop` program.
   An app with git dependencies names each lock entry's https URL in `git_dependencies`, which the packages fetch and
   copy in, and `link_scheme`, such as `"codex"`, makes the desktop entry open its links; `desktop_path`, such as
   `pkgs: [ pkgs.libnotify ]`, puts programs the desktop app runs on its PATH, and `state_name` keeps an older service's
