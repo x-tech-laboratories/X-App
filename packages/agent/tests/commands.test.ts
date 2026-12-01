@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Writable } from "node:stream";
-import { run_command, stream_command } from "../../src/agent/commands.ts";
+import { run_command, stream_command } from "../src/commands.ts";
 
 describe("commands", () => {
   it("runs a local command and keeps its output and exit code", async () => {

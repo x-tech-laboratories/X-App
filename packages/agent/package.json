@@ -1,0 +1,32 @@
+{
+  "name": "@x-tech-laboratories/x-app-agent",
+  "version": "0.130.0",
+  "description": "The host side of X-App agents: dialling and answering the server, long runs, programs, keys, git and desktop notices, without the rest of X-App",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/x-tech-laboratories/X-App.git",
+    "directory": "packages/agent"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "parse-duration": "^2.1.11",
+    "sshpk": "^1.18.0"
+  }
+}

@@ -5,6 +5,13 @@
 Code the X-apps share, published as one npm package, `@x-tech-laboratories/x-app`, with a subpath per module. It was X-Libs (`@x-tech-laboratories/x-libs`) until 0.97.0, the last release under that name;
 an app moves over by changing the package name in its imports and its `x-libs-*` commands to `x-app-*`.
 
+The host agent's side, `agent/*` and `durations`, is also its own package, `@x-tech-laboratories/x-app-agent` in
+`packages/agent`, released at the same version as X-App, so an app's agent installs on each host with sshpk and
+parse-duration alone in place of the whole of X-App, React and Fastify included. Its modules keep the same names
+(`@x-tech-laboratories/x-app-agent/session`), and X-App's own `agent/*` and `durations` re-export them, so an app's
+server and pages import them from either. An app packages its agent from a folder with its own `package.json` that
+depends on the agent package alone.
+
 ## Modules
 
 | Import                                   | What it holds                                                                 |
@@ -927,7 +934,7 @@ command worked out from `change.base`, the commit `read_change` resolved, so the
 ```sh
 nix-shell        # Node 24 and ssh-keygen, which the key tests use
 npm install
-npm run build    # compiles src/ into dist/
+npm run build    # compiles packages/agent/src/ and src/ into their dist/
 npm test
 npm run coverage # raises the coverage floor in vitest.config.ts; commit it
 npm run lint
@@ -935,7 +942,7 @@ npm run lint
 
 The coverage floor in `vitest.config.ts` only rises: CI fails when coverage drops below it or a raised floor is not committed.
 
-A release is a version bump merged into `main`: the Publish workflow then publishes that version from CI with npm provenance, through npm's trusted publishing for this repository. `npm pack` and `npm publish` build first.
+A release is a version bump merged into `main`: the Publish workflow then publishes that version from CI with npm provenance, through npm's trusted publishing for this repository. `npm pack` and `npm publish` build first. Bump `packages/agent/package.json` to the same version and X-App's exact dependency on it with it; the workflow publishes the agent package first. The tests read the agent package from its sources (an alias in `vitest.config.ts`), so they need no build.
 
 ## License
 

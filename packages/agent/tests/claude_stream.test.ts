@@ -2,9 +2,9 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { allow_tool, deny_tool, start_claude_stream, user_message_line, type StreamMessage } from "../../src/agent/claude_stream.ts";
+import { allow_tool, deny_tool, start_claude_stream, user_message_line, type StreamMessage } from "../src/claude_stream.ts";
 
-const stand_in = join(import.meta.dirname, "..", "fixtures", "fake_claude_stream.mjs");
+const stand_in = join(import.meta.dirname, "fixtures", "fake_claude_stream.mjs");
 
 // Waits until the lines seen so far hold one the test is looking for.
 async function until(seen: StreamMessage[], found: (message: StreamMessage) => boolean): Promise<StreamMessage> {

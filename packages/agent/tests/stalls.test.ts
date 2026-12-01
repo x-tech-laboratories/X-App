@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { describe_stall, lock_file_ids, lock_holders, read_locks, watch_for_stalls, type StallOptions } from "../../src/agent/stalls.ts";
+import { describe_stall, lock_file_ids, lock_holders, read_locks, watch_for_stalls, type StallOptions } from "../src/stalls.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BoundedBuffer, host_argv, in_flatpak, on_path, run_program, whole_lines, type Sink } from "../../src/agent/programs.ts";
+import { BoundedBuffer, host_argv, in_flatpak, on_path, run_program, whole_lines, type Sink } from "../src/programs.ts";
 
 function collector(): Sink & { text: () => string } {
   const chunks: string[] = [];

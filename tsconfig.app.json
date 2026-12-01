@@ -13,5 +13,5 @@
     "composite": true
   },
   "include": ["src/app"],
-  "references": [{ "path": "./tsconfig.shared.json" }, { "path": "./tsconfig.node.json" }, { "path": "./tsconfig.web.json" }]
+  "references": [{ "path": "./packages/agent" }, { "path": "./tsconfig.shared.json" }, { "path": "./tsconfig.node.json" }, { "path": "./tsconfig.web.json" }]
 }

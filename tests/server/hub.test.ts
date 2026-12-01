@@ -24,7 +24,7 @@ import {
 import type { ServerSocket } from "../../src/server/agents/connection.ts";
 import { LocalAgent } from "../../src/server/agents/local.ts";
 import { register_agent_route } from "../../src/server/agents/route.ts";
-import { make_key } from "../test_keys.ts";
+import { make_key } from "../../packages/agent/tests/test_keys.ts";
 
 const agent_main = join(import.meta.dirname, "../agent_main.ts");
 const app_name = "x-test";

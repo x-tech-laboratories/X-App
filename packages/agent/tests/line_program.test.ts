@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { start_line_program } from "../../src/agent/programs.ts";
+import { start_line_program } from "../src/programs.ts";
 
 describe("a program talked to in lines", () => {
   it("hands on each line it prints and reads the lines written to it until its input closes", async () => {

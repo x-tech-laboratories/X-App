@@ -1,11 +1,17 @@
+import { fileURLToPath } from "node:url";
+
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // The agent package is read from its sources, so its tests and X-App's share one copy of each module.
+  resolve: {
+    alias: [{ find: /^@x-tech-laboratories\/x-app-agent\/(.*)$/, replacement: fileURLToPath(new URL("./packages/agent/src/$1.ts", import.meta.url)) }],
+  },
   test: {
-    include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
+    include: ["tests/**/*.test.ts", "tests/**/*.test.tsx", "packages/agent/tests/**/*.test.ts"],
     coverage: {
       provider: "v8",
-      include: ["src/**/*.{ts,tsx}"],
+      include: ["src/**/*.{ts,tsx}", "packages/agent/src/**/*.ts"],
       thresholds: {
         autoUpdate: (new_threshold) => Math.floor(new_threshold),
         lines: 93,
