@@ -22,9 +22,12 @@ import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_data, use_settings } from "./page.ts";
+import { PageDashboardsView } from "./page_dashboards.tsx";
+import type { AccountPrefsClient } from "../../web/react/account_prefs.ts";
 import { SettingsView, type AppPage, type AppPages, type AppSubpage } from "./settings_page.tsx";
 
 export type { AppChrome, AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
+export type { PageDashboard } from "./page_dashboards.tsx";
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 
@@ -123,6 +126,14 @@ function use_default_page(pages: AppPages): string | null {
   return pages.pages.some((each) => each.id === chosen.data) ? String(chosen.data) : fallback;
 }
 
+// A page's view with its dashboards above it, or in its place, on its main route.
+function with_dashboards(shown: AppPage, rest: string[], app_id: string, client: AccountPrefsClient | null): React.ReactNode {
+  if (!shown.dashboard || rest.length > 0) return shown.view(rest);
+  const dashboards = <PageDashboardsView app_id={app_id} page_id={shown.id} dashboard={shown.dashboard} client={client} />;
+  if (shown.dashboard.place === "only") return <div className="page">{dashboards}</div>;
+  return <><div className="page">{dashboards}</div>{shown.view(rest)}</>;
+}
+
 function Pages({ pages, account }: { pages: AppPages; account: Account | null }) {
   const default_page = use_default_page(pages);
   const route = use_route();
@@ -168,7 +179,8 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
     return { id: each.id, label: row_label(index), href: `#/${each.id}`, ...(under.length ? { children: under.map((child) => ({ id: child.id, label: child.label, href: `#/${each.id}/${child.id}` })) } : {}) };
   });
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
-  const view = shown ? shown.view(rest) : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} is_admin={account === null || is_admin(account.me)} viewer={account ? { client: accounts, me: account.me } : null} />;
+  const own_view = shown ? with_dashboards(shown, rest, app.id, account ? accounts : null) : null;
+  const view = shown ? own_view : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} is_admin={account === null || is_admin(account.me)} viewer={account ? { client: accounts, me: account.me } : null} />;
   const framed = <Fragment key={view_key}>{view}</Fragment>;
   if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}</>;
   return (

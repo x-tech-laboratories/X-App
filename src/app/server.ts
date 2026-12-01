@@ -4,6 +4,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { clean_page_dashboards } from "../dashboard.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -324,7 +325,8 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     // A token is refused the calls only the user at the page may make; a read-only one may make the calls that only read.
     call_of: calls_under("/api/call"),
     is_read_only: app.is_read_only,
-    prefs: app.account_prefs ?? null,
+    // Every page's dashboards are kept for each person beside the app's own preferences.
+    prefs: { ...app.account_prefs, keys: { dashboards: clean_page_dashboards, ...app.account_prefs?.keys } },
     page_only: app.page_only,
   });
 
