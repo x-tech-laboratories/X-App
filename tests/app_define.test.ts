@@ -49,6 +49,21 @@ describe("app store", () => {
     expect(versions).toEqual([{ owner: "notes", version: 1 }, { owner: "settings", version: 1 }]);
   });
 
+  it("takes the triggers off and puts them back inside a transaction, not a commit for each", () => {
+    const database = open_database();
+    const outside: string[] = [];
+    const exec = database.exec.bind(database);
+    database.exec = (sql: string) => {
+      if (/^\s*(DROP|CREATE) TRIGGER/i.test(sql) && !database.isTransaction) outside.push(sql.trim().split("\n")[0]!);
+      return exec(sql);
+    };
+
+    sample_app.open_store(database);
+
+    expect(outside).toEqual([]);
+    expect((database.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'trigger'").get() as { count: number }).count).toBeGreaterThan(0);
+  });
+
   it("keeps the base's, the app's and each feature's settings, the ones never set at their defaults", () => {
     const database = open_database();
     const methods = sample_app.bind_methods(() => database, () => undefined);
