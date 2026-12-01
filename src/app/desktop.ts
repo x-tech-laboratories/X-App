@@ -48,7 +48,7 @@ export interface ElectronLike {
   app: AppLike & {
     isPackaged: boolean;
     getAppPath(): string;
-    getPath(name: "userData" | "downloads"): string;
+    getPath(name: "userData" | "downloads" | "documents" | "music" | "videos" | "pictures" | "home"): string;
     setPath(name: "userData", path: string): void;
     whenReady(): Promise<unknown>;
     on(event: "will-quit" | "window-all-closed", listener: () => void): unknown;
@@ -59,8 +59,8 @@ export interface ElectronLike {
     showErrorBox(title: string, content: string): void;
     // For Save as; without it a save is refused.
     showSaveDialog?(options: SaveDialogOptionsLike): Promise<{ canceled: boolean; filePath?: string }>;
-    // For picking a folder; without it a pick is refused.
-    showOpenDialog?(options: { properties: "openDirectory"[]; defaultPath?: string }): Promise<{ canceled: boolean; filePaths: string[] }>;
+    // For picking a folder or a file; without it a pick is refused.
+    showOpenDialog?(options: { properties: ("openDirectory" | "openFile")[]; defaultPath?: string; title?: string; filters?: { name: string; extensions: string[] }[] }): Promise<{ canceled: boolean; filePaths: string[] }>;
   };
   // For how long this computer has gone without input; 0 without it.
   powerMonitor?: { getSystemIdleTime(): number };
@@ -82,6 +82,7 @@ export interface ElectronLike {
 export interface SaveDialogOptionsLike {
   defaultPath: string;
   filters: { name: string; extensions: string[] }[];
+  title?: string;
 }
 
 // The Save dialog's options for a file name: Downloads with that name, offering files of its kind.
@@ -454,6 +455,28 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         if (!dialog.showOpenDialog) throw new Error("This desktop app cannot show a folder dialog.");
         const picked = await dialog.showOpenDialog({ properties: ["openDirectory"], ...(current ? { defaultPath: current } : {}) });
         return picked.canceled ? null : (picked.filePaths[0] ?? null);
+      },
+      pick_file: async (options) => {
+        if (!dialog.showOpenDialog) throw new Error("This desktop app cannot show a file dialog.");
+        const picked = await dialog.showOpenDialog({
+          properties: ["openFile"],
+          ...(options?.title ? { title: options.title } : {}),
+          ...(options?.current ? { defaultPath: options.current } : {}),
+          ...(options?.kinds ? { filters: options.kinds } : {}),
+        });
+        return picked.canceled ? null : (picked.filePaths[0] ?? null);
+      },
+      pick_save_path: async (file_name, options) => {
+        if (!dialog.showSaveDialog) throw new Error("This desktop app cannot show a Save dialog.");
+        const { canceled, filePath } = await dialog.showSaveDialog({
+          ...save_dialog_options(file_name, electron.app.getPath(options?.folder ?? "downloads")),
+          ...(options?.title ? { title: options.title } : {}),
+          ...(options?.kinds ? { filters: options.kinds } : {}),
+        });
+        return canceled || !filePath ? null : filePath;
+      },
+      show_in_folder: (path) => {
+        if (typeof path === "string" && path !== "") electron.shell.showItemInFolder?.(path);
       },
       read_plugin_file: read_plugin_web_file,
       show_data_path: async (which) => {

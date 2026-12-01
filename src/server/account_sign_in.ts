@@ -18,6 +18,7 @@ import { register_account_pref_routes, type AccountPrefsOptions } from "./accoun
 import { AccountError, type AccountStore, type TokenKind, type TokenScopeInfo, type User } from "./account_store.ts";
 import { AttemptLimit, default_address_tries_allowed, default_address_try_window_seconds, too_many_tries_text } from "./attempt_limit.ts";
 import type { DeclaredToken } from "./declared_tokens.ts";
+import type { MediaLinks } from "./media_links.ts";
 import type { OidcClient } from "./oidc.ts";
 import { is_under, path_of, route_of } from "./request_path.ts";
 import { register_sign_in_guard } from "./sign_in.ts";
@@ -103,6 +104,9 @@ export interface AccountSignInOptions {
   second_factor_from?: string | null;
   // The preferences each signed-in user may keep for themself at <api>/account/prefs/<key>; none unless set.
   prefs?: AccountPrefsOptions | null;
+  // Links to media paths that carry their own sign-in, made at POST <api>/media_link for anyone signed in and let in
+  // read-only on a GET of their path (server/media_links); none unless set.
+  media_links?: MediaLinks | null;
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -171,6 +175,19 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     ...(remember ? { maxAge: remembered_seconds ?? longest_cookie_seconds } : {}),
   });
 
+  // A GET of a media path with a link made for it, as the user it was made for, reading only.
+  const media_links = options.media_links ?? null;
+  // Making a link only lets its path be read, so a token that only reads may make one.
+  if (media_links !== null) read_only_paths.add(`${prefix}/media_link`);
+  const media_viewer = (request: FastifyRequest): Viewer | null => {
+    if (media_links === null || (request.method !== "GET" && request.method !== "HEAD")) return null;
+    const query = request.url.indexOf("?");
+    const link = query < 0 ? null : new URLSearchParams(request.url.slice(query + 1)).get("link");
+    const name = link === null ? null : media_links.check(path_of(request), link);
+    const user = name === null ? null : accounts.user(name);
+    return user === null ? null : as_viewer(user, "token", true, null);
+  };
+
   const identify = (request: FastifyRequest): Viewer | null => {
     const secret = request.cookies[cookie_name];
     if (secret) {
@@ -191,6 +208,8 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
         return { name: declared.name, role: declared.role, access: declared.limited_to, via: "token", read_only: declared.read_only, credential_id: null, declared, token_kind: "program" };
       }
     }
+    const media = media_viewer(request);
+    if (media !== null) return media;
     if (proxy !== null && proxy.trusted.has(request.ip)) {
       const header = request.headers[proxy.header.toLowerCase()];
       const user = typeof header === "string" ? accounts.user(header.trim().toLowerCase()) : null;
@@ -325,6 +344,16 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       reply.clearCookie(cookie_name, { path: "/" });
       return reply.code(204).send();
     });
+
+    // A link to one media path for an element that cannot send the sign-in, such as <audio>.
+    if (media_links !== null) {
+      scope.post(`${prefix}/media_link`, async (request, reply) => {
+        const body: unknown = request.body;
+        const path = Array.isArray(body) ? body[0] : (body as { path?: unknown } | null)?.path;
+        if (typeof path !== "string" || !media_links.allows(path)) return reply.code(400).send({ error: `A media link is made for a path under ${media_links.prefixes.join(" or ")}.` });
+        return { link: `${path}?link=${media_links.sign(path, request.viewer!.name)}` };
+      });
+    }
 
     // Who is signed in; the page asks when it starts, which also renews a remembered cookie.
     scope.get(routes.me, async (request, reply) => {

@@ -124,6 +124,13 @@ export async function portal_api(app: App, options: PortalOptions): Promise<Page
   return {
     host: "android",
     calls: bridges.calls.web_rpc(rpc("call")) as PageApi["calls"],
+    // The element cannot send this phone's token, so it plays a link the host signs for it.
+    media_src: async (path: string) => {
+      const daemon = link.daemon();
+      if (!daemon) throw new Error("Choose a server under Settings → Connections first.");
+      const { link: signed } = (await call_remote(link, "/api/media_link", [path])) as { link: string };
+      return `${daemon.address}${signed}`;
+    },
     // The routes of the host this phone works on, with its token.
     fetch: server_fetch(link.daemon, options.fetch ?? ((input, init) => fetch(input, init))),
     device: null,

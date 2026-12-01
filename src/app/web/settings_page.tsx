@@ -26,6 +26,7 @@ import { attempt, attempt_value, toast } from "../../web/react/toasts.tsx";
 import type { App } from "../define.ts";
 import type { StartPhoneServices } from "./android.ts";
 import type { BackupFolder, DataPaths, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
+import { DensityRow } from "./density.tsx";
 import { calls, data_watch, page, use_settings } from "./page.ts";
 
 // ── Pages ────────────────────────────────────────────────────────────────────
@@ -299,7 +300,10 @@ export function SettingsView({ pages, is_admin = true, viewer = null }: { pages:
       <Loaded resource={settings}>
         {(values) => {
           const props = { settings: values, set_setting };
-          const general = pages.general_settings?.(props) ?? [];
+          const general = [
+            { id: "appearance", heading: "Appearance", content: <DensityRow app_id={pages.app.id} /> },
+            ...(pages.general_settings?.(props) ?? []),
+          ];
           return (
             <SettingsPage
               categories={[

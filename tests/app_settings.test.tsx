@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PageApi } from "../src/app/protocol.ts";
+import { read_density } from "../src/app/web/density.tsx";
 import { set_page_api } from "../src/app/web/page.ts";
 import { SettingsView, type AppPages } from "../src/app/web/settings_page.tsx";
 import type { BackupClient } from "../src/backups.ts";
@@ -61,6 +62,18 @@ describe("app settings", () => {
     expect(screen.queryByText("Sync")).toBeNull();
   });
 
+  it("offers this device's density under Appearance, applies it at once and keeps it", async () => {
+    set_page_api({ host: "web", calls: fake_calls({}), device: null, backups: null, on_change: () => () => undefined });
+    render(<SettingsView pages={pages} />);
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Compact" }));
+
+    expect(document.documentElement.getAttribute("data-density")).toBe("compact");
+    expect(read_density(pages.app.id)).toBe("compact");
+    localStorage.removeItem(`${pages.app.id}-density`);
+    expect(read_density(pages.app.id)).toBe("normal");
+  });
+
   it("offers sync on a device, in the app's words", async () => {
     const device = fake_device();
     set_page_api({ host: "desktop", calls: fake_calls({}), device, backups: null, on_change: () => () => undefined });
@@ -97,6 +110,9 @@ describe("app settings", () => {
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
       pick_folder: vi.fn(async () => null),
+      pick_file: vi.fn(async () => null),
+      pick_save_path: vi.fn(async () => null),
+      show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, connections, desktop, on_change: () => () => undefined });
@@ -122,6 +138,9 @@ describe("app settings", () => {
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
       pick_folder: vi.fn(async () => null),
+      pick_file: vi.fn(async () => null),
+      pick_save_path: vi.fn(async () => null),
+      show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
     };
     const backups = { list_backups: vi.fn(async () => []), get_backup_schedule: vi.fn(async () => ({ automatic: true, to_keep: 14 })) } as unknown as BackupClient;
@@ -170,6 +189,9 @@ describe("app settings", () => {
       get_data_paths: vi.fn(async () => ({ database: "/home/me/.config/x-sample/sample.db", backups: "/home/me/.config/x-sample/backups" })),
       show_data_path: vi.fn(async () => undefined),
       pick_folder: vi.fn(async () => null),
+      pick_file: vi.fn(async () => null),
+      pick_save_path: vi.fn(async () => null),
+      show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, desktop, on_change: () => () => undefined });

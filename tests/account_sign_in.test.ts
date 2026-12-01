@@ -7,6 +7,7 @@ import { page_only_calls, type MethodSpec } from "../src/api_spec.ts";
 import { register_accounts, calls_under, device_label, is_user_or_device, type AccountSignInOptions } from "../src/server/account_sign_in.ts";
 import { AccountStore, type AccountStoreOptions } from "../src/server/account_store.ts";
 import { hash_password, PasswordHashSlots, verify_password_async, type PasswordHasher } from "../src/server/passwords.ts";
+import { create_media_links } from "../src/server/media_links.ts";
 import { code_at } from "../src/server/totp.ts";
 import { send_raw } from "./server/raw_request.ts";
 
@@ -687,5 +688,43 @@ describe("sign-in limits", () => {
     expect(again.statusCode).toBe(409);
     expect(accounts.authenticate("vera", new_password, undefined).user?.role).toBe("operator");
     await expect(accounts.update_user_async("nobody", { role: "viewer" })).rejects.toThrow("No user named 'nobody'.");
+  });
+});
+
+describe("media links", () => {
+  it("lets a GET of the linked path in as its user, reading only, and nothing else", async () => {
+    const accounts = await serve({ media_links: create_media_links({ prefixes: ["/api/stream/"] }) });
+    app.get("/api/stream/:id", async (request) => ({ seen_by: request.viewer?.name, via: request.viewer?.via, read_only: request.viewer?.read_only }));
+    app.post("/api/stream/:id", async () => ({ ok: true }));
+    accounts.create_user({ name: "vera", role: "operator", access: null, password });
+    const { token } = accounts.create_token("vera", { name: "phone", read_only: true });
+    const headers = { authorization: `Bearer ${token}` };
+
+    const made = await app.inject({ method: "POST", url: "/api/media_link", headers, payload: ["/api/stream/m1"] });
+    const { link } = made.json() as { link: string };
+    expect(link).toMatch(/^\/api\/stream\/m1\?link=/);
+    expect((await app.inject({ url: link })).json()).toEqual({ seen_by: "vera", via: "token", read_only: true });
+    expect((await app.inject({ method: "POST", url: link })).statusCode).toBe(401);
+    expect((await app.inject({ url: link.replace("m1", "m2") })).statusCode).toBe(401);
+    expect((await app.inject({ url: link.replace("/api/stream/m1", "/api/things") })).statusCode).toBe(401);
+    expect((await app.inject({ url: `${link}x` })).statusCode).toBe(401);
+  });
+
+  it("is made only for a signed-in viewer and a path under a media prefix", async () => {
+    const accounts = await serve({ media_links: create_media_links({ prefixes: ["/api/stream/"] }) });
+    accounts.create_user({ name: "vera", role: "operator", access: null, password });
+    const { token } = accounts.create_token("vera", { name: "phone", read_only: true });
+    const headers = { authorization: `Bearer ${token}` };
+    expect((await app.inject({ method: "POST", url: "/api/media_link", payload: { path: "/api/stream/m1" } })).statusCode).toBe(401);
+    for (const path of ["/api/things", "/api/stream/", "/api/stream/../things", "/api/stream/m1?x=1", 7]) {
+      expect((await app.inject({ method: "POST", url: "/api/media_link", headers, payload: { path } })).statusCode).toBe(400);
+    }
+    expect((await app.inject({ method: "POST", url: "/api/media_link", headers, payload: { path: "/api/stream/m1" } })).statusCode).toBe(200);
+  });
+
+  it("offers no media links unless the server names media", async () => {
+    await serve();
+    const cookie = cookie_of(await sign_in({ name: "root", password }));
+    expect((await app.inject({ method: "POST", url: "/api/media_link", cookies: { x_test_session: cookie.value }, payload: ["/api/stream/m1"] })).statusCode).toBe(404);
   });
 });

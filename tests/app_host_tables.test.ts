@@ -187,6 +187,20 @@ describe("host tables on the server", () => {
     expect((await server.inject({ method: "POST", url: "/api/call/list_notes", payload: [] })).statusCode).toBe(401);
   });
 
+  it("stream the app's media to an element through a link the server signs", async () => {
+    const database = new DatabaseSync(":memory:");
+    app.open_store(database);
+    const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: app.name, declared: new Map([["ada", hash_password(admin_password)]]) });
+    server = await build_server(app, {
+      database: () => database, accounts, web_folder: "/nonexistent", changes: new EventStream(), backup_methods: no_backups, services: () => ({ stop: () => undefined }),
+      routes: { media_prefixes: ["/api/stream/"], register: (given) => void given.get("/api/stream/:id", async (request) => `sound for ${request.viewer?.name}`) },
+    });
+    const token = ((await server.inject({ method: "POST", url: "/api/login", payload: { name: "ada", password: admin_password, device: "tests" } })).json() as { token: string }).token;
+    const { link } = (await server.inject({ method: "POST", url: "/api/media_link", headers: { authorization: `Bearer ${token}` }, payload: ["/api/stream/m1"] })).json() as { link: string };
+    expect((await server.inject({ url: link })).body).toBe("sound for ada");
+    expect((await server.inject({ url: "/api/stream/m1" })).statusCode).toBe(401);
+  });
+
   it("let a phone that keeps no data call from a page of its own", async () => {
     await start_server();
 

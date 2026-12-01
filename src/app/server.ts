@@ -29,7 +29,9 @@ import { register_canonical_paths } from "../server/canonical_paths.ts";
 import { read_channels, type Channel } from "../server/notify/channels.ts";
 import { register_security_headers } from "../server/security_headers.ts";
 import { EventStream } from "../server/events.ts";
+import { regexp_matches } from "../filter_sql.ts";
 import { register_mcp_route } from "../server/mcp.ts";
+import { create_media_links } from "../server/media_links.ts";
 import { register_plugin_files } from "../server/plugin_files.ts";
 import { register_synced_files } from "../server/synced_file_route.ts";
 import { register_outside_route } from "./outside_route.ts";
@@ -97,6 +99,8 @@ export function open_app_database(app: App, path: string, backups_folder: string
   // An upgrade is backed up first, since it cannot be undone any other way.
   function start(connection: DatabaseSync): void {
     connection.exec("PRAGMA journal_mode = WAL");
+    // The REGEXP that filter_sql's regex test compiles to, which SQLite leaves to the host.
+    connection.function("REGEXP", { deterministic: true }, regexp_matches);
     if (existed && app.needs_upgrade(connection)) connection.prepare("VACUUM INTO ?").run(join(backups_folder, app.backup_naming.name_for(new Date(), false)));
     app.open_store(connection);
   }
@@ -316,6 +320,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     ...(options.second_factor_from ? { second_factor_from: options.second_factor_from } : {}),
     // A read-only token may still list and read through MCP, which posts every request.
     read_only_paths: ["/api/mcp"],
+    media_links: options.routes?.media_prefixes?.length ? create_media_links({ prefixes: options.routes.media_prefixes }) : null,
     needed: (method, path, route) => {
       if ([...admin_paths, ...admin_tables].some((admin_path) => path.startsWith(admin_path))) return { role: options.accounts.top_role };
       // A host table's calls follow its own reach, and a route table's each run its route, which the app's rule checks.

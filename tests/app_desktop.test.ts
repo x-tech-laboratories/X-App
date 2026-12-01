@@ -673,6 +673,28 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
     expect(daemon.start_daemon).toHaveBeenCalledWith(expect.objectContaining({ env: expect.objectContaining({ X_SAMPLE_STAGES: join(profile, "dev-data", "stages") }) }));
   });
 
+  it("picks a file to open and a path to save to, and shows a file in its folder", async () => {
+    const fake = fake_electron();
+    const open = vi.fn(async () => ({ canceled: false, filePaths: ["/home/me/gmbrc"] }));
+    const save = vi.fn(async () => ({ canceled: false, filePath: "/home/me/Music/Jazz.m3u8" }));
+    (fake.electron.dialog as { showOpenDialog?: unknown }).showOpenDialog = open;
+    (fake.electron.dialog as { showSaveDialog?: unknown }).showSaveDialog = save;
+    const shell = fake.electron.shell as unknown as { showItemInFolder: ReturnType<typeof vi.fn> };
+    shell.showItemInFolder = vi.fn();
+    run_with_tables(fake, fake_daemon(), { env: { X_SAMPLE_USER_DATA: "dev-data" } });
+    await until(() => fake.handlers.size > 0);
+    const kinds = [{ name: "Playlists", extensions: ["m3u8", "pls"] }];
+
+    expect(await fake.handlers.get("x_sample_desktop:pick_file")!(from_page(), { title: "Import a playlist", current: "/home/me", kinds })).toEqual({ ok: true, result: "/home/me/gmbrc" });
+    expect(open).toHaveBeenCalledWith({ properties: ["openFile"], title: "Import a playlist", defaultPath: "/home/me", filters: kinds });
+    expect(await fake.handlers.get("x_sample_desktop:pick_save_path")!(from_page(), "Jazz.m3u8", { folder: "music", kinds })).toEqual({ ok: true, result: "/home/me/Music/Jazz.m3u8" });
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ filters: kinds }));
+    save.mockResolvedValueOnce({ canceled: true } as never);
+    expect(await fake.handlers.get("x_sample_desktop:pick_save_path")!(from_page(), "Jazz.m3u8")).toEqual({ ok: true, result: null });
+    await fake.handlers.get("x_sample_desktop:show_in_folder")!(from_page(), "/home/me/Music/a.flac");
+    expect(shell.showItemInFolder).toHaveBeenCalledWith("/home/me/Music/a.flac");
+  });
+
   it("shows the notices of a daemon on another computer by this computer's own switches, but leaves its own daemon's to it", async () => {
     // The other computer's daemon, letting this one connect as its admin.
     const other = mkdtempSync(join(tmpdir(), "x-libs-app-other-"));
