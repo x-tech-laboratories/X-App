@@ -61,7 +61,7 @@ export interface AppPage {
   // The window's title for the route's parts after its id, such as "Job 12", before " · <app>"; the label as the
   // sidebar names the place unless it gives one.
   title?: (parts: string[]) => string | null;
-  // Dashboards each person arranges on the page's main route, from the data and cards it offers, above its own view or in its place.
+  // Dashboards each person arranges on the page's main route, from the data and cards it offers, above or below its own view, or in its place.
   dashboard?: PageDashboard;
 }
 
