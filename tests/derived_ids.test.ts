@@ -16,6 +16,13 @@ describe("derived ids", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it("hashes text as UTF-8, as TextEncoder writes it", async () => {
+    const nacl = (await import("tweetnacl")).default;
+    const text = `4:song${"é€🎵".length}:é€🎵`;
+    const expected = Array.from(nacl.hash(new TextEncoder().encode(text)).slice(0, 4), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    expect(derived_id("song", "é€🎵").slice(0, 8)).toBe(expected);
+  });
+
   it("is a version 8 UUID", () => {
     expect(derived_id("media", "/music/a.flac", 0)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });

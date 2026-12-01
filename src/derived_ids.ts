@@ -10,14 +10,25 @@ import nacl from "tweetnacl";
 
 // ── Ids ──────────────────────────────────────────────────────────────────────
 
-const encoder = new TextEncoder();
+// Text as UTF-8 bytes, by hand, since a shared module sees neither TextEncoder nor Buffer.
+function utf8(text: string): Uint8Array {
+  const bytes: number[] = [];
+  for (const character of text) {
+    const code = character.codePointAt(0)!;
+    if (code < 0x80) bytes.push(code);
+    else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    else if (code < 0x10000) bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    else bytes.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+  }
+  return Uint8Array.from(bytes);
+}
 
 // The id of a row of a kind, such as "genre", from its natural key's parts, such as the field and the value; the same
 // parts always give the same id, and different kinds never share one.
 export function derived_id(kind: string, ...parts: readonly (string | number)[]): string {
   // Each part's length goes in front of it, so ("ab", "c") and ("a", "bc") differ.
   const text = [kind, ...parts.map(String)].map((part) => `${part.length}:${part}`).join("");
-  const bytes = nacl.hash(encoder.encode(text)).slice(0, 16);
+  const bytes = nacl.hash(utf8(text)).slice(0, 16);
   bytes[6] = (bytes[6]! & 0x0f) | 0x80;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
