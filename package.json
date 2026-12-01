@@ -252,6 +252,7 @@
     "emojibase": "^18.0.0",
     "emojibase-data": "^18.0.0",
     "es-module-lexer": "^3.0.4",
+    "fast-xml-parser": "^5.12.1",
     "fflate": "^0.8.3",
     "force-graph": "^1.52.0",
     "frimousse": "^0.4.0",
