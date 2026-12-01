@@ -14,6 +14,12 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 
 ## Candidates for the next X-App and Halon round
 
+- From CODEX (2026-11-30): a client of another app's item calls over MCP, beside `item_client`'s REST. CODEX's
+  `src/shared/sources/mcp_items.ts` makes the same `ItemClient` from any "call a tool by name, get its text back"
+  function (`server/mcp_client`'s `call_tool`, so a local command works too): arguments by the item specs' names, ids a
+  page at a time, `ItemCallMissing` for a call the server did not list, `get_item_texts` null when unlisted, and
+  `answers_item_calls(tools)` to tell from a tool listing whether a server is a source of items. Every app that reads
+  another through its MCP server could use it.
 - For X-Monitor, X-Nix and X-Backups (2026-11-29): a portal desktop app, `desktop: "portal"` beside `phone: "portal"`, whose `run_desktop` starts no daemon of its own and offers no "This computer" (`create_connections({ offers_local: false })`), keeping its desktop settings (tray, theme) in the profile rather than asking a local daemon. X-Monitor runs on the base app's server without a desktop or Android app until then; its unmerged `worktree-portal-apps` branch did both before the base app.
 - From X-Control and X-Dev: the History section's "Keep changes for" row on `history_days`, which each app writes under General; the base Settings could own it.
 - From X-Control: a server's notice switches, so its `notify_channels` send only the kinds turned on, as a desktop's `notify_<kind>` switches do.
