@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { keep_giving_scheduled_notices, type DueNotice } from "../../src/agent/scheduled_notices.ts";
-import { Notifier } from "../../src/agent/desktop_notify.ts";
+import { keep_giving_scheduled_notices, type DueNotice } from "../src/scheduled_notices.ts";
+import { Notifier } from "../src/desktop_notify.ts";
 
 afterEach(() => {
   vi.useRealTimers();

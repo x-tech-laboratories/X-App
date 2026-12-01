@@ -6,8 +6,11 @@
 
 import { existsSync } from "node:fs";
 
-import type { DiffFileStatus } from "../diff_rows.ts";
 import { run_program } from "./programs.ts";
+
+// The same statuses as `DiffFileStatus` in X-App's `diff_rows`, which reads a diff for a page; kept here so the agent
+// package needs nothing from X-App.
+export type DiffFileStatus = "added" | "removed" | "renamed" | "changed";
 
 // ── Running ──────────────────────────────────────────────────────────────────
 

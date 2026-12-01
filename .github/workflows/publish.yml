@@ -1,6 +1,6 @@
 name: Publish
 
-# Publishes each new version from main with npm provenance, through npm's trusted publishing, so apps can check where it was built.
+# Publishes each new version of X-App and its agent package from main with npm provenance, through npm's trusted publishing, so apps can check where it was built.
 on:
   push:
     branches: [main]
@@ -19,12 +19,20 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Check whether this version is on npm
+      - name: Check whether these versions are on npm
         id: version
         run: |
-          package="$(node -p 'require("./package.json").name')@$(node -p 'require("./package.json").version')"
-          if npm view "$package" version > /dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+          # The agent package goes first, since X-App depends on its exact version.
+          for folder in packages/agent .; do
+            package="$(node -p "require('./$folder/package.json').name")@$(node -p "require('./$folder/package.json').version")"
+            if ! npm view "$package" version > /dev/null 2>&1; then echo "new=true" >> "$GITHUB_OUTPUT"; fi
+          done
       - if: steps.version.outputs.new == 'true'
         run: npm ci
       - if: steps.version.outputs.new == 'true'
-        run: npm publish --provenance --access public
+        run: |
+          for folder in packages/agent .; do
+            package="$(node -p "require('./$folder/package.json').name")@$(node -p "require('./$folder/package.json').version")"
+            if npm view "$package" version > /dev/null 2>&1; then echo "$package is already on npm"; continue; fi
+            (cd "$folder" && npm publish --provenance --access public)
+          done

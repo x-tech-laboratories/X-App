@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { confined_path, list_worktree_files, read_worktree_file } from "../../src/agent/worktree_files.ts";
+import { confined_path, list_worktree_files, read_worktree_file } from "../src/worktree_files.ts";
 
 // A throwaway checkout with a tracked file, a new one, an ignored one, node_modules, a binary file and three symlinks.
 function checkout(): { folder: string; outside: string } {

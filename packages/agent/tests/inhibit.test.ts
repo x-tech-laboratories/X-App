@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { IdleInhibitor } from "../../src/agent/inhibit.ts";
+import { IdleInhibitor } from "../src/inhibit.ts";
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const warnings: string[] = [];

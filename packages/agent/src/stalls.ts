@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { format_duration } from "../durations.ts";
+import { format_duration } from "./durations.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 

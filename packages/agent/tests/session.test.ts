@@ -5,12 +5,12 @@ import type { KeyObject } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   agent_hello_text, fingerprint_of, new_nonce, parse_private_key, parse_public_key, parse_server_keys, server_challenge_text, server_message_text, sign_text, verify_text,
-} from "../../src/agent/keys.ts";
-import { LongRuns } from "../../src/agent/long_runs.ts";
-import { encode_message, encode_signed_message, parse_signed_message, shell_app } from "../../src/agent/protocol.ts";
-import { AgentSession, server_refused_close_code, type MessageSocket } from "../../src/agent/session.ts";
-import { shell_runner } from "../../src/agent/tasks.ts";
-import { make_key } from "../test_keys.ts";
+} from "../src/keys.ts";
+import { LongRuns } from "../src/long_runs.ts";
+import { encode_message, encode_signed_message, parse_signed_message, shell_app } from "../src/protocol.ts";
+import { AgentSession, server_refused_close_code, type MessageSocket } from "../src/session.ts";
+import { shell_runner } from "../src/tasks.ts";
+import { make_key } from "./test_keys.ts";
 
 const app = shell_app("x-test");
 const runner = shell_runner("x-test-run");

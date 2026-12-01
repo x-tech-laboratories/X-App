@@ -15,7 +15,7 @@ import {
   firefox_profile,
   read_firefox_bookmarks,
   search_bookmarks,
-} from "../../src/agent/firefox_bookmarks.ts";
+} from "../src/firefox_bookmarks.ts";
 
 let profile = "";
 

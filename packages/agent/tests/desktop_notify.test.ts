@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { close_command, Notifier, type DesktopProcess, type StartProcess } from "../../src/agent/desktop_notify.ts";
+import { close_command, Notifier, type DesktopProcess, type StartProcess } from "../src/desktop_notify.ts";
 
 function make_notifier(start: StartProcess, errors: string[] = []): Notifier {
   return new Notifier({ app_name: "X-Monitor", icons: { "x-monitor": "/opt/x-monitor/icon.svg" }, start, on_error: (message) => void errors.push(message) });
