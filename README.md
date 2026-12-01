@@ -5,12 +5,13 @@
 Code the X-apps share, published as one npm package, `@x-tech-laboratories/x-app`, with a subpath per module. It was X-Libs (`@x-tech-laboratories/x-libs`) until 0.97.0, the last release under that name;
 an app moves over by changing the package name in its imports and its `x-libs-*` commands to `x-app-*`.
 
-The host agent's side, `agent/*` and `durations`, is also its own package, `@x-tech-laboratories/x-app-agent` in
-`packages/agent`, released at the same version as X-App, so an app's agent installs on each host with sshpk and
-parse-duration alone in place of the whole of X-App, React and Fastify included. Its modules keep the same names
-(`@x-tech-laboratories/x-app-agent/session`), and X-App's own `agent/*` and `durations` re-export them, so an app's
-server and pages import them from either. An app packages its agent from a folder with its own `package.json` that
-depends on the agent package alone.
+The host agent's side is also its own package, `@x-tech-laboratories/x-app-agent` in `packages/agent`, released at
+the same version as X-App, so an app's agent installs on each host with a handful of small packages in place of the
+whole of X-App, React and Fastify included. It holds `agent/*` and `durations`, and the helpers an engine running on a
+host needs as well, such as X-Monitor's agent running its own monitors: `cron`, `log`, `plugins`, `plugin_folder`,
+`config_watch`, `sql` and `python_text`. Its modules keep the same names (`@x-tech-laboratories/x-app-agent/session`),
+and X-App's own paths re-export them, so an app's server and pages import them from either. An app packages its agent
+from a folder with its own `package.json` that depends on the agent package alone.
 
 ## Modules
 

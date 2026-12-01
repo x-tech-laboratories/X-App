@@ -1,7 +1,7 @@
 {
   "name": "@x-tech-laboratories/x-app-agent",
-  "version": "0.130.0",
-  "description": "The host side of X-App agents: dialling and answering the server, long runs, programs, keys, git and desktop notices, without the rest of X-App",
+  "version": "0.134.0",
+  "description": "The X-App code that runs on a host without the rest of X-App: the agent dialling and answering the server, long runs, programs, keys, git and desktop notices, and the Node helpers a host-side engine needs (cron, logs, plugins, config watching, SQL, Python-style text)",
   "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
@@ -26,7 +26,9 @@
     "prepack": "npm run build"
   },
   "dependencies": {
+    "hookable": "^6.1.2",
     "parse-duration": "^2.1.11",
+    "semver": "^7.8.6",
     "sshpk": "^1.18.0"
   }
 }
