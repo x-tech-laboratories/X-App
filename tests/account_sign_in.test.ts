@@ -697,7 +697,7 @@ describe("media links", () => {
     app.get("/api/stream/:id", async (request) => ({ seen_by: request.viewer?.name, via: request.viewer?.via, read_only: request.viewer?.read_only }));
     app.post("/api/stream/:id", async () => ({ ok: true }));
     accounts.create_user({ name: "vera", role: "operator", access: null, password });
-    const { token } = accounts.create_token("vera", { name: "phone" });
+    const { token } = accounts.create_token("vera", { name: "phone", read_only: true });
     const headers = { authorization: `Bearer ${token}` };
 
     const made = await app.inject({ method: "POST", url: "/api/media_link", headers, payload: ["/api/stream/m1"] });
@@ -713,7 +713,7 @@ describe("media links", () => {
   it("is made only for a signed-in viewer and a path under a media prefix", async () => {
     const accounts = await serve({ media_links: create_media_links({ prefixes: ["/api/stream/"] }) });
     accounts.create_user({ name: "vera", role: "operator", access: null, password });
-    const { token } = accounts.create_token("vera", { name: "phone" });
+    const { token } = accounts.create_token("vera", { name: "phone", read_only: true });
     const headers = { authorization: `Bearer ${token}` };
     expect((await app.inject({ method: "POST", url: "/api/media_link", payload: { path: "/api/stream/m1" } })).statusCode).toBe(401);
     for (const path of ["/api/things", "/api/stream/", "/api/stream/../things", "/api/stream/m1?x=1", 7]) {
