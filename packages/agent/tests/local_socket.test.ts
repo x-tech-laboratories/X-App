@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { follow_lines, LineServer } from "../../src/agent/local_socket.ts";
+import { follow_lines, LineServer } from "../src/local_socket.ts";
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 

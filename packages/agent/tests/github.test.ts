@@ -4,10 +4,10 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { best_title_match, github_cli, title_likeness } from "../../src/agent/github.ts";
+import { best_title_match, github_cli, title_likeness } from "../src/github.ts";
 
 // A stand-in for gh that never reaches GitHub; it keeps its state in the files named by its environment.
-const fake_gh = join(import.meta.dirname, "..", "fixtures", "fake_gh.mjs");
+const fake_gh = join(import.meta.dirname, "fixtures", "fake_gh.mjs");
 const gh = github_cli({ program: fake_gh });
 
 afterEach(() => {

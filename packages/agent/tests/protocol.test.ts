@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { check_url } from "../../src/agent/client.ts";
+import { check_url } from "../src/client.ts";
 import {
   clip_hello, clip_text, decode_chunk, encode_chunk, encode_message, is_agent_message, is_run_id, is_server_message, key_host_header, most_runs_in_hello,
   encode_signed_message, parse_signed_message, parse_agent_message, parse_long_run, parse_long_run_poll, parse_long_runs, parse_run_result, parse_server_message, shell_app, unknown_run_message,
   type AgentApp, type AgentMessage, type LongRun, type ServerMessage,
-} from "../../src/agent/protocol.ts";
+} from "../src/protocol.ts";
 
 const app = shell_app("x-test");
 

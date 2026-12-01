@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { add_worktree, default_branch, git, list_worktrees, read_numstat, read_raw_changes, remove_worktree, reset_worktree, sum_numstat, untracked_files } from "../../src/agent/git.ts";
+import { add_worktree, default_branch, git, list_worktrees, read_numstat, read_raw_changes, remove_worktree, reset_worktree, sum_numstat, untracked_files } from "../src/git.ts";
 
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.org"];
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { host_line_matches, ssh_host_options } from "../src/agent/ssh_config.ts";
+import { host_line_matches, ssh_host_options } from "../src/ssh_config.ts";
 
 const context = { home: "/home/ada", local_user: "ada" };
 

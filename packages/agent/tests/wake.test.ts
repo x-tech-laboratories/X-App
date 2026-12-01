@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { magic_packet, parse_mac, parse_password, remote_send_command, send_magic_packet, send_wake_packet } from "../src/agent/wake.ts";
+import { magic_packet, parse_mac, parse_password, remote_send_command, send_magic_packet, send_wake_packet } from "../src/wake.ts";
 
 const MAC = "00:11:22:33:44:55";
 const MAC_BYTES = Buffer.from([0x00, 0x11, 0x22, 0x33, 0x44, 0x55]);

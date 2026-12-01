@@ -9,5 +9,5 @@
     "module": "nodenext",
     "noEmit": true
   },
-  "include": ["tests", "vitest.config.ts", "src/app/web/stylesheets.d.ts"]
+  "include": ["tests", "packages/agent/tests", "vitest.config.ts", "src/app/web/stylesheets.d.ts"]
 }

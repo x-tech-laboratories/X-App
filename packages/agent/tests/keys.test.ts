@@ -3,12 +3,12 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { make_key } from "../test_keys.ts";
+import { make_key } from "./test_keys.ts";
 import { generateKeyPairSync } from "node:crypto";
 import {
   agent_hello_text, fingerprint_of, generate_agent_key, is_nonce, key_fingerprint, new_nonce, parse_private_key, parse_public_key, parse_server_keys, public_key_line,
   public_line_of_private_text, server_challenge_text, server_message_text, sign_challenge, sign_text, signed_bytes, verify_challenge, verify_text,
-} from "../../src/agent/keys.ts";
+} from "../src/keys.ts";
 
 let folder: string;
 

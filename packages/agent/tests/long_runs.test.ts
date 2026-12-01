@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LongRuns } from "../../src/agent/long_runs.ts";
-import { shell_runner } from "../../src/agent/tasks.ts";
+import { LongRuns } from "../src/long_runs.ts";
+import { shell_runner } from "../src/tasks.ts";
 
 let state: string;
 let runs: LongRuns<string>;
