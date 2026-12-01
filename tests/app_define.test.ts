@@ -357,6 +357,11 @@ describe("app database", { timeout: 30_000 }, () => {
     expect((opened.database().prepare("PRAGMA freelist_count").get() as { freelist_count: number }).freelist_count).toBe(0);
   });
 
+  it("answers REGEXP, which filter_sql's regex test compiles to, on every connection it opens", () => {
+    const { data } = open_in_temp();
+    expect(data.database().prepare("SELECT 'So What' REGEXP '^So' AS matched").get()).toEqual({ matched: 1 });
+  });
+
   it("restores a backup, backing up the current data first, and keeps answering on the new connection", async () => {
     const { data } = open_in_temp();
     const methods = sample_app.bind_methods(data.database, () => undefined);
