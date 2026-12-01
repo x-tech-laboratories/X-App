@@ -19,7 +19,7 @@ import type { AccountPrefsOptions } from "../server/account_prefs.ts";
 import type { ScopeSpec } from "../server/declared_tokens.ts";
 import { local_mcp_method_names, type LocalMcpMethods } from "../local_mcp_protocol.ts";
 import { create_settings_store, read_setting, settings_of, write_setting, type SettingSpec, type SettingsMethods, type SettingsStore, type SettingsStoreOptions } from "../settings.ts";
-import { migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
+import { in_transaction, migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { create_sync_engine, type SyncedTable } from "../sync_engine.ts";
 import { backup_method_names } from "../backups.ts";
 import { peer_listening_method_names, sync_device_method_names, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
@@ -335,12 +335,17 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     database.exec("PRAGMA foreign_keys = ON");
     if (options.upgrade_layout?.needed(database)) options.upgrade_layout.run(database);
     // Sync's and history's triggers name columns, so they come off while a step reshapes a table; install puts them back.
-    sync_engine.drop_triggers(database);
-    for (const history of histories) history.drop_triggers?.(database);
+    // Each group is one transaction: a commit per trigger made opening take seconds where every commit waits on the disk.
+    in_transaction(database, () => {
+      sync_engine.drop_triggers(database);
+      for (const history of histories) history.drop_triggers?.(database);
+    });
     // Each feature keeps its own schema version, so features grow apart without renumbering each other's steps.
     for (const feature of features) migrate(database, feature.migrations, { owner: feature.id });
-    for (const history of histories) history.install(database);
-    sync_engine.install(database);
+    in_transaction(database, () => {
+      for (const history of histories) history.install(database);
+      sync_engine.install(database);
+    });
     for (const feature of features) feature.on_open?.(database);
     // What opening changed, such as rows an upgrade moved, is kept as a change made on this device.
     for (const history of histories) history.record(database);
