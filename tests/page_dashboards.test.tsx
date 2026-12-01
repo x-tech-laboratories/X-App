@@ -5,7 +5,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { with_dashboards } from "../src/app/web/app_page.tsx";
-import { PageDashboardsView, type PageDashboard } from "../src/app/web/page_dashboards.tsx";
+import { PageDashboardsHere, PageDashboardsView, type PageDashboard } from "../src/app/web/page_dashboards.tsx";
 import type { AppPage } from "../src/app/web/settings_page.tsx";
 import { clean_page_dashboards, new_chart_card, type Dashboard } from "../src/dashboard.ts";
 import type { AccountPref } from "../src/web/accounts.ts";
@@ -82,6 +82,16 @@ describe("a page with dashboards", () => {
     render(<>{with_dashboards(page("only"), [], "x-test", null)}</>);
     await screen.findByRole("button", { name: "Jobs" });
     expect(screen.queryByText("The month")).toBeNull();
+  });
+
+  it("draws them where its view puts them, and nowhere on a page that does not place them so", async () => {
+    const placing: AppPage = { ...page("inline"), view: () => <><p>The month</p><PageDashboardsHere /><p>Lines</p></> };
+    render(<>{with_dashboards(placing, [], "x-test", null)}</>);
+    await screen.findByRole("button", { name: "Jobs" });
+    expect([...document.querySelectorAll("p, button")].map((node) => node.textContent).filter((text) => ["The month", "Jobs", "Lines"].includes(text ?? ""))).toEqual(["The month", "Jobs", "Lines"]);
+    cleanup();
+    render(<PageDashboardsHere />);
+    expect(document.body.textContent).toBe("");
   });
 
   it("shows only its view on a route below it", () => {

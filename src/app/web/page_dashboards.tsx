@@ -4,6 +4,8 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { createContext, useContext, type ReactNode } from "react";
+
 import { clean_page_dashboards, type Dashboard, type PageDashboards } from "../../dashboard.ts";
 import type { AccountPrefsClient } from "../../web/react/account_prefs.ts";
 import { use_account_pref } from "../../web/react/account_prefs.ts";
@@ -21,14 +23,29 @@ export interface PageDashboard {
   // The dashboard a person starts with and Reset puts back, such as the charts the page showed before; empty unless set.
   initial?: () => Dashboard;
   // "only" shows the dashboards in place of the page's own view on its main route, "below" after it, such as a month's
-  // report with its trend beneath; above it unless set.
-  place?: "above" | "below" | "only";
+  // report with its trend beneath, and "inline" wherever the view puts `PageDashboardsHere`, such as under its heading;
+  // above it unless set.
+  place?: "above" | "below" | "inline" | "only";
   // How often the cards' data loads again by itself, beside each change the app announces; once a minute unless set.
   refresh_in_milliseconds?: number;
 }
 
 // The account preference every page's dashboards are kept under, which the base app's server allows.
 export const page_dashboards_pref = "dashboards";
+
+// ── Placing ──────────────────────────────────────────────────────────────────
+
+const PlacedDashboards = createContext<ReactNode>(null);
+
+// Hands a page's dashboards to the `PageDashboardsHere` its view draws, for a page whose dashboards go "inline".
+export function PageDashboardsProvider({ dashboards, children }: { dashboards: ReactNode; children: ReactNode }) {
+  return <PlacedDashboards.Provider value={dashboards}>{children}</PlacedDashboards.Provider>;
+}
+
+// Where a page that places its dashboards "inline" draws them in its view; nothing on any other page or route.
+export function PageDashboardsHere() {
+  return <>{useContext(PlacedDashboards)}</>;
+}
 
 // ── Keeping ──────────────────────────────────────────────────────────────────
 
