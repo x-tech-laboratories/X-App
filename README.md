@@ -9,7 +9,8 @@ The host agent's side is also its own package, `@x-tech-laboratories/x-app-agent
 the same version as X-App, so an app's agent installs on each host with a handful of small packages in place of the
 whole of X-App, React and Fastify included. It holds `agent/*` and `durations`, and the helpers an engine running on a
 host needs as well, such as X-Monitor's agent running its own monitors: `cron`, `log`, `plugins`, `plugin_folder`,
-`config_watch`, `sql` and `python_text`. Its modules keep the same names (`@x-tech-laboratories/x-app-agent/session`),
+`config_watch`, `sql` and `python_text`, and the server's side of agent connections, `server/agents/hub`,
+`connection` and `agent`, which need nothing but Node (the Fastify route, `server/agents/route`, stays in X-App). Its modules keep the same names (`@x-tech-laboratories/x-app-agent/session`),
 and X-App's own paths re-export them, so an app's server and pages import them from either. An app packages its agent
 from a folder with its own `package.json` that depends on the agent package alone.
 
