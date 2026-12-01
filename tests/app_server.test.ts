@@ -323,6 +323,8 @@ describe("run_server's sign-in from its config", { timeout: 30_000 }, () => {
     expect(kept.statusCode).toBe(200);
     expect(read_back.json()).toMatchObject({ key: "layout", value: "wide" });
     expect(unknown_key.statusCode).toBe(404);
+    const dashboards = await app_server.inject({ method: "PUT", url: "/api/account/prefs/dashboards", headers: { cookie: session }, payload: { value: { overview: [{ id: "main", name: "Main", cards: [], places: [] }], "": [] } } });
+    expect(dashboards.json().value).toEqual({ overview: [{ id: "main", name: "Main", cards: [], places: [] }] });
     expect(proxied.statusCode).toBe(200);
     expect(proxied.json()).toMatchObject({ name: "root" });
     expect(from_elsewhere.statusCode).toBe(401);

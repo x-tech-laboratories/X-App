@@ -541,3 +541,21 @@ export function clean_dashboards(value: unknown): Dashboard[] {
   });
   return unique_by_id(dashboards);
 }
+
+// ── Dashboards by page ───────────────────────────────────────────────────────
+
+// Each page's dashboards, by the page's id, as the base app keeps them for one person.
+export type PageDashboards = Record<string, Dashboard[]>;
+
+export const page_dashboard_limits = { pages: 100, id: 100 };
+
+// Saved dashboards of every page as well-formed ones: a page id that is not plain text is left out, and each page's dashboards are cleaned as `clean_dashboards` cleans them.
+export function clean_page_dashboards(value: unknown): PageDashboards {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const cleaned: PageDashboards = {};
+  for (const [page, dashboards] of Object.entries(value).slice(0, page_dashboard_limits.pages)) {
+    if (page === "" || page.length > page_dashboard_limits.id) continue;
+    cleaned[page] = clean_dashboards(dashboards);
+  }
+  return cleaned;
+}
