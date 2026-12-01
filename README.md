@@ -807,7 +807,8 @@ it, MDX's own compiler reads the pages (with GitHub's tables and task lists), Sh
 Pagefind indexes the built pages for search. Each page is drawn to HTML at build time and picked up again in the browser,
 so it reads without JavaScript and its search, outline, menus and theme work with it.
 
-- **Pages**: `content/**/*.md(x)` with a `title` in the frontmatter, `index` files at their folder; `template: splash` makes a
+- **Pages**: `content/**/*.md(x)` with a `title` in the frontmatter, `index` files at their folder, and a `README` at its
+  folder when the folder has no `index` (with both, the `README` is a page of its own); `template: splash` makes a
   landing page with a `hero` (title, tagline, image, actions); `sidebar.order`, `sidebar.label` and `sidebar.hidden` place a
   page; `toc: false` hides its outline. MDX imports `Card`, `CardGrid`, `LinkCard` and `Aside` from `web/react/site`, and the
   site's own React components.
@@ -827,8 +828,15 @@ so it reads without JavaScript and its search, outline, menus and theme work wit
 - **GitHub's own Markdown**: alerts such as `> [!TIP]` show as asides and raw HTML such as a table of pictures is
   kept, so a page reads the same on GitHub and on the site; a page with no `title` takes its opening `# heading`, which
   is then not drawn twice, so an MDX page can show a README with `import Readme from "../README.md"`; links that start at the root move under the base in Markdown and in a component's `href` or `src`.
+- **Relative links and pictures, as on GitHub**: a link written relative to its page, such as `[Merge](../decisions/merge.md#why)`
+  or `[Decisions](../decisions/)`, goes to that page, or the folder's `index` or `README` page, keeping its anchor; a
+  picture or other file inside the content folder, such as `![Map](../diagrams/map.png)` or a linked `.drawio` or
+  `.pdf`, is served at its own path in `dev` and copied into `dist/` by `build`, and only files a page uses are copied. A
+  link to anything else, such as a source file outside the content folder, is left as written, and a link to a Markdown
+  file that is not there is too, named in a list at the end of the build rather than failing it, so archived pages
+  with links that were already dead on GitHub still build.
 - **Diagrams**: images like any other. Draw them in [draw.io](https://www.drawio.com/), keep the `.drawio` source beside
-  its PNG export in `public/`, and show the PNG; a ```` ```mermaid ```` block is only code.
+  its PNG export, in `public/` or beside the pages, and show the PNG; a ```` ```mermaid ```` block is only code.
 - **Pages beside a package**: the scan skips `node_modules`, `dist`, `public` and hidden folders, so a site can live in
   an app's `docs/` folder with a `package.json` of its own.
 

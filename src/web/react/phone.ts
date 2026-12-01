@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 
 const phone_query = "(max-width: 640px)";
 
-const matches = (query: string): boolean => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
+// False where there is no window, as when a site's pages are drawn to HTML at build time.
+const matches = (query: string): boolean => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches;
 
 // Whether a media query such as "(max-width: 700px)" matches, read again whenever it changes.
 export function use_media_query(query: string): boolean {

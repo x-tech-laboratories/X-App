@@ -141,11 +141,22 @@ export interface SourcePage {
   last_updated?: string;
 }
 
-// The locale and slug a content file serves, from its path under the content folder.
-export function place_of_file(id: string, locale_keys: readonly string[]): { locale: string; slug: string } {
+const index_name = /(^|\/)index\.mdx?$/;
+const readme_name = /(^|\/)readme\.mdx?$/i;
+
+// The content files that are their folder's own page: each index file, and a README in a folder with no index file.
+export function index_files(ids: readonly string[]): Set<string> {
+  const folder_of = (id: string) => id.slice(0, id.lastIndexOf("/") + 1);
+  const with_index = new Set(ids.filter((id) => index_name.test(id)).map(folder_of));
+  return new Set(ids.filter((id) => index_name.test(id) || (readme_name.test(id) && !with_index.has(folder_of(id)))));
+}
+
+// The locale and slug a content file serves, from its path under the content folder; an index file, or a README that
+// stands for one, serves its folder.
+export function place_of_file(id: string, locale_keys: readonly string[], is_index = index_name.test(id)): { locale: string; slug: string } {
   const parts = id.replace(/\.mdx?$/, "").split("/");
   const locale = parts.length > 1 && parts[0] !== root_locale && locale_keys.includes(parts[0]) ? parts.shift()! : root_locale;
-  if (parts.at(-1) === "index") parts.pop();
+  if (is_index) parts.pop();
   return { locale, slug: parts.join("/") };
 }
 

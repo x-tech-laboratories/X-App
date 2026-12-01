@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { build_sidebar, extract_headings, neighbours, page_path, place_of_file, plan_routes, with_base, type SourcePage } from "../src/site/model.ts";
+import { build_sidebar, extract_headings, index_files, neighbours, page_path, place_of_file, plan_routes, with_base, type SourcePage } from "../src/site/model.ts";
 import { messages_for, site_message_keys, site_messages } from "../src/site/ui_strings.ts";
 
 const page = (id: string, locale: string, slug: string, frontmatter: SourcePage["frontmatter"] = {}): SourcePage => ({ id, locale, slug, frontmatter: { title: slug || "Home", ...frontmatter } });
@@ -18,6 +18,15 @@ describe("addresses", () => {
     expect(place_of_file("es/join.md", locales)).toEqual({ locale: "es", slug: "join" });
     expect(place_of_file("estimates/a.mdx", locales)).toEqual({ locale: "root", slug: "estimates/a" });
     expect(place_of_file("es.mdx", locales)).toEqual({ locale: "root", slug: "es" });
+  });
+
+  it("takes a folder's README as its page when the folder has no index file", () => {
+    const ids = ["README.md", "guides/index.mdx", "guides/README.md", "notes/Readme.md", "notes/a.md", "es/readme.mdx"];
+
+    expect([...index_files(ids)].sort()).toEqual(["README.md", "es/readme.mdx", "guides/index.mdx", "notes/Readme.md"]);
+    expect(place_of_file("notes/Readme.md", ["root"], true)).toEqual({ locale: "root", slug: "notes" });
+    expect(place_of_file("es/readme.mdx", ["root", "es"], true)).toEqual({ locale: "es", slug: "" });
+    expect(place_of_file("guides/README.md", ["root"])).toEqual({ locale: "root", slug: "guides/README" });
   });
 
   it("serves the default language at the top and the others under their key, with the base in front", () => {
