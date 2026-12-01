@@ -7,11 +7,11 @@
 import type { KeyObject } from "node:crypto";
 import { Readable } from "node:stream";
 
-import { server_message_text, sign_text } from "../../agent/keys.ts";
+import { server_message_text, sign_text } from "../../keys.ts";
 import {
   clip_text, decode_chunk, encode_message, encode_signed_message, is_agent_message, most_runs_in_reply, parse_agent_message, parse_long_run, parse_long_run_poll, parse_long_runs,
   parse_run_result, type AgentApp, type AgentMessage, type AppMessage, type LongRun, type LongRunPoll, type RequestType, type Requests, type RunResult, type ServerMessage,
-} from "../../agent/protocol.ts";
+} from "../../protocol.ts";
 import { AgentError, type Agent, type AgentRunOptions, type AgentStreamOptions, type CommandStream } from "./agent.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────

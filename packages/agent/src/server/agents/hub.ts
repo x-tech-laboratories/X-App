@@ -11,10 +11,10 @@ import type { IncomingHttpHeaders } from "node:http";
 
 import {
   agent_hello_text, fingerprint_of, is_nonce, new_nonce, parse_public_key, public_key_line, server_challenge_text, sign_text, verify_challenge, verify_text,
-} from "../../agent/keys.ts";
+} from "../../keys.ts";
 import {
   clip_hello, encode_message, is_agent_message, key_host_header, parse_agent_message, type AgentApp, type AppMessage, type LongRun, type LongRunPoll, type RunResult,
-} from "../../agent/protocol.ts";
+} from "../../protocol.ts";
 import { AgentError, ended_stream, type Agent, type AgentRunOptions, type AgentStreamOptions, type CommandStream } from "./agent.ts";
 import { AgentConnection, type ConnectionOptions, type MessageSigning, type ServerSocket } from "./connection.ts";
 

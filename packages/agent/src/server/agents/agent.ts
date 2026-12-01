@@ -4,11 +4,11 @@
 
 import { Readable } from "node:stream";
 
-import type { CommandStream } from "../../agent/commands.ts";
-import type { LongRun, LongRunPoll, RunResult } from "../../agent/protocol.ts";
+import type { CommandStream } from "../../commands.ts";
+import type { LongRun, LongRunPoll, RunResult } from "../../protocol.ts";
 
-export type { CommandStream } from "../../agent/commands.ts";
-export type { LongRun, LongRunPoll, LongRunState, RunResult } from "../../agent/protocol.ts";
+export type { CommandStream } from "../../commands.ts";
+export type { LongRun, LongRunPoll, LongRunState, RunResult } from "../../protocol.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
