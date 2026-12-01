@@ -21,6 +21,7 @@ import type { App } from "../define.ts";
 import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
+import { apply_density, read_density } from "./density.tsx";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_data, use_settings } from "./page.ts";
 import { PageDashboardsProvider, PageDashboardsView } from "./page_dashboards.tsx";
 import type { AccountPrefsClient } from "../../web/react/account_prefs.ts";
@@ -294,6 +295,8 @@ async function phone_outside(app: App): Promise<Pick<PageApi, "outside_fetch">> 
 
 // Starts the page on whichever host it runs: the desktop app, the phone app or a browser.
 export async function render_app(pages: AppPages & { app: App }, root: HTMLElement = document.getElementById("app")!): Promise<void> {
+  // The rows' height this device keeps, set before anything draws.
+  apply_density(read_density(pages.app.id));
   const api = await host_api(pages.app, pages);
   // A browser takes the look its server pins before anything draws, the sign-in page included.
   if (api.host === "web") {

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PageApi } from "../src/app/protocol.ts";
+import { read_density } from "../src/app/web/density.tsx";
 import { set_page_api } from "../src/app/web/page.ts";
 import { SettingsView, type AppPages } from "../src/app/web/settings_page.tsx";
 import type { BackupClient } from "../src/backups.ts";
@@ -59,6 +60,18 @@ describe("app settings", () => {
     expect(screen.getAllByText("Sorting").length).toBeGreaterThan(0);
     expect(screen.queryByText("Trash")).toBeNull();
     expect(screen.queryByText("Sync")).toBeNull();
+  });
+
+  it("offers this device's density under Appearance, applies it at once and keeps it", async () => {
+    set_page_api({ host: "web", calls: fake_calls({}), device: null, backups: null, on_change: () => () => undefined });
+    render(<SettingsView pages={pages} />);
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Compact" }));
+
+    expect(document.documentElement.getAttribute("data-density")).toBe("compact");
+    expect(read_density(pages.app.id)).toBe("compact");
+    localStorage.removeItem(`${pages.app.id}-density`);
+    expect(read_density(pages.app.id)).toBe("normal");
   });
 
   it("offers sync on a device, in the app's words", async () => {
