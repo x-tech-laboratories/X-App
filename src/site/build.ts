@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { build, createServer, preview, type InlineConfig, type Manifest } from "vite";
 import { text_direction } from "../i18n.ts";
 import { read_content } from "./content.ts";
+import { site_links, type SiteLinks } from "./links.ts";
 import { mdx_plugin } from "./markdown.ts";
 import {
   build_sidebar, extract_headings, neighbours, page_path, plan_routes, root_locale, site_locales, with_base,
@@ -153,13 +154,13 @@ export function write_entries(project: SiteProject, plan: SitePlan): void {
   }
 }
 
-function vite_config(project: SiteProject): InlineConfig {
+function vite_config(project: SiteProject, links: SiteLinks): InlineConfig {
   return {
     root: project.root,
     base: project.base,
     configFile: false,
     publicDir: resolve(project.root, project.config.public ?? "public"),
-    plugins: [mdx_plugin(project.base)],
+    plugins: [mdx_plugin(project.base, links)],
     oxc: { jsx: { runtime: "automatic", importSource: "react" } },
     resolve: { dedupe: ["react", "react-dom"] },
     logLevel: "warn",
@@ -272,13 +273,14 @@ function write_file(file: string, content: string | Uint8Array): void {
 
 // ── Build ────────────────────────────────────────────────────────────────────
 
-export async function build_site(root: string, log: (line: string) => void = console.info): Promise<void> {
+export async function build_site(root: string, log: (line: string) => void = console.info, warn: (line: string) => void = console.warn): Promise<void> {
   const project = await load_project(root);
   const plan = plan_site(project, project.config.last_updated === true);
   write_entries(project, plan);
   rmSync(project.out_folder, { recursive: true, force: true });
 
-  const config = vite_config(project);
+  const links = site_links(project.content_folder, plan.pages);
+  const config = vite_config(project, links);
   // Rolldown's note on how long each plugin took is left out, as MDX's compiler is always most of a site's build.
   const quiet = { checks: { pluginTimings: false } };
   await build({ ...config, build: { outDir: project.out_folder, emptyOutDir: true, manifest: true, rolldownOptions: { ...quiet, input: join(project.work_folder, "client.js") } } });
@@ -296,6 +298,7 @@ export async function build_site(root: string, log: (line: string) => void = con
     mkdirSync(dirname(join(project.out_folder, address)), { recursive: true });
     copyFileSync(file, join(project.out_folder, address));
   }
+  for (const file of links.files) write_file(join(project.out_folder, file), readFileSync(join(project.content_folder, file)));
   const map = sitemap(project, plan.routes);
   if (map) write_file(join(project.out_folder, "sitemap.xml"), map);
   // GitHub Pages would hide the folders whose names start with an underscore, such as _x, without this.
@@ -316,6 +319,9 @@ export async function build_site(root: string, log: (line: string) => void = con
     await pagefind.close();
     log(`Indexed ${added.page_count} pages for search.`);
   }
+  // A link to a Markdown file that is not there is left as written and named here, not failing the build, as an
+  // archived page may keep links that were dead on GitHub too.
+  if (links.missing.size > 0) warn([`Links to Markdown files that are not pages, left as written (${links.missing.size}):`, ...[...links.missing].sort()].join("\n"));
 }
 
 // ── Dev server ───────────────────────────────────────────────────────────────
@@ -326,12 +332,15 @@ function send(response: ServerResponse, status: number, type: string, body: stri
   response.end(body);
 }
 
-const content_types: Record<string, string> = { ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".json": "application/json", ".gif": "image/gif" };
+const content_types: Record<string, string> = { ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".json": "application/json", ".gif": "image/gif", ".pdf": "application/pdf" };
 
 export async function serve_site(root: string, port: number): Promise<void> {
   const project = await load_project(root);
-  write_entries(project, plan_site(project));
-  const server = await createServer({ ...vite_config(project), appType: "custom", server: { port }, logLevel: "info" });
+  const first_plan = plan_site(project);
+  write_entries(project, first_plan);
+  // Kept up to date with the pages on each request, as Vite compiles a page only when it is first asked for or changes.
+  const links = site_links(project.content_folder, first_plan.pages);
+  const server = await createServer({ ...vite_config(project, links), appType: "custom", server: { port }, logLevel: "info" });
   const client_tag = `<script type="module" src="${with_base(project.base, `/${relative(project.root, join(project.work_folder, "client.js")).split(sep).join("/")}`)}"></script>`;
 
   server.middlewares.use((request: IncomingMessage, response: ServerResponse, next: (error?: unknown) => void) => {
@@ -341,6 +350,9 @@ export async function serve_site(root: string, port: number): Promise<void> {
       const path = `/${address.slice(project.base.length)}`;
       const plan = plan_site(project);
       write_entries(project, plan);
+      const placed = site_links(project.content_folder, plan.pages);
+      links.pages = placed.pages;
+      links.folders = placed.folders;
 
       const route = plan.routes.find((candidate) => candidate.path === path);
       const moved_to = project.config.redirects?.[path];
@@ -357,6 +369,7 @@ export async function serve_site(root: string, port: number): Promise<void> {
         }
         const asset = plan.assets.get(path.slice(1));
         if (asset) return send(response, 200, content_types[extname(asset)] ?? "application/octet-stream", readFileSync(asset));
+        if (links.files.has(path.slice(1))) return send(response, 200, content_types[extname(path).toLowerCase()] ?? "application/octet-stream", readFileSync(join(project.content_folder, path.slice(1))));
         const extra = ((await project.config.files?.()) ?? []).find((file) => `/${file.path}` === path);
         if (extra) return send(response, 200, content_types[extname(extra.path)] ?? "text/plain", extra.content);
         if (extname(path) !== "" && extname(path) !== ".html") return next();
@@ -365,6 +378,9 @@ export async function serve_site(root: string, port: number): Promise<void> {
       const entry = (await server.ssrLoadModule(join(project.work_folder, "server.js"))) as ServerEntry;
       const locale = route?.locale ?? Object.keys(site_locales(project.config)).find((key) => key !== root_locale && path.startsWith(`/${key}/`));
       const html = await render_html(project, plan, entry, route ?? null, [client_tag], locale);
+      // Each link to a Markdown file that is not there, as the build names them at its end.
+      for (const line of links.missing) server.config.logger.warn(line);
+      links.missing.clear();
       send(response, route ? 200 : 404, "text/html", await server.transformIndexHtml(address, html));
     })().catch((error: unknown) => {
       if (error instanceof Error) server.ssrFixStacktrace(error);
@@ -378,6 +394,6 @@ export async function serve_site(root: string, port: number): Promise<void> {
 
 export async function preview_site(root: string, port: number): Promise<void> {
   const project = await load_project(root);
-  const server = await preview({ ...vite_config(project), build: { outDir: project.out_folder }, preview: { port }, logLevel: "info" });
+  const server = await preview({ ...vite_config(project, site_links(project.content_folder, [])), build: { outDir: project.out_folder }, preview: { port }, logLevel: "info" });
   server.printUrls();
 }

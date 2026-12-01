@@ -39,6 +39,23 @@ describe("site content", () => {
     ]);
   });
 
+  it("serves a folder's README as its page, unless the folder has an index file", () => {
+    folder = mkdtempSync(join(tmpdir(), "x-site-"));
+    write("README.md", "# Home\n");
+    write("architecture/README.md", "# Architecture\n");
+    write("architecture/layers.md", "# Layers\n");
+    write("guides/index.md", "# Guides\n");
+    write("guides/README.md", "# About the guides\n");
+
+    expect(read_content(folder, ["root"]).map((page) => [page.id, page.slug])).toEqual([
+      ["README.md", ""],
+      ["architecture/README.md", "architecture"],
+      ["architecture/layers.md", "architecture/layers"],
+      ["guides/README.md", "guides/README"],
+      ["guides/index.md", "guides"],
+    ]);
+  });
+
   it("takes a page's title from its opening # heading when its frontmatter has none", () => {
     expect(title_heading("# RoboBuddy for the `web`\n\nText")).toBe("RoboBuddy for the web");
     expect(title_heading("---\nsidebar:\n  order: 1\n---\n\nimport A from './a.md';\n\n# Usage #\n")).toBe("Usage");

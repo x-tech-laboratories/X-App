@@ -1,7 +1,8 @@
 // How a site's Markdown and MDX become pages, on MDX's own compiler: GitHub's tables, task lists, autolinks, alerts
 // and raw HTML, frontmatter and a leading title heading kept out of the page, an id and an anchor link on every heading, code coloured by Shiki through Halon's
-// tokens, and links within the site moved under its base.
+// tokens, relative links and pictures moved to where they are on the site, and links within the site moved under its base.
 
+import { resolve } from "node:path";
 import mdx from "@mdx-js/rollup";
 import rehype_shiki from "@shikijs/rehype";
 import type { Element, Root } from "hast";
@@ -14,6 +15,7 @@ import remark_gfm from "remark-gfm";
 import { createCssVariablesTheme } from "shiki";
 import { visit } from "unist-util-visit";
 import type { Plugin } from "vite";
+import { site_link, type SiteLinks } from "./links.ts";
 import { with_base } from "./model.ts";
 
 // Colours each kind of code token with a --shiki-* variable that Halon's site sheet sets for the light and dark schemes.
@@ -25,22 +27,24 @@ interface JsxAttribute {
   value?: unknown;
 }
 
-// Puts the base in front of every link and picture that starts at the site's root, written in Markdown or as a
-// component's href or src.
-export function rehype_base_links(base: string) {
-  return (tree: Root): void => {
-    if (base === "/") return;
+// Moves each link and picture a page writes relative to its own file to where it is on the site, when `links` knows the
+// site's pages, and puts the base in front of every link and picture that starts at the site's root, written in
+// Markdown or as a component's href or src.
+export function rehype_base_links(base: string, links?: SiteLinks) {
+  return (tree: Root, file: { path?: string }): void => {
+    const source = links && file.path ? resolve(file.path) : undefined;
+    const rewrite = (value: string) => with_base(base, links && source ? site_link(links, source, value) : value);
     visit(tree, (node) => {
       if (node.type === "element") {
         const element = node as Element;
         for (const attribute of ["href", "src"]) {
           const value = element.properties[attribute];
-          if (typeof value === "string") element.properties[attribute] = with_base(base, value);
+          if (typeof value === "string") element.properties[attribute] = rewrite(value);
         }
       } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
         for (const attribute of (node as unknown as { attributes: JsxAttribute[] }).attributes) {
           if (attribute.type === "mdxJsxAttribute" && (attribute.name === "href" || attribute.name === "src") && typeof attribute.value === "string") {
-            attribute.value = with_base(base, attribute.value);
+            attribute.value = rewrite(attribute.value);
           }
         }
       }
@@ -88,7 +92,7 @@ export function remark_drop_title_heading() {
 // MDX's own nodes, which raw HTML parsing must pass through untouched.
 const mdx_node_types = ["mdxFlowExpression", "mdxJsxFlowElement", "mdxJsxTextElement", "mdxTextExpression", "mdxjsEsm"];
 
-export function mdx_plugin(base: string): Plugin {
+export function mdx_plugin(base: string, links?: SiteLinks): Plugin {
   return mdx({
     jsxImportSource: "react",
     remarkPlugins: [remark_frontmatter, remark_drop_title_heading, remark_gfm, remark_github_alerts],
@@ -97,7 +101,7 @@ export function mdx_plugin(base: string): Plugin {
       rehype_slug,
       [rehype_autolink_headings, { behavior: "append", properties: { className: ["heading-anchor"], ariaHidden: "true", tabIndex: -1, dataPagefindIgnore: "" }, content: { type: "text", value: "#" } }],
       [rehype_shiki, { theme: halon_code_theme, defaultLanguage: "text", fallbackLanguage: "text" }],
-      [rehype_base_links, base],
+      [rehype_base_links, base, links],
     ],
   }) as Plugin;
 }
