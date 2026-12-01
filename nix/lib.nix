@@ -241,6 +241,22 @@ in
       };
     };
 
+  # The desktop app run by X-WebView on the system WebKit, for Linux phones whose GPU Chromium cannot draw on, such as
+  # the PinePhone's. x-webview is X-WebView's flake, an input of the app's own; the program keeps the desktop name, so
+  # the desktop entry and the login entry start it.
+  webview_package =
+    x-webview: pkgs: app:
+    let
+      desktop = (import ./lib.nix).desktop_package pkgs app;
+    in
+    x-webview.lib.${pkgs.stdenv.hostPlatform.system}.wrap_app {
+      name = "${app.name}-desktop";
+      app = "${desktop}/lib/${app.name}-desktop";
+      share = desktop;
+      environment."${app.env_prefix}_LAUNCHER" = "${app.name}-desktop";
+      path = if app ? desktop_path then app.desktop_path pkgs else [ ];
+    };
+
   # ── NixOS ──────────────────────────────────────────────────────────────────
 
   # services.<name>: the web server under a dynamic user, its data in /var/lib/<name>, its admins from a file.
