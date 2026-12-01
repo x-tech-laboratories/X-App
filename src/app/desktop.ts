@@ -168,6 +168,9 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
 
   // Opening the app replaces a daemon another build left running, such as one from before an upgrade. Only opening does:
   // two windows of different builds that both replaced on reconnecting would stop each other's daemon in turn.
+  // Settles once the daemon opening the app started answers; set by start_app, which opens the window without waiting for it.
+  let daemon_ready: Promise<unknown> = Promise.resolve();
+
   function ensure_daemon(replace_other_build = false): Promise<unknown> {
     if (portal) return Promise.resolve("portal");
     // Only the user's own daemon reads what this computer's configuration declares, unless a run names a file itself.
@@ -195,7 +198,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
 
   // This computer's daemon, and servers each signed in once with a token of this device's own.
   const connections = create_connections({ storage: connection_file_storage(join(profile, "connections.json")), offers_local: !portal, device_name: `${app.name} on ${hostname()}` });
-  const link = create_daemon_link({ connections, socket_path });
+  const link = create_daemon_link({ connections, socket_path, local_ready: () => daemon_ready });
   const windows = (): DesktopWindow[] => BrowserWindow.getAllWindows();
 
   // A daemon elsewhere tells of its notices as events; this computer shows them by its own switches, as its own
@@ -217,7 +220,11 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     connections,
     link,
     ...(portal ? {} : {
-      call_local: (path: string, args: unknown[], headers: Record<string, string>) => call_socket(socket_path, path, args, headers),
+      // The window opens while the daemon starts, so a call to it waits until it answers.
+      call_local: async (path: string, args: unknown[], headers: Record<string, string>) => {
+        await daemon_ready;
+        return call_socket(socket_path, path, args, headers);
+      },
       restart_local: () => ensure_daemon(),
     }),
     local_tables: portal ? [] : [...default_local_tables, "peer_listening", "remote", ...own_tables],
@@ -461,19 +468,25 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
 
   function start_app(): void {
     void electron.app.whenReady().then(async () => {
+      // The daemon starts while the window opens, which matters most on a slow computer such as a phone; the page's
+      // calls wait for it.
+      daemon_ready = ensure_daemon(true);
+      daemon_ready.catch(() => undefined);
+      if (synced_files && electron.protocol) electron.protocol.handle(file_scheme_of(app.id), file_answer);
+      register_bridges();
+      // `--hidden`, as a login entry may pass it, starts in the tray, unless there is no tray to open the window from.
+      if (!argv.includes("--hidden")) show_window(route_in(argv));
       try {
-        await ensure_daemon(true);
+        await daemon_ready;
       } catch (error) {
         dialog.showErrorBox(`${app.name} could not start`, `${error instanceof Error ? error.message : String(error)}\n\nSee ${log_file}.`);
         electron.app.exit(1);
         return;
       }
-      if (synced_files && electron.protocol) electron.protocol.handle(file_scheme_of(app.id), file_answer);
-      register_bridges();
       router.start();
       await apply_window_settings().catch(() => undefined);
-      // `--hidden`, as a login entry may pass it, starts in the tray, unless there is no tray to open the window from.
-      if (!(argv.includes("--hidden") && tray?.is_shown())) show_window(route_in(argv));
+      // The tray is known only once the daemon gives the settings, so a hidden start without one shows the window now.
+      if (argv.includes("--hidden") && !tray?.is_shown()) show_window(route_in(argv));
     });
 
     electron.app.on("will-quit", () => {
