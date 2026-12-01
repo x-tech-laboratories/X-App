@@ -289,7 +289,7 @@ An app whose work needs a computer, such as one that runs programs on checkouts,
   through its main process (`app/server_fetch` does the rewriting).
 - **Sign-in from the config**: `admin_name` names the admin a bare hash in the accounts file signs in as, and
   `proxy_user_header` (with `trusted_proxies`, 127.0.0.1 and ::1 unless set) signs in whoever a reverse proxy on those
-  addresses names; `define_app`'s `check_access` checks a user's access when an admin sets it, such as a list of grants.
+  addresses names; `define_app`'s `check_access` checks a user's access when an admin sets it, such as a list of grants, and its `account_prefs` names the preferences each user keeps on the server, as `server/account_prefs` serves them.
 - **Outside sites**: `outside: { hosts, headers }` names the sites the page reaches with `page().outside_fetch`, such
   as a video site's API, which a browser's cross-origin rules would block: the desktop sends each request from its main
   process with the answer streamed back, the server for a signed-in browser at `POST /api/outside`, and a phone with

@@ -324,6 +324,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     // A token is refused the calls only the user at the page may make; a read-only one may make the calls that only read.
     call_of: calls_under("/api/call"),
     is_read_only: app.is_read_only,
+    prefs: app.account_prefs ?? null,
     page_only: app.page_only,
   });
 

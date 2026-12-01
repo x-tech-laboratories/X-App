@@ -298,6 +298,7 @@ describe("run_server's sign-in from its config", { timeout: 30_000 }, () => {
         if (value === null || (Array.isArray(value) && value.every((item) => typeof item === "string"))) return value;
         throw new Error("Access is a list of notebook names, or null for everything.");
       },
+      account_prefs: { keys: { layout: (value) => (typeof value === "string" ? value : null) } },
     });
 
     running = await run_server(with_grants, {
@@ -314,7 +315,14 @@ describe("run_server's sign-in from its config", { timeout: 30_000 }, () => {
     const good = await app_server.inject({ method: "POST", url: "/api/users", headers: { cookie: session }, payload: { name: "reader", role: "user", access: ["work"], password: "a long enough password" } });
     const bad = await app_server.inject({ method: "POST", url: "/api/users", headers: { cookie: session }, payload: { name: "other", role: "user", access: [{ any: 1 }], password: "a long enough password" } });
 
+    const kept = await app_server.inject({ method: "PUT", url: "/api/account/prefs/layout", headers: { cookie: session }, payload: { value: "wide" } });
+    const read_back = await app_server.inject({ method: "GET", url: "/api/account/prefs/layout", headers: { cookie: session } });
+    const unknown_key = await app_server.inject({ method: "GET", url: "/api/account/prefs/other", headers: { cookie: session } });
+
     expect(as_root.statusCode).toBe(204);
+    expect(kept.statusCode).toBe(200);
+    expect(read_back.json()).toMatchObject({ key: "layout", value: "wide" });
+    expect(unknown_key.statusCode).toBe(404);
     expect(proxied.statusCode).toBe(200);
     expect(proxied.json()).toMatchObject({ name: "root" });
     expect(from_elsewhere.statusCode).toBe(401);

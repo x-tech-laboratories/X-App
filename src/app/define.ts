@@ -15,6 +15,7 @@ import { define_bridge, type Bridge } from "../electron/bridge.ts";
 import type { FetchMethod, StreamCancelMethod, StreamChunk, StreamStartMethod } from "../electron/fetch.ts";
 import { define_events, type EventsBridge } from "../electron/events.ts";
 import type { History } from "../history.ts";
+import type { AccountPrefsOptions } from "../server/account_prefs.ts";
 import type { ScopeSpec } from "../server/declared_tokens.ts";
 import { local_mcp_method_names, type LocalMcpMethods } from "../local_mcp_protocol.ts";
 import { create_settings_store, read_setting, settings_of, write_setting, type SettingSpec, type SettingsMethods, type SettingsStore, type SettingsStoreOptions } from "../settings.ts";
@@ -199,6 +200,9 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // Checks what a user's access holds when an admin sets it, such as a list of the jobs they may see, answering it as
   // kept or throwing an Error, which the server refuses as an account error; only null, for everything, unless set.
   check_access?: (value: unknown) => unknown;
+  // The preferences each signed-in user keeps on the server, such as their dashboards, each key with its check, as
+  // server/account_prefs reads them; none unless set.
+  account_prefs?: AccountPrefsOptions;
   // False for an app whose one server is the only copy of its data, such as one watching other machines: the server
   // keeps no sync peer and Settings shows no Sync section.
   sync?: boolean;
