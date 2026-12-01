@@ -20,8 +20,9 @@ export interface PageDashboard {
   ready_cards?: ReadyCardKind[];
   // The dashboard a person starts with and Reset puts back, such as the charts the page showed before; empty unless set.
   initial?: () => Dashboard;
-  // "only" shows the dashboards in place of the page's own view on its main route; above it unless set.
-  place?: "above" | "only";
+  // "only" shows the dashboards in place of the page's own view on its main route, "below" after it, such as a month's
+  // report with its trend beneath; above it unless set.
+  place?: "above" | "below" | "only";
   // How often the cards' data loads again by itself, beside each change the app announces; once a minute unless set.
   refresh_in_milliseconds?: number;
 }

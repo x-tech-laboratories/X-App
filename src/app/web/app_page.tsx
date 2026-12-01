@@ -125,13 +125,14 @@ function use_default_page(pages: AppPages): string | null {
   if (chosen.status === "loading" && chosen.data === null) return null;
   return pages.pages.some((each) => each.id === chosen.data) ? String(chosen.data) : fallback;
 }
-
+// A page's view with its dashboards above it, below it or in its place, on its main route.
 // A page's view with its dashboards above it, or in its place, on its main route.
-function with_dashboards(shown: AppPage, rest: string[], app_id: string, client: AccountPrefsClient | null): React.ReactNode {
+export function with_dashboards(shown: AppPage, rest: string[], app_id: string, client: AccountPrefsClient | null): React.ReactNode {
   if (!shown.dashboard || rest.length > 0) return shown.view(rest);
-  const dashboards = <PageDashboardsView app_id={app_id} page_id={shown.id} dashboard={shown.dashboard} client={client} />;
-  if (shown.dashboard.place === "only") return <div className="page">{dashboards}</div>;
-  return <><div className="page">{dashboards}</div>{shown.view(rest)}</>;
+  const dashboards = <div className="page"><PageDashboardsView app_id={app_id} page_id={shown.id} dashboard={shown.dashboard} client={client} /></div>;
+  if (shown.dashboard.place === "only") return dashboards;
+  if (shown.dashboard.place === "below") return <>{shown.view(rest)}{dashboards}</>;
+  return <>{dashboards}{shown.view(rest)}</>;
 }
 
 function Pages({ pages, account }: { pages: AppPages; account: Account | null }) {
