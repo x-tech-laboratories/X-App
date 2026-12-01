@@ -179,6 +179,28 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(daemon.set_autostart).toHaveBeenCalledWith(expect.objectContaining({ id: "x-sample-daemon", name: "X-Sample in the background" }), true);
   });
 
+  it("opens the window while the daemon starts, and holds the page's calls until it answers", async () => {
+    const fake = fake_electron();
+    const daemon = fake_daemon();
+    let started = (): void => undefined;
+    daemon.start_daemon.mockImplementation(() => new Promise((resolve) => void (started = () => resolve("started"))));
+
+    run(fake, daemon, { env: { X_SAMPLE_USER_DATA: "early-data" } });
+    await until(() => FakeWindow.made.length > 0);
+    const answer = fake.handlers.get("x_sample:add_note")!(from_page(), "Early");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(FakeWindow.made).toHaveLength(1);
+    expect(daemon.calls).toEqual([]);
+
+    const database_path = join(profile, "early-data", "sample.db");
+    const real = await start_daemon(sample_app, { database_path, socket_path: daemon_socket_path({ app: "x-sample", data_file: database_path }), on_stopped: () => undefined, default_peer_port: 0 });
+    quitters.push(() => void real?.shut_down());
+    started();
+
+    await expect(answer).resolves.toMatchObject({ ok: true });
+  });
+
   it("passes the page's calls to this computer's daemon, and only from its own page", async () => {
     const database_path = join(profile, "dev-data", "sample.db");
     const daemon = await start_daemon(sample_app, { database_path, socket_path: daemon_socket_path({ app: "x-sample", data_file: database_path }), on_stopped: () => undefined, default_peer_port: 0 });

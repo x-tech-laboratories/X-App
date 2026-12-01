@@ -16,20 +16,25 @@ export interface DaemonLinkOptions {
   socket_path: string;
   // Sends the calls to a remote daemon, such as through a fetch that trusts certificates the user accepted.
   fetch?: typeof fetch;
+  // Settles once the local daemon answers, such as one still starting while the window opens; its calls wait for it.
+  local_ready?: () => Promise<unknown>;
 }
 
 export type DaemonLink = ReturnType<typeof create_daemon_link>;
 
 const no_daemon_text = "No daemon is chosen yet. Choose one under Settings → Connections.";
 
-export function create_daemon_link({ connections, socket_path, fetch: given_fetch }: DaemonLinkOptions) {
+export function create_daemon_link({ connections, socket_path, fetch: given_fetch, local_ready }: DaemonLinkOptions) {
   const do_fetch = given_fetch ?? fetch;
 
   // Posts one call with its arguments as a JSON array and answers with what it returned; a refusal throws the daemon's words.
   async function call(path: string, args: unknown[] = [], headers: Record<string, string> = {}): Promise<unknown> {
     const daemon = connections.current();
     if (daemon === null) throw new Error(no_daemon_text);
-    if (daemon.kind === "local") return call_daemon(socket_path, path, args, headers);
+    if (daemon.kind === "local") {
+      await local_ready?.();
+      return call_daemon(socket_path, path, args, headers);
+    }
     let response: Response;
     try {
       response = await do_fetch(`${daemon.address}${path}`, {
