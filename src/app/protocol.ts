@@ -61,9 +61,36 @@ export interface DesktopMethods {
   show_data_path: (which: keyof DataPaths) => void;
   // A folder the user picks in the system's dialog, starting from the one given, or null when they cancel.
   pick_folder: (current: string) => string | null;
+  // A file the user picks to open, such as another program's data to import, or null when they cancel.
+  pick_file: (options: PickFileOptions) => string | null;
+  // Where the user picks to save a file the daemon then writes, such as an exported playlist, starting in the folder
+  // given (Downloads unless set) with the name given; null when they cancel.
+  pick_save_path: (file_name: string, options?: PickSaveOptions) => string | null;
+  // Opens the file manager on a file of this computer's, picked out in its folder.
+  show_in_folder: (path: string) => void;
   // One of the plugins' web files of the daemon the window works on, "index.json" listing their entries, as the
   // server's /api/plugins/ serves them; "" when there is none.
   read_plugin_file: (path: string) => string;
+}
+
+// The kinds of file a dialog offers, such as { name: "Playlists", extensions: ["m3u", "pls"] }.
+export interface FileKind {
+  name: string;
+  extensions: string[];
+}
+
+export interface PickFileOptions {
+  title?: string;
+  // The file or folder the dialog starts at.
+  current?: string;
+  kinds?: FileKind[];
+}
+
+export interface PickSaveOptions {
+  title?: string;
+  // The computer's folder the dialog starts in; Downloads unless set.
+  folder?: "downloads" | "documents" | "music" | "videos" | "pictures" | "home";
+  kinds?: FileKind[];
 }
 
 export interface DataPaths {
@@ -71,7 +98,7 @@ export interface DataPaths {
   backups: string;
 }
 
-export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder", "read_plugin_file"] as const satisfies readonly (keyof DesktopMethods)[];
+export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder", "pick_file", "pick_save_path", "show_in_folder", "read_plugin_file"] as const satisfies readonly (keyof DesktopMethods)[];
 
 // The desktop page's scheme for the app's synced files, as <scheme>://<name>, such as x-notes-file://<name>.
 export function file_scheme_of(app_id: string): string {
