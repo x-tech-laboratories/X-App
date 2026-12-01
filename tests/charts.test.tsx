@@ -109,7 +109,10 @@ test("a bar chart asked for labels names each bar, cut to its width, or only the
 // A stand-in for the browser's ResizeObserver that reports one box for whatever it watches.
 function observe_box(width: number, height: number) {
   vi.stubGlobal("ResizeObserver", class {
-    constructor(private readonly report: ResizeObserverCallback) {}
+    readonly report: ResizeObserverCallback;
+    constructor(report: ResizeObserverCallback) {
+      this.report = report;
+    }
     observe(target: Element) {
       this.report([{ target, contentRect: { width, height } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
     }
