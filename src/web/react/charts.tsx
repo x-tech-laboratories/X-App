@@ -1,6 +1,6 @@
 // Small SVG charts: lines or dots over time with a moving average, bars, meters, a donut, a timeline, sparklines, a pass/fail strip, a gauge ring, a donut tile, a share bar and a treemap, colored from Halon's tokens.
 
-import type { CSSProperties, ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 export interface Series {
   label: string;
@@ -52,9 +52,47 @@ export interface Cell {
 
 type Legend = [label: string, color: string][];
 
-const width = 600;
-const height = 160;
+// The size a line or bar chart lays out at before it is measured, and its height when it does not fill a box.
+const default_width = 600;
+const default_height = 160;
+// The least height a chart filling a box takes, so a box with no height of its own does not squeeze it flat.
+const least_fill_height = 120;
 const margin = { left: 64, right: 8, top: 8, bottom: 20 };
+
+interface PlotSize {
+  width: number;
+  height: number;
+}
+
+// Whether a chart fills the height of the box it sits in, such as a dashboard card, rather than keeping its own.
+const ChartFillContext = createContext(false);
+
+export function ChartFill({ children }: { children: ReactNode }) {
+  return <ChartFillContext.Provider value>{children}</ChartFillContext.Provider>;
+}
+
+// The size a chart is drawn at on the page, so it lays out in the page's own pixels and its text stays the size the
+// stylesheet gives it however wide or tall the chart is shown. Until measured, or where nothing can measure it, the
+// default size.
+function use_plot_size(): [RefObject<SVGSVGElement | null>, PlotSize] {
+  const fill = useContext(ChartFillContext);
+  const plot = useRef<SVGSVGElement>(null);
+  const [size, set_size] = useState<PlotSize>({ width: default_width, height: default_height });
+  useLayoutEffect(() => {
+    const svg = plot.current;
+    if (svg === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const box = entry?.contentRect;
+      if (box === undefined || box.width < 1) return;
+      const width = Math.round(box.width);
+      const height = fill ? Math.max(least_fill_height, Math.round(box.height)) : default_height;
+      set_size((last) => (last.width === width && last.height === height ? last : { width, height }));
+    });
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, [fill]);
+  return [plot, size];
+}
 
 // ── Line chart ───────────────────────────────────────────────────────────────
 
@@ -75,6 +113,7 @@ interface LineChartProps {
 // Readings over time, a line per series or a dot per reading, with a dashed line per limit such as a goal; dots alone
 // draw from a single reading, placed in the middle.
 export function LineChart({ title, series, format, limits = [], scale = "zero", format_time = local_date, empty_message = "Not enough history yet to draw a trend." }: LineChartProps) {
+  const [plot, { width, height }] = use_plot_size();
   const readings = (line: Series) => line.points.filter(([, value]) => value !== null) as [number, number][];
   const points = series.flatMap(readings);
   // A line needs two readings at different times; dots need one.
@@ -91,8 +130,8 @@ export function LineChart({ title, series, format, limits = [], scale = "zero", 
 
   return (
     <Figure title={title} legend={[...series, ...limits].map((item): [string, string] => [item.label, item.color])}>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
-        <AxisLines />
+      <svg ref={plot} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
+        <AxisLines width={width} height={height} />
         <Tick x={margin.left - 6} y={y(ticks[1])} text={format(ticks[1])} anchor="end" />
         <Tick x={margin.left - 6} y={height - margin.bottom} text={format(ticks[0])} anchor="end" />
         <Tick x={margin.left} y={height - 4} text={format_time(first)} anchor="start" />
@@ -167,6 +206,7 @@ export function fitted_label(label: string, room: number): string {
 }
 
 export function BarChart({ title, bars, format, labels = false }: BarChartProps) {
+  const [plot, { width, height }] = use_plot_size();
   if (bars.length === 0) return <EmptyChart title={title} message="Nothing to show yet." />;
   const top = Math.max(...bars.map((bar) => bar.value)) || 1;
   const slot = (width - margin.left - margin.right) / bars.length;
@@ -175,8 +215,8 @@ export function BarChart({ title, bars, format, labels = false }: BarChartProps)
 
   return (
     <Figure title={title} legend={[]}>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
-        <AxisLines />
+      <svg ref={plot} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
+        <AxisLines width={width} height={height} />
         <Tick x={margin.left - 6} y={y(top)} text={format(top)} anchor="end" />
         <Tick x={margin.left - 6} y={height - margin.bottom} text={format(0)} anchor="end" />
         {named && bars.map((bar, index) => <Tick key={index} x={margin.left + (index + 0.5) * slot} y={height - 4} text={fitted_label(bar.label, slot - 4)} anchor="middle" />)}
@@ -215,6 +255,7 @@ interface StackedBarChartProps {
 
 // One bar per bucket, its parts stacked in order, such as the runs of each hour by outcome.
 export function StackedBarChart({ title, stacks, legend, format }: StackedBarChartProps) {
+  const [plot, { width, height }] = use_plot_size();
   const totals = stacks.map((stack) => stack.parts.reduce((sum, part) => sum + part.value, 0));
   if (totals.every((total) => total === 0)) return <EmptyChart title={title} message="Nothing ran in this period." />;
   const top = Math.max(...totals);
@@ -243,8 +284,8 @@ export function StackedBarChart({ title, stacks, legend, format }: StackedBarCha
 
   return (
     <Figure title={title} legend={legend}>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}, ${format(totals.reduce((sum, total) => sum + total, 0))} in all`}>
-        <AxisLines />
+      <svg ref={plot} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}, ${format(totals.reduce((sum, total) => sum + total, 0))} in all`}>
+        <AxisLines width={width} height={height} />
         <Tick x={margin.left - 6} y={height - margin.bottom - scale(top)} text={format(top)} anchor="end" />
         <Tick x={margin.left - 6} y={height - margin.bottom} text={format(0)} anchor="end" />
         <Tick x={margin.left} y={height - 4} text={stacks[0].label} anchor="start" />
@@ -698,7 +739,7 @@ function EmptyChart({ title, message }: { title: string; message: string }) {
   return <figure className="chart"><figcaption>{title}</figcaption><p className="muted">{message}</p></figure>;
 }
 
-function AxisLines() {
+function AxisLines({ width, height }: PlotSize) {
   return (
     <>
       <line x1={margin.left} y1={margin.top} x2={margin.left} y2={height - margin.bottom} className="axis" />

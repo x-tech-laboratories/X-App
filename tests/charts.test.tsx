@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { BarChart, Donut, DonutTile, donut_tile_dash, Gauge, gauge_dash, LineChart, Meters, moving_average, ShareBar, Sparkline, squarify, StackedBarChart, Strip, Timeline, Treemap } from "../src/web/react/charts.tsx";
+import { BarChart, ChartFill, Donut, DonutTile, donut_tile_dash, Gauge, gauge_dash, LineChart, Meters, moving_average, ShareBar, Sparkline, squarify, StackedBarChart, Strip, Timeline, Treemap } from "../src/web/react/charts.tsx";
 
 afterEach(cleanup);
 
@@ -104,6 +104,41 @@ test("a bar chart asked for labels names each bar, cut to its width, or only the
   expect(screen.getByText("day 0")).toBeTruthy();
   expect(screen.getByText("day 39")).toBeTruthy();
   expect(screen.queryByText("day 5")).toBeNull();
+});
+
+// A stand-in for the browser's ResizeObserver that reports one box for whatever it watches.
+function observe_box(width: number, height: number) {
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly report: ResizeObserverCallback) {}
+    observe(target: Element) {
+      this.report([{ target, contentRect: { width, height } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    disconnect() {}
+  });
+}
+
+test("a chart lays out at the width it is shown at, keeping its own height, so its text stays one size", () => {
+  observe_box(320, 90);
+  try {
+    render(<BarChart title="Store" format={format} bars={[{ label: "thor", value: 2, color: "red" }]} labels />);
+    expect(screen.getByRole("img", { name: "Store" }).getAttribute("viewBox")).toBe("0 0 320 160");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a chart that fills its box takes the box's height too, but never so little it is squeezed flat", () => {
+  observe_box(480, 300);
+  try {
+    render(<ChartFill><StackedBarChart title="Runs" format={format} legend={[]} stacks={[{ label: "Mon", parts: [{ label: "ok", value: 1, color: "green" }] }]} /></ChartFill>);
+    expect(screen.getByRole("img", { name: /Runs/ }).getAttribute("viewBox")).toBe("0 0 480 300");
+    cleanup();
+    observe_box(480, 40);
+    render(<ChartFill><LineChart title="Trend" format={format} series={[{ label: "a", color: "red", points: [[0, 1], [60, 2]] }]} /></ChartFill>);
+    expect(screen.getByRole("img", { name: "Trend" }).getAttribute("viewBox")).toBe("0 0 480 120");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test("stacked bars skip empty parts and say when nothing ran", () => {

@@ -18,7 +18,7 @@ import {
 import type { DateUnit, LeafNode, RelativeDate } from "../../filter.ts";
 import { format_count } from "../format.ts";
 import { CardGrid, place_cards, type CardSize } from "./card_grid.tsx";
-import { BarChart, Donut, LineChart, Meters, StackedBarChart, Treemap } from "./charts.tsx";
+import { BarChart, ChartFill, Donut, LineChart, Meters, StackedBarChart, Treemap } from "./charts.tsx";
 import { NumberField, Segmented, Select, Switch } from "./controls.tsx";
 import { confirm_dialog, Dialog, open_dialog } from "./dialog.tsx";
 import { AddIcon, Icon } from "./icons.tsx";
@@ -811,7 +811,7 @@ function PreviewCard({ card, data_set }: { card: ChartCard; data_set: DataSource
         {data.status === "failed" ? <Failure error={data.error} retry={() => void data.reload()} />
           : data.data === null ? <Skeleton />
             : card_problem(card, data_set) !== null ? <p className="muted">{card_problem(card, data_set)}</p>
-              : <ChartView card={card} data_set={data_set} rows={data.data.rows} now={data.data.now} />}
+              : <ChartFill><ChartView card={card} data_set={data_set} rows={data.data.rows} now={data.data.now} /></ChartFill>}
       </ErrorBoundary>
     </CardFrame>
   );
