@@ -86,6 +86,19 @@ describe("a phone that keeps no data", () => {
     expect(fetch).toHaveBeenCalledWith(`${daemon.address}/api/repositories`, expect.objectContaining({ headers: expect.arrayContaining([["authorization", `Bearer ${daemon.token}`]]) }));
   });
 
+  it("plays the host's media through a link it signs, since an <audio> element cannot send the token", async () => {
+    choose_host();
+    const fetch = fake_host("", { "/api/host/get_host_abilities": { admin: false, tables: [] }, "/api/media_link": { link: "/api/stream/m1?link=signed" } });
+
+    const api = await portal_api(app, { lifecycle, fetch, reload: vi.fn() });
+
+    expect(await api.media_src!("/api/stream/m1")).toBe(`${daemon.address}/api/stream/m1?link=signed`);
+    expect(fetch).toHaveBeenCalledWith(`${daemon.address}/api/media_link`, expect.objectContaining({ body: JSON.stringify(["/api/stream/m1"]) }));
+    localStorage.clear();
+    const nowhere = await portal_api(app, { lifecycle, fetch: vi.fn(), reload: vi.fn() });
+    await expect(nowhere.media_src!("/api/stream/m1")).rejects.toThrow("Choose a server");
+  });
+
   it("reaches nothing until a host is chosen, and offers its backups only to an admin there", async () => {
     expect((await portal_api(app, { lifecycle, fetch: vi.fn(), reload: vi.fn() })).tables).toEqual({});
     choose_host();

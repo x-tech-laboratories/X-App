@@ -185,6 +185,10 @@ export interface PageApi<Methods extends Record<keyof Methods, (...args: never[]
   // Where the page shows one of the app's synced files from, by its name, or "" while this device does not have it yet;
   // unset for an app without synced files.
   file_src?: (name: string) => Promise<string>;
+  // Where an <audio> or <video> element plays one of the server's media paths from, such as "/api/stream/<id>": the
+  // path itself in a browser, whose sign-in it carries, and on a portal a link to the server carrying its own (the
+  // server's media_prefixes); unset where no server streams, as on a desktop app keeping its own copy.
+  media_src?: (path: string) => Promise<string>;
   // Where the page loads the plugins' web sides from, as "<base>index.json" and the files it names: the server's or the
   // daemon's plugins folder; unset where there are none to load, as on a phone.
   plugin_base?: string;

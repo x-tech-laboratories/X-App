@@ -101,6 +101,9 @@ export interface AppRoutes {
   // What the one asking needs for a route of the app's own, such as an operator's role to poll a monitor; signing in
   // unless it says, or null to leave it to the base.
   needed?: (method: string, path: string, route: string | null) => Need | null;
+  // Path starts of media the app streams, such as /api/stream/, which a page plays in an <audio> or <video> element that
+  // cannot send a token: page().media_src(path) gives a link carrying its own sign-in (server/media_links).
+  media_prefixes?: readonly string[];
   register: (server: FastifyInstance, services: () => HostServices) => void | Promise<void>;
 }
 

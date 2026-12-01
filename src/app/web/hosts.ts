@@ -127,6 +127,8 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     device: app.sync === false ? null : bridges.device.web_rpc((method, args) => post_call(device_path, method, args)),
     backups: bridges.backups.web_rpc((method, args) => post_call(backups_path, method, args)),
     ...(app.synced_files ? { file_src: async (name: string) => `api/files/${encodeURIComponent(name)}` } : {}),
+    // The browser's own sign-in goes with the element's request, so the path plays as it is, from the page's base.
+    media_src: async (path: string) => path.replace(/^\//, ""),
     plugin_base: "api/plugins/",
     // The server's own routes, with the browser's sign-in.
     fetch: (input, init) => fetch(input, init),
