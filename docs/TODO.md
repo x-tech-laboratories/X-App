@@ -14,6 +14,15 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 
 ## Candidates for the next X-App and Halon round
 
+- From X-Tasks' Glass view (2026-12-04): a head-worn display layout any app could draw its items in. X-Tasks'
+  `src/web/glass_deck.ts` reads keys and pointer drags as one set of gestures (`glass_input_of_key`,
+  `glass_input_of_swipe`: next, previous, select, back, next and previous list, home) and steps a deck with a home card,
+  and `src/web/GlassView.tsx` draws one card at a time on a 16:9 stage sized in container units, an action carousel
+  with dots, a three-second undo card and a timer strip along the bottom. As `web/react/glass_deck`, X-Fitness could show
+  a workout's sets and X-Nix its alerts the same way. With it: a pure black ground token in Halon for prism displays,
+  which draw black as clear (X-Tasks sets its own `--glass-ground`); a way for a view to hold the dark theme while it is
+  open, since the base app's theme choice applies itself after the view mounts (X-Tasks keeps it with a
+  MutationObserver); and a start address for `run_desktop`, so a kiosk launch can open the desktop app on `?glass`.
 - From CODEX (2026-11-30): a client of another app's item calls over MCP, beside `item_client`'s REST. CODEX's
   `src/shared/sources/mcp_items.ts` makes the same `ItemClient` from any "call a tool by name, get its text back"
   function (`server/mcp_client`'s `call_tool`, so a local command works too): arguments by the item specs' names, ids a
