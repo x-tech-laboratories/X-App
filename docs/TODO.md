@@ -128,4 +128,4 @@ Every app signs in through `server/account_sign_in`, `server/account_store` and 
 
 ## Unrelated, for the owner
 
-- The X-Backups health check reports critical because the two Odin Borgmatic repositories (on-disk and Ragnarok) have a failed or overdue check and a failing poll. The Ragnarok repository needs `borg check --repair` run with Heimdall's credentials.
+- The X-Backups health check reports critical because the laptop's two Borgmatic repositories (on-disk and on the desktop) have a failed or overdue check and a failing poll. The desktop's repository needs `borg check --repair` run with the server's credentials.

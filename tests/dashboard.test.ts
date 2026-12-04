@@ -25,10 +25,10 @@ const jobs: DataSet = {
 const job = (host: string | null, state: string, seconds: number | null, started: number): DataRow => ({ host, state, seconds, started: started / 1000 });
 
 const rows: DataRow[] = [
-  job("odin", "succeeded", 30, at(8)),
-  job("odin", "failed", 90, at(9)),
-  job("thor", "succeeded", 60, at(9, 13)),
-  job("thor", "succeeded", null, at(10, 9)),
+  job("orbit", "succeeded", 30, at(8)),
+  job("orbit", "failed", 90, at(9)),
+  job("tide", "succeeded", 60, at(9, 13)),
+  job("tide", "succeeded", null, at(10, 9)),
   job(null, "failed", 10, at(2)),
 ];
 
@@ -79,7 +79,7 @@ describe("a card worked out", () => {
 
   it("groups by a text field in its own order, then by name, with the rows that have none last", () => {
     expect(values_of({ group_by: "state" })).toEqual([["Succeeded", 3], ["failed", 2]]);
-    expect(values_of({ group_by: "host" })).toEqual([["odin", 2], ["thor", 2], ["None", 1]]);
+    expect(values_of({ group_by: "host" })).toEqual([["orbit", 2], ["tide", 2], ["None", 1]]);
   });
 
   it("carries a value's color", () => {
@@ -87,8 +87,8 @@ describe("a card worked out", () => {
   });
 
   it("sorts by value, turns the order around and keeps the first groups up to the limit", () => {
-    expect(values_of({ group_by: "host", measure: "sum", measure_field: "seconds", sort: "value" })).toEqual([["None", 10], ["thor", 60], ["odin", 120]]);
-    expect(values_of({ group_by: "host", measure: "sum", measure_field: "seconds", sort: "value", descending: true, limit: 1 })).toEqual([["odin", 120]]);
+    expect(values_of({ group_by: "host", measure: "sum", measure_field: "seconds", sort: "value" })).toEqual([["None", 10], ["tide", 60], ["orbit", 120]]);
+    expect(values_of({ group_by: "host", measure: "sum", measure_field: "seconds", sort: "value", descending: true, limit: 1 })).toEqual([["orbit", 120]]);
   });
 
   it("splits every group by a second field, each part in the splits' order", () => {
@@ -193,7 +193,7 @@ describe("saved dashboards", () => {
     expect(with_filter({ field: "state", op: "is", value: { nested: true } })).toBeNull();
     expect(with_filter({ op: "not", children: [leaf("state", "empty"), leaf("host", "empty")] })).toBeNull();
     expect(with_filter({ field: "state", op: "contains", value: "FAIL", case_sensitive: true })).toEqual({ field: "state", op: "contains", value: "FAIL", case_sensitive: true });
-    expect(with_filter({ field: "host", op: "any", value: ["odin", "thor"] })).toEqual(leaf("host", "any", ["odin", "thor"]));
+    expect(with_filter({ field: "host", op: "any", value: ["orbit", "tide"] })).toEqual(leaf("host", "any", ["orbit", "tide"]));
   });
 });
 
@@ -233,13 +233,13 @@ describe("conditions", () => {
     expect(flat).toEqual({ join: "or", conditions: tree.children });
     expect(filter_of(flat)).toEqual(tree);
     expect(flat_filter(null, jobs)).toEqual({ join: "and", conditions: [] });
-    expect(flat_filter(leaf("host", "is", "odin"), jobs)).toEqual({ join: "and", conditions: [leaf("host", "is", "odin")] });
+    expect(flat_filter(leaf("host", "is", "orbit"), jobs)).toEqual({ join: "and", conditions: [leaf("host", "is", "orbit")] });
     expect(filter_of({ join: "and", conditions: [] })).toBeNull();
   });
 
   it("leave a filter the editor cannot show without losing any of it as not a flat list", () => {
-    expect(flat_filter({ op: "and", children: [{ op: "or", children: [leaf("host", "is", "odin")] }] }, jobs)).toBeNull();
-    expect(flat_filter({ op: "not", children: [leaf("host", "is", "odin")] }, jobs)).toBeNull();
+    expect(flat_filter({ op: "and", children: [{ op: "or", children: [leaf("host", "is", "orbit")] }] }, jobs)).toBeNull();
+    expect(flat_filter({ op: "not", children: [leaf("host", "is", "orbit")] }, jobs)).toBeNull();
     expect(flat_filter(leaf("seconds", "top", 3), jobs)).toBeNull();
     expect(flat_filter(leaf("owner", "is", "x"), jobs)).toBeNull();
     expect(flat_filter({ ...leaf("host", "contains", "O"), case_sensitive: true }, jobs)).toBeNull();

@@ -170,8 +170,8 @@ describe("spelling of the path", () => {
     expect(await send_raw(app, "GET", "/api/zed")).toMatchObject({ status: 401 });
     expect(await send_raw(app, "GET", "/%61pi/zed")).toMatchObject({ status: 400 });
     expect(await send_raw(app, "GET", "/api/%7Aed")).toMatchObject({ status: 400 });
-    expect(await send_raw(app, "POST", "/%61pi/hosts/thor/actions/reboot")).toMatchObject({ status: 400 });
-    expect(await send_raw(app, "POST", "/api/hosts/thor/actions/%72eboot")).toMatchObject({ status: 400 });
+    expect(await send_raw(app, "POST", "/%61pi/hosts/tide/actions/reboot")).toMatchObject({ status: 400 });
+    expect(await send_raw(app, "POST", "/api/hosts/tide/actions/%72eboot")).toMatchObject({ status: 400 });
   });
 
   it("refuses fragments, absolute targets, and empty or dot segments", async () => {
@@ -203,13 +203,13 @@ describe("spelling of the path", () => {
   });
 
   it("keeps open paths to their own spelling", async () => {
-    await guarded({ open_paths: ["/api/health"], open_prefixes: ["/api/hosts/thor/"] });
+    await guarded({ open_paths: ["/api/health"], open_prefixes: ["/api/hosts/tide/"] });
 
     expect(await send_raw(app, "GET", "/api/health")).toMatchObject({ status: 200, body: "healthy" });
     expect(await send_raw(app, "GET", "/api/%68ealth")).toMatchObject({ status: 400 });
-    expect(await send_raw(app, "GET", "/api/hosts/thor/events")).toMatchObject({ status: 200 });
+    expect(await send_raw(app, "GET", "/api/hosts/tide/events")).toMatchObject({ status: 200 });
     expect(await send_raw(app, "GET", "/api/hosts/%74hor/events")).toMatchObject({ status: 400 });
-    expect(await send_raw(app, "GET", "/api/hosts/thor/../odin/events")).toMatchObject({ status: 400 });
+    expect(await send_raw(app, "GET", "/api/hosts/tide/../orbit/events")).toMatchObject({ status: 400 });
   });
 
   it("serves plain requests, escaped spaces and slashes in a name, and escapes in the query", async () => {
@@ -222,7 +222,7 @@ describe("spelling of the path", () => {
     expect(await send_raw(app, "GET", "/api/hosts/a%2Fb/events", headers)).toMatchObject({ status: 200, body: "a/b" });
     expect(await send_raw(app, "GET", "/api/hosts/caf%C3%A9/events", headers)).toMatchObject({ status: 200, body: "café" });
     expect(await send_raw(app, "GET", "/api/hosts/%2561/events", headers)).toMatchObject({ status: 200, body: "%61" });
-    expect(await send_raw(app, "POST", "/api/hosts/thor/actions/reboot", headers)).toMatchObject({ status: 200, body: "done" });
+    expect(await send_raw(app, "POST", "/api/hosts/tide/actions/reboot", headers)).toMatchObject({ status: 200, body: "done" });
   });
 
   it("refuses in the guard's own words, as text by default", async () => {

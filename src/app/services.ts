@@ -25,7 +25,7 @@ export interface HostContext {
   database: () => DatabaseSync;
   // The folder the host keeps its own files in, beside the database.
   profile: string;
-  // This host in words, such as "X-Notes server on heimdall".
+  // This host in words, such as "X-Notes server on hearth".
   device_name: string;
   // The server's config file as it was read, for the app's own keys; empty on the desktop.
   config: Readonly<Record<string, unknown>>;

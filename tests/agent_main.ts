@@ -11,7 +11,7 @@ const agent = start_agent({
   key_file: process.env.X_TEST_AGENT_KEY_FILE,
   token_file: process.env.X_TEST_AGENT_TOKEN_FILE,
   state_directory: process.env.X_TEST_AGENT_STATE_DIR!,
-  host: process.env.X_TEST_AGENT_HOST || "odin-box",
+  host: process.env.X_TEST_AGENT_HOST || "orbit-box",
   agent_version: "test",
   backoff_initial_in_milliseconds: 50,
   backoff_longest_in_milliseconds: 200,

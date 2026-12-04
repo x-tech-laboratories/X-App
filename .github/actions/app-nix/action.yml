@@ -1,5 +1,5 @@
 name: X-app Nix build
-description: Builds an X-app's Nix packages, so a dependency bump that breaks what TechNet deploys fails in CI.
+description: Builds an X-app's Nix packages, so a dependency bump that breaks what gets deployed fails in CI.
 
 inputs:
   targets:

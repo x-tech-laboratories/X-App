@@ -40,11 +40,11 @@ describe("badges", () => {
 
 describe("events list", () => {
   it("shows each event's age, level, the app's own part and message", () => {
-    render(<EventsList events={[{ epoch: now - 120, level: "error", message: "Disk full", host: "odin" }]} extra={(event) => <a href="#odin">{event.host}</a>} />);
+    render(<EventsList events={[{ epoch: now - 120, level: "error", message: "Disk full", host: "orbit" }]} extra={(event) => <a href="#orbit">{event.host}</a>} />);
 
     const row = screen.getByRole("listitem");
-    expect(row.textContent).toBe("2m agoerrorodinDisk full");
-    expect(screen.getByRole("link", { name: "odin" })).toBeTruthy();
+    expect(row.textContent).toBe("2m agoerrororbitDisk full");
+    expect(screen.getByRole("link", { name: "orbit" })).toBeTruthy();
   });
 
   it("leaves out the time of an entry without one and says when there is nothing", () => {
@@ -60,10 +60,10 @@ describe("events list", () => {
 
 describe("jobs", () => {
   it("lists jobs linked to their pages, with what each is for when asked", () => {
-    render(<JobsTable jobs={[job]} job_href={(row) => `#jobs/${row.id}`} owner={() => <a href="#hosts/odin">odin</a>} />);
+    render(<JobsTable jobs={[job]} job_href={(row) => `#jobs/${row.id}`} owner={() => <a href="#hosts/orbit">orbit</a>} />);
 
     expect(screen.getByRole("link", { name: "build #7" }).getAttribute("href")).toBe("#jobs/7");
-    expect(screen.getByRole("link", { name: "odin" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "orbit" })).toBeTruthy();
     expect(screen.getByText("building foo")).toBeTruthy();
   });
 
@@ -75,9 +75,9 @@ describe("jobs", () => {
 
   it("shows one job's facts, the app's own, its command and its output", () => {
     const done = { ...job, state: "failed" as const, exit_code: 1, error: "It broke", output: "line one\n" };
-    render(<JobDetails job={done} owner="odin" facts={[["Runs on", "thor"]]} command={{ title: "Operation", text: "{}" }}><p>progress here</p></JobDetails>);
+    render(<JobDetails job={done} owner="orbit" facts={[["Runs on", "tide"]]} command={{ title: "Operation", text: "{}" }}><p>progress here</p></JobDetails>);
 
-    expect(screen.getByText("thor")).toBeTruthy();
+    expect(screen.getByText("tide")).toBeTruthy();
     expect(screen.getByText("It broke")).toBeTruthy();
     expect(screen.getByText("progress here")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Operation" })).toBeTruthy();
@@ -85,7 +85,7 @@ describe("jobs", () => {
   });
 
   it("says when a running job has printed nothing yet", () => {
-    render(<JobDetails job={job} owner="odin" />);
+    render(<JobDetails job={job} owner="orbit" />);
 
     expect(screen.getByRole("heading", { name: "Command" })).toBeTruthy();
     expect(screen.getByText("Nothing printed yet.")).toBeTruthy();

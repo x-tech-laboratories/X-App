@@ -38,7 +38,7 @@ const server_messages: ServerMessage<string>[] = [
 
 const agent_messages: AgentMessage[] = [
   {
-    type: "hello", protocol: 1, host: "odin", agent_version: "0.1.0",
+    type: "hello", protocol: 1, host: "orbit", agent_version: "0.1.0",
     runs: [{ run_id: "backup-1", pid: 42, started_epoch: 1, state: "running", exit_code: null }],
   },
   { type: "reply", id: "r1", value: { exit_code: 0, stdout: "hi", stderr: "" } },
@@ -73,7 +73,7 @@ describe("agent protocol", () => {
     expect(parse_server_message(JSON.stringify({ type: "run", id: "r1", command: "ls" }), app)).toBeNull();
     expect(parse_server_message(JSON.stringify({ type: "poll", id: "r1", run_id: "x", offset: "0" }), app)).toBeNull();
     expect(parse_agent_message(JSON.stringify({ type: "reply", id: "r1" }), app)).toBeNull();
-    expect(parse_agent_message(JSON.stringify({ type: "hello", protocol: 1, host: "odin", agent_version: "1" }), app)).toBeNull();
+    expect(parse_agent_message(JSON.stringify({ type: "hello", protocol: 1, host: "orbit", agent_version: "1" }), app)).toBeNull();
   });
 
   it("hands over a message of the app's own as it is", () => {
@@ -106,7 +106,7 @@ describe("agent protocol", () => {
   });
 
   it("keeps run ids to names safe for a folder", () => {
-    expect(is_run_id("backup-odin.2026_10_29")).toBe(true);
+    expect(is_run_id("backup-orbit.2026_10_29")).toBe(true);
     for (const bad of ["", ".", "..", "../etc", "a/b", "a b", "x".repeat(129)]) expect(is_run_id(bad)).toBe(false);
   });
 
@@ -194,9 +194,9 @@ describe("signed messages", () => {
 
   it("lets a side that knows nothing of server signing read a signed challenge and a hello with a nonce", () => {
     const challenge = parse_server_message('{"type":"challenge","nonce":"n","server_key":"SHA256:x","server_signature":"s"}', app);
-    const hello = parse_agent_message('{"type":"hello","protocol":1,"host":"odin","agent_version":"1","runs":[],"agent_nonce":"a"}', app);
+    const hello = parse_agent_message('{"type":"hello","protocol":1,"host":"orbit","agent_version":"1","runs":[],"agent_nonce":"a"}', app);
 
     expect(challenge).toMatchObject({ type: "challenge", nonce: "n" });
-    expect(hello).toMatchObject({ type: "hello", host: "odin" });
+    expect(hello).toMatchObject({ type: "hello", host: "orbit" });
   });
 });

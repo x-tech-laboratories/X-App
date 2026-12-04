@@ -62,7 +62,7 @@ function start_session(options: { server_lines?: string[]; key?: KeyObject | nul
   socket = new FakeSocket();
   logged = [];
   session = new AgentSession(socket, runs, {
-    app, runner, host: "odin", agent_version: "test", heartbeat_in_milliseconds: 60_000,
+    app, runner, host: "orbit", agent_version: "test", heartbeat_in_milliseconds: 60_000,
     key: options.key === undefined ? agent_key : options.key,
     server_keys: parse_server_keys(options.server_lines ?? [server_line]),
     challenge_timeout_in_milliseconds: options.challenge_timeout_in_milliseconds,
@@ -71,7 +71,7 @@ function start_session(options: { server_lines?: string[]; key?: KeyObject | nul
   return session;
 }
 
-function signed_challenge(nonce: string, key = server_key, host = "odin"): string {
+function signed_challenge(nonce: string, key = server_key, host = "orbit"): string {
   const fingerprint = fingerprint_of(key);
   return encode_message({ type: "challenge", nonce, server_key: fingerprint, server_signature: sign_text(key, server_challenge_text(app.name, host, nonce, fingerprint)) }, app);
 }
@@ -85,7 +85,7 @@ function log_in(): { server_nonce: string; agent_nonce: string } {
 }
 
 function seal(text: string, counter: number, nonces: { server_nonce: string; agent_nonce: string }, key = server_key): string {
-  return encode_signed_message(text, counter, sign_text(key, server_message_text(app.name, "odin", nonces.server_nonce, nonces.agent_nonce, counter, text)));
+  return encode_signed_message(text, counter, sign_text(key, server_message_text(app.name, "orbit", nonces.server_nonce, nonces.agent_nonce, counter, text)));
 }
 
 function run_text(id: string, command: string, stdin: string | null = null): string {
@@ -113,8 +113,8 @@ describe("an agent that checks the server", () => {
     const nonces = log_in();
     const hello = socket.messages()[0];
 
-    expect(hello).toMatchObject({ type: "hello", host: "odin", agent_nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
-    expect(verify_text(agent_public, agent_hello_text(app.name, "odin", nonces.server_nonce, nonces.agent_nonce, fingerprint_of(server_key)), hello.signature)).toBe(true);
+    expect(hello).toMatchObject({ type: "hello", host: "orbit", agent_nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+    expect(verify_text(agent_public, agent_hello_text(app.name, "orbit", nonces.server_nonce, nonces.agent_nonce, fingerprint_of(server_key)), hello.signature)).toBe(true);
 
     session.receive(seal(run_text("r1", "cat", "secret"), 1, nonces));
     session.receive(seal(encode_message({ type: "ping", epoch_ms: 5 }, app), 2, nonces));
@@ -128,7 +128,7 @@ describe("an agent that checks the server", () => {
     for (const challenge of [
       encode_message({ type: "challenge", nonce: new_nonce() }, app),
       signed_challenge(new_nonce(), other_server_key),
-      signed_challenge(new_nonce(), server_key, "thor"),
+      signed_challenge(new_nonce(), server_key, "tide"),
       encode_message({ type: "challenge", nonce: new_nonce(), server_key: fingerprint_of(server_key), server_signature: "AAAA" }, app),
     ]) {
       start_session();

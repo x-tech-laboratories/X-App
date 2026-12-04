@@ -52,7 +52,7 @@ describe("path_of", () => {
   it("is not plain when the path does not begin as the matched route does", () => {
     const request = (url: string, route: string) => ({ url, is404: false, routeOptions: { url: route }, server: { initialConfig: {} } }) as unknown as FastifyRequest;
 
-    expect(is_plain_path(request("/api/hosts/thor", "/api/hosts/:name"))).toBe(true);
-    expect(is_plain_path(request("/elsewhere/thor", "/api/hosts/:name"))).toBe(false);
+    expect(is_plain_path(request("/api/hosts/tide", "/api/hosts/:name"))).toBe(true);
+    expect(is_plain_path(request("/elsewhere/tide", "/api/hosts/:name"))).toBe(false);
   });
 });
