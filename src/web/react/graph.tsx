@@ -90,6 +90,21 @@ export function tone_token(tone: GraphTone): string {
   return `--status-${tone}`;
 }
 
+// Narrows a graph's nodes and links to the allowed node ids and the links whose ends are both kept.
+export function scope_graph<Node extends { id: string }, Link extends { from: string; to: string }>(
+  nodes: readonly Node[],
+  links: readonly Link[],
+  allowed_ids: ReadonlySet<string> | null | undefined,
+): { nodes: Node[]; links: Link[] } {
+  if (!allowed_ids) return { nodes: [...nodes], links: [...links] };
+  const kept_nodes = nodes.filter((node) => allowed_ids.has(node.id));
+  const kept_ids = new Set(kept_nodes.map((node) => node.id));
+  return {
+    nodes: kept_nodes,
+    links: links.filter((link) => kept_ids.has(link.from) && kept_ids.has(link.to)),
+  };
+}
+
 export interface GraphPalette {
   tone: (tone: GraphTone) => string;
   text: string;

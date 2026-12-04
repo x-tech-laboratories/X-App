@@ -38,7 +38,7 @@ class FakeGraph {
 
 vi.mock("force-graph", () => ({ default: FakeGraph }));
 
-import { dash_of, draw_link_label, draw_node, GraphView, neighbours_of, node_radius, read_palette, short_label, tone_token, trace_shape, type GraphKind, type GraphLinkData, type GraphNodeData } from "../src/web/react/graph.tsx";
+import { dash_of, draw_link_label, draw_node, GraphView, neighbours_of, node_radius, read_palette, scope_graph, short_label, tone_token, trace_shape, type GraphKind, type GraphLinkData, type GraphNodeData } from "../src/web/react/graph.tsx";
 
 beforeEach(() => {
   made.length = 0;
@@ -285,4 +285,11 @@ test("fits again when the drawing changes width, such as when a pane beside it o
   expect(graph.calls.zoomToFit).toHaveLength(1);
   expect(graph.scale).toBe(3);
   vi.unstubAllGlobals();
+});
+
+test("scope_graph narrows nodes and interconnecting links to allowed ids", () => {
+  expect(scope_graph(nodes, links, null)).toEqual({ nodes, links });
+  const scoped = scope_graph(nodes, links, new Set(["t1", "p1"]));
+  expect(scoped.nodes.map((n) => n.id)).toEqual(["t1", "p1"]);
+  expect(scoped.links.map((l) => l.id)).toEqual(["l1"]);
 });
