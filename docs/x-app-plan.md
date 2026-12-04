@@ -130,7 +130,7 @@ When an app needs a hook that does not exist, X-App gains it; an app never forks
 7. **Sample app and starter.** `x-app-new`, and an example app in `example/` with one item kind wired through every point
    of the standard's new-app checklist, which X-App's CI builds and tests on every pull request.
 8. **Pilot on X-Budget.** Its shell replaced by X-App, its duplicates moved in, the `nix/` and `config/` layout, and
-   TechNet's X-Budget input pointed at `?dir=nix`, coordinated with the other sessions before the switch.
+   The deployment flake's X-Budget input pointed at `?dir=nix`, coordinated with the other sessions before the switch.
 9. **Rollout.** X-Fitness, X-Media-Tracker, X-Dev and X-Control, one pull request each, then the apps that differ more
    (X-Backups, X-Nix and X-Monitor with their agents, X-Tasks, X-Music, X-Stream, CODEX, X-Mail), each switching from
    `x-libs` to `x-app` as it moves.

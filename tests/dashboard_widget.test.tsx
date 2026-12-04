@@ -15,10 +15,10 @@ const at = (day: number, hour = 12): number => new Date(2026, 10, day, hour).get
 const now = at(10, 15);
 
 const rows: DataRow[] = [
-  { host: "odin", state: "succeeded", seconds: 30, started: at(8) / 1000 },
-  { host: "odin", state: "failed", seconds: 90, started: at(9) / 1000 },
-  { host: "thor", state: "succeeded", seconds: 60, started: at(9, 13) / 1000 },
-  { host: "thor", state: "succeeded", seconds: null, started: at(10, 9) / 1000 },
+  { host: "orbit", state: "succeeded", seconds: 30, started: at(8) / 1000 },
+  { host: "orbit", state: "failed", seconds: 90, started: at(9) / 1000 },
+  { host: "tide", state: "succeeded", seconds: 60, started: at(9, 13) / 1000 },
+  { host: "tide", state: "succeeded", seconds: null, started: at(10, 9) / 1000 },
 ];
 
 function jobs_source(load: DataSource["load"] = async () => rows): DataSource {
@@ -356,7 +356,7 @@ describe("a chart card", () => {
 
     draw({ group_by: "host", view: "treemap", measure: "sum", measure_field: "seconds" });
     const map = screen.getByRole("group", { name: "Jobs" });
-    expect(within(map).getAllByRole("button").map((tile) => tile.textContent)).toEqual(["odin120 s", "thor60 s"]);
+    expect(within(map).getAllByRole("button").map((tile) => tile.textContent)).toEqual(["orbit120 s", "tide60 s"]);
   });
 
   it("draws stacked bars and lines with a legend of the splits", () => {
@@ -378,8 +378,8 @@ describe("a chart card", () => {
   it("draws meters as shares of the largest group", () => {
     draw({ group_by: "host", view: "meters", measure: "sum", measure_field: "seconds" });
     expect(screen.getAllByRole("meter").map((meter) => [meter.getAttribute("aria-label"), meter.getAttribute("aria-valuenow"), meter.getAttribute("aria-valuetext")])).toEqual([
-      ["odin", "100", "120 s"],
-      ["thor", "50", "60 s"],
+      ["orbit", "100", "120 s"],
+      ["tide", "50", "60 s"],
     ]);
   });
 
@@ -536,7 +536,7 @@ describe("the chart editor", () => {
   });
 
   it("leaves a filter it cannot show as written until it is cleared", () => {
-    const nested = { op: "and" as const, children: [{ op: "or" as const, children: [leaf("host", "is", "odin"), leaf("host", "is", "thor")] }] };
+    const nested = { op: "and" as const, children: [{ op: "or" as const, children: [leaf("host", "is", "orbit"), leaf("host", "is", "tide")] }] };
     const { on_save, save } = edit(chart({ filter: nested }));
     expect(screen.getByText("This card's filter was set up elsewhere and cannot be changed here.")).toBeTruthy();
     save();

@@ -32,7 +32,7 @@ describe("an OpenSSH client config", () => {
   });
 
   it("matches wildcards, and lets a ! pattern rule a host out", () => {
-    expect(ssh_host_options(config, "odin.lan", context)).toMatchObject({ host_name: null, user: "monitor", port: 22, identity_files: ["/home/ada/.ssh/odin.lan_key", "/home/ada/.ssh/id_ed25519"] });
+    expect(ssh_host_options(config, "orbit.lan", context)).toMatchObject({ host_name: null, user: "monitor", port: 22, identity_files: ["/home/ada/.ssh/orbit.lan_key", "/home/ada/.ssh/id_ed25519"] });
     expect(ssh_host_options(config, "printer.lan", context)).toMatchObject({ user: "fallback" });
     expect(ssh_host_options(config, "backup-2", context).host_name).toBe("10.0.0.5");
   });
@@ -43,7 +43,7 @@ describe("an OpenSSH client config", () => {
   });
 
   it("gives nothing for a host no block names", () => {
-    expect(ssh_host_options("Host nas\n  User root\n", "odin", context)).toEqual({ host_name: null, user: null, port: null, identity_files: [] });
+    expect(ssh_host_options("Host nas\n  User root\n", "orbit", context)).toEqual({ host_name: null, user: null, port: null, identity_files: [] });
   });
 
   it("tells a host line's patterns", () => {

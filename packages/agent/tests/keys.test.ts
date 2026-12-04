@@ -18,26 +18,26 @@ beforeAll(() => {
 
 describe("agent keys", () => {
   it("reads a key ssh-keygen made and signs a challenge its public line verifies", () => {
-    const { private_file, public_line } = make_key(folder, "odin");
+    const { private_file, public_line } = make_key(folder, "orbit");
     const private_key = parse_private_key(readFileSync(private_file, "utf8"));
     const public_key = parse_public_key(public_line);
 
-    const signature = sign_challenge(private_key, "x-test", "odin", "nonce-1");
+    const signature = sign_challenge(private_key, "x-test", "orbit", "nonce-1");
 
-    expect(verify_challenge(public_key, "x-test", "odin", "nonce-1", signature)).toBe(true);
-    expect(verify_challenge(public_key, "x-test", "odin", "nonce-2", signature)).toBe(false);
-    expect(verify_challenge(public_key, "x-test", "thor", "nonce-1", signature)).toBe(false);
-    expect(verify_challenge(public_key, "x-other", "odin", "nonce-1", signature)).toBe(false);
-    expect(verify_challenge(public_key, "x-test", "odin", "nonce-1", "not a signature")).toBe(false);
+    expect(verify_challenge(public_key, "x-test", "orbit", "nonce-1", signature)).toBe(true);
+    expect(verify_challenge(public_key, "x-test", "orbit", "nonce-2", signature)).toBe(false);
+    expect(verify_challenge(public_key, "x-test", "tide", "nonce-1", signature)).toBe(false);
+    expect(verify_challenge(public_key, "x-other", "orbit", "nonce-1", signature)).toBe(false);
+    expect(verify_challenge(public_key, "x-test", "orbit", "nonce-1", "not a signature")).toBe(false);
   });
 
   it("refuses another key's signature", () => {
     const first = make_key(folder, "first");
     const second = make_key(folder, "second");
 
-    const signature = sign_challenge(parse_private_key(readFileSync(first.private_file, "utf8")), "x-test", "odin", "nonce");
+    const signature = sign_challenge(parse_private_key(readFileSync(first.private_file, "utf8")), "x-test", "orbit", "nonce");
 
-    expect(verify_challenge(parse_public_key(second.public_line), "x-test", "odin", "nonce", signature)).toBe(false);
+    expect(verify_challenge(parse_public_key(second.public_line), "x-test", "orbit", "nonce", signature)).toBe(false);
   });
 
   it("gives the fingerprint ssh-keygen prints", () => {
@@ -82,10 +82,10 @@ describe("agent keys", () => {
     writeFileSync(private_file, private_text, { mode: 0o600 });
 
     const derived = execFileSync("ssh-keygen", ["-y", "-f", private_file], { encoding: "utf8" }).trim();
-    const signature = sign_challenge(parse_private_key(private_text), "x-test", "odin", "nonce");
+    const signature = sign_challenge(parse_private_key(private_text), "x-test", "orbit", "nonce");
 
     expect(public_line.startsWith(derived)).toBe(true);
-    expect(verify_challenge(parse_public_key(public_line), "x-test", "odin", "nonce", signature)).toBe(true);
+    expect(verify_challenge(parse_public_key(public_line), "x-test", "orbit", "nonce", signature)).toBe(true);
   });
 });
 
@@ -112,21 +112,21 @@ describe("server key", () => {
 
   it("encodes each signed part as a netstring of its UTF-8 bytes", () => {
     expect(signed_bytes(["ab", "", "é|"]).toString("utf8")).toBe("2:ab,0:,3:é|,");
-    expect(server_message_text("x-test", "odin", "n1", "n2", 7, '{"type":"ping"}').toString("utf8"))
-      .toBe('23:agent-server-message-v1,6:x-test,4:odin,2:n1,2:n2,1:7,15:{"type":"ping"},');
-    expect(server_challenge_text("x-test", "odin", "n1", "SHA256:f").toString("utf8")).toBe("25:agent-server-challenge-v1,6:x-test,4:odin,2:n1,8:SHA256:f,");
-    expect(agent_hello_text("x-test", "odin", "n1", "n2", "SHA256:f").toString("utf8")).toBe("14:agent-hello-v2,6:x-test,4:odin,2:n1,2:n2,8:SHA256:f,");
+    expect(server_message_text("x-test", "orbit", "n1", "n2", 7, '{"type":"ping"}').toString("utf8"))
+      .toBe('23:agent-server-message-v1,6:x-test,5:orbit,2:n1,2:n2,1:7,15:{"type":"ping"},');
+    expect(server_challenge_text("x-test", "orbit", "n1", "SHA256:f").toString("utf8")).toBe("25:agent-server-challenge-v1,6:x-test,5:orbit,2:n1,8:SHA256:f,");
+    expect(agent_hello_text("x-test", "orbit", "n1", "n2", "SHA256:f").toString("utf8")).toBe("14:agent-hello-v2,6:x-test,5:orbit,2:n1,2:n2,8:SHA256:f,");
     expect(signed_bytes(["a|b", "c"]).equals(signed_bytes(["a", "b|c"]))).toBe(false);
   });
 
   it("signs a text only the matching key verifies", () => {
     const first = parse_private_key(readFileSync(make_key(folder, "signer").private_file, "utf8"));
     const second = make_key(folder, "not-signer");
-    const text = server_message_text("x-test", "odin", "n1", "n2", 1, "{}");
+    const text = server_message_text("x-test", "orbit", "n1", "n2", 1, "{}");
     const signature = sign_text(first, text);
 
     expect(verify_text(first, text, signature)).toBe(true);
-    expect(verify_text(first, server_message_text("x-test", "odin", "n1", "n2", 2, "{}"), signature)).toBe(false);
+    expect(verify_text(first, server_message_text("x-test", "orbit", "n1", "n2", 2, "{}"), signature)).toBe(false);
     expect(verify_text(parse_public_key(second.public_line), text, signature)).toBe(false);
     expect(verify_text(first, text, 42)).toBe(false);
     expect(verify_text(first, text, "not base64 at all")).toBe(false);

@@ -162,20 +162,20 @@ describe("route tools", () => {
     const restarts: unknown[] = [];
     app = await build_rest(restarts);
 
-    const shown = await rpc("tools/call", { name: "get_host", arguments: { name: "odin box", days: 7 } });
-    expect(JSON.parse((shown.result!.content as { text: string }[])[0]!.text)).toEqual({ name: "odin box", days: "7", ip: "127.0.0.1" });
+    const shown = await rpc("tools/call", { name: "get_host", arguments: { name: "orbit box", days: 7 } });
+    expect(JSON.parse((shown.result!.content as { text: string }[])[0]!.text)).toEqual({ name: "orbit box", days: "7", ip: "127.0.0.1" });
 
-    const restarted = await rpc("tools/call", { name: "restart_host", arguments: { name: "odin", reason: "kernel" } }, "admin");
+    const restarted = await rpc("tools/call", { name: "restart_host", arguments: { name: "orbit", reason: "kernel" } }, "admin");
     expect(restarted.result).toEqual({ content: [{ type: "text", text: "done" }] });
     await rpc("tools/call", { name: "restart_host", arguments: { name: "loki" } }, "admin");
-    expect(restarts).toEqual([["odin", { reason: "kernel" }], ["loki", null]]);
+    expect(restarts).toEqual([["orbit", { reason: "kernel" }], ["loki", null]]);
   });
 
   it("runs each route as the caller, so the app's own refusal comes back as the tool's error", async () => {
     const restarts: unknown[] = [];
     app = await build_rest(restarts);
 
-    const refused = await rpc("tools/call", { name: "restart_host", arguments: { name: "odin" } }, "reader");
+    const refused = await rpc("tools/call", { name: "restart_host", arguments: { name: "orbit" } }, "reader");
     expect(refused.result).toEqual({ isError: true, content: [{ type: "text", text: "This needs the admin role." }] });
     expect(restarts).toEqual([]);
   });

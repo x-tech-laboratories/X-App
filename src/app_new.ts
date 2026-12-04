@@ -520,7 +520,7 @@ jobs:
     steps:
       - uses: x-tech-laboratories/X-App/.github/actions/app-ci@main
 
-  # Builds the package TechNet deploys${options.desktop ? " and the desktop app" : ""}, so a dependency bump that breaks either fails here.
+  # Builds the deployed package${options.desktop ? " and the desktop app" : ""}, so a dependency bump that breaks either fails here.
   nix:
     runs-on: ubuntu-latest
     steps:

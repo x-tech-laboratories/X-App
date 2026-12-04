@@ -1,4 +1,4 @@
-// Reads and writes the hash route: a path such as #/hosts/odin, and a query holding a view's filters.
+// Reads and writes the hash route: a path such as #/hosts/orbit, and a query holding a view's filters.
 
 export interface Route {
   parts: string[];
