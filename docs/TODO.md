@@ -14,6 +14,7 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 
 ## Candidates for the next X-App and Halon round
 
+- From X-Control (2026-12-05): move X-Control's battery, volume (pactl) and brightness readers in `src/server/system/linux.ts` and `linux_readings.ts` onto `agent/desktop_controls`, and its power actions (`linux_power`'s `act`) onto its `power`.
 - From X-Tasks' Glass view (2026-12-04): a head-worn display layout any app could draw its items in. X-Tasks'
   `src/web/glass_deck.ts` reads keys and pointer drags as one set of gestures (`glass_input_of_key`,
   `glass_input_of_swipe`: next, previous, select, back, next and previous list, home) and steps a deck with a home card,
