@@ -1,6 +1,6 @@
 {
   "name": "@x-tech-laboratories/x-app",
-  "version": "0.137.0",
+  "version": "0.137.1",
   "description": "Code the X-apps share: agents and their long runs, passwords and sign-in, the Fastify server pieces, durations, and the web page's helpers and widgets",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -243,7 +243,7 @@
     "@tiptap/pm": "^3.33.0",
     "@tiptap/react": "^3.33.0",
     "@tiptap/starter-kit": "^3.33.0",
-    "@x-tech-laboratories/x-app-agent": "0.134.0",
+    "@x-tech-laboratories/x-app-agent": "0.135.0",
     "bonjour-service": "^1.4.4",
     "dayjs": "^1.11.23",
     "diff": "^9.0.0",
