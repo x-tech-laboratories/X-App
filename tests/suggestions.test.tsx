@@ -185,7 +185,8 @@ test("a listed field offers what its source lists, in its own words, and still t
   const field = screen.getByRole("combobox", { name: "Model" }) as HTMLInputElement;
   expect(field.placeholder).toBe("Any model");
   fireEvent.focus(field);
-  expect(names()).toEqual(["qwen3.6-35b-a3b", "bonsai-2.5-27b"]);
+  // The list opens once the page has drawn the focus, which a busy test run can put off.
+  await waitFor(() => expect(names()).toEqual(["qwen3.6-35b-a3b", "bonsai-2.5-27b"]));
 
   fireEvent.change(field, { target: { value: " bonsai-2.5-27b " } });
   fireEvent.keyDown(field, { key: "Escape" });
