@@ -145,6 +145,17 @@ const POLL_MS = 100;
 // another build.
 export async function start_daemon(options: StartDaemonOptions): Promise<"running" | "started" | "replaced"> {
   const { socket_path, script, args = [], env = {}, log_file, timeout_ms = 15_000, replace_other_build = false } = options;
+  const runner = process.env[DAEMON_RUNNER_VARIABLE];
+  if (runner) {
+    const reply = await ask_daemon_runner(runner, { v: 1, script, args, env, socket_path, log_file, replace_other_build });
+    if (reply && "error" in reply) throw new Error(`the desktop did not run the daemon: ${reply.error}`);
+    if (reply && "running" in reply) return "running";
+    if (reply && ("started" in reply || "replaced" in reply)) {
+      await wait_until_answering(socket_path, timeout_ms, log_file, () => null);
+      return "replaced" in reply ? "replaced" : "started";
+    }
+    // A runner that leaves the daemon to the app, or none answering, and the window starts it as anywhere else.
+  }
   let replaced = false;
   if (await is_answering(socket_path)) {
     if (!replace_other_build || !(await stop_other_build(socket_path, script, timeout_ms))) return "running";
@@ -165,14 +176,85 @@ export async function start_daemon(options: StartDaemonOptions): Promise<"runnin
   child.once("exit", (code) => (exit_code = code ?? -1));
   child.unref();
 
+  await wait_until_answering(socket_path, timeout_ms, log_file, () => exit_code);
+  return replaced ? "replaced" : "started";
+}
+
+// Waits until the daemon answers, failing with the last line of its log when it exited first or took too long.
+async function wait_until_answering(socket_path: string, timeout_ms: number, log_file: string, exit_code: () => number | null): Promise<void> {
   const deadline = Date.now() + timeout_ms;
   while (Date.now() < deadline) {
-    if (await is_answering(socket_path)) return replaced ? "replaced" : "started";
+    if (await is_answering(socket_path)) return;
     // A second daemon started at the same moment exits once the first answers, so its exit is only a failure if none answers.
-    if (exit_code !== null && !(await is_answering(socket_path))) throw new Error(`the daemon exited with ${exit_code}: ${last_line(log_file)}`);
+    const code = exit_code();
+    if (code !== null && !(await is_answering(socket_path))) throw new Error(`the daemon exited with ${code}: ${last_line(log_file)}`);
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   throw new Error(`the daemon did not answer on ${socket_path} within ${timeout_ms / 1000} seconds: ${last_line(log_file)}`);
+}
+
+// ── A desktop's daemon runner ────────────────────────────────────────────────
+
+// A desktop that runs apps its own way, such as X-DE running the apps it trusts as worker threads of one process, can
+// run their daemons the same way: it names a socket in this variable for the app, and start_daemon asks it first. The
+// request is one JSON line; the runner answers with one: started or replaced (the window then waits for the daemon to
+// answer as usual), running, standalone (the window starts the daemon itself, as with no runner), or an error. A
+// runner that does not answer is no runner.
+export const DAEMON_RUNNER_VARIABLE = "X_APP_DAEMON_RUNNER";
+
+export interface DaemonRunRequest {
+  v: 1;
+  script: string;
+  args: string[];
+  // Added to the daemon's environment, as start_daemon adds them to the window's.
+  env: Record<string, string>;
+  socket_path: string;
+  log_file: string;
+  replace_other_build: boolean;
+}
+
+export type DaemonRunReply = { started: true } | { replaced: true } | { running: true } | { standalone: true } | { error: string };
+
+// Asks the runner at the socket to run the daemon, answering with its reply, or null when nothing answers there, it
+// closes without a reply, or replies with something unknown.
+export function ask_daemon_runner(runner_path: string, request: DaemonRunRequest, timeout_ms = 5000): Promise<DaemonRunReply | null> {
+  return new Promise((resolve) => {
+    const socket = connect(runner_path);
+    let buffer = "";
+    let settled = false;
+    const settle = (reply: DaemonRunReply | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(reply);
+    };
+    const timer = setTimeout(() => settle(null), timeout_ms);
+    socket.setEncoding("utf8");
+    socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.on("data", (chunk: string) => {
+      buffer += chunk;
+      const newline = buffer.indexOf("\n");
+      if (newline < 0) return;
+      settle(read_runner_reply(buffer.slice(0, newline)));
+    });
+    socket.on("error", () => settle(null));
+    socket.on("close", () => settle(null));
+  });
+}
+
+function read_runner_reply(line: string): DaemonRunReply | null {
+  let reply: unknown;
+  try {
+    reply = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof reply !== "object" || reply === null) return null;
+  const known = reply as Record<string, unknown>;
+  if (typeof known.error === "string") return { error: known.error };
+  for (const key of ["started", "replaced", "running", "standalone"] as const) if (known[key] === true) return { [key]: true } as DaemonRunReply;
+  return null;
 }
 
 // Stops the daemon answering on the socket when it recorded a build other than the script's, and waits until it has
@@ -180,7 +262,9 @@ export async function start_daemon(options: StartDaemonOptions): Promise<"runnin
 async function stop_other_build(socket_path: string, script: string, timeout_ms: number): Promise<boolean> {
   const running = read_daemon_build(socket_path);
   const wanted = daemon_build_id(script);
-  if (!running || !wanted || running.build === wanted) return false;
+  // A daemon running as a worker of this very process, as a desktop's runner runs one, is never stopped by signal: that
+  // would end the whole process.
+  if (!running || !wanted || running.build === wanted || running.pid === process.pid) return false;
   try {
     process.kill(running.pid, "SIGTERM");
   } catch {

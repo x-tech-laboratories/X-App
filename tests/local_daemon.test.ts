@@ -1,11 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { createServer as create_socket_server, type Server as SocketServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-  call_daemon, covered_descriptors, daemon_build_id, daemon_build_path, daemon_log_path, daemon_socket_path, DaemonRunningError, follow_daemon_events, is_answering, listen_on_socket, parse_event,
+  ask_daemon_runner, call_daemon, covered_descriptors, DAEMON_RUNNER_VARIABLE, type DaemonRunRequest, daemon_build_id, daemon_build_path, daemon_log_path, daemon_socket_path, DaemonRunningError, follow_daemon_events, is_answering, listen_on_socket, parse_event,
   read_daemon_build, start_daemon,
 } from "../src/local_daemon.ts";
 
@@ -220,6 +221,112 @@ describe("start_daemon", () => {
     writeFileSync(script, "// some build\n");
     await listen_on_socket(socket, serve((_, response) => response.end()).listen, join(folder, "missing.mjs"));
 
+    expect(await start_daemon({ socket_path: socket, script, log_file: join(folder, "daemon.log"), replace_other_build: true })).toBe("running");
+  });
+});
+
+describe("a desktop's daemon runner", () => {
+  const runners: SocketServer[] = [];
+  let saved: string | undefined;
+  beforeEach(() => {
+    saved = process.env[DAEMON_RUNNER_VARIABLE];
+  });
+  afterEach(async () => {
+    if (saved === undefined) delete process.env[DAEMON_RUNNER_VARIABLE];
+    else process.env[DAEMON_RUNNER_VARIABLE] = saved;
+    await Promise.all(runners.splice(0).map((runner) => new Promise((resolve) => runner.close(resolve))));
+  });
+
+  /** A runner that hears each request and answers each with the line given, after doing what it is told. */
+  async function runner(answer: (request: DaemonRunRequest) => Promise<string> | string): Promise<{ path: string; heard: DaemonRunRequest[] }> {
+    const path = join(folder, `runner-${runners.length}.sock`);
+    const heard: DaemonRunRequest[] = [];
+    const server = create_socket_server((socket) => {
+      socket.setEncoding("utf8");
+      socket.once("data", async (line: string) => {
+        const request = JSON.parse(line) as DaemonRunRequest;
+        heard.push(request);
+        const reply = await answer(request);
+        if (reply) socket.write(`${reply}\n`);
+        socket.end();
+      });
+    });
+    runners.push(server);
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    process.env[DAEMON_RUNNER_VARIABLE] = path;
+    return { path, heard };
+  }
+
+  const script_that_records = (report: string) => {
+    const script = join(folder, "daemon.mjs");
+    writeFileSync(script, `import { writeFileSync } from "node:fs";\nimport { createServer } from "node:http";\nwriteFileSync(${JSON.stringify(report)}, "spawned");\nconst server = createServer((_, r) => r.end()).listen(process.env.SOCKET);\nsetTimeout(() => process.exit(0), 3000);\n`);
+    return script;
+  };
+
+  it("has the runner start the daemon, then waits for it to answer as usual", async () => {
+    const socket = join(folder, "daemon.sock");
+    const report = join(folder, "spawned");
+    const script = script_that_records(report);
+    const { heard } = await runner(async (request) => {
+      // The runner starts it its own way; here, a server in this process.
+      await serve((_, response) => response.end()).listen(request.socket_path);
+      return JSON.stringify({ started: true });
+    });
+    const log_file = join(folder, "daemon.log");
+    expect(await start_daemon({ socket_path: socket, script, args: ["--quiet"], env: { SOCKET: socket }, log_file })).toBe("started");
+    expect(heard).toEqual([{ v: 1, script, args: ["--quiet"], env: { SOCKET: socket }, socket_path: socket, log_file, replace_other_build: false }]);
+    expect(existsSync(report)).toBe(false);
+  });
+
+  it("takes the runner's word that it runs already or replaced one, and fails with its error", async () => {
+    const socket = join(folder, "daemon.sock");
+    const script = script_that_records(join(folder, "spawned"));
+    const log_file = join(folder, "daemon.log");
+    await runner(() => JSON.stringify({ running: true }));
+    expect(await start_daemon({ socket_path: socket, script, log_file })).toBe("running");
+
+    await runner(async (request) => {
+      await serve((_, response) => response.end()).listen(request.socket_path);
+      return JSON.stringify({ replaced: true });
+    });
+    expect(await start_daemon({ socket_path: socket, script, log_file, replace_other_build: true })).toBe("replaced");
+
+    await runner(() => JSON.stringify({ error: "not a trusted app" }));
+    await expect(start_daemon({ socket_path: join(folder, "other.sock"), script, log_file })).rejects.toThrow("the desktop did not run the daemon: not a trusted app");
+  });
+
+  it("says why when the daemon the runner started never answers", async () => {
+    const log_file = join(folder, "daemon.log");
+    writeFileSync(log_file, "no database given\n");
+    await runner(() => JSON.stringify({ started: true }));
+    await expect(start_daemon({ socket_path: join(folder, "daemon.sock"), script: join(folder, "daemon.mjs"), log_file, timeout_ms: 300 })).rejects.toThrow("did not answer");
+  });
+
+  it("starts the daemon itself when the runner leaves it, says nothing sensible, or is not there", async () => {
+    const socket = join(folder, "daemon.sock");
+    const report = join(folder, "spawned");
+    const script = script_that_records(report);
+    const log_file = join(folder, "daemon.log");
+    await runner(() => JSON.stringify({ standalone: true }));
+    expect(await start_daemon({ socket_path: socket, script, env: { SOCKET: socket }, log_file })).toBe("started");
+    expect(readFileSync(report, "utf8")).toBe("spawned");
+
+    for (const line of ["not json", "[1]", JSON.stringify({ started: "yes" }), ""]) {
+      const { path } = await runner(() => line);
+      expect(await ask_daemon_runner(path, { v: 1, script, args: [], env: {}, socket_path: socket, log_file, replace_other_build: false })).toBeNull();
+    }
+    expect(await ask_daemon_runner(join(folder, "nobody.sock"), { v: 1, script, args: [], env: {}, socket_path: socket, log_file, replace_other_build: false })).toBeNull();
+    const { path } = await runner(() => new Promise<string>(() => undefined));
+    expect(await ask_daemon_runner(path, { v: 1, script, args: [], env: {}, socket_path: socket, log_file, replace_other_build: false }, 100)).toBeNull();
+  });
+
+  it("never stops by signal a daemon that runs in this very process", async () => {
+    delete process.env[DAEMON_RUNNER_VARIABLE];
+    const socket = join(folder, "daemon.sock");
+    const script = join(folder, "new.mjs");
+    writeFileSync(script, "// a newer build\n");
+    await listen_on_socket(socket, serve((_, response) => response.end()).listen, join(folder, "old.mjs"));
+    writeFileSync(daemon_build_path(socket), JSON.stringify({ pid: process.pid, build: "an older one" }));
     expect(await start_daemon({ socket_path: socket, script, log_file: join(folder, "daemon.log"), replace_other_build: true })).toBe("running");
   });
 });
