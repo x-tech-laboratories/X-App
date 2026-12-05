@@ -1,6 +1,6 @@
 {
   "name": "@x-tech-laboratories/x-app-agent",
-  "version": "0.134.0",
+  "version": "0.135.0",
   "description": "The X-App code that runs on a host without the rest of X-App: the agent dialling and answering the server, long runs, programs, keys, git and desktop notices, and the Node helpers a host-side engine needs (cron, logs, plugins, config watching, SQL, Python-style text)",
   "license": "GPL-3.0-or-later",
   "repository": {
