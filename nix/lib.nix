@@ -16,8 +16,8 @@
 # as "x-tasks-server", keeps an older service's data folder /var/lib/<state_name> in place of /var/lib/<name>.
 # sources, such as [ "src/core" "src/monitors" ], are more folders the server runs from beside src/server and
 # src/shared, and programs, such as { x-monitor-agent = "src/agent/main.ts"; }, are more commands the package runs.
-# native_modules, such as [ "usocket" ], are npm packages with native code: built for Node in the server package and
-# for Electron's own Node in the desktop package.
+# native_modules, such as [ "usocket" ], are npm packages with native code: built for Node in the server and WPE-Node
+# packages and for Electron's own Node in the desktop package.
 let
   # The node-gyp rebuilds that build each of the app's native modules for Electron's headers.
   electron_rebuilds =
@@ -177,6 +177,8 @@ in
     let
       inherit (pkgs) lib;
       electron = app.electron or pkgs.electron_45;
+      # WPE-Node runs the app on Node itself, for which npm already built the native modules.
+      for_electron = (app.desktop_runtime or "electron") == "electron";
     in
     pkgs.buildNpmPackage {
       pname = "${app.name}-desktop";
@@ -200,7 +202,7 @@ in
       ];
 
       # The daemon runs on Electron's own Node, so each native module is built again for it.
-      preBuild = electron_rebuilds pkgs app electron;
+      preBuild = lib.optionalString for_electron (electron_rebuilds pkgs app electron);
 
       npmBuildScript = "build:desktop";
 
@@ -241,21 +243,25 @@ in
       };
     };
 
-  # The desktop app run by X-WebView on the system WebKit, for Linux phones whose GPU Chromium cannot draw on, such as
-  # the PinePhone's. x-webview is X-WebView's flake, an input of the app's own; the program keeps the desktop name, so
-  # the desktop entry and the login entry start it.
-  webview_package =
-    x-webview: pkgs: app:
+  # The desktop app run by WPE-Node on the system WebKit, which draws through the GPU where Chromium cannot, such as on
+  # the PinePhone, and needs far less memory than Electron. wpe-node is WPE-Node's flake
+  # (github:WPE-Node/wpe-node), an input of the app's own; the program keeps the desktop name, so the desktop entry and
+  # the login entry start it. Its native modules are built for Node, which WPE-Node runs the app on.
+  wpe_node_package =
+    wpe-node: pkgs: app:
     let
-      desktop = (import ./lib.nix).desktop_package pkgs app;
+      desktop = (import ./lib.nix).desktop_package pkgs (app // { desktop_runtime = "node"; });
     in
-    x-webview.lib.${pkgs.stdenv.hostPlatform.system}.wrap_app {
+    wpe-node.lib.${pkgs.stdenv.hostPlatform.system}.wrap_app {
       name = "${app.name}-desktop";
       app = "${desktop}/lib/${app.name}-desktop";
       share = desktop;
       environment."${app.env_prefix}_LAUNCHER" = "${app.name}-desktop";
       path = if app ? desktop_path then app.desktop_path pkgs else [ ];
     };
+
+  # The earlier name, from when WPE-Node was X-WebView.
+  webview_package = (import ./lib.nix).wpe_node_package;
 
   # ── NixOS ──────────────────────────────────────────────────────────────────
 

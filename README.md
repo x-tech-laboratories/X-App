@@ -330,12 +330,13 @@ The rest of an app's files are short calls into X-App too:
 - **Nix**: X-App's flake has a `lib` with `package`, `desktop_package`, `module`, `shell` and `android_shell`, each
   taking the app's package set and its `nix/app.nix` (name, display name, variables' prefix, port, database file and
   words); the app's `nix/flake.nix` takes `github:x-tech-laboratories/X-App` as an input and calls them.
-  `webview_package`, given the app's `github:x-tech-laboratories/X-WebView` input first, builds the desktop app on
-  X-WebView for Linux phones such as the PinePhone, under the same `<name>-desktop` program.
+  `wpe_node_package` (once `webview_package`), given the app's `github:WPE-Node/wpe-node` input first, builds the
+  desktop app on [WPE-Node](https://github.com/WPE-Node/wpe-node), the system WebKit in place of Electron, under the
+  same `<name>-desktop` program, with `native_modules` built for Node.
   An app with git dependencies names each lock entry's https URL in `git_dependencies`, which the packages fetch and
   copy in, and `link_scheme`, such as `"codex"`, makes the desktop entry open its links; `desktop_path`, such as
   `pkgs: [ pkgs.libnotify ]`, puts programs the desktop app runs on its PATH, and `state_name` keeps an older service's
-  data folder `/var/lib/<state_name>`, and `server_config`, such as `dir: { stages_folder = "${dir}/stages"; }`, adds the app's own keys to the server's config file; `sources`, such as `[ "src/core" "src/monitors" ]`, are more folders the server package runs from, and `programs`, such as `{ x-monitor-agent = "src/agent/main.ts"; }`, more commands it installs; `native_modules`, such as `[ "usocket" ]`, are built for Node in the server package and for Electron in the desktop one;
+  data folder `/var/lib/<state_name>`, and `server_config`, such as `dir: { stages_folder = "${dir}/stages"; }`, adds the app's own keys to the server's config file; `sources`, such as `[ "src/core" "src/monitors" ]`, are more folders the server package runs from, and `programs`, such as `{ x-monitor-agent = "src/agent/main.ts"; }`, more commands it installs; `native_modules`, such as `[ "usocket" ]`, are built for Node in the server and WPE-Node packages and for Electron in the desktop one;
   the module's `notifyChannels` and `settings` options add to that file, `settings` with keys of the machine's own,
   winning over the module's, so an app's own module can set its keys from options of its own, its credentials and
   firewall ports merging as in any module; the desktop wrapper sets
