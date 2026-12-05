@@ -98,6 +98,14 @@ export function parse_server_keys(lines: readonly string[]): Map<string, KeyObje
 
 // ── Public key ───────────────────────────────────────────────────────────────
 
+// One 32-byte part of an sshpk ed25519 key as base64url, "A" the public key and "k" the private seed. Node takes them as a
+// JWK, since sshpk's PKCS#8 output drops a leading zero byte, which OpenSSL then refuses, about one key in 128.
+function ed25519_part(key: sshpk.Key | sshpk.PrivateKey, name: "A" | "k"): string {
+  const data = (key.part as unknown as Record<string, { data: Buffer } | undefined>)[name]?.data;
+  if (data === undefined || data.length > 32) throw new AgentKeyError("is cut short or damaged.");
+  return Buffer.concat([Buffer.alloc(32 - data.length), data]).toString("base64url");
+}
+
 // The 32 bytes of an ed25519 key's public half, from the public key or its private key.
 function raw_public_key(key: KeyObject): Buffer {
   const public_key = key.type === "private" ? createPublicKey(key) : key;
@@ -144,7 +152,7 @@ export function parse_public_key(line: string): KeyObject {
     throw new AgentKeyError("is cut short or damaged.");
   }
   if (key.type !== "ed25519") throw new AgentKeyError(`says ssh-ed25519 but holds a ${key.type} key.`);
-  return createPublicKey(key.toString("pkcs8"));
+  return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: ed25519_part(key, "A") }, format: "jwk" });
 }
 
 // The key's SHA256 fingerprint as ssh-keygen -l prints it.
@@ -167,7 +175,7 @@ export function parse_private_key(text: string): KeyObject {
     throw new AgentKeyError("is cut short or damaged.");
   }
   if (key.type !== "ed25519") throw new AgentKeyError(`must be an ssh-ed25519 key, not ${key.type}; make one with ssh-keygen -t ed25519.`);
-  return createPrivateKey(key.toString("pkcs8"));
+  return createPrivateKey({ key: { kty: "OKP", crv: "Ed25519", d: ed25519_part(key, "k"), x: ed25519_part(key, "A") }, format: "jwk" });
 }
 
 // ── New keys ─────────────────────────────────────────────────────────────────

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { make_key } from "./test_keys.ts";
-import { generateKeyPairSync } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync } from "node:crypto";
+import sshpk from "sshpk";
 import {
   agent_hello_text, fingerprint_of, generate_agent_key, is_nonce, key_fingerprint, new_nonce, parse_private_key, parse_public_key, parse_server_keys, public_key_line,
   public_line_of_private_text, server_challenge_text, server_message_text, sign_challenge, sign_text, signed_bytes, verify_challenge, verify_text,
@@ -87,6 +88,38 @@ describe("agent keys", () => {
     expect(public_line.startsWith(derived)).toBe(true);
     expect(verify_challenge(parse_public_key(public_line), "x-test", "orbit", "nonce", signature)).toBe(true);
   });
+});
+
+// A key whose seed and public key both start with a zero byte, which sshpk's PKCS#8 output drops. It is made at run time
+// from a fixed seed as OpenSSH private key text with sshpk, the way generate_agent_key writes one.
+const leading_zero_seed = "00475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049";
+const leading_zero_public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAQ5U5Lq1OUhxszYxhcCaz4rK8BqzsvooQvl8N7QtCk";
+
+function private_text_of_seed(seed_hex: string): string {
+  const der = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(seed_hex, "hex")]);
+  const pem = createPrivateKey({ key: der, format: "der", type: "pkcs8" }).export({ format: "pem", type: "pkcs8" }) as string;
+  return sshpk.parsePrivateKey(pem, "pkcs8").toString("ssh");
+}
+
+describe("a key with leading zero bytes", () => {
+  it("reads its private and public halves, and signs what its public line verifies", () => {
+    const private_key = parse_private_key(private_text_of_seed(leading_zero_seed));
+    const public_key = parse_public_key(leading_zero_public);
+
+    expect(private_key.export({ format: "jwk" }).d).toBe(Buffer.from(leading_zero_seed, "hex").toString("base64url"));
+    expect(public_key_line(private_key)).toBe(leading_zero_public);
+    expect(public_key_line(public_key)).toBe(leading_zero_public);
+    const text = Buffer.from("hello", "utf8");
+    expect(verify_text(public_key, text, sign_text(private_key, text))).toBe(true);
+  });
+
+  // About one new key in 128 has a leading zero byte, so a few hundred keys almost always meet one.
+  it("reads every new key it makes", () => {
+    for (let i = 0; i < 300; i++) {
+      const key = generate_agent_key("x-app-test");
+      expect(public_key_line(parse_private_key(key.private_text), "x-app-test")).toBe(key.public_line);
+    }
+  }, 30_000);
 });
 
 describe("server key", () => {
