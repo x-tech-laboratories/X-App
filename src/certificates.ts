@@ -199,6 +199,27 @@ function read_trusted(file: string): TrustedCertificate[] {
 }
 
 // Node's https trusts only its own list, so the system's authorities and the trusted certificates are added to it.
+// Reading and parsing the system's authorities takes about half a second on a phone, and most launches make no TLS
+// connection at all, so they are handed to Node just before its first one: tls.connect stands in once, then puts
+// itself back. Node's https and fetch both connect through it. After that first connection, changes apply at once.
+let node_trust: string[] = [];
+let node_connected = false;
+let waiting_for_connection = false;
+
 function use_in_node(list: TrustedCertificate[]): void {
-  tls.setDefaultCACertificates([...new Set([...tls.getCACertificates("bundled"), ...tls.getCACertificates("system"), ...list.map((entry) => entry.pem)])]);
+  node_trust = list.map((entry) => entry.pem);
+  if (node_connected) return apply_node_trust();
+  if (waiting_for_connection) return;
+  waiting_for_connection = true;
+  const connect = tls.connect;
+  tls.connect = function (this: unknown, ...args: unknown[]) {
+    tls.connect = connect;
+    node_connected = true;
+    apply_node_trust();
+    return (connect as (...given: unknown[]) => tls.TLSSocket).apply(this, args);
+  } as typeof tls.connect;
+}
+
+function apply_node_trust(): void {
+  tls.setDefaultCACertificates([...new Set([...tls.getCACertificates("bundled"), ...tls.getCACertificates("system"), ...node_trust])]);
 }
