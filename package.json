@@ -1,6 +1,6 @@
 {
   "name": "@x-tech-laboratories/x-app",
-  "version": "0.139.0",
+  "version": "0.139.1",
   "description": "Code the X-apps share: agents and their long runs, passwords and sign-in, the Fastify server pieces, durations, and the web page's helpers and widgets",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -235,6 +235,7 @@
   },
   "dependencies": {
     "@inquirer/password": "^5.2.5",
+    "@peculiar/x509": "^3.1.0",
     "@tanstack/react-table": "^9.3.1",
     "@tiptap/extension-code-block": "^3.33.0",
     "@tiptap/extension-list": "^3.33.0",
@@ -262,8 +263,8 @@
     "pretty-bytes": "^7.2.0",
     "react-error-boundary": "^6.1.6",
     "react-grid-layout": "^2.3.0",
+    "reflect-metadata": "^0.2.2",
     "rrule": "^2.8.1",
-    "selfsigned": "^5.5.0",
     "spdx-satisfies": "^6.0.1",
     "tweetnacl": "^1.0.3"
   },
