@@ -9,6 +9,7 @@ import { set_page_api } from "../src/app/web/page.ts";
 import { SettingsView, type AppPages } from "../src/app/web/settings_page.tsx";
 import type { BackupClient } from "../src/backups.ts";
 import { Dialogs } from "../src/web/react/dialog.tsx";
+import { Toasts } from "../src/web/react/toasts.tsx";
 import { SettingRow } from "../src/web/react/layout.tsx";
 import type { SyncDeviceClient } from "../src/sync_protocol.ts";
 import { remote_access_defaults, type RemoteAccessStatus } from "../src/remote_access_protocol.ts";
@@ -225,6 +226,26 @@ describe("app settings", () => {
     expect(await screen.findByText("Documents")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Change folder…" })).toBeTruthy();
     await waitFor(() => expect(backups.list_backups).toHaveBeenCalled());
+  });
+
+  // A picker that could take focus sat where a contained page's scrolling pane no longer moved it, so focusing it after a pick scrolled the whole page away.
+  it("imports a settings file through an Import button whose picker never takes focus, and keeps every section shown", async () => {
+    const saved: Record<string, unknown> = { currency: "USD" };
+    const calls = { ...fake_calls(saved), import_settings: vi.fn(async () => ((saved.currency = "JMD"), { changed: 1 })) } as unknown as PageApi["calls"];
+    set_page_api({ host: "web", calls, device: null, backups: null, on_change: () => () => undefined });
+    render(<><SettingsView pages={pages} /><Toasts /></>);
+    const picker = await screen.findByLabelText<HTMLInputElement>("Import settings");
+    const open_picker = vi.spyOn(picker, "click").mockImplementation(() => undefined);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+    expect(open_picker).toHaveBeenCalled();
+    expect(picker.hidden).toBe(true);
+    fireEvent.change(picker, { target: { files: [new File(['{"app":"x-sample","kind":"settings"}'], "settings.json", { type: "application/json" })] } });
+
+    expect(await screen.findByText("1 setting set.")).toBeTruthy();
+    expect(calls.import_settings).toHaveBeenCalledWith('{"app":"x-sample","kind":"settings"}');
+    expect(await screen.findByRole("button", { name: "Use JMD" })).toBeTruthy();
+    expect(screen.getAllByText("Import and export").length).toBeGreaterThan(0);
   });
 });
 
