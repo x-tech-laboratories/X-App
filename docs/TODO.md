@@ -14,7 +14,6 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 
 ## Candidates for the next X-App and Halon round
 
-- From the settings import fix (2026-12-07): a file-pick button widget, a real button that opens a `hidden` file input through a ref, so the input never takes focus or scrolls a contained page. Settings' Import (`web/settings_page.tsx`) now does this by hand, as X-Media-Tracker, X-Budget and X-Fitness do; X-Control's `src/web/settings/sections.tsx` still wraps a `.visually-hidden` input in a label and can blank a contained page the same way.
 
 - From X-Control (2026-12-05): move X-Control's battery, volume (pactl) and brightness readers in `src/server/system/linux.ts` and `linux_readings.ts` onto `agent/desktop_controls`, and its power actions (`linux_power`'s `act`) onto its `power`.
 - From X-Tasks' Glass view (2026-12-04): a head-worn display layout any app could draw its items in. X-Tasks'

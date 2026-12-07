@@ -4,14 +4,14 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { PageDashboard } from "./page_dashboards.tsx";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { BackupClient } from "../../backups.ts";
 import { BackupSettings } from "../../web/react/backup_settings.tsx";
 import { TrustedCertificates } from "../../web/react/certificates.tsx";
 import { ConnectionSettings } from "../../web/react/connections.tsx";
 import { LocalMcpSettings } from "../../web/react/local_mcp_settings.tsx";
-import { Switch } from "../../web/react/controls.tsx";
+import { FileButton, Switch } from "../../web/react/controls.tsx";
 import type { IconGlyph } from "../../web/react/icons.tsx";
 import type { AccountsClient, Me } from "../../web/accounts.ts";
 import { users_settings, type AccessEditor } from "../../web/react/accounts.tsx";
@@ -21,7 +21,7 @@ import { Loaded } from "../../web/react/states.tsx";
 import { RemoteAccessSettings } from "../../web/react/remote_access_settings.tsx";
 import { PeerListeningSettings, SyncSettings } from "../../web/react/sync_settings.tsx";
 import type { LocalNotificationsLike } from "../../phone_notices.ts";
-import { read_picked, save_text } from "../../web/files.ts";
+import { save_text } from "../../web/files.ts";
 import { attempt, attempt_value, toast } from "../../web/react/toasts.tsx";
 import type { App } from "../define.ts";
 import type { StartPhoneServices } from "./android.ts";
@@ -207,7 +207,6 @@ function NoticeSwitches({ app, switches }: { app: AppPages["app"]; switches: Non
 function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean }) {
   const settings_calls = calls() as unknown as { export_settings: (include_secrets?: boolean) => Promise<unknown>; import_settings: (file: string) => Promise<{ changed: number }> };
   const [with_secrets, set_with_secrets] = useState(false);
-  const picker = useRef<HTMLInputElement>(null);
   const export_file = async (): Promise<void> => {
     const file = await attempt_value(() => settings_calls.export_settings(secrets && with_secrets));
     if (file) save_text(`${app_id}-settings-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(file, null, 2));
@@ -222,9 +221,7 @@ function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean })
       {secrets && <Switch label="Include keys and tokens" show_label checked={with_secrets} on_change={set_with_secrets} />}
       <div className="button-list">
         <button type="button" onClick={() => void export_file()}>Export</button>
-        {/* Hidden, not visually hidden: a focusable picker in a contained page scrolls the whole page to where it sits. */}
-        <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Import settings" onChange={(event) => void read_picked(event).then(import_file)} />
-        <button type="button" onClick={() => picker.current?.click()}>Import…</button>
+        <FileButton label="Import…" picker_label="Import settings" accept=".json,application/json" on_text={(text) => void import_file(text)} />
       </div>
     </SettingRow>
   );
