@@ -1,8 +1,9 @@
-// React controls drawn like the page's own: segmented choices, switches, search fields, selects, and date, colour and tree pickers.
+// React controls drawn like the page's own: segmented choices, switches, search fields, selects, file buttons, and date, colour and tree pickers.
 
 import { createElement, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { format_month, is_day, is_month, relative_day_label, shift_day, shift_month, this_month, today } from "../../dates.ts";
 import { in_tree_order, path_names, type TreeItem } from "../tree.ts";
+import { read_picked } from "../files.ts";
 
 // ── Choices ──────────────────────────────────────────────────────────────────
 
@@ -680,5 +681,16 @@ export function TreePicker<Item extends TreeItem>({
         </ul>
       )}
     </div>
+  );
+}
+
+// A button that asks for a file and hands over its text; its picker is hidden, so it never takes focus or scrolls the page to where it sits.
+export function FileButton({ label, accept, on_text, picker_label, disabled }: { label: ReactNode; accept: string; on_text: (text: string) => void; picker_label?: string; disabled?: boolean }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input ref={picker} type="file" accept={accept} hidden aria-label={picker_label ?? (typeof label === "string" ? label : "Pick a file")} onChange={(event) => void read_picked(event).then((text) => { if (text !== null) on_text(text); })} />
+      <button type="button" disabled={disabled} onClick={() => picker.current?.click()}>{label}</button>
+    </>
   );
 }

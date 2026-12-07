@@ -3,7 +3,7 @@ import "../src/web/react/test_stubs.ts";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { ColorPicker, CommitInput, DateTimeField, NumberField, PathInput, PeriodStepper, SearchBox, Select, Switch, TreePicker, TreeSelect } from "../src/web/react/controls.tsx";
+import { ColorPicker, CommitInput, DateTimeField, FileButton, NumberField, PathInput, PeriodStepper, SearchBox, Select, Switch, TreePicker, TreeSelect } from "../src/web/react/controls.tsx";
 import type { TreeItem } from "../src/web/tree.ts";
 
 afterEach(cleanup);
@@ -475,5 +475,34 @@ describe("PathInput", () => {
     fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
     await Promise.resolve();
     expect(on_change).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ============================================================================
+// File button
+// ============================================================================
+
+describe("FileButton", () => {
+  test("opens a hidden picker that never takes focus, hands over the picked file's text and lets the same file be picked again", async () => {
+    const on_text = vi.fn();
+    render(<FileButton label="Import…" picker_label="Import commands" accept=".json" on_text={on_text} />);
+    const picker = screen.getByLabelText<HTMLInputElement>("Import commands");
+    expect(picker.type).toBe("file");
+    expect(picker.hidden).toBe(true);
+    expect(picker.closest("label")).toBeNull();
+    const click = vi.spyOn(picker, "click");
+    fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+    expect(click).toHaveBeenCalled();
+    fireEvent.change(picker, { target: { files: [new File(['{"a":1}'], "a.json")] } });
+    await vi.waitFor(() => expect(on_text).toHaveBeenCalledWith('{"a":1}'));
+    expect(picker.value).toBe("");
+  });
+
+  test("hands over nothing when the pick is cancelled", async () => {
+    const on_text = vi.fn();
+    render(<FileButton label="Import" accept=".json" on_text={on_text} />);
+    fireEvent.change(screen.getByLabelText("Import"), { target: { files: [] } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(on_text).not.toHaveBeenCalled();
   });
 });
