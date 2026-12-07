@@ -1,15 +1,17 @@
-// The https certificate a desktop daemon answers paired devices with: self-signed, made once on selfsigned and kept
-// beside the database, so its fingerprint stays the same and a device that trusted it keeps reaching it. Only this user
+// The https certificate a desktop daemon answers paired devices with: self-signed, made once on @peculiar/x509 and
+// kept beside the database, so its fingerprint stays the same and a device that trusted it keeps reaching it. Only this user
 // can read the file, since it holds the private key.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { X509Certificate } from "node:crypto";
+import { webcrypto, X509Certificate } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 
-import { generate } from "selfsigned";
+// The certificate library needs the metadata polyfill loaded before it.
+import "reflect-metadata";
+import * as x509 from "@peculiar/x509";
 
 // ── Certificate ──────────────────────────────────────────────────────────────
 
@@ -22,24 +24,38 @@ export interface PeerCertificate {
 
 const valid_years = 10;
 
+const signing = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" } as const;
+
 // The names and addresses the certificate covers, so a device reaching one of them sees no wrong-name problem.
-function alt_names(addresses: readonly string[]): { type: 2 | 7; value?: string; ip?: string }[] {
-  return [{ type: 2, value: hostname() }, { type: 2, value: `${hostname()}.local` }, { type: 2, value: "localhost" }, ...addresses.map((ip) => ({ type: 7 as const, ip }))];
+function alt_names(addresses: readonly string[]): x509.JsonGeneralNames {
+  return [{ type: "dns", value: hostname() }, { type: "dns", value: `${hostname()}.local` }, { type: "dns", value: "localhost" }, ...addresses.map((ip) => ({ type: "ip" as const, value: ip }))];
 }
 
+function pem(label: string, der: ArrayBuffer): string {
+  const lines = Buffer.from(der).toString("base64").match(/.{1,64}/g) ?? [];
+  return `-----BEGIN ${label}-----\n${lines.join("\n")}\n-----END ${label}-----\n`;
+}
+
+// An EC P-256 certificate for ten years, made with Node's own crypto.
 export async function make_peer_certificate(name: string, addresses: readonly string[]): Promise<PeerCertificate> {
   const now = new Date();
   const until = new Date(now);
   until.setFullYear(until.getFullYear() + valid_years);
-  const made = await generate([{ name: "commonName", value: name }], {
-    keyType: "ec",
-    curve: "P-256",
-    algorithm: "sha256",
-    notBeforeDate: now,
-    notAfterDate: until,
-    extensions: [{ name: "subjectAltName", altNames: alt_names(addresses) }],
-  });
-  return { cert: made.cert, key: made.private, fingerprint: new X509Certificate(made.cert).fingerprint256 };
+  const keys = (await webcrypto.subtle.generateKey(signing, true, ["sign", "verify"])) as webcrypto.CryptoKeyPair;
+  const made = await x509.X509CertificateGenerator.createSelfSigned(
+    {
+      name: [{ CN: [name] }],
+      notBefore: now,
+      notAfter: until,
+      signingAlgorithm: signing,
+      // Node's and the DOM's key types differ in name only.
+      keys: keys as never,
+      extensions: [new x509.SubjectAlternativeNameExtension(alt_names(addresses))],
+    },
+    webcrypto as never,
+  );
+  const cert = made.toString("pem");
+  return { cert, key: pem("PRIVATE KEY", await webcrypto.subtle.exportKey("pkcs8", keys.privateKey)), fingerprint: new X509Certificate(cert).fingerprint256 };
 }
 
 // Reads the kept certificate, or makes and keeps one when there is none or the file is damaged.
