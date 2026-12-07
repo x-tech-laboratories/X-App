@@ -4,7 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { PageDashboard } from "./page_dashboards.tsx";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { BackupClient } from "../../backups.ts";
 import { BackupSettings } from "../../web/react/backup_settings.tsx";
@@ -207,6 +207,7 @@ function NoticeSwitches({ app, switches }: { app: AppPages["app"]; switches: Non
 function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean }) {
   const settings_calls = calls() as unknown as { export_settings: (include_secrets?: boolean) => Promise<unknown>; import_settings: (file: string) => Promise<{ changed: number }> };
   const [with_secrets, set_with_secrets] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const export_file = async (): Promise<void> => {
     const file = await attempt_value(() => settings_calls.export_settings(secrets && with_secrets));
     if (file) save_text(`${app_id}-settings-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(file, null, 2));
@@ -221,10 +222,9 @@ function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean })
       {secrets && <Switch label="Include keys and tokens" show_label checked={with_secrets} on_change={set_with_secrets} />}
       <div className="button-list">
         <button type="button" onClick={() => void export_file()}>Export</button>
-        <label className="button">
-          Import
-          <input type="file" accept=".json,application/json" className="visually-hidden" aria-label="Import settings" onChange={(event) => void read_picked(event).then(import_file)} />
-        </label>
+        {/* Hidden, not visually hidden: a focusable picker in a contained page scrolls the whole page to where it sits. */}
+        <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Import settings" onChange={(event) => void read_picked(event).then(import_file)} />
+        <button type="button" onClick={() => picker.current?.click()}>Import…</button>
       </div>
     </SettingRow>
   );
