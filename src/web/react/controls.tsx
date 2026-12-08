@@ -684,12 +684,12 @@ export function TreePicker<Item extends TreeItem>({
   );
 }
 
-// A button that asks for a file and hands over its text; its picker is hidden, so it never takes focus or scrolls the page to where it sits.
-export function FileButton({ label, accept, on_text, picker_label, disabled }: { label: ReactNode; accept: string; on_text: (text: string) => void; picker_label?: string; disabled?: boolean }) {
+// A button that asks for a file and hands over its text and its name; its picker is hidden, so it never takes focus or scrolls the page to where it sits.
+export function FileButton({ label, accept, on_text, picker_label, disabled }: { label: ReactNode; accept: string; on_text: (text: string, name: string) => void; picker_label?: string; disabled?: boolean }) {
   const picker = useRef<HTMLInputElement>(null);
   return (
     <>
-      <input ref={picker} type="file" accept={accept} hidden aria-label={picker_label ?? (typeof label === "string" ? label : "Pick a file")} onChange={(event) => void read_picked(event).then((text) => { if (text !== null) on_text(text); })} />
+      <input ref={picker} type="file" accept={accept} hidden aria-label={picker_label ?? (typeof label === "string" ? label : "Pick a file")} onChange={(event) => { const name = event.currentTarget.files?.[0]?.name ?? ""; void read_picked(event).then((text) => { if (text !== null) on_text(text, name); }); }} />
       <button type="button" disabled={disabled} onClick={() => picker.current?.click()}>{label}</button>
     </>
   );
