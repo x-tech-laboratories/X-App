@@ -483,7 +483,7 @@ describe("PathInput", () => {
 // ============================================================================
 
 describe("FileButton", () => {
-  test("opens a hidden picker that never takes focus, hands over the picked file's text and lets the same file be picked again", async () => {
+  test("opens a hidden picker that never takes focus, hands over the picked file's text and name and lets the same file be picked again", async () => {
     const on_text = vi.fn();
     render(<FileButton label="Import…" picker_label="Import commands" accept=".json" on_text={on_text} />);
     const picker = screen.getByLabelText<HTMLInputElement>("Import commands");
@@ -494,7 +494,7 @@ describe("FileButton", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import…" }));
     expect(click).toHaveBeenCalled();
     fireEvent.change(picker, { target: { files: [new File(['{"a":1}'], "a.json")] } });
-    await vi.waitFor(() => expect(on_text).toHaveBeenCalledWith('{"a":1}'));
+    await vi.waitFor(() => expect(on_text).toHaveBeenCalledWith('{"a":1}', "a.json"));
     expect(picker.value).toBe("");
   });
 
