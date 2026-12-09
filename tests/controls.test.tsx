@@ -174,6 +174,47 @@ describe("Select", () => {
     fireEvent.change(select, { target: { value: "dip" } });
     expect(on_change).toHaveBeenCalledWith("dip");
   });
+
+  test("searchable, narrows the options as typed, groups as headings that are never picked, and hands back the value", () => {
+    const on_change = vi.fn();
+    const groups = [
+      { label: "Push", options: [["bench", "Bench Press"], ["dip", "Dip"]] as [string, string][] },
+      { label: "Legs", options: [["squat", "Squat"]] as [string, string][] },
+      { label: "Empty", options: [] },
+    ];
+    render(<Select searchable label="Exercise" options={[["", "Pick an exercise…"]]} groups={groups} value="dip" on_change={on_change} />);
+    const field = screen.getByRole<HTMLInputElement>("combobox", { name: "Exercise" });
+
+    expect(field.closest(".field")).toBeTruthy();
+    expect(field.value).toBe("Push › Dip");
+    fireEvent.focus(field);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Pick an exercise…", "Bench Press", "Dip", "Squat"]);
+    expect(screen.getByText("Push").className).toBe("tree-picker-heading");
+    expect(screen.queryByText("Empty")).toBeNull();
+    expect(screen.getByRole("option", { name: "Dip" }).getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.change(field, { target: { value: "legs" } });
+    expect(screen.getByText("No matches")).toBeTruthy();
+    fireEvent.change(field, { target: { value: "squ" } });
+    expect(screen.getByText("Legs").className).toBe("tree-picker-heading");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(on_change).toHaveBeenCalledWith("squat");
+  });
+
+  test("searchable and bare, hands back number values and keeps its disabled state", () => {
+    const on_change = vi.fn();
+    const { container, rerender } = render(<Select searchable bare label="Week starts" options={[[0, "Sunday"], [1, "Monday"]]} value={0} on_change={on_change} />);
+    const field = screen.getByRole<HTMLInputElement>("combobox", { name: "Week starts" });
+
+    expect(container.firstElementChild!.className).toBe("tree-picker");
+    expect(field.value).toBe("Sunday");
+    fireEvent.focus(field);
+    fireEvent.mouseDown(screen.getByRole("option", { name: "Monday" }));
+    expect(on_change).toHaveBeenCalledWith(1);
+
+    rerender(<Select searchable bare disabled label="Week starts" options={[[0, "Sunday"], [1, "Monday"]]} value={0} on_change={on_change} />);
+    expect(field.disabled).toBe(true);
+  });
 });
 
 // ============================================================================
@@ -357,6 +398,24 @@ describe("TreeSelect", () => {
     expect(select.querySelector("button")).toBeNull();
     expect(select.value).toBe("c");
   });
+
+  test("searchable, is a TreePicker with the blank choice first, greying disabled ones", () => {
+    const on_change = vi.fn();
+    render(<TreeSelect searchable label="Parent" items={tags} name_of={(tag) => tag.name} value="c" blank_label="No parent" disabled_ids={["w"]} on_change={on_change} />);
+    const field = screen.getByRole<HTMLInputElement>("combobox", { name: "Parent" });
+
+    expect(field.tagName).toBe("INPUT");
+    expect(field.value).toBe("Work › Clients");
+    fireEvent.focus(field);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["No parent", "Work", "Clients", "Home"]);
+    expect(screen.getByRole("option", { name: "Work" }).getAttribute("aria-disabled")).toBe("true");
+
+    fireEvent.change(field, { target: { value: "cli" } });
+    expect(screen.queryByRole("option", { name: "No parent" })).toBeNull();
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.mouseDown(screen.getByRole("option", { name: "No parent" }));
+    expect(on_change).toHaveBeenCalledWith("");
+  });
 });
 
 describe("TreePicker", () => {
@@ -450,6 +509,24 @@ describe("TreePicker", () => {
     expect(screen.queryByText("No matches")).toBeNull();
     fireEvent.mouseDown(screen.getByRole("option", { name: 'Add "zzz"' }));
     expect(on_create).toHaveBeenLastCalledWith("zzz");
+  });
+
+  test("offers a blank row first that picks nothing, chosen while the value is empty, and found by its label", () => {
+    const on_change = vi.fn();
+    render(<TreePicker label="Task" items={tasks} name_of={(task) => task.name} value="" placeholder="None" blank_label="None" on_change={on_change} />);
+    const field = screen.getByRole("combobox", { name: "Task" });
+
+    fireEvent.focus(field);
+    expect(names()[0]).toBe("None");
+    expect(screen.getByRole("option", { name: "None" }).className).toContain("chosen");
+    expect(screen.getByRole("option", { name: "None" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(screen.getByRole("option", { name: "Work" }).getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.change(field, { target: { value: "non" } });
+    expect(names()).toEqual(["None"]);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(on_change).toHaveBeenCalledWith("");
   });
 });
 
