@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
-  by_position, can_drop, children_of, in_tree_order, item_by_id, move_for_drop, move_for_key, moves_for_drop, nest, path_names, placement_at, position_for_drop, subtree_ids, with_ancestors,
+  branch_levels, by_position, can_drop, children_of, level_count, open_to_level, shown_level_count, in_tree_order, item_by_id, move_for_drop, move_for_key, moves_for_drop, nest, path_names, placement_at, position_for_drop, subtree_ids, with_ancestors,
   type TreeItem,
 } from "../src/web/tree.ts";
 
@@ -176,5 +176,31 @@ describe("tree lookups", () => {
     growing.push({ id: "q", parent_id: "p", position: 1 });
     expect([...subtree_ids("p", growing)]).toEqual(["p", "q"]);
     expect(item_by_id(growing, "q")?.id).toBe("q");
+  });
+});
+
+describe("tree levels", () => {
+  interface Node { id: string; children: Node[] }
+  const node = (id: string, ...children: Node[]): Node => ({ id, children });
+  const tree = [node("project", node("phase", node("step"), node("plan", node("detail")))), node("loner"), node("chore", node("part"))];
+  const levels = branch_levels(tree, (each) => each.children, (each) => each.id);
+
+  test("each branch has its level, leaves have none", () => {
+    expect([...levels]).toEqual([["project", 1], ["phase", 2], ["plan", 3], ["chore", 1]]);
+    expect(level_count(levels)).toBe(4);
+    expect(level_count(new Map())).toBe(1);
+    expect(level_count(new Map(), false)).toBe(0);
+  });
+
+  test("opening to a level leaves open every branch above it", () => {
+    expect(open_to_level(levels, 1)).toEqual([]);
+    expect(open_to_level(levels, 2)).toEqual(["project", "chore"]);
+    expect(open_to_level(levels, 4)).toEqual(["project", "phase", "plan", "chore"]);
+  });
+
+  test("the levels shown are read back from the open branches", () => {
+    for (const shown of [1, 2, 3, 4]) expect(shown_level_count(levels, open_to_level(levels, shown))).toBe(shown);
+    expect(shown_level_count(levels, ["project"])).toBeNull();
+    expect(shown_level_count(levels, ["project", "chore", "plan"])).toBeNull();
   });
 });
