@@ -366,6 +366,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
         api: { ...tools.api, ...backup_tools },
         is_read_only: (method) => method === "list_backups" || method === "get_backup_schedule" || app.is_read_only(method),
         page_only: app.mcp.page_only,
+        listing: app.mcp.listing,
         call: async (method, args, request) => {
           if (!Object.hasOwn(backup_tools, method)) return tools.call(method, args, request);
           if (!is_admin(request)) throw new Error(`${method} needs an admin's token.`);

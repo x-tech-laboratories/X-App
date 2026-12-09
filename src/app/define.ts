@@ -17,6 +17,7 @@ import { define_events, type EventsBridge } from "../electron/events.ts";
 import type { History } from "../history.ts";
 import type { AccountPrefsOptions } from "../server/account_prefs.ts";
 import type { ScopeSpec } from "../server/declared_tokens.ts";
+import type { McpListingMode } from "../server/mcp.ts";
 import { local_mcp_method_names, type LocalMcpMethods } from "../local_mcp_protocol.ts";
 import { create_settings_store, read_setting, settings_of, write_setting, type SettingSpec, type SettingsMethods, type SettingsStore, type SettingsStoreOptions } from "../settings.ts";
 import { in_transaction, migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
@@ -166,6 +167,9 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // The calls MCP offers in place of the page's, such as tools that take names rather than ids or do several of the
   // page's steps at once; each runs as the program caller, its writes recorded and announced like the page's.
   tools?: Feature;
+  // How MCP lists the calls: "search" (unless set) offers search_tools, run_read_tool and run_tool, so a client reads a
+  // call's schema only once it looks for it; "all" lists every call as its own tool (server/mcp's `listing`).
+  mcp_listing?: McpListingMode;
   // The start of the server's access tokens, such as "cx" for cx_…; "xt" when not given.
   token_prefix?: string;
   // How many days of changes the history keeps until the user chooses; 365 unless set.
@@ -429,6 +433,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   const tools = options.tools;
   const mcp = {
     api: (tools ? tools.api : api_spec) as ApiSpec<Record<string, StoreMethod>>,
+    listing: options.mcp_listing ?? "search",
     page_only: tools ? page_only_calls(tools.api, options.page_only_refusal ? { refusal: options.page_only_refusal } : {}) : page_only,
     // Runs one tool by name as the program caller, refusing a name it does not offer.
     call: (database: () => SqlDatabase, on_change: () => void, method: string, args: unknown[]): unknown => {

@@ -141,6 +141,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
         api: local_tools.api,
         is_read_only: app.is_read_only,
         page_only: app.mcp.page_only,
+        listing: app.mcp.listing,
         settings_file: join(profile, "mcp.json"),
         default_port: app.local_mcp.default_port,
         call: (method, args) => local_tools.call(method, args),

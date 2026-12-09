@@ -72,6 +72,8 @@ export const sample_app_options = {
   version: "1.2.3",
   summary: "Serves X-Sample as a web app and syncs its devices.",
   instructions: "X-Sample holds notes.",
+  // Each call as its own tool, so the tests reach them by name; app_server tests the search listing apps get by default.
+  mcp_listing: "all" as const,
   data_name: "notes",
   database_file: "sample.db",
   backup_prefix: "sample",

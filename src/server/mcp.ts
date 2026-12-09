@@ -31,7 +31,13 @@ export interface McpRouteOptions {
   // The calls only the user at the app's own page may make, from `page_only_calls`: a marked call is not offered, and a
   // use the app's rule names is refused. The specs' own marks unless set.
   page_only?: PageOnlyCalls;
+  // How the calls are listed. "search" (unless set) lists three tools, search_tools, run_read_tool and run_tool, so a
+  // client's model reads a call's schema only once it looks for it, rather than every schema in every conversation;
+  // "all" lists every call as its own tool.
+  listing?: McpListingMode;
 }
+
+export type McpListingMode = "search" | "all";
 
 // A REST route offered as a tool.
 export type RouteToolSpec = RouteSpec;
@@ -55,30 +61,173 @@ function as_text(result: unknown): string {
   return typeof result === "string" ? result : JSON.stringify(result);
 }
 
+// One offered call: what it is, and how it runs for the request it came in.
+interface OfferedCall {
+  method: string;
+  spec: MethodSpec;
+  read_only: boolean;
+  run: (named: Record<string, unknown>) => Promise<unknown>;
+}
+
+// A result as a tool's answer, and a failure as a tool error in the call's own words.
+type ToolAnswer = { isError?: true; content: { type: "text"; text: string }[] };
+
+async function answer(run: () => Promise<unknown>): Promise<ToolAnswer> {
+  try {
+    return { content: [{ type: "text", text: as_text(await run()) }] };
+  } catch (error) {
+    return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] };
+  }
+}
+
+// Every call the endpoint offers, page-only calls left out, each running with the token's and the app's checks.
+function offered_calls(options: McpRouteOptions): OfferedCall[] {
+  const page_only = options.page_only ?? page_only_calls(options.api);
+  return Object.entries(options.api)
+    .filter(([method]) => !page_only.is_page_only(method))
+    .map(([method, spec]) => {
+      const read_only = options.is_read_only(method);
+      return {
+        method,
+        spec,
+        read_only,
+        run: async (named) => {
+          const request = current_request.getStore()!;
+          const refusal = read_only ? null : refusal_for(request, method);
+          if (refusal !== null) throw new Error(refusal);
+          const args = positional_args(spec, named);
+          if (page_only.is_page_only_call(method, args)) throw new Error(page_only.refusal);
+          return options.call(method, args, request);
+        },
+      };
+    });
+}
+
+function annotations_of(read_only: boolean, destructive: boolean | undefined): { readOnlyHint: boolean; destructiveHint?: boolean } {
+  return { readOnlyHint: read_only, ...(!read_only && destructive !== undefined ? { destructiveHint: destructive } : {}) };
+}
+
+// ── Search ───────────────────────────────────────────────────────────────
+
+// How many calls one search answers with its schemas, unless it asks for another number.
+const search_limit = 8;
+
+// The lower-case words of a name or a sentence, a name's parts split at its underscores.
+function words_of(text: string): string[] {
+  return text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "");
+}
+
+// How well a call matches the words looked for: a word in its name counts most, then in an argument's name, then in
+// its description; a word matches the start of another, so "note" finds "notes".
+function score_of(call: OfferedCall, wanted: readonly string[]): number {
+  const name = words_of(call.method);
+  const params = call.spec.params.flatMap((param) => words_of(param.name));
+  const description = words_of(call.spec.description);
+  const has = (list: readonly string[], word: string) => list.some((each) => each.startsWith(word) || (word.startsWith(each) && each.length >= 3));
+  return wanted.reduce((score, word) => score + (has(name, word) ? 3 : 0) + (has(params, word) ? 2 : 0) + (has(description, word) ? 1 : 0), 0);
+}
+
+// What search_tools answers: with words, the calls that match best with their schemas; without, every call's name and
+// description, for a model to pick from.
+function search_calls(calls: readonly OfferedCall[], query: string | undefined, limit = search_limit): unknown {
+  const wanted = words_of(query ?? "");
+  const brief = (call: OfferedCall) => ({ name: call.method, description: call.spec.description, reads_only: call.read_only });
+  if (wanted.length === 0) return { tools: calls.map(brief) };
+  const found = calls
+    .map((call, index) => ({ call, index, score: score_of(call, wanted) }))
+    .filter((each) => each.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, Math.max(1, limit))
+    .map(({ call }) => ({ ...brief(call), ...(call.spec.destructive ? { destructive: true } : {}), input_schema: input_schema(call.spec) }));
+  if (found.length > 0) return { tools: found };
+  return { tools: [], note: `Nothing matches "${query}". The tools are: ${calls.map((call) => call.method).join(", ")}.` };
+}
+
+// Checks a call's arguments against its schema, as the SDK does for a tool listed on its own.
+async function check_arguments(call: OfferedCall, named: Record<string, unknown>): Promise<void> {
+  const checked = await fromJsonSchema<Record<string, unknown>>(input_schema(call.spec))["~standard"].validate(named);
+  if (checked.issues) throw new Error(`Invalid arguments for ${call.method}: ${checked.issues.map((issue) => issue.message).join("; ")}`);
+}
+
+const run_input = {
+  type: "object",
+  properties: {
+    name: { type: "string", description: "The tool's name, as search_tools gives it." },
+    arguments: { type: "object", description: "The tool's arguments by name, as its input_schema describes them.", additionalProperties: true },
+  },
+  required: ["name"],
+  additionalProperties: false,
+} as const;
+
+function register_search_tools(server: McpServer, calls: readonly OfferedCall[]): void {
+  const by_name = new Map(calls.map((call) => [call.method, call]));
+  const writes = calls.filter((call) => !call.read_only);
+
+  server.registerTool(
+    "search_tools",
+    {
+      description: `Finds this server's tools (${calls.length}) by what they do, such as "add note" or "list backups", and gives each one's input_schema. With no query it lists every tool's name and description. Run a tool that only reads with run_read_tool and any other with run_tool.`,
+      inputSchema: fromJsonSchema<{ query?: string; limit?: number }>({
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Words for what the tool should do." },
+          limit: { type: "integer", minimum: 1, description: `How many tools to give at most; ${search_limit} unless set.` },
+        },
+        additionalProperties: false,
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async (input) => answer(async () => search_calls(calls, input?.query, input?.limit)),
+  );
+
+  const run = (only_reads: boolean) => async (input: { name: string; arguments?: Record<string, unknown> }) =>
+    answer(async () => {
+      const call = by_name.get(input.name);
+      if (call === undefined) throw new Error(`There is no tool ${input.name}; search_tools finds the tools.`);
+      if (only_reads && !call.read_only) throw new Error(`${input.name} changes data; run it with run_tool.`);
+      const named = input.arguments ?? {};
+      await check_arguments(call, named);
+      return call.run(named);
+    });
+
+  server.registerTool(
+    "run_read_tool",
+    {
+      description: "Runs one of this server's tools that only reads, found with search_tools.",
+      inputSchema: fromJsonSchema<{ name: string; arguments?: Record<string, unknown> }>(run_input),
+      annotations: { readOnlyHint: true },
+    },
+    run(true),
+  );
+  if (writes.length === 0) return;
+  // Not destructive only when every call that writes says it is not.
+  server.registerTool(
+    "run_tool",
+    {
+      description: "Runs any of this server's tools, found with search_tools; one that only reads may also run with run_read_tool.",
+      inputSchema: fromJsonSchema<{ name: string; arguments?: Record<string, unknown> }>(run_input),
+      annotations: annotations_of(false, writes.every((call) => call.spec.destructive === false) ? false : writes.some((call) => call.spec.destructive) ? true : undefined),
+    },
+    run(false),
+  );
+}
+
+// ── Server ───────────────────────────────────────────────────────────────
+
 export function create_mcp_server(options: McpRouteOptions): McpServer {
   const server = new McpServer({ name: options.name, version: options.version }, options.instructions ? { instructions: options.instructions } : {});
-  const page_only = options.page_only ?? page_only_calls(options.api);
-  for (const [method, spec] of Object.entries(options.api)) {
-    if (page_only.is_page_only(method)) continue;
-    const read_only = options.is_read_only(method);
+  const calls = offered_calls(options);
+  if ((options.listing ?? "search") === "search") {
+    register_search_tools(server, calls);
+    return server;
+  }
+  for (const call of calls) {
     const config = {
-      description: spec.description,
-      inputSchema: fromJsonSchema<Record<string, unknown>>(input_schema(spec)),
-      annotations: { readOnlyHint: read_only, ...(!read_only && spec.destructive !== undefined ? { destructiveHint: spec.destructive } : {}) },
+      description: call.spec.description,
+      inputSchema: fromJsonSchema<Record<string, unknown>>(input_schema(call.spec)),
+      annotations: annotations_of(call.read_only, call.spec.destructive),
     };
-    server.registerTool(method, config, async (named) => {
-      try {
-        const request = current_request.getStore()!;
-        const refusal = config.annotations.readOnlyHint ? null : refusal_for(request, method);
-        if (refusal !== null) throw new Error(refusal);
-        const args = positional_args(spec, named ?? {});
-        if (page_only.is_page_only_call(method, args)) throw new Error(page_only.refusal);
-        const result = await options.call(method, args, request);
-        return { content: [{ type: "text" as const, text: as_text(result) }] };
-      } catch (error) {
-        return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] };
-      }
-    });
+    server.registerTool(call.method, config, async (named) => answer(async () => call.run(named ?? {})));
   }
   return server;
 }

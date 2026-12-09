@@ -54,7 +54,7 @@ async function serve(): Promise<AccountStore> {
   await app.register(async (scope) => {
     register_call_table(scope, "/call", methods, { is_read_only });
     await register_mcp_route(scope, {
-      name: "items", version: "1.0.0", api, is_read_only,
+      name: "items", version: "1.0.0", api, is_read_only, listing: "all",
       call: (method, args) => (methods as Record<string, (...args: unknown[]) => unknown>)[method]!(...args),
     });
   }, { prefix: "/api" });
