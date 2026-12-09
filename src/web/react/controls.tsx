@@ -195,10 +195,57 @@ interface SelectProps<Value extends string | number> {
   bare?: boolean;
   id?: string;
   disabled?: boolean;
+  // A field that narrows the options as it is typed into, for a long list, in place of the native select; groups become headings over their options.
+  searchable?: boolean;
+  // Shown in the searchable field while its value matches no option.
+  placeholder?: string;
 }
 
-export function Select<Value extends string | number>({ label, options, groups = [], value, on_change, bare = false, id, disabled = false }: SelectProps<Value>) {
+// The searchable select's rows: loose options first, then each group's heading with its options under it.
+interface SelectRow extends TreeItem {
+  text: string;
+  value: string | number | null;
+}
+
+function select_rows<Value extends string | number>(options: [Value, string][], groups: OptionGroup<Value>[]): SelectRow[] {
+  return [
+    ...options.map(([value, text], index): SelectRow => ({ id: `o:${String(value)}`, parent_id: null, position: index, text, value })),
+    ...groups.flatMap((group, group_index): SelectRow[] => [
+      { id: `h:${group_index}`, parent_id: null, position: options.length + group_index, text: group.label, value: null },
+      ...group.options.map(([value, text], index): SelectRow => ({ id: `g:${group_index}:${String(value)}`, parent_id: `h:${group_index}`, position: index, text, value })),
+    ]),
+  ];
+}
+
+export function Select<Value extends string | number>({ label, options, groups = [], value, on_change, bare = false, id, disabled = false, searchable = false, placeholder = "" }: SelectProps<Value>) {
   const shown_groups = groups.filter((group) => group.options.length > 0);
+  if (searchable) {
+    const rows = select_rows(options, shown_groups);
+    const chosen = rows.find((row) => row.value !== null && String(row.value) === String(value));
+    const picker = (
+      <TreePicker
+        label={label}
+        items={rows}
+        name_of={(row) => row.text}
+        value={chosen?.id ?? ""}
+        placeholder={placeholder}
+        heading_ids={rows.filter((row) => row.value === null).map((row) => row.id)}
+        id={id}
+        disabled={disabled}
+        on_change={(row_id) => {
+          const row = rows.find((each) => each.id === row_id);
+          if (row && row.value !== null) on_change(row.value as Value);
+        }}
+      />
+    );
+    if (bare) return picker;
+    return (
+      <label className="field">
+        <span className="field-label">{label}</span>
+        {picker}
+      </label>
+    );
+  }
   const change = (event: ChangeEvent<HTMLSelectElement>) => {
     const text = event.currentTarget.value;
     const every = [...options, ...shown_groups.flatMap((group) => group.options)];
@@ -452,6 +499,8 @@ interface TreeSelectProps<Item extends TreeItem> {
   // Shown greyed, keeping their children in place.
   disabled_ids?: readonly string[];
   on_change: (id: string) => void;
+  // A TreePicker that narrows the tree as it is typed into, for a long tree, in place of the native select; the blank choice is its first row.
+  searchable?: boolean;
 }
 
 // Chromium's customizable select draws an option's own markup; elsewhere, such as in Firefox, an option is plain text.
@@ -460,7 +509,10 @@ function can_style_options(): boolean {
 }
 
 // A select listing a tree indented, each choice's whole path on hover and, where options can be styled, in the closed select.
-export function TreeSelect<Item extends TreeItem>({ label, items, name_of, value, blank_label, disabled_ids = [], on_change }: TreeSelectProps<Item>) {
+export function TreeSelect<Item extends TreeItem>({ label, items, name_of, value, blank_label, disabled_ids = [], on_change, searchable = false }: TreeSelectProps<Item>) {
+  if (searchable) {
+    return <TreePicker label={label} items={items} name_of={name_of} value={value} placeholder={blank_label} blank_label={blank_label} disabled_ids={disabled_ids} on_change={on_change} />;
+  }
   const depth_of = (item: Item) => path_names(item, items, name_of).length - 1;
   const path_of = (item: Item) => path_names(item, items, name_of).join(" › ");
   const chosen = items.find((item) => item.id === value);
@@ -506,6 +558,12 @@ interface TreePickerProps<Item extends TreeItem> {
   // Offers the typed text as a new item when no name matches it exactly, such as a new category.
   on_create?: (text: string) => void;
   create_label?: (text: string) => string;
+  // A first row that picks "", such as "None", shown while nothing is typed or its label holds the text.
+  blank_label?: string;
+  // Items drawn as headings over the items inside them, such as a select's option groups: never picked, and never matched by their own names.
+  heading_ids?: readonly string[];
+  id?: string;
+  disabled?: boolean;
 }
 
 interface TreePickerRow<Item> {
@@ -516,10 +574,10 @@ interface TreePickerRow<Item> {
 }
 
 // The items whose names hold the search, in tree order with the parents above them.
-function tree_picker_rows<Item extends TreeItem>(items: Item[], name_of: (item: Item) => string, search: string): TreePickerRow<Item>[] {
+function tree_picker_rows<Item extends TreeItem>(items: Item[], name_of: (item: Item) => string, search: string, heading_ids: readonly string[] = []): TreePickerRow<Item>[] {
   const words = search.trim().toLocaleLowerCase();
   const item_by_id = new Map(items.map((item) => [item.id, item]));
-  const matched_ids = new Set(items.filter((item) => name_of(item).toLocaleLowerCase().includes(words)).map((item) => item.id));
+  const matched_ids = new Set(items.filter((item) => !heading_ids.includes(item.id) && name_of(item).toLocaleLowerCase().includes(words)).map((item) => item.id));
   const shown_ids = new Set(matched_ids);
 
   for (const id of matched_ids) {
@@ -535,8 +593,9 @@ function tree_picker_rows<Item extends TreeItem>(items: Item[], name_of: (item: 
     .map((item) => ({ item, depth: path_names(item, items, name_of).length - 1, is_match: matched_ids.has(item.id) }));
 }
 
-// Stands for the new item among the ids, which no real id is.
+// Stand for the new item and the blank choice among the ids, which no real id is.
 const create_id = "\u0000new";
+const blank_id = "\u0000blank";
 
 // A search field over a tree: typing narrows the indented list to matching names under their parents, and arrows and Enter pick one.
 export function TreePicker<Item extends TreeItem>({
@@ -550,6 +609,10 @@ export function TreePicker<Item extends TreeItem>({
   on_change,
   on_create,
   create_label = (text) => `Add "${text}"`,
+  blank_label,
+  heading_ids = [],
+  id,
+  disabled = false,
 }: TreePickerProps<Item>) {
   const list_id = useId();
   const anchor_name = `--tree-picker-${list_id.replace(/[^\w-]/g, "")}`;
@@ -562,14 +625,16 @@ export function TreePicker<Item extends TreeItem>({
   const path_of = (item: Item) => path_names(item, items, name_of).join(" › ");
   const chosen = items.find((item) => item.id === value);
   const is_open = search !== null;
-  const rows = is_open ? tree_picker_rows(items, name_of, search) : [];
+  const rows = is_open ? tree_picker_rows(items, name_of, search, heading_ids) : [];
   const can_pick = (row: TreePickerRow<Item>) => row.is_match && !disabled_ids.includes(row.item.id);
   const typed = search?.trim() ?? "";
-  const can_create = on_create !== undefined && typed !== "" && !items.some((item) => name_of(item).toLocaleLowerCase() === typed.toLocaleLowerCase());
-  // The ids the arrows step through, the new item's last.
-  const pickable = [...rows.filter(can_pick).map((row) => row.item.id), ...(can_create ? [create_id] : [])];
-  const active = pickable.find((id) => id === active_id) ?? pickable.find((id) => id === value) ?? pickable[0];
-  const option_id = (id: string) => `${list_id}-${id === create_id ? "new" : id}`;
+  const can_create = on_create !== undefined && typed !== "" && !items.some((item) => !heading_ids.includes(item.id) && name_of(item).toLocaleLowerCase() === typed.toLocaleLowerCase());
+  const shows_blank = is_open && blank_label !== undefined && blank_label.toLocaleLowerCase().includes(typed.toLocaleLowerCase());
+  // The ids the arrows step through: the blank choice first, the new item last.
+  const pickable = [...(shows_blank ? [blank_id] : []), ...rows.filter(can_pick).map((row) => row.item.id), ...(can_create ? [create_id] : [])];
+  const chosen_id = value === "" ? blank_id : value;
+  const active = pickable.find((each) => each === active_id) ?? pickable.find((each) => each === chosen_id) ?? pickable.find((each) => each !== blank_id) ?? pickable[0];
+  const option_id = (each: string) => `${list_id}-${each === create_id ? "new" : each === blank_id ? "blank" : each}`;
 
   // The list hangs below the field in the top layer, so a dialog around it does not cut it off.
   useLayoutEffect(() => {
@@ -588,10 +653,10 @@ export function TreePicker<Item extends TreeItem>({
     set_active_id("");
   }
 
-  function pick(id: string): void {
+  function pick(picked: string): void {
     set_search(null);
-    if (id === create_id) on_create?.(typed);
-    else on_change(id);
+    if (picked === create_id) on_create?.(typed);
+    else on_change(picked === blank_id ? "" : picked);
   }
 
   function key_down(event: KeyboardEvent<HTMLInputElement>): void {
@@ -621,6 +686,8 @@ export function TreePicker<Item extends TreeItem>({
     <div className="tree-picker">
       <input
         ref={field}
+        id={id}
+        disabled={disabled}
         type="text"
         role="combobox"
         className="tree-picker-field"
@@ -645,8 +712,26 @@ export function TreePicker<Item extends TreeItem>({
       />
       {is_open && (
         <ul ref={list} id={list_id} popover="manual" role="listbox" aria-label={label} className="menu tree-picker-list">
-          {rows.length === 0 && !can_create && <li className="tree-picker-empty">No matches</li>}
-          {rows.map((row) => (
+          {shows_blank && (
+            <li
+              id={option_id(blank_id)}
+              role="option"
+              className={value === "" ? "menu-item tree-picker-blank chosen" : "menu-item tree-picker-blank"}
+              aria-selected={active === blank_id}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                pick(blank_id);
+              }}
+            >
+              {blank_label}
+            </li>
+          )}
+          {rows.length === 0 && !can_create && !shows_blank && <li className="tree-picker-empty">No matches</li>}
+          {rows.map((row) => heading_ids.includes(row.item.id) ? (
+            <li key={row.item.id} role="presentation" className="tree-picker-heading" style={{ "--depth": row.depth } as CSSProperties}>
+              {name_of(row.item)}
+            </li>
+          ) : (
             <li
               key={row.item.id}
               id={option_id(row.item.id)}
