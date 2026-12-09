@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { BackArrowButton, BulkActionBar, create_return_memory, TreeFoldButtons, use_escape_back, use_selection } from "../src/web/react/view_controls.tsx";
+import { BackArrowButton, BulkActionBar, create_return_memory, TreeFoldButtons, TreeLevelSelect, use_escape_back, use_selection } from "../src/web/react/view_controls.tsx";
 
 afterEach(cleanup);
 
@@ -110,4 +110,18 @@ test("use_selection and BulkActionBar handle toggle, Shift+click range, select a
   // Clear empties selection and hides the bar.
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+});
+
+test("TreeLevelSelect offers each level, names the last All levels, and shows Some levels when folded by hand", () => {
+  const on_change = vi.fn();
+  const { rerender } = render(<TreeLevelSelect levels={3} value={2} on_change={on_change} />);
+  const select = screen.getByRole("combobox", { name: "Show levels" });
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Top level", "2 levels", "All levels"]);
+  expect((select as HTMLSelectElement).value).toBe("2");
+  fireEvent.change(select, { target: { value: "3" } });
+  expect(on_change).toHaveBeenCalledWith(3);
+
+  rerender(<TreeLevelSelect levels={3} value={null} on_change={on_change} />);
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Some levels", "Top level", "2 levels", "All levels"]);
+  expect((screen.getByRole("combobox", { name: "Show levels" }) as HTMLSelectElement).value).toBe("");
 });

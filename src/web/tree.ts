@@ -89,6 +89,40 @@ export function subtree_ids(item_id: string, items: readonly TreeItem[]): Set<st
   return ids;
 }
 
+// ── Levels ───────────────────────────────────────────────────────────────────
+
+// Each branch of a tree, a node with children, by its id, with the level it sits at, 1 at the top.
+export function branch_levels<Node>(nodes: readonly Node[], children_of: (node: Node) => readonly Node[], id_of: (node: Node) => string, level = 1): Map<string, number> {
+  const levels = new Map<string, number>();
+  for (const node of nodes) {
+    const children = children_of(node);
+    if (children.length === 0) continue;
+    levels.set(id_of(node), level);
+    for (const [id, below] of branch_levels(children, children_of, id_of, level + 1)) levels.set(id, below);
+  }
+  return levels;
+}
+
+// How many levels the tree has: one below its deepest branch, 1 when nothing has children and 0 for no tree.
+export function level_count(levels: ReadonlyMap<string, number>, has_nodes = true): number {
+  if (!has_nodes) return 0;
+  return Math.max(0, ...levels.values()) + 1;
+}
+
+// The branches to leave open so the tree shows its first levels and no more: every branch above the last one shown.
+export function open_to_level(levels: ReadonlyMap<string, number>, shown: number): string[] {
+  return [...levels].filter(([, level]) => level < shown).map(([id]) => id);
+}
+
+// The levels the open branches show, when they are exactly those above some level; null when the tree is folded some other way.
+export function shown_level_count(levels: ReadonlyMap<string, number>, open_ids: Iterable<string>): number | null {
+  const open = new Set(open_ids);
+  let shown = 1;
+  for (const [id, level] of levels) if (open.has(id)) shown = Math.max(shown, level + 1);
+  for (const [id, level] of levels) if ((level < shown) !== open.has(id)) return null;
+  return shown;
+}
+
 // Each shown item sits under its nearest ancestor that is also shown, or at the top when none is, in the order given.
 export function nest<Item extends TreeItem>(shown: Item[], all: Item[] = shown): TreeNode<Item>[] {
   const item_by_id = new Map(all.map((item) => [item.id, item]));

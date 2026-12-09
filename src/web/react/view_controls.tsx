@@ -1,4 +1,4 @@
-// Shared view and detail-navigation controls across X-apps: tree Collapse all / Expand all buttons, a Back arrow
+// Shared view and detail-navigation controls across X-apps: tree Collapse all / Expand all buttons, a tree level select, a Back arrow
 // button for PageHeading.icon, an Escape-to-go-back hook, and a return-hash memory helper.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
@@ -37,6 +37,42 @@ export function TreeFoldButtons({
         Expand all
       </button>
     </div>
+  );
+}
+
+// ── Tree level select ────────────────────────────────────────────────────────
+
+export interface TreeLevelSelectProps {
+  // How many levels the tree has, from level_count.
+  levels: number;
+  // The levels shown, from shown_level_count, or null when branches are folded one by one.
+  value: number | null;
+  on_change: (levels: number) => void;
+  label?: string;
+  title?: string;
+}
+
+// Opens a tree to a depth: the top level alone, the first few levels, or all of them, every deeper branch folded.
+export function TreeLevelSelect({
+  levels,
+  value,
+  on_change,
+  label = "Show levels",
+  title = "Open the tree to a level and fold every branch below it",
+}: TreeLevelSelectProps) {
+  return (
+    <select value={value ?? ""} onChange={(event) => on_change(Number(event.currentTarget.value))} aria-label={label} title={title}>
+      {value === null && (
+        <option value="" disabled>
+          Some levels
+        </option>
+      )}
+      {Array.from({ length: levels }, (_, index) => (
+        <option key={index} value={index + 1}>
+          {index === 0 ? "Top level" : index + 1 === levels ? "All levels" : `${index + 1} levels`}
+        </option>
+      ))}
+    </select>
   );
 }
 
