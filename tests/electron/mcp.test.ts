@@ -32,6 +32,7 @@ beforeEach(() => {
     version: "1.0.0",
     api,
     is_read_only: (method) => method.startsWith("list_"),
+    listing: "all",
     settings_file: join(folder, "mcp.json"),
     default_port: 0,
     call: (method, args) => {

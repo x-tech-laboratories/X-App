@@ -202,6 +202,19 @@ describe("app server", () => {
     await mcp("tools/call", { name: "add_note", arguments: { title: "From MCP" } });
     expect((await call("list_notes", [])).json()).toEqual([expect.objectContaining({ title: "From MCP" })]);
   });
+
+  it("lists the calls behind search_tools unless the app lists them all", async () => {
+    const { mcp_listing: _all, ...searched } = sample_app_options;
+    await start("/nonexistent", define_app(searched) as unknown as App);
+    await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } });
+    const { tools } = (await mcp("tools/list")) as { tools: { name: string }[] };
+    expect(tools.map((tool) => tool.name)).toEqual(["search_tools", "run_read_tool", "run_tool"]);
+
+    const found = (await mcp("tools/call", { name: "search_tools", arguments: { query: "backups" } })) as { content: { text: string }[] };
+    expect(JSON.parse(found.content[0]!.text).tools.map((tool: { name: string }) => tool.name)).toContain("list_backups");
+    await mcp("tools/call", { name: "run_tool", arguments: { name: "add_note", arguments: { title: "Found" } } });
+    expect((await call("list_notes", [])).json()).toEqual([expect.objectContaining({ title: "Found" })]);
+  });
 });
 
 // ============================================================================
