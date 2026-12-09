@@ -104,6 +104,12 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
   - Notices on a phone that is closed: a portal phone hears its host's `notice` events only while open or in the background, as X-Dev's did; a push channel (UnifiedPush or a foreground service) would reach it closed.
 - From CODEX (2026-11-30): an autosaving Markdown field, a `RichText` that saves 800 ms after typing stops and when the field is left, skipping the save when nothing changed. CODEX holds three copies: a context's Notes (`src/web/contexts/ContextView.tsx`), `GuidanceField` (`src/web/guidance/GuidanceField.tsx`) and the Guidance page's `Editor` (`src/web/guidance/GuidancePage.tsx`). Also worth a look: a page that scrolls to the entry its route names and marks it with Halon's `picked` (the Guidance page's `focus`).
 - For X-DE on Google Glass (2026-12-04): a home screen and a touchpad layout in `define_app`. Each app names one page of its most relevant, up-to-date things (X-Tasks' tasks due next, X-Fitness' day so far), which X-DE's Glass shell shows in its slideshow and opens the app on; the build writes its route to the X-DE manifest's `home`. The touchpad layout drives every page with swipe forward and back (move), tap (select) and swipe down (back, and at the home screen ask X-DE to unpin the app), for 640 by 360 with large text and no emoji. See X-DE's `docs/shell.md`, Glass.
+- For X-DE's widgets (2026-12-05): widgets in `define_app`. Each widget is a page of the app with an id, a name, the
+  sizes it draws at (`small`, `medium`, `tall`, `fill`), the places it suits (`sidebar`, `lock_screen`, `glass`),
+  whether it is safe on a lock screen, and its own settings in X-App's settings shapes. X-DE places the same widget in
+  its desktop widget sidebar, on the phone's lock screen and as a Glass card; Linux Sidebar's note, clock, timer,
+  command and web plugins are the first to port. Needs a `web/react` frame that draws a widget at its size and place,
+  and a way for a widget to open its app on an item link. See X-DE's `docs/shell.md#widgets`.
 
 ## Settings, History and Users in Settings (Application Standard, 2026-11-13)
 
