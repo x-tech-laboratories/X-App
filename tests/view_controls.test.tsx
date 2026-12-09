@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { BackArrowButton, create_return_memory, TreeFoldButtons, use_escape_back } from "../src/web/react/view_controls.tsx";
+import { BackArrowButton, BulkActionBar, create_return_memory, TreeFoldButtons, use_escape_back, use_selection } from "../src/web/react/view_controls.tsx";
 
 afterEach(cleanup);
 
@@ -64,4 +64,50 @@ test("create_return_memory remembers matching hashes and ignores others", () => 
   expect(memory.get()).toBe("#/tag/work");
   memory.remember("#/item/123");
   expect(memory.get()).toBe("#/tag/work");
+});
+
+test("use_selection and BulkActionBar handle toggle, Shift+click range, select all, clear, and pruning", () => {
+  const on_archive = vi.fn();
+  function Host({ keys }: { keys: string[] }) {
+    const sel = use_selection(keys);
+    return (
+      <div>
+        {keys.map((key) => (
+          <button key={key} type="button" onClick={(e) => sel.toggle(key, e.shiftKey)} aria-pressed={sel.selected.has(key)}>
+            {key}
+          </button>
+        ))}
+        <BulkActionBar count={sel.count} total={keys.length} on_select_all={sel.select_all} on_clear={sel.clear}>
+          <button type="button" onClick={() => on_archive([...sel.selected])}>
+            Archive
+          </button>
+        </BulkActionBar>
+      </div>
+    );
+  }
+
+  const { rerender } = render(<Host keys={["a", "b", "c", "d"]} />);
+  expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+
+  // Click 'a', Shift+click 'c' -> selects a, b, c.
+  fireEvent.click(screen.getByRole("button", { name: "a" }));
+  fireEvent.click(screen.getByRole("button", { name: "c" }), { shiftKey: true });
+  const bar = screen.getByRole("region", { name: "Bulk actions" });
+  expect(bar.textContent).toContain("3 selected");
+
+  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  expect(on_archive).toHaveBeenCalledWith(["a", "b", "c"]);
+
+  // Select all hides the Select all button once every visible item is picked.
+  fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+  expect(screen.getByRole("region", { name: "Bulk actions" }).textContent).toContain("4 selected");
+  expect(screen.queryByRole("button", { name: "Select all" })).toBeNull();
+
+  // Shrinking visible keys prunes removed keys automatically.
+  rerender(<Host keys={["a", "b"]} />);
+  expect(screen.getByRole("region", { name: "Bulk actions" }).textContent).toContain("2 selected");
+
+  // Clear empties selection and hides the bar.
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
 });

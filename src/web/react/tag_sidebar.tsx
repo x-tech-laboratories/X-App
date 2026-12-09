@@ -5,10 +5,11 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { useState, type FormEvent } from "react";
-import { ColorDot } from "./badges.tsx";
+import { Chip, Chips, ColorDot } from "./badges.tsx";
 import { AddIcon, Icon } from "./icons.tsx";
 import { open_context_menu, type MenuItem } from "./menus.tsx";
 import { use_pref } from "./prefs.ts";
+import type { TableColumn } from "./table.tsx";
 import { Tree, type DropPlacement, type TreeMove } from "./tree.tsx";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -272,4 +273,60 @@ export function TagSidebar<Group extends SidebarTagGroup, Tag extends SidebarTag
       </div>
     </nav>
   );
+}
+
+// ── Table columns per tag group ──────────────────────────────────────────────
+
+export interface TagGroupColumnTag {
+  id: string;
+  name: string;
+  color: string | null;
+  icon: string | null;
+}
+
+export interface TagGroupColumnsOptions<Row, Group extends { id: string; name: string }> {
+  groups: readonly Group[];
+  tags_for: (row: Row, group: Group) => readonly TagGroupColumnTag[];
+  id_prefix?: string;
+  width?: number;
+  min_width?: number;
+  max_width?: number;
+  movable?: boolean;
+}
+
+// Builds one sortable, movable, resizable DataTable column per tag group, rendering matching tags as inline chips.
+export function tag_group_columns<Row, Group extends { id: string; name: string }>({
+  groups,
+  tags_for,
+  id_prefix = "group:",
+  width = 140,
+  min_width = 80,
+  max_width = 480,
+  movable = true,
+}: TagGroupColumnsOptions<Row, Group>): TableColumn<Row>[] {
+  return groups.map((group) => ({
+    id: `${id_prefix}${group.id}`,
+    label: group.name,
+    width,
+    min_width,
+    max_width,
+    movable,
+    sort: (row) => tags_for(row, group).map((tag) => tag.name).join(", ").toLowerCase(),
+    text: (row) => tags_for(row, group).map((tag) => tag.name).join(", "),
+    cell: (row) => {
+      const matched = tags_for(row, group);
+      if (matched.length === 0) return null;
+      return (
+        <Chips inline>
+          {matched.map((tag) => (
+            <Chip key={tag.id}>
+              {tag.color && <ColorDot color={tag.color} />}
+              {tag.icon ? `${tag.icon} ` : ""}
+              {tag.name}
+            </Chip>
+          ))}
+        </Chips>
+      );
+    },
+  }));
 }

@@ -144,6 +144,17 @@ interface DataTableProps<Row> {
   // Whether a row's middle drops inside it, splitting rows into quarters, or only beside it, splitting them into halves.
   allow_inside_drop?: boolean;
   on_row_drop?: (row: Row, placement: DropPlacement, event: DragEvent<HTMLTableRowElement>) => void;
+
+  // Collapsible group headings (keys of groups currently collapsed) and dropping rows onto a group heading.
+  collapsed_groups?: readonly string[];
+  on_collapsed_groups_change?: (collapsed: string[]) => void;
+  can_drop_on_group?: (group: RowGroup<Row>) => boolean;
+  on_group_drop?: (group: RowGroup<Row>, event: DragEvent<HTMLTableRowElement>) => void;
+
+  // Built-in multi-selection: adds a leading checkbox column with Select all, Ctrl/Cmd+click toggle, and Shift+click range selection.
+  selected_keys?: ReadonlySet<string>;
+  on_selected_keys_change?: (next: Set<string>) => void;
+  row_label?: (row: Row) => string;
 }
 
 // A column's heading: its header with the label kept for screen readers and hover, or the label alone.
@@ -193,11 +204,12 @@ function filtered_tree<Row>(rows: Row[], passes: (row: Row) => boolean, get_chil
 
 // What a row hands back to the table, read from the table's latest draw.
 interface RowEvents<Row> {
-  click: (row: Row, event: MouseEvent<HTMLTableRowElement>) => void;
+  click: (row: Row, key: string, event: MouseEvent<HTMLTableRowElement>) => void;
   double_click: (row: Row, event: MouseEvent<HTMLTableRowElement>) => void;
   context_menu: (row: Row, event: MouseEvent<HTMLTableRowElement>) => void;
   key_down: (row: Row, event: KeyboardEvent<HTMLTableRowElement>) => void;
   toggle: (id: string, open: boolean) => void;
+  toggle_select: (key: string, shift: boolean) => void;
   drag_start: (row: Row, id: string, event: DragEvent<HTMLTableRowElement>) => void;
   drag_end: () => void;
   drag_over: (row: Row, id: string, event: DragEvent<HTMLTableRowElement>) => void;
@@ -214,6 +226,8 @@ interface TableRowProps<Row> {
   child_count: number;
   columns: TableColumn<Row>[];
   tree: boolean;
+  selectable: boolean;
+  select_label: string | undefined;
   class_name: string | undefined;
   title: string | undefined;
   style: CSSProperties | undefined;
@@ -228,6 +242,7 @@ interface TableRowProps<Row> {
 function TableRowView<Row>(props: TableRowProps<Row>) {
   const { original, id, columns, events } = props;
   const after = props.after;
+  const total_cols = columns.length + (props.selectable ? 1 : 0);
   return (
     <>
       <tr
@@ -243,11 +258,21 @@ function TableRowView<Row>(props: TableRowProps<Row>) {
         onDragOver={(event) => events.current.drag_over(original, id, event)}
         onDragLeave={() => events.current.drag_leave(id)}
         onDrop={(event) => events.current.drop(original, id, event)}
-        onClick={(event) => events.current.click(original, event)}
+        onClick={(event) => events.current.click(original, props.row_key, event)}
         onDoubleClick={(event) => events.current.double_click(original, event)}
         onKeyDown={(event) => events.current.key_down(original, event)}
         onContextMenu={(event) => events.current.context_menu(original, event)}
       >
+        {props.selectable && (
+          <td className="select-col" onClick={(event) => event.stopPropagation()}>
+            <input
+              type="checkbox"
+              checked={Boolean(props.selected)}
+              onChange={() => events.current.toggle_select(props.row_key, false)}
+              aria-label={props.select_label}
+            />
+          </td>
+        )}
         {columns.map((column, index) => {
           const label = column.label;
           if (!props.tree || index > 0) return <td key={column_id(column)} className={column.class} data-label={label}>{column.cell(original)}</td>;
@@ -265,7 +290,7 @@ function TableRowView<Row>(props: TableRowProps<Row>) {
           );
         })}
       </tr>
-      {after !== undefined && after !== null && typeof after !== "boolean" && <tr className="row-extra"><td colSpan={columns.length}>{after}</td></tr>}
+      {after !== undefined && after !== null && typeof after !== "boolean" && <tr className="row-extra"><td colSpan={total_cols}>{after}</td></tr>}
     </>
   );
 }
@@ -303,6 +328,7 @@ type Features = typeof features;
 
 // A virtual row's height until a drawn one is measured.
 const FIRST_ROW_HEIGHT = 32;
+const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 
 export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const { columns, row_key, caption, get_children, row_passes, groups, allow_inside_drop = true, fill_last_column: fill_last = false } = props;
@@ -318,6 +344,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const [measured, set_measured] = useState<Record<string, number>>({});
   const [row_dragging, set_row_dragging] = useState(false);
   const [row_drop, set_row_drop] = useState<{ id: string; placement: DropPlacement } | null>(null);
+  const [group_drop, set_group_drop] = useState<string | null>(null);
+  const last_selected = useRef<string | null>(null);
   const manual = props.manual_sorting === true;
 
   // The sorting, filters, grouping and hidden columns the table keeps itself while the app leaves them to it.
@@ -611,23 +639,12 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   function row_drag_end(): void {
     set_row_dragging(false);
     set_row_drop(null);
+    set_group_drop(null);
     props.on_row_drag_end?.();
   }
 
   // The rows read these through a ref, so a new handler from the app never draws every row again.
   const events = useRef<RowEvents<Row>>(null!);
-  events.current = {
-    click: (row, event) => props.on_row_click?.(row, event),
-    double_click: (row, event) => props.on_row_double_click?.(row, event),
-    context_menu: (row, event) => props.on_row_context_menu?.(row, event),
-    key_down: (row, event) => props.on_row_key_down?.(row, event),
-    toggle: toggle_row,
-    drag_start: row_drag_start,
-    drag_end: row_drag_end,
-    drag_over: (row, id, event) => { if (props.on_row_drop) row_drag_over(row, id, event); },
-    drag_leave: (id) => { if (props.on_row_drop && row_drop?.id === id) set_row_drop(null); },
-    drop: (row, _id, event) => { if (props.on_row_drop) row_drag_drop(row, event); },
-  };
 
   // ── Drawing ──
 
@@ -713,9 +730,14 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     );
   }
 
+  const has_selection = Boolean(props.on_selected_keys_change);
+  const selected_set = props.selected_keys ?? EMPTY_SELECTION;
+  const total_cols = shown.length + (has_selection ? 1 : 0);
+
   function body_row(row: TanstackRow<Features, Row>, key: string) {
     const original = row.original;
     const keyed = props.on_row_key_down !== undefined;
+    const is_selected = props.row_selected ? props.row_selected(original) : has_selection ? selected_set.has(key) : undefined;
     return (
       <TableRow<Row>
         key={row.id}
@@ -727,10 +749,12 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         child_count={row.subRows.length}
         columns={shown}
         tree={tree}
+        selectable={has_selection}
+        select_label={has_selection ? `Select ${props.row_label ? props.row_label(original) : key}` : undefined}
         class_name={[props.row_class?.(original), row_drop?.id === row.id && `drop-${row_drop.placement}`].filter(Boolean).join(" ") || undefined}
         title={props.row_title?.(original)}
         style={props.row_style?.(original)}
-        selected={props.row_selected?.(original)}
+        selected={is_selected}
         tab_index={keyed ? (props.active_row !== undefined && String(props.active_row) === key ? 0 : -1) : undefined}
         keyed={keyed}
         draggable={Boolean(props.on_row_drag_start)}
@@ -741,6 +765,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   }
 
   const row_line = (row: TanstackRow<Features, Row>): Line<Row> => ({ kind: "row", row, key: row_key ? String(row_key(row.original)) : row.id });
+  const collapsed_group_set = useMemo(() => (props.collapsed_groups ? new Set(props.collapsed_groups) : null), [props.collapsed_groups]);
 
   // Each group's heading and then its rows, which keep the order of the sorted whole, so each group is sorted on its own.
   function grouped_lines(groups: RowGroup<Row>[]): Line<Row>[] {
@@ -753,13 +778,67 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       rows_by_group[current]!.push(row);
     }
     // A group the filter emptied loses its heading, while one that was empty all along keeps it.
-    return groups.flatMap((group, index) => rows_by_group[index]!.length === 0 && group.rows.length > 0
-      ? []
-      : [{ kind: "group" as const, group }, ...rows_by_group[index]!.map(row_line)]);
+    return groups.flatMap((group, index) => {
+      if (rows_by_group[index]!.length === 0 && group.rows.length > 0) return [];
+      if (collapsed_group_set?.has(group.key)) return [{ kind: "group" as const, group }];
+      return [{ kind: "group" as const, group }, ...rows_by_group[index]!.map(row_line)];
+    });
   }
 
   const shown_groups = groups ?? own_groups;
   const lines = shown_groups ? grouped_lines(shown_groups) : table.getRowModel().rows.map(row_line);
+  const visible_row_keys = useMemo(() => lines.flatMap((line) => (line.kind === "row" ? [line.key] : [])), [lines]);
+  const all_selected = has_selection && visible_row_keys.length > 0 && visible_row_keys.every((key) => selected_set.has(key));
+  const some_selected = has_selection && !all_selected && visible_row_keys.some((key) => selected_set.has(key));
+
+  function toggle_select_one(key: string, shift: boolean): void {
+    const next = new Set(selected_set);
+    if (shift && last_selected.current) {
+      const from = visible_row_keys.indexOf(last_selected.current);
+      const to = visible_row_keys.indexOf(key);
+      if (from !== -1 && to !== -1) {
+        const [lo, hi] = from < to ? [from, to] : [to, from];
+        for (let index = lo; index <= hi; index++) next.add(visible_row_keys[index]!);
+        last_selected.current = key;
+        props.on_selected_keys_change!(next);
+        return;
+      }
+    }
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    last_selected.current = key;
+    props.on_selected_keys_change!(next);
+  }
+
+  function toggle_select_all(): void {
+    const next = new Set(selected_set);
+    if (all_selected) {
+      for (const key of visible_row_keys) next.delete(key);
+    } else {
+      for (const key of visible_row_keys) next.add(key);
+    }
+    props.on_selected_keys_change!(next);
+  }
+
+  events.current = {
+    click: (row, key, event) => {
+      if (has_selection && (event.ctrlKey || event.metaKey || event.shiftKey || selected_set.size > 0)) {
+        toggle_select_one(key, event.shiftKey);
+        return;
+      }
+      props.on_row_click?.(row, event);
+    },
+    double_click: (row, event) => props.on_row_double_click?.(row, event),
+    context_menu: (row, event) => props.on_row_context_menu?.(row, event),
+    key_down: (row, event) => props.on_row_key_down?.(row, event),
+    toggle: toggle_row,
+    toggle_select: toggle_select_one,
+    drag_start: row_drag_start,
+    drag_end: row_drag_end,
+    drag_over: (row, id, event) => { if (props.on_row_drop) row_drag_over(row, id, event); },
+    drag_leave: (id) => { if (props.on_row_drop && row_drop?.id === id) set_row_drop(null); },
+    drop: (row, _id, event) => { if (props.on_row_drop) row_drag_drop(row, event); },
+  };
 
   // ── Virtual rows ──
 
@@ -828,15 +907,63 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   function spacer(height: number, key: string) {
     if (height <= 0) return null;
-    return <tr key={key} className="virtual-spacer" aria-hidden="true" style={{ height }}><td colSpan={shown.length} style={{ padding: 0, border: "none" }} /></tr>;
+    return <tr key={key} className="virtual-spacer" aria-hidden="true" style={{ height }}><td colSpan={total_cols} style={{ padding: 0, border: "none" }} /></tr>;
+  }
+
+  function toggle_group(key: string): void {
+    const current = props.collapsed_groups ?? [];
+    const next = current.includes(key) ? current.filter((each) => each !== key) : [...current, key];
+    props.on_collapsed_groups_change?.(next);
   }
 
   function draw_line(line: Line<Row>) {
     if (line.kind === "row") return body_row(line.row, line.key);
     const group = line.group;
+    const is_collapsed = Boolean(collapsed_group_set?.has(group.key));
+    const can_drop_here = Boolean(props.on_group_drop) && (props.can_drop_on_group ? props.can_drop_on_group(group) : row_dragging);
+    const class_name = ["group-row", group.class_name, group_drop === group.key && "drop-inside"].filter(Boolean).join(" ");
     return (
-      <tr key={`group ${group.key}`} className={group.class_name ? `group-row ${group.class_name}` : "group-row"}>
-        <th scope="colgroup" colSpan={shown.length}>{group.label}</th>
+      <tr
+        key={`group ${group.key}`}
+        className={class_name}
+        onDragOver={
+          props.on_group_drop
+            ? (event) => {
+                if (!can_drop_here) {
+                  if (group_drop === group.key) set_group_drop(null);
+                  return;
+                }
+                event.preventDefault();
+                if (group_drop !== group.key) set_group_drop(group.key);
+              }
+            : undefined
+        }
+        onDragLeave={props.on_group_drop ? () => { if (group_drop === group.key) set_group_drop(null); } : undefined}
+        onDrop={
+          props.on_group_drop
+            ? (event) => {
+                set_group_drop(null);
+                if (!can_drop_here) return;
+                event.preventDefault();
+                props.on_group_drop!(group, event);
+              }
+            : undefined
+        }
+      >
+        <th scope="colgroup" colSpan={total_cols}>
+          {props.on_collapsed_groups_change && (
+            <button
+              type="button"
+              className="icon tree-toggle"
+              aria-expanded={!is_collapsed}
+              aria-label={is_collapsed ? "Expand" : "Collapse"}
+              onClick={() => toggle_group(group.key)}
+            >
+              {is_collapsed ? "▸" : "▾"}
+            </button>
+          )}
+          {group.label}
+        </th>
       </tr>
     );
   }
@@ -876,7 +1003,22 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         )}
         <table className={fill_last ? "responsive fill-last-column" : "responsive"} style={fills_by_fixed ? { tableLayout: "fixed" } : undefined}>
           {caption && <caption className="visually-hidden">{caption}</caption>}
-          <thead ref={head} onContextMenu={can_hide ? open_columns_menu : undefined}><tr>{shown.map(header)}</tr></thead>
+          <thead ref={head} onContextMenu={can_hide ? open_columns_menu : undefined}>
+            <tr>
+              {has_selection && (
+                <th className="select-col" scope="col" style={{ width: 32, minWidth: 32, maxWidth: 32 }}>
+                  <input
+                    type="checkbox"
+                    checked={all_selected}
+                    ref={(el) => { if (el) el.indeterminate = some_selected; }}
+                    onChange={toggle_select_all}
+                    aria-label="Select all"
+                  />
+                </th>
+              )}
+              {shown.map(header)}
+            </tr>
+          </thead>
           <tbody
             onFocus={() => { rows_focused.current = true; }}
             onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) rows_focused.current = false; }}
@@ -896,6 +1038,77 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       {columns_menu && <ContextMenu x={columns_menu.x} y={columns_menu.y} label="Columns" items={column_choices} on_close={() => set_columns_menu(null)} />}
     </>
   );
+}
+
+// ── Persisted table layout ───────────────────────────────────────────────────
+
+export interface TableLayoutValue {
+  sorting?: Sorting[];
+  column_order?: string[];
+  column_widths?: Record<string, number>;
+  hidden_columns?: string[];
+}
+
+export interface UseTableLayoutOptions {
+  all_columns: readonly string[];
+  default_visible?: readonly string[];
+  pinned_start?: readonly string[];
+  pinned_end?: readonly string[];
+  value: TableLayoutValue;
+  on_change: (next: TableLayoutValue) => void;
+}
+
+export interface TableLayoutProps {
+  sorting: Sorting[];
+  on_sorting_change: (next: Sorting[]) => void;
+  column_order: string[];
+  on_column_order_change: (next: string[]) => void;
+  column_widths: Record<string, number>;
+  on_column_widths_change: (next: Record<string, number>, done: boolean) => void;
+  hidden_columns: string[];
+  on_hidden_columns_change: (next: string[]) => void;
+}
+
+// Manages DataTable sorting, column order (preserving pinned start/end columns and merging new ones), live draft
+// column widths during resize (committing on release), and hidden columns against a persisted layout value.
+export function use_table_layout({
+  all_columns,
+  default_visible,
+  pinned_start = [],
+  pinned_end = [],
+  value,
+  on_change,
+}: UseTableLayoutOptions): TableLayoutProps {
+  const [widths, set_widths] = useState<Record<string, number>>(value.column_widths ?? {});
+
+  useEffect(() => {
+    set_widths(value.column_widths ?? {});
+  }, [value.column_widths]);
+
+  const pinned = useMemo(() => new Set([...pinned_start, ...pinned_end]), [pinned_start, pinned_end]);
+  const movable_ids = useMemo(() => all_columns.filter((id) => !pinned.has(id)), [all_columns, pinned]);
+  const saved_order = (value.column_order ?? []).filter((id) => movable_ids.includes(id));
+  const column_order = [...pinned_start, ...ordered_columns(saved_order, movable_ids), ...pinned_end];
+
+  const hidden_columns = value.hidden_columns
+    ? value.hidden_columns.filter((id) => !pinned.has(id) && all_columns.includes(id))
+    : default_visible
+      ? all_columns.filter((id) => !pinned.has(id) && !default_visible.includes(id))
+      : [];
+
+  return {
+    sorting: value.sorting ?? [],
+    on_sorting_change: (next) => on_change({ ...value, sorting: next }),
+    column_order,
+    on_column_order_change: (next) => on_change({ ...value, column_order: next.filter((id) => !pinned.has(id)) }),
+    column_widths: widths,
+    on_column_widths_change: (next, done) => {
+      set_widths(next);
+      if (done) on_change({ ...value, column_widths: next });
+    },
+    hidden_columns,
+    on_hidden_columns_change: (next) => on_change({ ...value, hidden_columns: next.filter((id) => !pinned.has(id)) }),
+  };
 }
 
 // ── Pages ────────────────────────────────────────────────────────────────────

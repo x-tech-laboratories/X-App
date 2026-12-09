@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ContextMenus } from "../src/web/react/menus.tsx";
-import { TagSidebar, type SidebarTag, type SidebarTagGroup } from "../src/web/react/tag_sidebar.tsx";
+import { DataTable } from "../src/web/react/table.tsx";
+import { tag_group_columns, TagSidebar, type SidebarTag, type SidebarTagGroup } from "../src/web/react/tag_sidebar.tsx";
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -89,4 +90,36 @@ test("TagSidebar renders groups and tags with counts, rule badge, quick-add, mul
   expect(on_edit_group).toHaveBeenCalledWith(groups[0]);
   fireEvent.doubleClick(within(tree).getByText("Work"));
   expect(on_edit_tag).toHaveBeenCalledWith(tags[0]);
+});
+
+test("tag_group_columns builds one sortable, chip-rendering DataTable column per tag group", () => {
+  interface Row {
+    id: string;
+    title: string;
+    tag_ids: string[];
+  }
+  const rows: Row[] = [
+    { id: "r1", title: "Alpha", tag_ids: ["t1"] },
+    { id: "r2", title: "Beta", tag_ids: [] },
+  ];
+  const group_cols = tag_group_columns<Row, SidebarTagGroup>({
+    groups,
+    tags_for: (row, group) => tags.filter((tag) => tag.group_id === group.id && row.tag_ids.includes(tag.id)),
+  });
+  expect(group_cols.map((col) => col.id)).toEqual(["group:g1", "group:g2"]);
+  expect(group_cols[0]!.sort!(rows[0]!)).toBe("work");
+  expect(group_cols[0]!.text!(rows[0]!)).toBe("Work");
+  expect(group_cols[0]!.text!(rows[1]!)).toBe("");
+
+  render(
+    <DataTable
+      columns={[{ id: "title", label: "Title", cell: (row) => row.title }, ...group_cols]}
+      rows={rows}
+      row_key={(row) => row.id}
+    />,
+  );
+  const table = screen.getByRole("table");
+  expect(within(table).getByRole("columnheader", { name: "Area" })).toBeTruthy();
+  expect(within(table).getByRole("columnheader", { name: "Filters" })).toBeTruthy();
+  expect(within(table).getByText("💼 Work")).toBeTruthy();
 });

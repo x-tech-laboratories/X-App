@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftIcon, Icon } from "./icons.tsx";
 
 // ── Tree fold buttons ────────────────────────────────────────────────────────
@@ -86,4 +86,113 @@ export function create_return_memory(matches: (hash: string) => boolean, fallbac
     },
     get: () => last,
   };
+}
+
+// ── Multi-selection & bulk actions ───────────────────────────────────────────
+
+export interface SelectionState {
+  selected: ReadonlySet<string>;
+  set_selected: (next: ReadonlySet<string>) => void;
+  toggle: (key: string, shift?: boolean) => void;
+  select_all: () => void;
+  clear: () => void;
+  count: number;
+  all_selected: boolean;
+}
+
+// Manages multi-selection with Shift+click range selection across an ordered list of visible keys, pruning hidden keys.
+export function use_selection(visible_keys: readonly string[]): SelectionState {
+  const [raw, set_raw] = useState<ReadonlySet<string>>(() => new Set());
+  const last_key = useRef<string | null>(null);
+  const visible_set = useMemo(() => new Set(visible_keys), [visible_keys]);
+
+  const selected = useMemo(() => {
+    if (raw.size === 0) return raw;
+    let changed = false;
+    for (const key of raw) {
+      if (!visible_set.has(key)) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return raw;
+    const next = new Set<string>();
+    for (const key of raw) if (visible_set.has(key)) next.add(key);
+    return next;
+  }, [raw, visible_set]);
+
+  const set_selected = useCallback((next: ReadonlySet<string>) => {
+    set_raw(new Set(next));
+  }, []);
+
+  const toggle = useCallback(
+    (key: string, shift = false) => {
+      const anchor = last_key.current;
+      last_key.current = key;
+      set_raw((current) => {
+        const next = new Set(current);
+        if (shift && anchor) {
+          const from = visible_keys.indexOf(anchor);
+          const to = visible_keys.indexOf(key);
+          if (from !== -1 && to !== -1) {
+            const [lo, hi] = from < to ? [from, to] : [to, from];
+            for (let index = lo; index <= hi; index++) next.add(visible_keys[index]!);
+            return next;
+          }
+        }
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    },
+    [visible_keys],
+  );
+
+  const select_all = useCallback(() => {
+    set_raw(new Set(visible_keys));
+  }, [visible_keys]);
+
+  const clear = useCallback(() => {
+    set_raw(new Set());
+    last_key.current = null;
+  }, []);
+
+  return {
+    selected,
+    set_selected,
+    toggle,
+    select_all,
+    clear,
+    count: selected.size,
+    all_selected: visible_keys.length > 0 && selected.size === visible_keys.length,
+  };
+}
+
+export interface BulkActionBarProps {
+  count: number;
+  total?: number;
+  on_select_all?: () => void;
+  on_clear: () => void;
+  label?: string;
+  children?: ReactNode;
+}
+
+// Toolbar shown while one or more rows are selected, pairing the app's bulk actions with Select all and Clear.
+export function BulkActionBar({ count, total, on_select_all, on_clear, label = "Bulk actions", children }: BulkActionBarProps) {
+  if (count === 0) return null;
+  const can_select_all = on_select_all !== undefined && (total === undefined || count < total);
+  return (
+    <div className="bulk-action-bar" role="region" aria-label={label}>
+      <strong className="bulk-action-count">{count} selected</strong>
+      {children}
+      {can_select_all && (
+        <button type="button" onClick={on_select_all}>
+          Select all
+        </button>
+      )}
+      <button type="button" onClick={on_clear}>
+        Clear
+      </button>
+    </div>
+  );
 }
