@@ -20,6 +20,11 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
   (Halon has `.tone-bad` text but no row background for a failed row), and a generic "linked source" table — each row an
   outside source with its direction, a last-sync `Age`, a `StatusPill` with the error on hover, and Sync now / Change /
   Remove — that X-Media-Tracker's sources and X-Backups' repositories could share.
+- From X-Tasks (2026-12-09): named saved views per view. X-Tasks' `src/web/saved_views.ts` and `SavedViewPicker.tsx`
+  keep any number of named `{ sort, filters, grouping }` sets per view key (synced), with the one open per view kept on
+  the device, a draft of unsaved changes, and a header picker (Default plus the saved ones, Save view, and a menu with
+  Save as new, Rename, Revert and Delete). Generic over the state it stores, it would pair with `use_table_layout`
+  (see the CODEX entry above) for X-Media-Tracker's and X-Budget's tables.
 - From WPE-Node (2026-12-04): four jobs X-App does by touching the OS itself should go through the platform's driver, so a desktop shell such as X-DE can own them: starting and supervising the daemon (`local_daemon.ts` `start_daemon` spawns `<app> --daemon`), starting at login (`autostart.ts` writes `~/.config/autostart`), idle time (`idle_watch.ts`) and the tray (`electron/tray.ts`). `run_desktop` already takes `start_daemon`, `set_autostart`, `tray` and `show_notice` as options, so the seam exists: standalone keeps today's behaviour, and X-DE answers them itself (the daemon as a worker it supervises, autostart in its lifecycle, its own idle, tray rows in its shell). The desktop modules stay written against Electron's API, since they must keep working on Electron and Capacitor.
 - From X-Tasks on the PinePhone (2026-12-05): load the system TLS certificates lazily, on the first TLS use. `trust_certificates` in `certificates.js`, called from `run_desktop`, takes about 0.5 s of startup there.
 - From WPE-Node (2026-12-05): `webview_package` reuses native modules rebuilt for Electron's ABI, which fail under WPE-Node's plain Node (X-Control's `usocket`). The WPE-Node package should rebuild them for the Node it runs on.
