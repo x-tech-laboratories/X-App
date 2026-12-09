@@ -1,4 +1,4 @@
-// Small SVG charts: lines or dots over time with a moving average, bars, meters, a donut, a timeline, sparklines, a pass/fail strip, a gauge ring, a donut tile, a share bar and a treemap, colored from Halon's tokens.
+// Small SVG charts: lines or dots over time with a moving average, bars, meters, a donut, a timeline, sparklines, a pass/fail strip, a day grid, a gauge ring, a donut tile, a share bar and a treemap, colored from Halon's tokens.
 
 import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
@@ -505,6 +505,52 @@ export function Strip({ title, cells }: { title: string; cells: Cell[] }) {
         ))}
       </div>
     </figure>
+  );
+}
+
+// ── Day grid ─────────────────────────────────────────────────────────────────
+
+export type DayState = "pass" | "warn" | "fail" | "none";
+
+export interface DayCell {
+  state: DayState;
+  // What the day held, shown on hover, such as "2 archives, 1 failed run".
+  title: string;
+}
+
+export interface DayRow {
+  label: string;
+  href: string | null;
+  // One cell per day, in the order of the grid's days.
+  cells: DayCell[];
+}
+
+// One row per item and one cell per day, oldest on the left, such as each repository's backups over the last 30 days;
+// the axis names the first, middle and last day.
+export function DayGrid({ title, days, rows, legend, message }: { title: string; days: string[]; rows: DayRow[]; legend?: Legend; message: string }) {
+  if (rows.length === 0 || days.length === 0) return <EmptyChart title={title} message={message} />;
+  const axis = [days[0], days.length > 2 ? days[Math.floor((days.length - 1) / 2)] : null, days.length > 1 ? days.at(-1)! : null].filter((day) => day !== null);
+  return (
+    <Figure title={title} legend={legend ?? []}>
+      <ul className="day-grid" style={{ "--days": days.length } as CSSProperties}>
+        <li aria-hidden="true">
+          <span className="day-grid-label" />
+          <div className="day-grid-axis">{axis.map((day, index) => <span key={index}>{day}</span>)}</div>
+        </li>
+        {rows.map((row, index) => (
+          <li key={index}>
+            {row.href ? <a className="day-grid-label" href={row.href}>{row.label}</a> : <span className="day-grid-label">{row.label}</span>}
+            <div className="day-grid-cells">
+              {days.map((day, column) => {
+                const cell = row.cells[column] ?? { state: "none", title: "" };
+                const text = `${row.label}, ${day}${cell.title ? `: ${cell.title}` : ""}`;
+                return <span key={column} className={`cell cell-${cell.state}`} title={text} aria-label={text} />;
+              })}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Figure>
   );
 }
 

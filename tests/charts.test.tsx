@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { BarChart, ChartFill, Donut, DonutTile, donut_tile_dash, Gauge, gauge_dash, LineChart, Meters, moving_average, ShareBar, Sparkline, squarify, StackedBarChart, Strip, Timeline, Treemap } from "../src/web/react/charts.tsx";
+import { BarChart, ChartFill, DayGrid, Donut, DonutTile, donut_tile_dash, Gauge, gauge_dash, LineChart, Meters, moving_average, ShareBar, Sparkline, squarify, StackedBarChart, Strip, Timeline, Treemap } from "../src/web/react/charts.tsx";
 
 afterEach(cleanup);
 
@@ -206,6 +206,31 @@ test("a strip colors each cell by its verdict", () => {
   const { container } = render(<Strip title="Builds" cells={[{ label: "1", ok: true }, { label: "2", ok: false }, { label: "3", ok: null }]} />);
 
   expect([...container.querySelectorAll(".cell")].map((cell) => cell.className)).toEqual(["cell cell-pass", "cell cell-fail", "cell cell-none"]);
+});
+
+test("a day grid gives each row one cell per day, named by row, day and what it held", () => {
+  render(
+    <DayGrid title="Last 3 days" days={["1 Dec", "2 Dec", "3 Dec"]} message="Nothing yet."
+      rows={[
+        { label: "home", href: "#/home", cells: [{ state: "pass", title: "1 archive" }, { state: "fail", title: "1 failed run" }, { state: "none", title: "" }] },
+        { label: "media", href: null, cells: [{ state: "warn", title: "1 archive, 1 failed run" }] },
+      ]} />,
+  );
+
+  expect(screen.getByRole("link", { name: "home" }).getAttribute("href")).toBe("#/home");
+  expect(screen.getByLabelText("home, 1 Dec: 1 archive").className).toBe("cell cell-pass");
+  expect(screen.getByLabelText("home, 2 Dec: 1 failed run").className).toBe("cell cell-fail");
+  expect(screen.getByLabelText("home, 3 Dec").className).toBe("cell cell-none");
+  expect(screen.getByLabelText("media, 1 Dec: 1 archive, 1 failed run").className).toBe("cell cell-warn");
+  // A row with fewer cells than days shows the missing days empty.
+  expect(screen.getByLabelText("media, 3 Dec").className).toBe("cell cell-none");
+  expect(screen.getByText("2 Dec")).toBeTruthy();
+});
+
+test("a day grid with no rows says so", () => {
+  render(<DayGrid title="Last 30 days" days={["1 Dec"]} rows={[]} message="No repositories yet." />);
+
+  expect(screen.getByText("No repositories yet.")).toBeTruthy();
 });
 
 // ════════════════════════════════════════════════════════════════════════════
