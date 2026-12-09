@@ -2,10 +2,10 @@
 import "../src/web/react/test_stubs.ts";
 
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
-import { Profiler } from "react";
+import { Profiler, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DataTable, type Sorting, type TableColumn } from "../src/web/react/table.tsx";
+import { DataTable, use_table_layout, type RowGroup, type Sorting, type TableColumn, type TableLayoutValue } from "../src/web/react/table.tsx";
 import { move_column, ordered_columns, sort_after_click, sorted_rows, sorted_tree, type SortableColumn } from "../src/web/tables.ts";
 
 afterEach(cleanup);
@@ -624,5 +624,173 @@ describe("wrap class", () => {
     const { container } = render(<DataTable columns={columns} rows={[]} wrap_class="fit" single_line />);
 
     expect(container.querySelector(".table-wrap")!.className).toBe("table-wrap single-line fit");
+  });
+});
+
+describe("collapsible groups and group-row drop", () => {
+  it("toggles group rows via collapsed_groups and fires on_group_drop when a dragged row lands on a group", () => {
+    const grouped: RowGroup<Task>[] = [
+      { key: "g1", label: "First", rows: [tasks[0]!, tasks[1]!] },
+      { key: "g2", label: "Second", rows: [tasks[2]!] },
+    ];
+    const dropped = vi.fn();
+
+    function Host() {
+      const [collapsed, set_collapsed] = useState<string[]>([]);
+      return (
+        <DataTable
+          columns={columns}
+          rows={[]}
+          groups={grouped}
+          row_key={(row) => row.id}
+          collapsed_groups={collapsed}
+          on_collapsed_groups_change={set_collapsed}
+          on_row_drag_start={() => {}}
+          can_drop_on_group={(group) => group.key === "g2"}
+          on_group_drop={dropped}
+        />
+      );
+    }
+
+    render(<Host />);
+    expect(screen.getByText("Bake")).toBeTruthy();
+
+    // Collapse group First.
+    const collapse_btns = screen.getAllByRole("button", { name: "Collapse" });
+    fireEvent.click(collapse_btns[0]!);
+    expect(screen.queryByText("Bake")).toBeNull();
+    // Expand it again.
+    fireEvent.click(screen.getByRole("button", { name: "Expand" }));
+    expect(screen.getByText("Bake")).toBeTruthy();
+
+    // Drag a row onto Second (allowed) and First (disallowed).
+    const src = screen.getByText("Bake").closest("tr")!;
+    const first_hdr = screen.getByText("First").closest("tr")!;
+    const second_hdr = screen.getByText("Second").closest("tr")!;
+    fireEvent.dragStart(src);
+    fireEvent.dragOver(first_hdr);
+    fireEvent.drop(first_hdr);
+    expect(dropped).not.toHaveBeenCalled();
+
+    fireEvent.dragOver(second_hdr);
+    expect(second_hdr.className).toContain("drop-inside");
+    fireEvent.drop(second_hdr);
+    fireEvent.dragEnd(src);
+    expect(dropped).toHaveBeenCalledTimes(1);
+    expect(dropped.mock.calls[0]![0].key).toBe("g2");
+  });
+});
+
+describe("built-in multi-selection", () => {
+  it("supports row checkboxes, Select all / indeterminate, Ctrl+click toggle, and Shift+click range selection", () => {
+    const clicked = vi.fn();
+    function Host() {
+      const [selected, set_selected] = useState<ReadonlySet<string>>(() => new Set());
+      return (
+        <DataTable
+          columns={columns}
+          rows={tasks}
+          row_key={(row) => row.id}
+          row_label={(row) => row.title}
+          selected_keys={selected}
+          on_selected_keys_change={set_selected}
+          on_row_click={clicked}
+        />
+      );
+    }
+
+    render(<Host />);
+    // Plain click with nothing selected invokes on_row_click.
+    fireEvent.click(screen.getByText("Bake").closest("tr")!);
+    expect(clicked).toHaveBeenCalledTimes(1);
+
+    // Checkbox selects one row; Select all becomes indeterminate.
+    const select_all = screen.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement;
+    const first_cb = screen.getByRole("checkbox", { name: "Select Bake" }) as HTMLInputElement;
+    fireEvent.click(first_cb);
+    expect(first_cb.checked).toBe(true);
+    expect(select_all.indeterminate).toBe(true);
+
+    // Shift+click on third row selects rows 1..3.
+    fireEvent.click(screen.getByText("Clean").closest("tr")!, { shiftKey: true });
+    expect(select_all.checked).toBe(true);
+    expect(clicked).toHaveBeenCalledTimes(1);
+
+    // Clicking Select all when all are selected clears selection.
+    fireEvent.click(select_all);
+    expect(first_cb.checked).toBe(false);
+    // Clicking Select all again selects all rows.
+    fireEvent.click(select_all);
+    expect(first_cb.checked).toBe(true);
+  });
+});
+
+describe("use_table_layout", () => {
+  it("merges saved order with new columns while keeping pinned columns fixed and commits widths on release", () => {
+    const saved: TableLayoutValue[] = [];
+    function Host() {
+      const [value, set_value] = useState<TableLayoutValue>({
+        column_order: ["priority"],
+        column_widths: { title: 220 },
+      });
+      const layout = use_table_layout({
+        all_columns: ["title", "priority", "status", "actions"],
+        default_visible: ["title", "priority", "actions"],
+        pinned_start: ["title"],
+        pinned_end: ["actions"],
+        value,
+        on_change: (next) => {
+          saved.push(next);
+          set_value(next);
+        },
+      });
+      return (
+        <div>
+          <span data-testid="order">{layout.column_order.join(",")}</span>
+          <span data-testid="hidden">{layout.hidden_columns.join(",")}</span>
+          <span data-testid="width">{layout.column_widths.title ?? 0}</span>
+          <button type="button" onClick={() => layout.on_column_widths_change({ title: 300 }, false)}>
+            Drag
+          </button>
+          <button type="button" onClick={() => layout.on_column_widths_change({ title: 320 }, true)}>
+            Release
+          </button>
+          <button type="button" onClick={() => layout.on_column_order_change(["title", "status", "priority", "actions"])}>
+            Reorder
+          </button>
+          <button type="button" onClick={() => layout.on_hidden_columns_change(["title", "priority"])}>
+            Hide
+          </button>
+          <button type="button" onClick={() => layout.on_sorting_change([{ key: "priority", descending: true }])}>
+            Sort
+          </button>
+        </div>
+      );
+    }
+
+    render(<Host />);
+    expect(screen.getByTestId("order").textContent).toBe("title,priority,status,actions");
+    expect(screen.getByTestId("hidden").textContent).toBe("status");
+    expect(screen.getByTestId("width").textContent).toBe("220");
+
+    // Drag updates live draft without calling on_change; release commits.
+    fireEvent.click(screen.getByRole("button", { name: "Drag" }));
+    expect(screen.getByTestId("width").textContent).toBe("300");
+    expect(saved).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Release" }));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.column_widths).toEqual({ title: 320 });
+
+    // Reorder strips pinned start/end ids when saving.
+    fireEvent.click(screen.getByRole("button", { name: "Reorder" }));
+    expect(saved[1]!.column_order).toEqual(["status", "priority"]);
+
+    // Hide strips pinned ids when saving.
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(saved[2]!.hidden_columns).toEqual(["priority"]);
+
+    // Sort persists sorting.
+    fireEvent.click(screen.getByRole("button", { name: "Sort" }));
+    expect(saved[3]!.sorting).toEqual([{ key: "priority", descending: true }]);
   });
 });
