@@ -79,6 +79,9 @@ export interface PeerExchangeRequest {
   // Set when the changes make the other's data match this device's, as after a restore, so it keeps a copy first.
   replaces: boolean;
   peers: PeerRecord[];
+  // The migration step each owner of this device's data has run, so devices keeping it in different layouts stop
+  // before trading changes; absent from a device older than this check.
+  schema?: Record<string, number>;
 }
 
 export interface PeerExchangeResponse {
@@ -87,6 +90,7 @@ export interface PeerExchangeResponse {
   changes: SyncChange[];
   up_to_seq: number;
   peers: PeerRecord[];
+  schema?: Record<string, number>;
 }
 
 export interface PeerSnapshot {

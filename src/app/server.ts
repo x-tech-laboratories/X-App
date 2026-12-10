@@ -517,6 +517,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
 
   const sync = app.sync === false ? null : create_sync_peer({
     app: app.id,
+    require_peer_schema: app.require_peer_schema === true,
     engine: app.sync_engine,
     database: opened.database,
     storage: file_sync_storage({ file: join(dirname(database_path), "sync-peers.json"), back_up_before_replace: opened.back_up }),

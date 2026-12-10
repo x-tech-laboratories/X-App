@@ -94,6 +94,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // This computer is one sync peer among the devices, reaching out to the ones it is paired with.
   const sync = create_sync_peer({
     app: app.id,
+    require_peer_schema: app.require_peer_schema === true,
     engine: app.sync_engine,
     database: opened.database,
     storage: file_sync_storage({ file: join(profile, "sync-peers.json"), back_up_before_replace: opened.back_up }),

@@ -210,6 +210,9 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // False for an app whose one server is the only copy of its data, such as one watching other machines: the server
   // keeps no sync peer and Settings shows no Sync section.
   sync?: boolean;
+  // Refuse to sync with a device too old to say which migration steps it has run, for a release whose layout such a
+  // device would sync wrongly; devices that say are always compared, and one keeping an older layout refused.
+  require_peer_schema?: boolean;
   // Tokens a server's config declares under this key, each taking one of these scopes, as server/declared_tokens reads
   // them, so a script's or a scraper's token can live in a NixOS config.
   declared_tokens?: { key: string; scopes: Record<string, ScopeSpec>; limit_key?: string };
