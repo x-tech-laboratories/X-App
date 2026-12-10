@@ -99,4 +99,25 @@ describe("a page with dashboards", () => {
     expect(screen.getByText("The month")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Jobs" })).toBeNull();
   });
+
+  it("shows a subpage's own dashboards on the subpage's route, or the first subpage's on the page's", async () => {
+    const parent: AppPage = {
+      id: "books",
+      label: "Books",
+      children: [{ id: "goals", label: "Goals", dashboard: declared }, { id: "library", label: "Library" }],
+      view: (parts) => <p>{parts[0] ?? "goals"}</p>,
+    };
+    render(<>{with_dashboards(parent, ["goals"], "x-test", null)}</>);
+    await screen.findByRole("button", { name: "Jobs" });
+    cleanup();
+    render(<>{with_dashboards(parent, [], "x-test", null)}</>);
+    await screen.findByRole("button", { name: "Jobs" });
+    cleanup();
+    render(<>{with_dashboards(parent, ["library"], "x-test", null)}</>);
+    expect(screen.getByText("library")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Jobs" })).toBeNull();
+    cleanup();
+    render(<>{with_dashboards(parent, ["goals", "2026"], "x-test", null)}</>);
+    expect(screen.queryByRole("button", { name: "Jobs" })).toBeNull();
+  });
 });

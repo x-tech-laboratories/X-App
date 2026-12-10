@@ -69,6 +69,9 @@ export interface AppPage {
 export interface AppSubpage {
   id: string;
   label: string;
+  // Dashboards each person arranges on this page of the page's own, such as #/books/goals, kept apart from the page's
+  // as <page>/<subpage>; the page's view draws the subpage, so "inline" suits it best, under the subpage's heading.
+  dashboard?: PageDashboard;
 }
 
 // What the app shows around its pages, worked out by a hook from the route: content under the sidebar's rows, such as
