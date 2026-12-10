@@ -23,7 +23,7 @@ import type { PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { apply_density, read_density } from "./density.tsx";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_data, use_settings } from "./page.ts";
-import { PageDashboardsProvider, PageDashboardsView } from "./page_dashboards.tsx";
+import { PageDashboardsProvider, PageDashboardsView, type PageDashboard } from "./page_dashboards.tsx";
 import type { AccountPrefsClient } from "../../web/react/account_prefs.ts";
 import { SettingsView, type AppPage, type AppPages, type AppSubpage } from "./settings_page.tsx";
 
@@ -127,14 +127,25 @@ function use_default_page(pages: AppPages): string | null {
   if (chosen.status === "loading" && chosen.data === null) return null;
   return pages.pages.some((each) => each.id === chosen.data) ? String(chosen.data) : fallback;
 }
-// A page's view with its dashboards above it, below it, where it puts them or in its place, on its main route.
-// A page's view with its dashboards above it, or in its place, on its main route.
+// Whose dashboards a route shows and the id they are kept under: the page's own on its main route, or those of the
+// subpage the route names, or of its first subpage when the page has none of its own.
+function dashboard_owner(shown: AppPage, rest: string[]): { id: string; dashboard: PageDashboard } | null {
+  if (rest.length === 0 && shown.dashboard) return { id: shown.id, dashboard: shown.dashboard };
+  if (rest.length > 1 || !shown.children || shown.children.length < 2) return null;
+  const child = rest.length === 0 ? shown.children[0] : shown.children.find((each) => each.id === rest[0]);
+  return child?.dashboard ? { id: `${shown.id}/${child.id}`, dashboard: child.dashboard } : null;
+}
+
+// A page's view with its dashboards above it, below it, where it puts them or in its place, on its main route or a
+// subpage's.
 export function with_dashboards(shown: AppPage, rest: string[], app_id: string, client: AccountPrefsClient | null): React.ReactNode {
-  if (!shown.dashboard || rest.length > 0) return shown.view(rest);
-  const dashboards = <div className="page"><PageDashboardsView app_id={app_id} page_id={shown.id} dashboard={shown.dashboard} client={client} /></div>;
-  if (shown.dashboard.place === "inline") return <PageDashboardsProvider dashboards={<PageDashboardsView app_id={app_id} page_id={shown.id} dashboard={shown.dashboard} client={client} />}>{shown.view(rest)}</PageDashboardsProvider>;
-  if (shown.dashboard.place === "only") return dashboards;
-  if (shown.dashboard.place === "below") return <>{shown.view(rest)}{dashboards}</>;
+  const owner = dashboard_owner(shown, rest);
+  if (!owner) return shown.view(rest);
+  const view = <PageDashboardsView app_id={app_id} page_id={owner.id} dashboard={owner.dashboard} client={client} />;
+  const dashboards = <div className="page">{view}</div>;
+  if (owner.dashboard.place === "inline") return <PageDashboardsProvider dashboards={view}>{shown.view(rest)}</PageDashboardsProvider>;
+  if (owner.dashboard.place === "only") return dashboards;
+  if (owner.dashboard.place === "below") return <>{shown.view(rest)}{dashboards}</>;
   return <>{dashboards}{shown.view(rest)}</>;
 }
 
