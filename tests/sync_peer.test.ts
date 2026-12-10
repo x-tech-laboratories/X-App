@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { migrate, type SqlDatabase } from "../src/sql.ts";
 import { create_sync_engine } from "../src/sync_engine.ts";
 import { put_file, type SyncFileStore } from "../src/sync_files.ts";
-import { create_sync_peer, normalise_address, sync_device_methods, type SyncPeer, type SyncPeerOptions } from "../src/sync_peer.ts";
+import { create_sync_peer, normalise_address, schema_problem, sync_device_methods, type SyncPeer, type SyncPeerOptions } from "../src/sync_peer.ts";
 import { peer_device_header, peer_key_header, type PeerIdentity, type PeerRecord, type PeerStorage } from "../src/sync_protocol.ts";
 import { encode_pairing_offer, open_sealed, seal } from "../src/sync_seal.ts";
 
@@ -186,6 +186,35 @@ describe("sync peer group", () => {
     const status = await phone.peer.sync_now();
     expect(status.state).toBe("offline");
     expect(status.error).toContain("ECONNREFUSED");
+  });
+});
+
+describe("sync peer schema", () => {
+  it("refuses to trade changes with a device keeping its data in another layout until both have run the same steps", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const phone = device(network, "Phone", null);
+    for (const each of [desktop, phone]) migrate(each.database, ["CREATE TABLE notes (id TEXT PRIMARY KEY)"], { owner: "notes" });
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    migrate(desktop.database, ["CREATE TABLE notes (id TEXT PRIMARY KEY)", "ALTER TABLE notes ADD COLUMN body TEXT"], { owner: "notes" });
+    desktop.database.exec("INSERT INTO lists VALUES ('l1', 'After the upgrade')");
+    const status = await phone.peer.sync_now();
+    expect(status.peers[0]!.error).toBe("Desktop refused: Phone keeps its data in an older layout; update it to sync");
+    expect(names(phone.database)).toEqual([]);
+
+    migrate(phone.database, ["CREATE TABLE notes (id TEXT PRIMARY KEY)", "ALTER TABLE notes ADD COLUMN body TEXT"], { owner: "notes" });
+    await phone.peer.sync_now();
+    expect(names(phone.database)).toEqual(["After the upgrade"]);
+  });
+
+  it("says which side is behind, and refuses a device that sends no schema only when asked to", () => {
+    expect(schema_problem({ notes: 2 }, { notes: 1 }, "Phone", false)).toBe("Phone keeps its data in an older layout; update it to sync");
+    expect(schema_problem({ notes: 1 }, { notes: 2 }, "Phone", false)).toBe("this device keeps its data in an older layout than Phone; update it to sync");
+    expect(schema_problem({ notes: 1 }, { notes: 1, tags: 1 }, "Phone", false)).toBe("this device keeps its data in an older layout than Phone; update it to sync");
+    expect(schema_problem({ notes: 1 }, { notes: 1 }, "Phone", true)).toBeNull();
+    expect(schema_problem({ notes: 1 }, undefined, "Phone", false)).toBeNull();
+    expect(schema_problem({ notes: 1 }, undefined, "Phone", true)).toBe("Phone runs an older version of the app; update it to sync");
   });
 });
 

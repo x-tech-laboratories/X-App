@@ -58,6 +58,9 @@ export interface SyncPeerOptions {
   pairing_code_ms?: number;
   // How far apart two devices' clocks may be before their calls are refused as stale.
   clock_skew_ms?: number;
+  // Refuse a device that does not say which migration steps it has run, as one older than the schema check, such as
+  // after a release whose layout such a device would sync wrongly.
+  require_peer_schema?: boolean;
 }
 
 // A call as the listening side hands it over, from any transport.
@@ -102,6 +105,28 @@ const longest_wait_ms = 30_000;
 const files_in_flight = 4;
 
 // fetch reports every network problem as "fetch failed", so the reason underneath is shown with it.
+// The migration step each owner of the data has run, from `migrate`'s schema_versions; none before any has run.
+export function schema_of(database: SqlDatabase): Record<string, number> {
+  try {
+    const rows = database.prepare("SELECT owner, version FROM schema_versions").all() as { owner: string; version: number }[];
+    return Object.fromEntries(rows.map((row) => [row.owner, Number(row.version)]));
+  } catch {
+    return {};
+  }
+}
+
+// Why two devices keeping their data in different layouts cannot trade changes, in plain words; null when they can.
+// An owner one device lacks counts as not yet run there.
+export function schema_problem(mine: Record<string, number>, theirs: Record<string, number> | undefined, name: string, required: boolean): string | null {
+  if (theirs === undefined || theirs === null || typeof theirs !== "object") return required ? `${name} runs an older version of the app; update it to sync` : null;
+  const owners = new Set([...Object.keys(mine), ...Object.keys(theirs)]);
+  const behind = [...owners].some((owner) => (Number(theirs[owner]) || 0) < (mine[owner] ?? 0));
+  const ahead = [...owners].some((owner) => (Number(theirs[owner]) || 0) > (mine[owner] ?? 0));
+  if (behind) return `${name} keeps its data in an older layout; update it to sync`;
+  if (ahead) return `this device keeps its data in an older layout than ${name}; update it to sync`;
+  return null;
+}
+
 function describe_failure(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   const cause = error.cause instanceof Error ? error.cause.message : "";
@@ -317,9 +342,12 @@ export function create_sync_peer(options: SyncPeerOptions) {
       up_to_seq: outgoing.up_to_seq,
       replaces,
       peers: group(),
+      schema: schema_of(opened),
     };
     const { result } = await call(peer, "exchange", request);
     if (!is_change_list(result.changes)) throw new PeerRefused(`${peer.name} sent changes this device cannot read`);
+    const problem = schema_problem(request.schema!, result.schema, peer.name, options.require_peer_schema === true);
+    if (problem) throw new PeerRefused(problem);
 
     const applied = engine.apply_changes(opened, result.changes);
     // A device whose counter started again, as after its own restore, gets every change once more.
@@ -470,8 +498,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (!is_change_list(args.changes) || typeof args.site !== "string" || typeof args.generation !== "string" || typeof args.up_to_seq !== "number") {
         throw new CallRefused("send site, generation, cursor and a list of changes");
       }
-      if (args.replaces) await storage.back_up_before_replace();
       const opened = database();
+      const mine = schema_of(opened);
+      const problem = schema_problem(mine, args.schema, find_peer(from.device)?.name ?? "that device", options.require_peer_schema === true);
+      if (problem) throw new CallRefused(problem);
+      if (args.replaces) await storage.back_up_before_replace();
       const applied = engine.apply_changes(opened, args.changes);
       const state = engine.read_state(opened);
       const since = args.cursor?.generation === state.generation ? Number(args.cursor.seq) || 0 : 0;
@@ -480,7 +511,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       merge_roster(args.peers);
       if (applied > 0) options.on_remote_change?.();
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
-      return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, peers: group() } };
+      return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, peers: group(), schema: mine } };
     },
 
     snapshot: async () => {

@@ -136,7 +136,7 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   const back_up_before_replace = async () => ((await has_folder()) ? void (await kept.create()) : files.write(before_sync_file, database.export_bytes()));
   const storage = local_sync_storage({ key: `${app.id}-sync-peers`, back_up_before_replace });
   const sync = create_sync_peer({
-    app: app.id, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, on_remote_change: announce,
+    app: app.id, require_peer_schema: app.require_peer_schema === true, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, on_remote_change: announce,
     ...(synced ? { files: { store: synced, referenced: app.synced_files!.referenced } } : {}),
   });
 
