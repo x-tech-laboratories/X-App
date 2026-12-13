@@ -30,26 +30,34 @@ test("a chip in its item's colour is tinted with it and can be removed", () => {
   expect(remove).toHaveBeenCalledOnce();
 });
 
-test("every state word is in sentence case, and a word badge shows it in its one tone", () => {
+test("every state word is in sentence case, and a word badge shows it in its one tone with its detail on hover", () => {
   for (const [text] of Object.values(state_words)) expect(text === "OK" || text === sentence_case(text)).toBe(true);
 
-  render(<WordBadge word="waiting_for_agent" title="Its agent is away" />);
+  render(<WordBadge word="waiting" detail="Its host's agent is away" />);
 
-  const badge = screen.getByText("Waiting for agent");
+  const badge = screen.getByText("Waiting");
   expect(badge.className).toBe("badge tone-warn");
-  expect(badge.title).toBe("Its agent is away");
+  expect(badge.title).toBe("Its host's agent is away");
 });
 
-test("a monitor badge words a status from the shared vocabulary, and one never checked as not checked yet", () => {
+test("a monitor badge words a status from the shared vocabulary, and one never checked as not checked", () => {
   render(<><MonitorBadge status="online" /><MonitorBadge status="unavailable" /><MonitorBadge status={null} /></>);
 
   expect(screen.getByText("OK").className).toBe("badge tone-good");
   expect(screen.getByText("Unreachable").className).toBe("badge tone-warn");
-  expect(screen.getByText("Not checked yet").className).toBe("badge tone-none");
+  expect(screen.getByText("Not checked").className).toBe("badge tone-none");
 });
 
 test("a tone badge shows a state's raw name in sentence case", () => {
   render(<ToneBadge tones={{ never_enrolled: "warn" }} state="never_enrolled" />);
 
   expect(screen.getByText("Never enrolled").className).toBe("badge tone-warn");
+});
+
+test("a word badge's own text keeps the word's tone and is shown in sentence case", () => {
+  render(<><WordBadge word="waiting" text="waiting for agent" /><WordBadge word="ok" text="TLS only" /><WordBadge word="warning" text="NEEDS_KEY" /></>);
+
+  expect(screen.getByText("Waiting for agent").className).toBe("badge tone-warn");
+  expect(screen.getByText("TLS only").className).toBe("badge tone-good");
+  expect(screen.getByText("Needs key").className).toBe("badge tone-warn");
 });

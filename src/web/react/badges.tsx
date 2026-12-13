@@ -21,57 +21,60 @@ export function ToneBadge<State extends string>({ tones, state, title }: { tones
   return <Badge tone={tones[state]} title={title}>{sentence_case(state)}</Badge>;
 }
 
-// A state's raw name as words in sentence case, such as "never_enrolled" as "Never enrolled".
+// Words in sentence case: a raw name's underscores as spaces, a shouted word such as "WARNING" lowered, and the first
+// letter raised, so "never_enrolled" reads "Never enrolled" while "TLS only" and "OK" keep their capitals.
 export function sentence_case(name: string): string {
-  const words = name.replaceAll("_", " ").toLowerCase();
+  const spaced = name.replaceAll("_", " ");
+  const words = spaced.length > 3 && spaced === spaced.toUpperCase() ? spaced.toLowerCase() : spaced;
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 // ── State words ──────────────────────────────────────────────────────────────
 
-// One vocabulary of state words for every X-app: each word always in sentence case and always in one tone, so the same
-// state reads and looks the same wherever it shows. An app maps its own states onto these words; a state with no word
-// here is added here, not given a word of the app's own.
+// One vocabulary of state words for every X-app: a badge is a quick status check, so each word is short and general,
+// always in sentence case and always in one tone, and the same state reads and looks the same wherever it shows. What is
+// particular to one state, such as what a run is waiting for, goes in the badge's detail, shown on hover and read out
+// with it, or in the page around it. An app maps its own states onto these words; a missing one is added here.
 export const state_words = {
   // Green: healthy, done well or present.
   ok: ["OK", "good"],
   succeeded: ["Succeeded", "good"],
   connected: ["Connected", "good"],
   active: ["Active", "good"],
-  built_in: ["Built in", "good"],
   // Amber: needs a look.
   warning: ["Warning", "warn"],
   unreachable: ["Unreachable", "warn"],
-  never_enrolled: ["Never enrolled", "warn"],
-  waiting_for_agent: ["Waiting for agent", "warn"],
-  proposed: ["Proposed", "warn"],
+  waiting: ["Waiting", "warn"],
+  not_set_up: ["Not set up", "warn"],
   // Red: broken or gone.
   failed: ["Failed", "bad"],
   error: ["Error", "bad"],
   critical: ["Critical", "bad"],
   offline: ["Offline", "bad"],
   lost: ["Lost", "bad"],
-  // Blue: under way.
+  // Blue: under way, or put forward and awaiting a decision.
   running: ["Running", "info"],
   verifying: ["Verifying", "info"],
-  // Grey: waiting, ended by hand, or nothing to say.
+  proposed: ["Proposed", "info"],
+  // Grey: queued, ended by hand, or nothing to say.
   queued: ["Queued", "none"],
   cancelled: ["Cancelled", "none"],
   stopped: ["Stopped", "none"],
   skipped: ["Skipped", "none"],
   retired: ["Retired", "none"],
   info: ["Info", "none"],
-  not_checked: ["Not checked yet", "none"],
-  no_agent: ["No agent", "none"],
-  no_targets: ["No targets", "none"],
+  not_checked: ["Not checked", "none"],
+  none: ["None", "none"],
 } as const satisfies Record<string, readonly [text: string, tone: Tone]>;
 
 export type StateWord = keyof typeof state_words;
 
-// A state as its word from the shared vocabulary, in that word's tone.
-export function WordBadge({ word, title }: { word: StateWord; title?: string }) {
-  const [text, tone] = state_words[word];
-  return <Badge tone={tone} title={title}>{text}</Badge>;
+// A state as its word from the shared vocabulary, in that word's tone, with what is particular to it as its detail on
+// hover, such as "Its host's agent is away" on Waiting. A state too particular for the shared word can override its
+// text, such as "waiting for agent"; the override keeps the word's tone and is shown in sentence case like every word.
+export function WordBadge({ word, text, detail }: { word: StateWord; text?: string; detail?: string }) {
+  const [shared, tone] = state_words[word];
+  return <Badge tone={tone} title={detail}>{text === undefined ? shared : sentence_case(text)}</Badge>;
 }
 
 // A monitor's status as X-Monitor, X-Nix and X-Backups read it from a check, and its word; null before the first check.
@@ -79,8 +82,8 @@ export type MonitorStatus = "online" | "info" | "unavailable" | "warning" | "fai
 
 export const monitor_status_words: Record<MonitorStatus, StateWord> = { online: "ok", info: "ok", warning: "warning", unavailable: "unreachable", failed: "failed" };
 
-export function MonitorBadge({ status, title }: { status: MonitorStatus | null; title?: string }) {
-  return <WordBadge word={status === null ? "not_checked" : monitor_status_words[status]} title={title} />;
+export function MonitorBadge({ status, detail }: { status: MonitorStatus | null; detail?: string }) {
+  return <WordBadge word={status === null ? "not_checked" : monitor_status_words[status]} detail={detail} />;
 }
 
 // ── Chips ────────────────────────────────────────────────────────────────────
