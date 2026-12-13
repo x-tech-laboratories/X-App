@@ -100,3 +100,18 @@ also leaves the user nothing to type, and a hash commitment keeps the relay from
 - Typing the code into the approving device, over CPace: the CPace implementation of 6b22d93 is dropped.
 - Keeping today's direction, where the reachable device shows a code.
 - Code linking through a server only.
+
+## Devices form a mesh, phones included
+
+Decided 2026-12-13 (the user's choice).
+
+Every device answers the others, not only desktops and servers: a phone opens a port on the local network while the app
+is open and while its foreground service runs. Any linked device can take a link request and pass it on, two phones link
+and sync directly when they share a network, and the server is one more always-on member rather than a hub. Devices find
+each other by mDNS, a phone through a Capacitor mDNS plugin, or by a QR code holding the address. Linking needs only
+that one device can reach one other, in either direction; the mesh carries the rest.
+
+**Why.** No device should be needed for others to link or sync. A home with only phones, or a laptop and a phone away
+from home, should work the same as one with a server.
+
+**Ruled out.** Phones that only reach out, which left phone-to-phone needing a server or a desktop between them.

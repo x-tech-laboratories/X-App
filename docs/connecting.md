@@ -67,16 +67,21 @@ Signing out stops syncing and gives the token back to the server. The data stays
 ## Linking a device
 
 This replaces copying an `x-sync:` string from one device to another. It works like verifying a new session in
-Element (Matrix): both devices reach the same relay, both show the same short code, and once both press Accept the
+Element (Matrix): the two devices reach each other through the mesh, both show the same short code, and once both press Accept the
 new device is in.
 
-1. **The relay.** Both devices must reach one device of the group that accepts connections: the server, or a desktop
-   that lets other devices connect. A phone can only reach out, so it never relays. The new device picks the relay
-   from servers and desktops it finds on the network (on a desktop), or from an address typed once.
-2. **The request.** On the new device, **Link to your other devices** sends the relay a link request: its name, its
-   device key, a fresh one-time key, and a hash committing to that one-time key. The relay keeps it for ten minutes.
-3. **The prompt.** Every linked device that is open hears of the request through the waiting call it already holds to
-   the relay, and shows "Pixel wants to link" in its Sync section. Anyone can start from either side.
+1. **A mesh, not a hub.** Every device answers the others, phones included: a phone opens a port on the local network
+   while the app is open, and keeps it while its foreground service runs. So the new device can send its request to any
+   linked device it can reach, and that device passes it on to the rest. The server, when there is one, is just one
+   more member that is always on and reachable from outside the home network. The new device finds members on the
+   network by mDNS (a phone through a Capacitor mDNS plugin), or the user scans a QR code a linked device shows, which
+   holds its address, or types the address once.
+   It is enough that one connection works, in either direction: the new device reaching any member, or any member
+   reaching the new device. Whichever side connects, the request then travels the mesh to every other member.
+2. **The request.** On the new device, **Link to your other devices** sends a linked device it reached a link request: its name, its
+   device key, a fresh one-time key, and a hash committing to that one-time key. That device keeps it for ten minutes and passes it on to the group.
+3. **The prompt.** Every linked device that is open hears of the request through the waiting calls it already holds to
+   other members, and shows "Pixel wants to link" in its Sync section. Anyone can start from either side.
 4. **The codes.** When a linked device opens the prompt, it sends its own one-time key; the new device then reveals the
    one its hash committed to. Each side derives the same short code from the shared secret of the two one-time keys and
    both device keys: seven emoji, or three groups of four digits for those who prefer numbers. Both screens show it.
@@ -84,12 +89,11 @@ new device is in.
    confirmation keyed by the shared secret. Once each has the other's, the linked device adds the new one to the group,
    which travels on to every other device, and sends it the group's device list. Nothing else is asked.
 6. **No match, or Cancel** on either side ends it, and the new device must start again. A request runs out after ten
-   minutes, the relay keeps a few at a time, and refuses a device that keeps asking.
+   minutes, each device keeps a few at a time, and refuses a device that keeps asking.
 
-The commitment matters: the relay passes every message, but since the new device committed to its one-time key before
-it saw the other's, the relay cannot try keys until the codes happen to match. Its one chance of faking a match is about
-one in a trillion. A phone joining another phone needs a server or a listening desktop between them, as Matrix needs a
-homeserver.
+The commitment matters: any device passing messages on sees every one, but since the new device committed to its one-time
+key before it saw the other's, nothing in between can try keys until the codes happen to match. Its one chance of
+faking a match is about one in a trillion. Two phones link directly when they share a network.
 
 Signing in to a server (above) stays as the way to join a group whose devices are all out of reach, or with no other
 device at hand.
@@ -183,8 +187,9 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
    announce themselves over mDNS like desktops do. Sign-in through the server's page in a browser comes later in this
    phase, once the name and password route works.
 2. **Linking a device with matching codes.** This replaces `create_pairing_code` and `pair_device` with
-   `start_linking(relay)` on the new device and `list_link_requests`, `answer_link` and `accept_link` on a linked one,
-   with the relay's `sync/link` calls and a new peer call that hands waiting requests to linked devices.
+   `start_linking(address)` on the new device and `list_link_requests`, `answer_link` and `accept_link` on a linked one,
+   with `sync/link` calls on every device and a peer call that passes waiting requests on through the group. A phone
+   answers other devices from the app and its foreground service, and finds them through a Capacitor mDNS plugin.
 3. **One Sync section and the first start.** `SyncSettings` takes on the layout described above (status, devices,
    server, Link a device, and Advanced folded). The first start asks where the data lives and the device's name.
    Connections leaves the Settings page, though the code stays until phase 4.
