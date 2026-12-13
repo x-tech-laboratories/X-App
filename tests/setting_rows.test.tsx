@@ -62,6 +62,14 @@ describe("SettingRows", () => {
     await waitFor(() => expect(set_setting).toHaveBeenCalledWith("user_agent", "X-Tasks"));
   });
 
+  it("runs a key's on_change at once with the new value, before saving it", () => {
+    const order: string[] = [];
+    const set_setting = vi.fn(async () => void order.push("saved"));
+    render(<SettingRows specs={specs} keys={["clear_daily"]} settings={{ clear_daily: false }} set_setting={set_setting} on_change={{ clear_daily: (value) => order.push(`changed to ${String(value)}`) }} />);
+    fireEvent.click(screen.getByRole("switch", { name: "Clear My Day each day" }));
+    expect(order).toEqual(["changed to true", "saved"]);
+  });
+
   it("shows a failed save as a bad toast", async () => {
     draw({ launch_view: "last" }, ["launch_view"], vi.fn(async () => { throw new Error("The server refused it."); }));
     fireEvent.change(screen.getByRole("combobox", { name: "Open on launch" }), { target: { value: "my_day" } });
