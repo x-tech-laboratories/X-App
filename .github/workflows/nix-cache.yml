@@ -76,8 +76,10 @@ jobs:
             grep -E "error:|FAILED|failed with exit code" build.log | head -60 || true
             tail -n 60 build.log
           fi
+      # A GitHub artifact outage must not fail a build that published.
       - name: Keep the build log
         if: always() && steps.build.outputs.skip != 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: build-log-${{ matrix.system }}
