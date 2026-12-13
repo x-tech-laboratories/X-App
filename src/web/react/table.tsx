@@ -6,6 +6,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
 import { columnOrderingFeature, columnVisibilityFeature, createExpandedRowModel, createSortedRowModel, rowExpandingFeature, rowSortingFeature, tableFeatures, useTable, type ColumnDef, type ExpandedState, type Row as TanstackRow, type RowData } from "@tanstack/react-table";
 import { cx } from "../dom.ts";
+import { browser_storage, read_pref, write_pref } from "../prefs.ts";
 import { clamp_width, column_id, compare_values, move_column, ordered_columns, sort_after_click, sorting_list, type Sorting, type SortValue } from "../tables.ts";
 import { placement_at, type DropPlacement } from "../tree.ts";
 import { virtual_window } from "../virtual.ts";
@@ -74,6 +75,10 @@ interface DataTableProps<Row> {
   // A row's stable key, such as its id; rows keep their place when there is none.
   row_key?: (row: Row) => string | number;
   caption?: string;
+  // The name the layout the user gives the table is kept under between visits: its sorting, column order, widths, hidden
+  // columns and grouping, each where the app leaves it to the table. The caption when not given, so a table with a caption
+  // remembers without app code; false keeps nothing, for a table whose layout the app sets each time, with a comment saying why.
+  remember?: string | false;
   virtual?: TableVirtual;
   // Lets the last column on show take the room the others' fixed widths leave.
   fill_last_column?: boolean;
@@ -350,12 +355,18 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   // The sorting, filters, grouping and hidden columns the table keeps itself while the app leaves them to it.
   const sorts_itself = !manual && !props.on_sort && !props.on_sorting_change;
-  const [own_sorting, set_own_sorting] = useState<Sorting[]>(() => sorting_list(props.sorting));
+  const remembered = use_remembered_layout(props.remember === false ? null : props.remember ?? caption ?? null);
+  const [own_sorting, set_own_sorting] = useState<Sorting[]>(() => remembered.saved.sorting ?? sorting_list(props.sorting));
   const [own_filters, set_own_filters] = useState<Record<string, string>>({});
-  const [own_group_by, set_own_group_by] = useState<string | null>(props.group_by ?? null);
+  const [own_group_by, set_own_group_by] = useState<string | null>(() => remembered.saved.group_by !== undefined ? remembered.saved.group_by : props.group_by ?? null);
   const [group_menu, set_group_menu] = useState<{ x: number; y: number } | null>(null);
   const group_by = groups ? null : props.on_group_by_change ? props.group_by ?? null : own_group_by;
-  const [own_hidden, set_own_hidden] = useState<string[]>(props.hidden_columns ?? []);
+  const [own_hidden, set_own_hidden] = useState<string[]>(() => remembered.saved.hidden_columns ?? props.hidden_columns ?? []);
+  const [own_widths, set_own_widths] = useState<Record<string, number>>(() => remembered.saved.column_widths ?? {});
+  const [own_order, set_own_order] = useState<string[] | undefined>(() => remembered.saved.column_order);
+  // Widths and order the app leaves to the table, which then sizes and moves its columns itself.
+  const sizes_itself = !props.on_column_widths_change && props.column_widths === undefined;
+  const orders_itself = !props.on_column_order_change && props.column_order === undefined;
 
   const by_id = useMemo(() => new Map(columns.map((column) => [column_id(column), column])), [columns]);
   const all_ids = columns.map(column_id);
@@ -382,7 +393,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const sorting = manual ? requested : requested.filter((key) => is_sortable(by_id.get(key.key)));
   const hidden = props.on_hidden_columns_change ? props.hidden_columns ?? [] : own_hidden;
   const can_hide = props.column_hiding !== false && columns.length > 1;
-  const widths = props.column_widths ?? {};
+  const widths = props.column_widths ?? own_widths;
   const expanded = props.expanded ?? own_expanded;
   const tree = get_children !== undefined;
 
@@ -428,7 +439,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     getSubRows: children_of ? (row) => children_of(row) ?? [] : undefined,
     state: {
       sorting: sorting.filter((key) => by_id.has(key.key)).map((key) => ({ id: key.key, desc: key.descending })),
-      columnOrder: ordered_columns(props.column_order ?? all_ids, all_ids),
+      columnOrder: ordered_columns(props.column_order ?? own_order ?? all_ids, all_ids),
       columnVisibility: Object.fromEntries(hidden.map((id) => [id, false])),
       expanded: expanded === true ? true : Object.fromEntries(expanded.map((id) => [id, true])) as ExpandedState,
     },
@@ -451,7 +462,11 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   // ── Sorting ──
 
   function sort_by(id: string, adding: boolean): void {
-    if (sorts_itself) return set_own_sorting(sort_after_click(sorting, id, adding));
+    if (sorts_itself) {
+      const next = sort_after_click(sorting, id, adding);
+      set_own_sorting(next);
+      return remembered.keep({ sorting: next });
+    }
     if (props.on_sorting_change) return props.on_sorting_change(sort_after_click(sorting, id, adding));
     const current = sorting.find((key) => key.key === id);
     props.on_sort?.({ key: id, descending: current ? !current.descending : false });
@@ -462,23 +477,31 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const width_of = (column: TableColumn<Row>): number | undefined => widths[column_id(column)] ?? column.width;
 
   // A column never sized is measured, so the first drag of its edge starts from where it is.
+  const can_resize = Boolean(props.on_column_widths_change) || sizes_itself;
   useLayoutEffect(() => {
-    if (!props.on_column_widths_change) return;
+    if (!can_resize) return;
     const sizes = Object.fromEntries([...header_cells.current].map(([id, cell]) => [id, cell.offsetWidth]));
     set_measured((before) => JSON.stringify(before) === JSON.stringify(sizes) ? before : sizes);
-  }, [shown_ids, props.on_column_widths_change]);
+  }, [shown_ids, can_resize]);
 
   function resize(column: TableColumn<Row>, width: number, done: boolean): void {
-    props.on_column_widths_change?.({ ...widths, [column_id(column)]: width }, done);
+    const next = { ...widths, [column_id(column)]: width };
+    if (!sizes_itself) return props.on_column_widths_change?.(next, done);
+    set_own_widths(next);
+    if (done) remembered.keep({ column_widths: next });
   }
 
   // ── Moving ──
 
-  const can_move = (column: TableColumn<Row>): boolean => Boolean(props.on_column_order_change) && column.movable !== false;
+  const can_move = (column: TableColumn<Row>): boolean => (Boolean(props.on_column_order_change) || orders_itself) && column.movable !== false;
   const order = (): string[] => table.store.state.columnOrder;
 
   function move(id: string, target: string, after: boolean): void {
-    if (id !== target) props.on_column_order_change?.(move_column(order(), id, target, after));
+    if (id === target) return;
+    const next = move_column(order(), id, target, after);
+    if (!orders_itself) return props.on_column_order_change?.(next);
+    set_own_order(next);
+    remembered.keep({ column_order: next });
   }
 
   // A column dropped on the left half of another goes before it, and on the right half after it.
@@ -545,6 +568,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   function choose_group(id: string | null): void {
     set_own_group_by(id);
+    if (!props.on_group_by_change) remembered.keep({ group_by: id });
     props.on_group_by_change?.(id);
   }
 
@@ -588,7 +612,10 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   }
 
   function change_hidden(next: string[]): void {
-    if (!props.on_hidden_columns_change) set_own_hidden(next);
+    if (!props.on_hidden_columns_change) {
+      set_own_hidden(next);
+      remembered.keep({ hidden_columns: next });
+    }
     props.on_hidden_columns_change?.(next);
   }
 
@@ -713,7 +740,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 3h12l-4.5 5.5V13l-3 1.5v-6z" fill="currentColor" /></svg>
           </button>
         )}
-        {props.on_column_widths_change && !filling && (
+        {can_resize && !filling && (
           <ResizeHandle
             side="left"
             size={width ?? measured[id] ?? column.min_width ?? 48}
@@ -1041,6 +1068,43 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 }
 
 // ── Persisted table layout ───────────────────────────────────────────────────
+
+// The layout a table keeps itself between visits, under its remember name in the browser's storage.
+export interface RememberedLayout {
+  sorting?: Sorting[];
+  column_order?: string[];
+  column_widths?: Record<string, number>;
+  hidden_columns?: string[];
+  group_by?: string | null;
+}
+
+const is_strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((each) => typeof each === "string");
+
+export function is_remembered_layout(value: unknown): value is RememberedLayout {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const layout = value as Record<string, unknown>;
+  const sorting_ok = layout.sorting === undefined || (Array.isArray(layout.sorting) && layout.sorting.every((key) => typeof key === "object" && key !== null && typeof (key as Sorting).key === "string" && typeof (key as Sorting).descending === "boolean"));
+  const widths_ok = layout.column_widths === undefined || (typeof layout.column_widths === "object" && layout.column_widths !== null && Object.values(layout.column_widths).every((width) => typeof width === "number" && Number.isFinite(width)));
+  return sorting_ok && widths_ok
+    && (layout.column_order === undefined || is_strings(layout.column_order))
+    && (layout.hidden_columns === undefined || is_strings(layout.hidden_columns))
+    && (layout.group_by === undefined || layout.group_by === null || typeof layout.group_by === "string");
+}
+
+// What was kept under the name when the table first drew, and a keep that adds a change to it; nothing is kept without a name.
+function use_remembered_layout(name: string | null): { saved: RememberedLayout; keep: (change: RememberedLayout) => void } {
+  const key = name === null ? null : `x-app.table.${name}`;
+  const [saved] = useState<RememberedLayout>(() => key === null ? {} : read_pref<RememberedLayout>(browser_storage(), key, {}, is_remembered_layout));
+  const latest = useRef(saved);
+  return {
+    saved,
+    keep: (change) => {
+      if (key === null) return;
+      latest.current = { ...latest.current, ...change };
+      write_pref(browser_storage(), key, latest.current);
+    },
+  };
+}
 
 export interface TableLayoutValue {
   sorting?: Sorting[];

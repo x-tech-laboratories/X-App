@@ -119,7 +119,7 @@ test("tag_group_columns builds one sortable, chip-rendering DataTable column per
     />,
   );
   const table = screen.getByRole("table");
-  expect(within(table).getByRole("columnheader", { name: "Area" })).toBeTruthy();
-  expect(within(table).getByRole("columnheader", { name: "Filters" })).toBeTruthy();
+  expect(within(table).getByRole("columnheader", { name: /^Area/ })).toBeTruthy();
+  expect(within(table).getByRole("columnheader", { name: /^Filters/ })).toBeTruthy();
   expect(within(table).getByText("💼 Work")).toBeTruthy();
 });

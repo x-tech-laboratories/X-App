@@ -794,3 +794,72 @@ describe("use_table_layout", () => {
     expect(saved[3]!.sorting).toEqual([{ key: "priority", descending: true }]);
   });
 });
+
+// ============================================================================
+// Remembered layout
+// ============================================================================
+
+describe("remembered layout", () => {
+  afterEach(() => localStorage.clear());
+
+  it("keeps the user's sorting under its caption and sorts the same way next time", () => {
+    const { unmount } = render(<DataTable columns={columns} rows={tasks} caption="Chores" />);
+    fireEvent.click(screen.getByRole("button", { name: /^Title/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Title/ }));
+    unmount();
+
+    render(<DataTable columns={columns} rows={tasks} caption="Chores" />);
+
+    expect(shown_titles()).toEqual(["Clean", "Bake", "Answer"]);
+    expect(JSON.parse(localStorage.getItem("x-app.table.Chores")!)).toEqual({ sorting: [{ key: "Title", descending: true }] });
+  });
+
+  it("keeps hidden columns, moved columns and widths where the app leaves them to it", () => {
+    const { unmount } = render(<DataTable columns={columns} rows={tasks} remember="chores" />);
+    fireEvent.click(screen.getByRole("button", { name: "Show or hide columns" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Note" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Size/ }), { key: "ArrowLeft", altKey: true });
+    fireEvent.keyDown(screen.getByRole("separator", { name: "Resize the Size column" }), { key: "ArrowRight" });
+    unmount();
+
+    render(<DataTable columns={columns} rows={tasks} remember="chores" />);
+
+    expect(header_labels()).toEqual(["Size", "Title"]);
+    const kept = JSON.parse(localStorage.getItem("x-app.table.chores")!);
+    expect(kept.hidden_columns).toEqual(["Note"]);
+    expect(kept.column_order).toEqual(["size", "Title", "Note"]);
+    expect(Object.keys(kept.column_widths)).toEqual(["size"]);
+    expect(screen.getAllByRole("columnheader")[0]!.style.width).toBe(`${kept.column_widths.size}px`);
+  });
+
+  it("resizes and moves columns on its own when the app gives no handlers", () => {
+    render(<DataTable columns={columns} rows={tasks} />);
+
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Size/ }), { key: "ArrowRight", altKey: true });
+
+    expect(header_labels()).toEqual(["Title", "Note", "Size"]);
+    expect(screen.getByRole("separator", { name: "Resize the Size column" })).toBeTruthy();
+  });
+
+  it("keeps nothing when remember is false, and ignores a kept layout it cannot read", () => {
+    const { unmount } = render(<DataTable columns={columns} rows={tasks} caption="Chores" remember={false} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Title/ }));
+    unmount();
+    expect(localStorage.length).toBe(0);
+
+    localStorage.setItem("x-app.table.Chores", JSON.stringify({ sorting: "Title" }));
+    render(<DataTable columns={columns} rows={tasks} caption="Chores" />);
+
+    expect(shown_titles()).toEqual(["Bake", "Answer", "Clean"]);
+  });
+
+  it("leaves what the app controls to the app", () => {
+    const on_sorting_change = vi.fn();
+    render(<DataTable columns={columns} rows={tasks} caption="Chores" sorting={[]} on_sorting_change={on_sorting_change} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Title/ }));
+
+    expect(on_sorting_change).toHaveBeenCalledWith([{ key: "Title", descending: false }]);
+    expect(localStorage.getItem("x-app.table.Chores")).toBeNull();
+  });
+});
