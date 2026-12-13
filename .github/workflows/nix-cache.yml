@@ -17,9 +17,9 @@ on:
         type: string
         default: nix
       packages:
-        description: The flake's packages to build and publish, separated by spaces
+        description: The flake's packages to build and publish, separated by spaces; all of them when empty
         type: string
-        default: default
+        default: ""
       tag:
         description: The release that holds the cache
         type: string
@@ -59,7 +59,9 @@ jobs:
           SYSTEM: ${{ matrix.system }}
         run: |
           targets=()
-          for package in $PACKAGES; do targets+=("./$FLAKE#packages.$SYSTEM.$package"); done
+          for package in ${PACKAGES:-$(nix eval --json "./$FLAKE#packages.$SYSTEM" --apply builtins.attrNames | jq -r '.[]')}; do
+            targets+=("./$FLAKE#packages.$SYSTEM.$package")
+          done
           echo "targets=${targets[*]}" >> "$GITHUB_OUTPUT"
           plan=$(nix build --dry-run "${targets[@]}" 2>&1) || { echo "$plan"; exit 1; }
           if ! grep -q "will be built" <<< "$plan"; then
@@ -124,7 +126,9 @@ jobs:
         run: |
           targets=()
           for system in x86_64-linux aarch64-linux; do
-            for package in $PACKAGES; do targets+=("./$FLAKE#packages.$system.$package"); done
+            for package in ${PACKAGES:-$(nix eval --json "./$FLAKE#packages.$system" --apply builtins.attrNames | jq -r '.[]')}; do
+              targets+=("./$FLAKE#packages.$system.$package")
+            done
           done
           if ! gh release view "$TAG" >/dev/null 2>&1; then echo "No cache release yet."; exit 0; fi
           .x-app/scripts/prune_nix_cache.sh "$TAG" "${targets[@]}"
