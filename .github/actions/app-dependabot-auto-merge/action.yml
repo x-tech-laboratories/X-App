@@ -1,10 +1,16 @@
 name: X-app Dependabot auto-merge
-description: Turns on auto-merge for X-App and Halon at any version and for other packages' patch and minor updates; the required checks on main still decide when.
+description: Turns on auto-merge, as the org's automation app when given one, for X-App and Halon at any version and for other packages' patch and minor updates; the required checks on main still decide when.
 
 inputs:
   github-token:
     description: The workflow's token, with contents and pull-requests write.
     required: true
+  app-id:
+    description: The org's automation GitHub App, whose merge starts main's push workflows where the workflow token's does not.
+    default: ""
+  app-key:
+    description: That app's private key.
+    default: ""
 
 runs:
   using: composite
@@ -13,6 +19,12 @@ runs:
       uses: dependabot/fetch-metadata@v3
       with:
         github-token: ${{ inputs.github-token }}
+    - id: app
+      if: inputs.app-id != '' && inputs.app-key != ''
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.app-key }}
     # Each 0.x minor of X-App and Halon breaks and CI with the nix build is the gate, so they merge at any version.
     - if: >-
         steps.meta.outputs.dependency-group == 'x-tech' ||
@@ -22,4 +34,4 @@ runs:
       shell: bash
       env:
         PR_URL: ${{ github.event.pull_request.html_url }}
-        GH_TOKEN: ${{ inputs.github-token }}
+        GH_TOKEN: ${{ steps.app.outputs.token || inputs.github-token }}
