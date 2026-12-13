@@ -1,0 +1,144 @@
+# Decisions
+
+What has been decided about X-App, why, and what was ruled out. A decision changes only by a new entry that says what
+replaced it and why.
+
+## Every device keeps its own copy; there is no remote control of another daemon
+
+Decided 2026-12-13 (the user's choice). Replaces the Connections section (`connections`, `daemon_link`,
+`daemon_router`, `ConnectionSettings`), where a window could switch to another host's daemon and show that daemon's
+data, keeping none of its own.
+
+Every app on every device keeps its own database and syncs it with the others. A server is one more copy that syncs, not
+a place a window looks into. Work a daemon does, such as an X-Stream download, is asked for through synced data and
+carried out by the daemon that owns it. See [Connecting devices](connecting.md).
+
+**Why.** Settings showed two unrelated ways to reach a server: Connections, with an address, a user name and a password,
+and Sync, with pairing codes and a port. A server could be both a connection and a sync peer at the same time. No
+mainstream app works this way. Actual, Obsidian Sync, Joplin and Bitwarden all keep a local copy and sync it with the
+server they sign in to. Remote control of a daemon, as in Deluge's thin-client mode, is a niche mode that Deluge itself
+hides behind its "Classic mode" setting.
+
+**Ruled out.** Keeping remote control as an advanced mode that is off by default. Keeping it only for portal apps: see
+the next entry.
+
+## Portal apps keep local copies too
+
+Decided 2026-12-13 (the user's choice). Replaces `desktop: "portal"`, `phone: "portal"` and
+`create_connections({ offers_local: false })`.
+
+X-Backups, X-Nix, and the X-Dev, X-Chat and X-Control phone apps keep their own synced copy like every other app. Work
+that only one machine can do, such as running a backup, a build, an agent or a command on a host, becomes a request in
+the synced data. The daemon on that machine carries it out and writes back what happened.
+
+**Why.** It gives every app one model: the same sign-in, the same Sync section, the same offline behaviour.
+
+**Ruled out.** Portal apps that only sign in to one server, the way the Home Assistant and Bitwarden apps do. Leaving
+portal apps as they are and deciding app by app later.
+
+## Devices link with a short code shown on the new device; serverless sync stays
+
+Decided 2026-12-13 (the user's choice). Replaces pasting a long `x-sync:` pairing code from one device into another.
+
+To add a device, the new device shows a short code and a QR code, and a device that is already linked approves it. This
+is how Jellyfin Quick Connect and Signal's Link device work. Where a server is in the group, the server introduces the
+new device to the rest. Syncing between devices with no server stays, as a choice under Advanced, together with the
+port and "Let other devices connect" settings.
+
+**Why.** Copying a long string between devices is the step that makes pairing feel like setting up Syncthing. A short
+code or a QR scan, approved on a device you already trust, is what people know from other apps. Keeping serverless sync
+keeps offline sync between devices for people with no server.
+
+**Ruled out.** Dropping serverless sync, so that a server is the only hub. Keeping serverless sync with its current
+pairing unchanged.
+
+## Devices too small for a copy may be thin clients
+
+Decided 2026-12-13 (the user's choice). This is the one exception to
+[Every device keeps its own copy](#every-device-keeps-its-own-copy-there-is-no-remote-control-of-another-daemon).
+
+A device that cannot hold an app's database or run its daemon, such as Glass XE or a watch, offers a thin-client mode.
+The mode is hidden under Advanced on the first start. Once a host is chosen it is pinned, and later starts open
+straight into the app. The thin client shows that host's copy and keeps none of its own. Its Settings show neither a
+list of daemons nor a way to switch between them.
+
+**Why.** Glass XE is a real target, and a full SQLite copy with a daemon does not fit there. Keeping the mode out of
+sight leaves every other device with one model.
+
+**Ruled out.** No exception, which would mean every device keeps a copy, small ones included.
+
+## Each user's devices form their own sync group
+
+Decided 2026-12-13 (the user's choice).
+
+A server with several users keeps a sync group per user. A device linked by signing in as a user syncs only that
+user's rows. Data that two or more people share lives in a shared space, with a list of members, and only the members'
+devices sync it. Synced rows carry their owner, a user or a space, and `sync_peer` sends a device only the rows of its
+user and that user's spaces. This is built when a multi-user app first needs it, such as X-Chat or a household
+X-Budget.
+
+**Why.** With one group per app, a household server would hand every user's rows to every linked device.
+
+**Ruled out.** A server whose sync copy belongs to one person only. Leaving the question undecided.
+
+## Linking a device works like verifying a session in Element
+
+Decided 2026-12-13 (the user's choice). Replaces typing a short code shown on the new device, which the entry
+[Devices link with a short code shown on the new device](#devices-link-with-a-short-code-shown-on-the-new-device-serverless-sync-stays)
+set out. Serverless sync stays.
+
+The new device sends a link request to a relay both devices reach: the server, or a desktop that lets other devices
+connect. Every linked device shows the request. Both devices then show the same short code, derived from both devices'
+keys. The user checks the codes match and presses Accept on both, and the device is linked with nothing more asked. See
+[Connecting devices](connecting.md#linking-a-device).
+
+**Why.** A phone cannot accept connections or look for devices on the network. So a code shown on a new phone had no way
+to reach the device approving it. Matrix solves the same problem with a relay (the homeserver) and codes to compare. That
+also leaves the user nothing to type, and a hash commitment keeps the relay from faking a match.
+
+**Ruled out.**
+- Typing the code into the approving device, over CPace: the CPace implementation of 6b22d93 is dropped.
+- Keeping today's direction, where the reachable device shows a code.
+- Code linking through a server only.
+
+## Devices form a mesh, phones included
+
+Decided 2026-12-13 (the user's choice).
+
+Every device answers the others, not only desktops and servers: a phone opens a port on the local network while the app
+is open and while its foreground service runs. Any linked device can take a link request and pass it on, two phones link
+and sync directly when they share a network, and the server is one more always-on member rather than a hub. Devices find
+each other by mDNS, a phone through X-App's own Android plugin on NsdManager, or by a QR code holding the address. Linking needs only
+that one device can reach one other, in either direction; the mesh carries the rest.
+
+**Why.** No device should be needed for others to link or sync. A home with only phones, or a laptop and a phone away
+from home, should work the same as one with a server.
+
+**Ruled out.** Phones that only reach out, which left phone-to-phone needing a server or a desktop between them.
+
+## Desktops let other devices connect unless turned off
+
+Decided 2026-12-13 (the user's choice).
+
+A desktop daemon opens its sync port before anyone chose: "Let other devices connect" is on by default, and the switch and
+the port stay under Advanced for turning it off or moving the port. Every call on that port is sealed between two devices
+of the group, and a device not in it can only ask to link, which a user must accept on both screens.
+
+**Why.** The mesh relies on members that answer. With the port closed a phone could neither find the desktop nor reach
+it, so linking and syncing without a server would need a setting most people never open.
+
+**Ruled out.** Off until the user turns it on, as before the mesh.
+
+## Every device answers over https, phones included
+
+Decided 2026-12-13 (the user's choice).
+
+Every listener between devices serves https, phones included: a phone makes a self-signed certificate once and keeps it,
+as desktops do, and a device's or server's address must be https. Plain http reaches only this computer's own loopback
+address, for tests and local development. Calls stay sealed between the two devices as well.
+
+**Why.** One rule with no exceptions to reason about, and nothing on the network in plain text, not even sealed bytes
+and their headers.
+
+**Ruled out.** Plain http on the phone because every call is sealed anyway.
+
