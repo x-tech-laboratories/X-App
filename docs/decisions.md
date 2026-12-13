@@ -142,3 +142,65 @@ and their headers.
 
 **Ruled out.** Plain http on the phone because every call is sealed anyway.
 
+
+## X-App becomes our own low-code framework
+
+X-App grows from a shared base into a low-code framework: an app describes its entities, views and actions, and X-App
+generates the data layer and the UI from them, as planned in [low-code](low-code.md). The user's choice, 2026-12-13.
+
+**Why.** The X-apps keep rewriting the same tables, calls, lists, forms, filters and settings pages, each in its own way.
+Generating them standardizes the UI and the data storage across apps and puts each fix in one place.
+
+**Ruled out.** Moving the apps onto Appsmith, NocoDB, Frappe or Corteza. They are server-centric, so the apps would lose
+local-first data and sync between devices, the desktop and phone apps, host agents, MCP and the media work, and every
+app would have to be rewritten in another stack.
+
+## App definitions are code-first metadata
+
+An app's entities, views and actions are plain, serializable data kept in its own repository and released with it. A
+visual builder that edits the same definitions may come later. The user's choice, 2026-12-13.
+
+**Why.** Definitions stay in git, reviewed and released through pull requests and Nix. A schema change ships as a
+release, so sync between devices works as it does today. Keeping the definitions as data leaves the way open to a
+builder.
+
+**Ruled out.** A runtime builder, where apps are defined in the UI and stored as synced data, as in NocoDB or Appsmith,
+for now: every schema change would land on every device live, which makes migrations and sync much harder, and the
+definitions would leave git. Building both at once was ruled out as twice the work before any app benefits.
+
+## Consolidate and distil every generic feature
+
+Every capability the apps have grown in more than one form, or that another app could use, is consolidated into one
+version in the framework: the overlap removed, the best feature and the best design taken from each variant, and every
+app's own variant deleted. This is the framework's main aim, and its measure is less code overall. The user's choice,
+2026-12-13.
+
+**Why.** The apps have overlapping tables, widgets and helpers, each with features the others lack. Merging them gives
+every app the best of each, keeps the code DRY and cuts bloat, where copying each app's feature into X-App as it is
+would only move the duplication there.
+
+**How.** [The inventory](low-code-inventory.md) groups the variants by capability and compares them. A capability moves
+in its merged form, with tests and a README row, and is done only when no app keeps a variant. X-App's `TODO.md`
+candidates fold into the inventory.
+
+Where variants do the same job in ways that can live together, the merged version offers both, such as a column
+filter with a search box and a list of the column's values, from X-Nix and X-Tasks. Only designs that exclude each other
+are chosen between. The user's guidance, 2026-12-13.
+
+Only behaviours an app uses today are carried over, and none is dropped without asking the user first. The user's
+choice, 2026-12-13, over a review's proposal to default to one design.
+
+**Ruled out.** Adding each app's feature to X-App beside the others, and keeping per-app variants of a capability the
+framework has.
+
+## X-Tasks is the reference look
+
+The framework's views and widgets look and behave as close to X-Tasks as they can, and X-Tasks' list view is the model
+for every list. The user's choice, 2026-12-13.
+
+**Why.** X-Tasks' UI is the most intuitive of the apps. Others, such as CODEX's list view, miss padding and scatter their
+controls. One reference keeps the generated views consistent and gives every comparison a clear base.
+
+**How.** In a consolidation, X-Tasks' design of a UI piece is the base and other variants' behaviours are added in its
+style. The look lives in Halon and X-App. A generated view is compared with X-Tasks in screenshots before it replaces a
+hand-written one.
