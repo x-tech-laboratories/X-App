@@ -128,3 +128,17 @@ of the group, and a device not in it can only ask to link, which a user must acc
 it, so linking and syncing without a server would need a setting most people never open.
 
 **Ruled out.** Off until the user turns it on, as before the mesh.
+
+## Every device answers over https, phones included
+
+Decided 2026-12-13 (the user's choice).
+
+Every listener between devices serves https, phones included: a phone makes a self-signed certificate once and keeps it,
+as desktops do, and a device's or server's address must be https. Plain http reaches only this computer's own loopback
+address, for tests and local development. Calls stay sealed between the two devices as well.
+
+**Why.** One rule with no exceptions to reason about, and nothing on the network in plain text, not even sealed bytes
+and their headers.
+
+**Ruled out.** Plain http on the phone because every call is sealed anyway.
+
