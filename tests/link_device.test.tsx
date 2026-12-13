@@ -35,7 +35,7 @@ test("asks to approve the waiting device once signed in, and approves it", async
 
   await waitFor(() => screen.getByText("Link X-Tasks on phone?"));
   expect(screen.getByText(/shows the code K7QM-4XPD/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Link device" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Link device" }));
   await waitFor(() => screen.getByText(/finishes signing in on its own/));
   expect(calls).toEqual(["GET /api/login/device/pending?code=K7QM-4XPD ", 'POST /api/login/device/approve {"code":"K7QM-4XPD"}']);
   expect(sessionStorage.getItem("x-app-link-device")).toBeNull();
