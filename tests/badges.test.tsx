@@ -2,7 +2,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
-import { Badge, Chip, StatusPill } from "../src/web/react/badges.tsx";
+import { Badge, Chip, MonitorBadge, StatusPill, ToneBadge, WordBadge, sentence_case, state_words } from "../src/web/react/badges.tsx";
 
 test("a badge shows its text with its tone as a class", () => {
   render(<Badge tone="good">Healthy</Badge>);
@@ -28,4 +28,28 @@ test("a chip in its item's colour is tinted with it and can be removed", () => {
   expect(chip.style.getPropertyValue("--item-color")).toBe("#ff0000");
   fireEvent.click(screen.getByRole("button", { name: "Remove tag Home" }));
   expect(remove).toHaveBeenCalledOnce();
+});
+
+test("every state word is in sentence case, and a word badge shows it in its one tone", () => {
+  for (const [text] of Object.values(state_words)) expect(text === "OK" || text === sentence_case(text)).toBe(true);
+
+  render(<WordBadge word="waiting_for_agent" title="Its agent is away" />);
+
+  const badge = screen.getByText("Waiting for agent");
+  expect(badge.className).toBe("badge tone-warn");
+  expect(badge.title).toBe("Its agent is away");
+});
+
+test("a monitor badge words a status from the shared vocabulary, and one never checked as not checked yet", () => {
+  render(<><MonitorBadge status="online" /><MonitorBadge status="unavailable" /><MonitorBadge status={null} /></>);
+
+  expect(screen.getByText("OK").className).toBe("badge tone-good");
+  expect(screen.getByText("Unreachable").className).toBe("badge tone-warn");
+  expect(screen.getByText("Not checked yet").className).toBe("badge tone-none");
+});
+
+test("a tone badge shows a state's raw name in sentence case", () => {
+  render(<ToneBadge tones={{ never_enrolled: "warn" }} state="never_enrolled" />);
+
+  expect(screen.getByText("Never enrolled").className).toBe("badge tone-warn");
 });

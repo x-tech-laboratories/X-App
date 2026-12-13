@@ -4,12 +4,12 @@
 import type { ReactNode } from "react";
 
 import { age, stamp } from "../format.ts";
-import { StateBadge, type Tone } from "./badges.tsx";
+import { Badge, sentence_case, WordBadge, type StateWord } from "./badges.tsx";
 import { Empty } from "./states.tsx";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type EventLevel = "info" | "warning" | "error";
+export type EventLevel = "info" | "warning" | "error" | "critical";
 
 export interface EventEntry {
   // When it happened; an entry without one, such as a message from the last check, shows no time.
@@ -19,15 +19,16 @@ export interface EventEntry {
   message: ReactNode;
 }
 
-const level_labels: Record<EventLevel, [text: string, tone: Tone]> = { info: ["info", "none"], warning: ["warning", "warn"], error: ["error", "bad"] };
+// Each level as its word in the shared vocabulary.
+const level_words: Record<EventLevel, StateWord> = { info: "info", warning: "warning", error: "error", critical: "critical" };
 
 // ── Badges ───────────────────────────────────────────────────────────────────
 
-// An event's level as a badge, in any case, an unknown one shown as it is in no tone.
+// An event's level as a badge, read in any case, an unknown one shown in sentence case in no tone.
 export function LevelBadge({ level }: { level: string }) {
   const known = level.toLowerCase();
-  if (Object.hasOwn(level_labels, known)) return <StateBadge labels={level_labels} state={known as EventLevel} />;
-  return <StateBadge labels={{ [level]: [level, "none"] }} state={level} />;
+  if (Object.hasOwn(level_words, known)) return <WordBadge word={level_words[known as EventLevel]} />;
+  return <Badge>{sentence_case(level)}</Badge>;
 }
 
 // ── List ─────────────────────────────────────────────────────────────────────

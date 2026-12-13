@@ -21,18 +21,19 @@ const job: JobDetail = {
 // ── Badges ───────────────────────────────────────────────────────────────────
 
 describe("badges", () => {
-  it("show a state's own name in its tone", () => {
+  it("show a state's own name in sentence case in its tone", () => {
     const tones: Record<"queued" | "stopped", Tone> = { queued: "none", stopped: "warn" };
     render(<ToneBadge tones={tones} state="stopped" />);
 
-    expect(screen.getByText("stopped").className).toBe("badge tone-warn");
+    expect(screen.getByText("Stopped").className).toBe("badge tone-warn");
   });
 
-  it("show an event level in any case, and an unknown one as it is", () => {
-    render(<><LevelBadge level="WARNING" /><LevelBadge level="debug" /></>);
+  it("show an event level read in any case as its shared word, and an unknown one in sentence case", () => {
+    render(<><LevelBadge level="WARNING" /><LevelBadge level="critical" /><LevelBadge level="debug" /></>);
 
-    expect(screen.getByText("warning").className).toBe("badge tone-warn");
-    expect(screen.getByText("debug").className).toBe("badge tone-none");
+    expect(screen.getByText("Warning").className).toBe("badge tone-warn");
+    expect(screen.getByText("Critical").className).toBe("badge tone-bad");
+    expect(screen.getByText("Debug").className).toBe("badge tone-none");
   });
 });
 
@@ -43,13 +44,13 @@ describe("events list", () => {
     render(<EventsList events={[{ epoch: now - 120, level: "error", message: "Disk full", host: "orbit" }]} extra={(event) => <a href="#orbit">{event.host}</a>} />);
 
     const row = screen.getByRole("listitem");
-    expect(row.textContent).toBe("2m agoerrororbitDisk full");
+    expect(row.textContent).toBe("2m agoErrororbitDisk full");
     expect(screen.getByRole("link", { name: "orbit" })).toBeTruthy();
   });
 
   it("leaves out the time of an entry without one and says when there is nothing", () => {
     const { rerender } = render(<EventsList events={[{ level: "info", message: "Read" }]} />);
-    expect(screen.getByRole("listitem").textContent).toBe("infoRead");
+    expect(screen.getByRole("listitem").textContent).toBe("InfoRead");
 
     rerender(<EventsList events={[]} empty="No events yet." />);
     expect(screen.getByText("No events yet.")).toBeTruthy();
