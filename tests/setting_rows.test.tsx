@@ -70,6 +70,14 @@ describe("SettingRows", () => {
     expect(order).toEqual(["changed to true", "saved"]);
   });
 
+  it("puts an emptied number back to its default", async () => {
+    const set_setting = draw({ lead: 25 }, ["lead"]);
+    const field = screen.getByRole("textbox", { name: "Remind me before" }) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(set_setting).toHaveBeenCalledWith("lead", 10));
+  });
+
   it("shows a failed save as a bad toast", async () => {
     draw({ launch_view: "last" }, ["launch_view"], vi.fn(async () => { throw new Error("The server refused it."); }));
     fireEvent.change(screen.getByRole("combobox", { name: "Open on launch" }), { target: { value: "my_day" } });

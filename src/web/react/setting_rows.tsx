@@ -35,9 +35,10 @@ export function SettingRows({ specs, keys, settings, set_setting: save_setting, 
       {keys.map((key) => {
         const show = specs[key]?.show;
         if (!show) return null;
-        const value = key in settings ? settings[key] : specs[key]?.default;
+        const fallback = specs[key]?.default;
+        const value = key in settings ? settings[key] : fallback;
         return (
-          <SpecRow key={key} setting={key} label={show.label} hint={show.hint} control={show.control} value={value} set_setting={set_setting} />
+          <SpecRow key={key} setting={key} label={show.label} hint={show.hint} control={show.control} value={value} fallback={fallback} set_setting={set_setting} />
         );
       })}
     </>
@@ -50,10 +51,12 @@ interface SpecRowProps {
   hint?: string;
   control: SettingControl;
   value: unknown;
+  // The spec's default, which an emptied number field goes back to.
+  fallback: unknown;
   set_setting: (key: string, value: unknown) => Promise<void>;
 }
 
-function SpecRow({ setting, label, hint, control, value, set_setting }: SpecRowProps) {
+function SpecRow({ setting, label, hint, control, value, fallback, set_setting }: SpecRowProps) {
   const save = (next: unknown) => attempt(set_setting(setting, next));
   switch (control.kind) {
     case "switch":
@@ -84,7 +87,7 @@ function SpecRow({ setting, label, hint, control, value, set_setting }: SpecRowP
     case "number":
       return (
         <SettingRow label={label} hint={hint}>
-          <NumberField bare label={label} value={typeof value === "number" ? value : null} min={control.min} max={control.max} step={control.step} unit={control.unit} on_change={(next) => { if (next !== null) save(next); }} />
+          <NumberField bare label={label} value={typeof value === "number" ? value : null} min={control.min} max={control.max} step={control.step} unit={control.unit} on_change={(next) => { if (next !== null) save(next); else if (typeof fallback === "number") save(fallback); }} />
         </SettingRow>
       );
     case "text":
