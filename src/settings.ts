@@ -54,11 +54,14 @@ export interface SettingShow {
   label: string;
   hint?: string;
   control: SettingControl;
+  // Greyed out, and its control disabled, unless another setting holds this value (true when `equals` is left out),
+  // such as a mood's tone that does nothing while mood itself is off: `{ key: "mood.enabled" }`.
+  enabled_when?: { key: string; equals?: unknown };
 }
 
 // A setting's words and control, for a spec: `shown("Clear My Day each day", { kind: "switch" }, "My Day starts empty every morning.")`.
-export function shown(label: string, control: SettingControl, hint?: string): { show: SettingShow } {
-  return { show: hint === undefined ? { label, control } : { label, hint, control } };
+export function shown(label: string, control: SettingControl, hint?: string, more: Pick<SettingShow, "enabled_when"> = {}): { show: SettingShow } {
+  return { show: { label, control, ...(hint === undefined ? {} : { hint }), ...more } };
 }
 
 // The same spec for every key in a table of defaults, such as a feature's settings that are all the user's alone.
