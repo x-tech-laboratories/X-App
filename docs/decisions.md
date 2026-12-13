@@ -204,3 +204,11 @@ controls. One reference keeps the generated views consistent and gives every com
 **How.** In a consolidation, X-Tasks' design of a UI piece is the base and other variants' behaviours are added in its
 style. The look lives in Halon and X-App. A generated view is compared with X-Tasks in screenshots before it replaces a
 hand-written one.
+
+## Number settings use the −/+ stepper
+
+A number setting is drawn with X-App's `NumberField`, with − and + buttons, the arrow keys and a phone's number keys, in
+every app, X-Tasks included. The user's choice, 2026-12-13.
+
+**Why.** Seven apps use it already, it works better on a phone, and X-App has it. X-Tasks' small plain number box, the
+one place where X-Tasks' look gives way, would have dropped the buttons from the others.
