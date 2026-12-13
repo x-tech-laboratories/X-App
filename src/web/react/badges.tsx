@@ -6,8 +6,20 @@ export type Tone = "good" | "warn" | "bad" | "info" | "none";
 
 // ── Badges ───────────────────────────────────────────────────────────────────
 
-export function Badge({ tone = "none", title, children }: { tone?: Tone; title?: string; children: ReactNode }) {
-  return <span className={`badge tone-${tone}`} title={title}>{children}</span>;
+// A state in its tone, always filled; with no tone, a fact such as "2 hours ago" or "3.2 GB", in the light fact grey.
+export function Badge({ tone, title, children }: { tone?: Tone; title?: string; children: ReactNode }) {
+  return <span className={tone === undefined ? "badge" : `badge tone-${tone}`} title={title}>{children}</span>;
+}
+
+// A label and its value in one badge, as on shields.io, such as Status | Succeeded or Last run | 2 hours ago: the label
+// in the fact grey, the value filled in its tone for a state, or white for a plain fact.
+export function SplitBadge({ label, tone, title, children }: { label: string; tone?: Tone; title?: string; children: ReactNode }) {
+  return (
+    <span className="split-badge" title={title}>
+      <span className="badge badge-label">{label}</span>
+      <Badge tone={tone}>{children}</Badge>
+    </span>
+  );
 }
 
 // A badge for one of a fixed set of states, each named by its text and tone.

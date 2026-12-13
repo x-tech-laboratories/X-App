@@ -25,14 +25,14 @@ test("an icon with a label is an image named by it", () => {
   expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
 });
 
-test("draws in the text's colour at Halon's icon sizes", () => {
+test("draws a filled Material Symbol in the text's colour at Halon's icon sizes", () => {
   const { container } = render(<><Icon icon={PlayIcon} /><Icon icon={PlayIcon} size="large" className="extra" /></>);
   const [small, large] = [...container.querySelectorAll("svg")];
 
-  expect(small!.getAttribute("stroke")).toBe("currentColor");
-  expect(small!.getAttribute("stroke-width")).toBe("2");
-  expect(small!.getAttribute("viewBox")).toBe("0 0 24 24");
+  expect(small!.getAttribute("fill")).toBe("currentColor");
+  expect(small!.getAttribute("viewBox")).toBe("0 -960 960 960");
   expect(small!.classList.contains("line-icon")).toBe(true);
+  expect(small!.classList.contains("filled")).toBe(true);
   expect(small!.getAttribute("style")).toBeNull();
   expect(large!.style.width).toBe("var(--icon-size-large)");
   expect(large!.style.height).toBe("var(--icon-size-large)");
@@ -54,4 +54,12 @@ test("every glyph in the set draws", () => {
     expect(container.querySelector("svg path, svg rect, svg circle, svg line, svg polyline, svg polygon"), name).not.toBeNull();
     unmount();
   }
+});
+
+test("a glyph drawn on its own takes a size, as a Lucide icon does", () => {
+  const { container } = render(<PlayIcon size={13} />);
+  const svg = container.querySelector("svg")!;
+
+  expect(svg.getAttribute("width")).toBe("13");
+  expect(svg.getAttribute("height")).toBe("13");
 });

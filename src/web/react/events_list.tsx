@@ -28,7 +28,7 @@ const level_words: Record<EventLevel, StateWord> = { info: "info", warning: "war
 export function LevelBadge({ level }: { level: string }) {
   const known = level.toLowerCase();
   if (Object.hasOwn(level_words, known)) return <WordBadge word={level_words[known as EventLevel]} />;
-  return <Badge>{sentence_case(level)}</Badge>;
+  return <Badge tone="none">{sentence_case(level)}</Badge>;
 }
 
 // ── List ─────────────────────────────────────────────────────────────────────

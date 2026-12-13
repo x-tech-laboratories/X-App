@@ -1,13 +1,30 @@
-// Line icons drawn as Halon asks, on a 24px artboard with a 2px round stroke in the text's colour, taken from Lucide so no path is drawn by hand.
+// Icons drawn as Halon asks: Google's Material Symbols, Rounded and filled where the set has a filled form, in the
+// text's colour. Each is a component like any SVG icon, so an app can also pass its own, such as a Lucide icon.
 
-import type { LucideIcon } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { ComponentType, CSSProperties, SVGProps } from "react";
 import { cx } from "../dom.ts";
+import { material_paths } from "./material_paths.ts";
 
 // ── Icon ─────────────────────────────────────────────────────────────────────
 
-// Any of the glyphs below, or another Lucide icon the app imports itself.
-export type IconGlyph = LucideIcon;
+export type IconGlyphProps = SVGProps<SVGSVGElement> & { size?: number | string };
+
+// Any of the glyphs below, or another SVG icon component the app brings itself, such as one from Lucide.
+export type IconGlyph = ComponentType<IconGlyphProps>;
+
+// A Material Symbols icon by its name in the set, drawn filled in the text's colour; its paths are written by
+// scripts/material_icons.mjs.
+function material(name: string): IconGlyph {
+  const path = material_paths[name];
+  if (path === undefined) throw new Error(`Run scripts/material_icons.mjs: no path for the Material Symbols icon ${name}`);
+  return function MaterialIcon({ size, className, ...rest }: IconGlyphProps) {
+    return (
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width={size ?? 24} height={size ?? 24} fill="currentColor" className={cx(className, "filled")} {...rest}>
+        <path d={path} />
+      </svg>
+    );
+  };
+}
 
 export type IconSize = "small" | "large";
 
@@ -38,96 +55,86 @@ export function Icon({ icon: Glyph, label, size = "small", spinning = false, cla
 
 // ── Playing media ────────────────────────────────────────────────────────────
 
-export {
-  Play as PlayIcon,
-  Pause as PauseIcon,
-  Square as StopIcon,
-  SkipBack as PreviousIcon,
-  SkipForward as NextIcon,
-  Rewind as RewindIcon,
-  FastForward as FastForwardIcon,
-  Shuffle as ShuffleIcon,
-  Repeat as RepeatIcon,
-  Repeat1 as RepeatOneIcon,
-  Volume as VolumeOffIcon,
-  Volume1 as VolumeLowIcon,
-  Volume2 as VolumeHighIcon,
-  VolumeX as MuteIcon,
-  ListMusic as QueueIcon,
-  Music as MusicIcon,
-  Disc3 as AlbumIcon,
-  Mic as ArtistIcon,
-  ListVideo as PlaylistIcon,
-} from "lucide-react";
+export const PlayIcon = material("play_arrow");
+export const PauseIcon = material("pause");
+export const StopIcon = material("stop");
+export const PreviousIcon = material("skip_previous");
+export const NextIcon = material("skip_next");
+export const RewindIcon = material("fast_rewind");
+export const FastForwardIcon = material("fast_forward");
+export const ShuffleIcon = material("shuffle");
+export const RepeatIcon = material("repeat");
+export const RepeatOneIcon = material("repeat_one");
+export const VolumeOffIcon = material("volume_mute");
+export const VolumeLowIcon = material("volume_down");
+export const VolumeHighIcon = material("volume_up");
+export const MuteIcon = material("volume_off");
+export const QueueIcon = material("queue_music");
+export const MusicIcon = material("music_note");
+export const AlbumIcon = material("album");
+export const ArtistIcon = material("mic");
+export const PlaylistIcon = material("playlist_play");
 
 // ── Actions ──────────────────────────────────────────────────────────────────
 
-export {
-  Plus as AddIcon,
-  Minus as RemoveIcon,
-  X as CloseIcon,
-  Trash2 as DeleteIcon,
-  Pencil as EditIcon,
-  Search as SearchIcon,
-  Funnel as FilterIcon,
-  ArrowDownUp as SortIcon,
-  Settings as SettingsIcon,
-  RefreshCw as RefreshIcon,
-  Undo2 as UndoIcon,
-  Redo2 as RedoIcon,
-  Copy as CopyIcon,
-  Download as DownloadIcon,
-  Upload as UploadIcon,
-  Save as SaveIcon,
-  ExternalLink as ExternalLinkIcon,
-  Link as LinkIcon,
-  Eye as ShowIcon,
-  EyeOff as HideIcon,
-  GripVertical as DragIcon,
-  LogOut as SignOutIcon,
-} from "lucide-react";
+export const AddIcon = material("add");
+export const RemoveIcon = material("remove");
+export const CloseIcon = material("close");
+export const DeleteIcon = material("delete");
+export const EditIcon = material("edit");
+export const SearchIcon = material("search");
+export const FilterIcon = material("filter_alt");
+export const SortIcon = material("swap_vert");
+export const SettingsIcon = material("settings");
+export const RefreshIcon = material("refresh");
+export const UndoIcon = material("undo");
+export const RedoIcon = material("redo");
+export const CopyIcon = material("content_copy");
+export const DownloadIcon = material("download");
+export const UploadIcon = material("upload");
+export const SaveIcon = material("save");
+export const ExternalLinkIcon = material("open_in_new");
+export const LinkIcon = material("link");
+export const ShowIcon = material("visibility");
+export const HideIcon = material("visibility_off");
+export const DragIcon = material("drag_indicator");
+export const SignOutIcon = material("logout");
 
 // ── Moving around ────────────────────────────────────────────────────────────
 
-export {
-  Menu as MenuIcon,
-  EllipsisVertical as MoreIcon,
-  House as HomeIcon,
-  ChevronLeft as ChevronLeftIcon,
-  ChevronRight as ChevronRightIcon,
-  ChevronUp as ChevronUpIcon,
-  ChevronDown as ChevronDownIcon,
-  ArrowLeft as ArrowLeftIcon,
-  ArrowRight as ArrowRightIcon,
-  ArrowUp as ArrowUpIcon,
-  ArrowDown as ArrowDownIcon,
-} from "lucide-react";
+export const MenuIcon = material("menu");
+export const MoreIcon = material("more_vert");
+export const HomeIcon = material("home");
+export const ChevronLeftIcon = material("chevron_left");
+export const ChevronRightIcon = material("chevron_right");
+export const ChevronUpIcon = material("keyboard_arrow_up");
+export const ChevronDownIcon = material("keyboard_arrow_down");
+export const ArrowLeftIcon = material("arrow_back");
+export const ArrowRightIcon = material("arrow_forward");
+export const ArrowUpIcon = material("arrow_upward");
+export const ArrowDownIcon = material("arrow_downward");
 
 // ── States ───────────────────────────────────────────────────────────────────
 
-export {
-  Check as CheckIcon,
-  TriangleAlert as WarningIcon,
-  CircleAlert as ErrorIcon,
-  Info as InfoIcon,
-  CircleQuestionMark as HelpIcon,
-  Star as StarIcon,
-  Lock as LockIcon,
-  Clock as ClockIcon,
-  History as HistoryIcon,
-} from "lucide-react";
+export const CheckIcon = material("check");
+export const WarningIcon = material("warning");
+export const ErrorIcon = material("error");
+export const InfoIcon = material("info");
+export const HelpIcon = material("help");
+export const StarIcon = material("star");
+export const LockIcon = material("lock");
+export const ClockIcon = material("schedule");
+export const HistoryIcon = material("history");
 
 // ── Things ───────────────────────────────────────────────────────────────────
 
-export {
-  Calendar as CalendarIcon,
-  Folder as FolderIcon,
-  File as FileIcon,
-  FileText as NotesIcon,
-  Tag as TagIcon,
-  User as UserIcon,
-  Sun as SunIcon,
-  Moon as MoonIcon,
-  Monitor as SystemThemeIcon,
-  Flame as StreakIcon,
-} from "lucide-react";
+export const CalendarIcon = material("calendar_today");
+export const FolderIcon = material("folder");
+export const FileIcon = material("draft");
+export const NotesIcon = material("description");
+export const TagIcon = material("sell");
+export const UserIcon = material("person");
+export const SunIcon = material("light_mode");
+export const MoonIcon = material("dark_mode");
+export const SystemThemeIcon = material("desktop_windows");
+export const StreakIcon = material("local_fire_department");

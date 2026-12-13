@@ -2,7 +2,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
-import { Badge, Chip, MonitorBadge, StatusPill, ToneBadge, WordBadge, sentence_case, state_words } from "../src/web/react/badges.tsx";
+import { Badge, Chip, MonitorBadge, SplitBadge, StatusPill, ToneBadge, WordBadge, sentence_case, state_words } from "../src/web/react/badges.tsx";
 
 test("a badge shows its text with its tone as a class", () => {
   render(<Badge tone="good">Healthy</Badge>);
@@ -60,4 +60,20 @@ test("a word badge's own text keeps the word's tone and is shown in sentence cas
   expect(screen.getByText("Waiting for agent").className).toBe("badge tone-warn");
   expect(screen.getByText("TLS only").className).toBe("badge tone-good");
   expect(screen.getByText("Needs key").className).toBe("badge tone-warn");
+});
+
+test("a badge with no tone is a fact, in the base badge's light grey", () => {
+  render(<Badge>3.2 GB</Badge>);
+
+  expect(screen.getByText("3.2 GB").className).toBe("badge");
+});
+
+test("a split badge holds its label in the fact grey and its value in its tone, or plain for a fact", () => {
+  render(<><SplitBadge label="Status" tone="good" title="Checked a minute ago">Succeeded</SplitBadge><SplitBadge label="Files">12</SplitBadge></>);
+
+  const state = screen.getByTitle("Checked a minute ago");
+  expect(state.className).toBe("split-badge");
+  expect(state.querySelector(".badge-label")!.textContent).toBe("Status");
+  expect(screen.getByText("Succeeded").className).toBe("badge tone-good");
+  expect(screen.getByText("12").className).toBe("badge");
 });
