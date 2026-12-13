@@ -1,5 +1,5 @@
-// A desktop daemon's "Let other devices connect": off until the user turns it on, then an https port of its own that
-// paired devices reach it on, announced on the local network, with a self-signed certificate made once, whose fingerprint
+// A desktop daemon's "Let other devices connect": on unless the user turns it off, since devices form a mesh in which
+// any member may pass a link request or changes on, an https port of its own that other devices reach it on, announced on the local network, with a self-signed certificate made once, whose fingerprint
 // the Sync section shows so the other device's user can check it before trusting it. The setting belongs to this
 // computer, so it is kept in a file beside the database, never synced. Paired devices are found on the network either way.
 
@@ -57,14 +57,14 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
     return Object.values(networkInterfaces()).flatMap((entries) => (entries ?? []).filter((entry) => !entry.internal).map((entry) => entry.address));
   }
 
-  // A missing or damaged file reads as off on the default port.
+  // A missing or damaged file reads as on, on the default port; only a saved "off" keeps the port closed.
   function read_saved(): SavedListening {
     try {
       const saved = existsSync(options.file) ? (JSON.parse(readFileSync(options.file, "utf8")) as Partial<SavedListening>) : {};
       const port = Number.isInteger(saved.port) && saved.port! > 0 && saved.port! < 65536 ? saved.port! : options.default_port;
-      return { on: saved.on === true, port };
+      return { on: saved.on !== false, port };
     } catch {
-      return { on: false, port: options.default_port };
+      return { on: true, port: options.default_port };
     }
   }
 
