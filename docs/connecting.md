@@ -74,10 +74,14 @@ This replaces copying an `x-sync:` string from one device to another.
    the QR code. The user approves the new device by its name and fingerprint.
 3. With a server in the group, the code is registered with the server, so the two devices never need to reach each
    other directly. The server introduces the new device to the rest of the group.
-4. With no server, the new device announces the code over mDNS on the local network, and the approving device finds it
-   there. The code is the shared secret that lets the two devices check each other's keys before they trade them, so
-   someone else on the network cannot take its place.
+4. With no server, the new device announces itself over mDNS on the local network, and the approving device finds it
+   there.
 5. The code works once and for a few minutes only.
+6. Eight characters are too few to serve as a key on their own: someone who records the exchange could try every
+   code offline. So the code is used in a password-authenticated key exchange (PAKE, such as CPace on
+   `@noble/curves`), where each wrong guess costs a live attempt, and a device stops after a few. Both screens then
+   show the same short fingerprint of the agreed keys, which the user confirms, as Signal and Matrix do. With a
+   server in the group, the server's TLS and the signed-in token protect the exchange as well.
 
 ## Work only one machine can do
 
