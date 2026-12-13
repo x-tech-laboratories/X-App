@@ -18,6 +18,8 @@ const specs: Record<string, SettingSpec> = {
   user_agent: { default: "", ...shown("User agent", { kind: "text", placeholder: "X-App" }) },
   api_key: { default: "", secret: true, ...shown("API key", { kind: "secret", placeholder: "Paste the key" }) },
   hidden: { default: 1 },
+  broker: { default: "", ...shown("Broker", { kind: "text", autocomplete: "off" }) },
+  remind_at: { default: "08:00", ...shown("Remind at", { kind: "time" }) },
   tone: { default: false, ...shown("Tone", { kind: "switch" }, undefined, { enabled_when: { key: "clear_daily" } }) },
 };
 
@@ -100,7 +102,7 @@ describe("SettingRows", () => {
     expect(field.value).toBe("");
     expect(field.placeholder).toBe("Enter a new one to replace it");
     fireEvent.change(field, { target: { value: " new-key " } });
-    fireEvent.click(screen.getByRole("button", { name: "Save the api key" }));
+    fireEvent.blur(field);
     await waitFor(() => expect(set_setting).toHaveBeenCalledWith("api_key", "new-key"));
     expect(await screen.findByText("Saved the api key.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove the api key" }));
@@ -111,6 +113,67 @@ describe("SettingRows", () => {
     draw({ api_key: "" }, ["api_key"]);
     expect(screen.getByText("None is set yet.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove the api key" })).toBeNull();
-    expect((screen.getByRole("button", { name: "Save the api key" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("keeps what is set when the secret field is left empty", () => {
+    const set_setting = draw({ api_key: hidden_secret }, ["api_key"]);
+    fireEvent.blur(screen.getByLabelText("API key"));
+    expect(set_setting).not.toHaveBeenCalled();
+  });
+
+  it("turns autofill off on a text field that asks", () => {
+    draw({}, ["broker"]);
+    expect(screen.getByLabelText("Broker").getAttribute("autocomplete")).toBe("off");
+  });
+
+  it("saves a time once left, and an emptied one goes back to the default", async () => {
+    const set_setting = draw({ remind_at: "07:30" }, ["remind_at"]);
+    const field = screen.getByLabelText("Remind at") as HTMLInputElement;
+    expect(field.value).toBe("07:30");
+    fireEvent.change(field, { target: { value: "06:15" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(set_setting).toHaveBeenCalledWith("remind_at", "06:15"));
+    cleanup();
+    const again = draw({ remind_at: "07:30" }, ["remind_at"]);
+    const emptied = screen.getByLabelText("Remind at") as HTMLInputElement;
+    fireEvent.change(emptied, { target: { value: "" } });
+    fireEvent.blur(emptied);
+    await waitFor(() => expect(again).toHaveBeenCalledWith("remind_at", "08:00"));
+  });
+
+  it("keeps a stored choice the list does not know, shown as it is", () => {
+    draw({ launch_view: "inbox" }, ["launch_view"]);
+    expect(screen.getByRole("option", { name: "inbox" })).toBeTruthy();
+  });
+
+  it("takes a derived default, unit and conversion, saving in the stored unit", async () => {
+    const set_setting = vi.fn(async () => {});
+    render(
+      <SettingRows
+        specs={specs}
+        keys={["lead", "grid_size"]}
+        settings={{ lead: 10 }}
+        set_setting={set_setting}
+        derive={{ lead: () => ({ unit: "hours", to_shown: (minutes) => minutes / 60, to_stored: (hours) => hours * 60 }), grid_size: () => ({ default: "small", hint: "Follows the screen." }) }}
+      />,
+    );
+    expect(screen.getByText("hours")).toBeTruthy();
+    expect(screen.getByText("Follows the screen.")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Small" }).getAttribute("aria-checked") ?? (screen.getByRole("radio", { name: "Small" }) as HTMLInputElement).checked.toString()).toBe("true");
+    const field = screen.getByLabelText("Remind me before") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "2" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(set_setting).toHaveBeenCalledWith("lead", 120));
+  });
+
+  it("loads choices and a hint, and asks again when the settings change", async () => {
+    const load = vi.fn(async (settings: Record<string, unknown>) => ({ hint: `Used ${String(settings.used)} today.`, choices: [{ value: "last", label: "Last view used" }, { value: "inbox", label: "Inbox" }] }));
+    const view = (used: number) => <SettingRows specs={specs} keys={["launch_view"]} settings={{ used }} set_setting={vi.fn(async () => {})} load={{ launch_view: load }} />;
+    const { rerender } = render(view(1));
+    expect(await screen.findByText("Used 1 today.")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Inbox" })).toBeTruthy();
+    rerender(view(2));
+    expect(await screen.findByText("Used 2 today.")).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });
