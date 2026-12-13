@@ -290,6 +290,19 @@ export interface SettingsViewer {
   me: Me;
 }
 
+// Categories of the same heading made one, where the first of them stands, its sections first, so an app's own
+// "General" joins the base app's instead of showing twice.
+export function merge_categories(categories: SettingsCategory[]): SettingsCategory[] {
+  const merged = new Map<string, SettingsCategory>();
+  for (const category of categories) {
+    const key = category.heading.trim().toLowerCase();
+    const held = merged.get(key);
+    if (held) held.sections = [...held.sections, ...category.sections];
+    else merged.set(key, { ...category, sections: [...category.sections] });
+  }
+  return [...merged.values()];
+}
+
 export function SettingsView({ pages, is_admin = true, viewer = null }: { pages: AppPages; is_admin?: boolean; viewer?: SettingsViewer | null }) {
   const settings = use_settings();
   const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
@@ -306,7 +319,7 @@ export function SettingsView({ pages, is_admin = true, viewer = null }: { pages:
           ];
           return (
             <SettingsPage
-              categories={[
+              categories={merge_categories([
                 ...(general.length > 0 ? [{ heading: "General", sections: general }] : []),
                 ...(pages.settings_categories?.(props) ?? []).filter((category) => category.sections.length > 0),
                 ...pages.pages
@@ -314,7 +327,7 @@ export function SettingsView({ pages, is_admin = true, viewer = null }: { pages:
                   .filter((category) => category.sections.length > 0),
                 ...storage_category(pages, is_admin && page().admin !== false),
                 ...users_category(pages, viewer),
-              ]}
+              ])}
             />
           );
         }}

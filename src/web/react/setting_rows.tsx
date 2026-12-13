@@ -19,10 +19,17 @@ export interface SettingRowsProps {
   keys: readonly string[];
   settings: Settings;
   set_setting: (key: string, value: unknown) => Promise<void>;
+  // Work a key's change does on the page beside saving it, run at once while the user's click or key press still counts
+  // as theirs, before the save: such as asking the browser to allow notifications when reminders are turned on.
+  on_change?: Readonly<Record<string, (value: unknown) => void>>;
 }
 
 // The rows of the keys given, each from its spec; a failed save shows as a bad toast and a switch flips back.
-export function SettingRows({ specs, keys, settings, set_setting }: SettingRowsProps) {
+export function SettingRows({ specs, keys, settings, set_setting: save_setting, on_change = {} }: SettingRowsProps) {
+  const set_setting = (key: string, value: unknown) => {
+    on_change[key]?.(value);
+    return save_setting(key, value);
+  };
   return (
     <>
       {keys.map((key) => {

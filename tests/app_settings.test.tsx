@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PageApi } from "../src/app/protocol.ts";
 import { read_density } from "../src/app/web/density.tsx";
 import { set_page_api } from "../src/app/web/page.ts";
-import { SettingsView, type AppPages } from "../src/app/web/settings_page.tsx";
+import { merge_categories, SettingsView, type AppPages } from "../src/app/web/settings_page.tsx";
 import type { BackupClient } from "../src/backups.ts";
 import { Dialogs } from "../src/web/react/dialog.tsx";
 import { Toasts } from "../src/web/react/toasts.tsx";
@@ -297,5 +297,20 @@ describe("settings for other devices", () => {
     fireEvent.click(await screen.findByRole("switch", { name: "Tell when a job is done" }));
     await waitFor(() => expect(notice_switches.set).toHaveBeenCalledWith("notify_done", false));
     expect(screen.queryByRole("switch", { name: "Show a badge" })).toBeNull();
+  });
+});
+
+describe("merge_categories", () => {
+  it("makes categories of the same heading one, where the first stands, keeping every section in order", () => {
+    const section = (id: string) => ({ id, heading: id, content: null });
+    const merged = merge_categories([
+      { heading: "General", sections: [section("appearance")] },
+      { heading: "Tasks", sections: [section("adding")] },
+      { heading: "general", sections: [section("startup")] },
+    ]);
+    expect(merged.map((category) => [category.heading, category.sections.map((each) => each.id)])).toEqual([
+      ["General", ["appearance", "startup"]],
+      ["Tasks", ["adding"]],
+    ]);
   });
 });
