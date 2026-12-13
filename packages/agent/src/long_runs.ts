@@ -195,7 +195,7 @@ export class LongRuns<Task> {
     // The state is read before the output, so output read after an ending is known to be complete.
     const run = this.describe(record);
     const out = join(this.folder(run_id), "out");
-    const size = statSync(out).size;
+    const size = size_of(out);
     const start = Math.max(0, Math.min(Math.trunc(offset), size));
     let bytes = await read_range(out, start, Math.min(limit, size - start));
     if (start + bytes.length < size) bytes = whole_text(bytes);
@@ -411,9 +411,25 @@ function read_exit_code(path: string): number | null {
   }
 }
 
+// The output's size, with a missing file read as empty, so a run whose output was deleted can still be followed to its end.
+function size_of(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+}
+
 async function read_range(path: string, offset: number, length: number): Promise<Buffer> {
   if (length <= 0) return Buffer.alloc(0);
-  const handle = await open(path, "r");
+  let handle;
+  try {
+    handle = await open(path, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return Buffer.alloc(0);
+    throw error;
+  }
   try {
     const buffer = Buffer.alloc(length);
     const { bytesRead } = await handle.read(buffer, 0, length, offset);

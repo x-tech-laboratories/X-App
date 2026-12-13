@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -82,6 +82,26 @@ describe("long runs", () => {
 
     runs.prune(0);
     expect(runs.list()).toEqual([]);
+  });
+
+  it("reads a run whose output was deleted as one with no output, polled and followed to its end", async () => {
+    runs.start("deleted", "echo before; exit 4", null);
+    await ended("deleted");
+    rmSync(join(state, "runs", "deleted", "out"));
+
+    expect(await runs.poll("deleted", 0)).toMatchObject({ state: "exited", exit_code: 4, alive: false, size: 0, new_output: "", next_offset: 0 });
+    expect(await runs.poll("deleted", 7)).toMatchObject({ size: 0, next_offset: 0 });
+    const stream = runs.tail("deleted", 7);
+    stream.stdout.resume();
+    expect(await stream.done).toEqual({ exit_code: 4, stderr: "" });
+  });
+
+  it("polls an ended run's output that is shorter than the offset asked for from its end", async () => {
+    runs.start("shrunk", "echo a long line", null);
+    await ended("shrunk");
+    writeFileSync(join(state, "runs", "shrunk", "out"), "");
+
+    expect(await runs.poll("shrunk", 12)).toMatchObject({ alive: false, exit_code: 0, size: 0, new_output: "", next_offset: 0 });
   });
 
   it("is found by a new instance reading the same folder", async () => {

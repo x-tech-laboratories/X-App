@@ -56,7 +56,12 @@ export async function follow_run(source: RunSource, run_id: string, output_offse
       }
       return { outcome: "unreachable", error: message_of(error) };
     }
-    const checked = checked_poll(reply, offset);
+    const parsed = parse_long_run_poll(reply);
+    // An ended run whose output is now shorter than what was copied, such as one deleted or recreated empty, has nothing more to give.
+    if (parsed !== null && !parsed.alive && parsed.next_offset < offset) {
+      return finish_run(source, run_id, sink, options, parsed.exit_code, cut_short_notice(offset));
+    }
+    const checked = checked_poll(parsed, offset);
     if (typeof checked === "string") return { outcome: "unreachable", error: `The agent's answer to a poll of ${run_id} ${checked}.` };
     latest = checked;
     try {
@@ -77,12 +82,13 @@ export async function follow_run(source: RunSource, run_id: string, output_offse
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 // Finishes the run in the sink and forgets it on the agent; a sink that fails leaves it to be followed again.
-async function finish_run(source: RunSource, run_id: string, sink: RunSink, options: FollowOptions, exit_code: number | null): Promise<Followed> {
+async function finish_run(source: RunSource, run_id: string, sink: RunSink, options: FollowOptions, exit_code: number | null, notice = ""): Promise<Followed> {
   let error: string | null = null;
   if (exit_code === null) error = "The run ended without writing an exit code";
   else if (exit_code !== 0) error = options.describe?.(exit_code) ?? `Exited with status ${exit_code}`;
   try {
     if (options.translate !== undefined) sink.append_output(translated(options, "", true));
+    if (notice !== "") sink.append_output(notice);
     sink.finish(error === null ? "succeeded" : "failed", exit_code, error);
   } catch (failure) {
     return { outcome: "unreachable", error: message_of(failure) };
@@ -105,9 +111,13 @@ function translated(options: FollowOptions, chunk: string, ended: boolean): stri
   }
 }
 
+// The line added to a run's output when the agent's copy was lost or cut short after part of it was copied.
+export function cut_short_notice(copied_in_bytes: number): string {
+  return `The run's output on the agent was lost or cut short after ${copied_in_bytes} bytes were copied, so anything it printed after that is missing.\n`;
+}
+
 // The poll reply when it is well formed and moves on from the offset asked for, or what is wrong with it.
-function checked_poll(reply: unknown, offset: number): LongRunPoll | string {
-  const poll = parse_long_run_poll(reply);
+function checked_poll(poll: LongRunPoll | null, offset: number): LongRunPoll | string {
   if (poll === null) return "is malformed";
   if (poll.next_offset < offset) return "goes back in its output";
   if (poll.new_output !== "" && poll.next_offset === offset) return "does not move on in its output";

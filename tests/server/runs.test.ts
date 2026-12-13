@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { unknown_run_message, type LongRunPoll } from "../../src/agent/protocol.ts";
 import { AgentError } from "../../src/server/agents/agent.ts";
-import { follow_run, most_output_per_follow_in_bytes, most_polls_per_follow, type RunSink, type RunSource } from "../../src/server/runs.ts";
+import { cut_short_notice, follow_run, most_output_per_follow_in_bytes, most_polls_per_follow, type RunSink, type RunSource } from "../../src/server/runs.ts";
 
 function poll(overrides: Partial<LongRunPoll>): LongRunPoll {
   return { state: "running", exit_code: null, alive: true, size: 0, new_output: "", next_offset: 0, ...overrides };
@@ -103,6 +103,29 @@ describe("follow_run", () => {
     expect(await follow_run(backwards.source, "r", 10, backwards.sink)).toEqual({ outcome: "unreachable", error: "The agent's answer to a poll of r goes back in its output." });
     expect([...stuck.kept, ...backwards.kept]).toEqual([]);
     expect([...stuck.finished, ...backwards.finished, ...stuck.forgotten, ...backwards.forgotten]).toEqual([]);
+  });
+
+  it("finishes an ended run whose output went back, saying it was lost or cut short", async () => {
+    const exited = setup([poll({ alive: false, state: "exited", exit_code: 0, size: 0, next_offset: 0 })]);
+    const failed = setup([poll({ alive: false, state: "exited", exit_code: 2, size: 4, next_offset: 4 })]);
+    const silent = setup([poll({ alive: false, state: "lost", exit_code: null, size: 0, next_offset: 0 })]);
+
+    expect(await follow_run(exited.source, "r", 10, exited.sink)).toEqual({ outcome: "ended", error: "" });
+    expect(exited.kept).toEqual([cut_short_notice(10)]);
+    expect(exited.finished).toEqual([["succeeded", 0, null]]);
+    expect(exited.forgotten).toEqual(["r"]);
+    expect(await follow_run(failed.source, "r", 10, failed.sink)).toEqual({ outcome: "ended", error: "Exited with status 2" });
+    expect(failed.finished).toEqual([["failed", 2, "Exited with status 2"]]);
+    expect(await follow_run(silent.source, "r", 10, silent.sink)).toMatchObject({ outcome: "ended" });
+    expect(silent.finished).toEqual([["failed", null, "The run ended without writing an exit code"]]);
+  });
+
+  it("adds the lost-output line after translate's last piece", async () => {
+    const { source, sink, kept } = setup([poll({ alive: false, exit_code: 0, size: 0, next_offset: 0 })]);
+
+    await follow_run(source, "r", 5, sink, { translate: (chunk, ended) => (ended ? "[end]" : chunk) });
+
+    expect(kept).toEqual(["[end]", cut_short_notice(5)]);
   });
 
   it("treats a reply of the wrong shape as a failed poll rather than an ended run", async () => {
