@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 
-import { make_device_certificate } from "./device_certificate.ts";
+import { make_device_certificate, type WebCrypto } from "./device_certificate.ts";
 
 // ── Certificate ──────────────────────────────────────────────────────────────
 
@@ -22,7 +22,7 @@ export interface PeerCertificate {
 
 // An EC P-256 certificate for ten years, made with Node's own crypto, covering this computer's names and the addresses given.
 export function make_peer_certificate(name: string, addresses: readonly string[]): Promise<PeerCertificate> {
-  return make_device_certificate(webcrypto as unknown as Crypto, name, { dns: [hostname(), `${hostname()}.local`, "localhost"], ip: addresses });
+  return make_device_certificate(webcrypto as unknown as WebCrypto, name, { dns: [hostname(), `${hostname()}.local`, "localhost"], ip: addresses });
 }
 
 // Reads the kept certificate, or makes and keeps one when there is none or the file is damaged.

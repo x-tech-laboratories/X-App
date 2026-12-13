@@ -10,6 +10,9 @@ import * as x509 from "@peculiar/x509";
 
 // ── Certificate ──────────────────────────────────────────────────────────────
 
+// Web Crypto as the platform has it, named so for builds that type it only as a value.
+export type WebCrypto = typeof globalThis.crypto;
+
 export interface DeviceCertificate {
   cert: string;
   // The private key as PKCS #8 PEM.
@@ -38,13 +41,13 @@ export function pem_of(label: string, der: ArrayBuffer): string {
   return `-----BEGIN ${label}-----\n${lines.join("\n")}\n-----END ${label}-----\n`;
 }
 
-export async function fingerprint_of_der(crypto: Crypto, der: ArrayBuffer): Promise<string> {
+export async function fingerprint_of_der(crypto: WebCrypto, der: ArrayBuffer): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", der));
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0").toUpperCase()).join(":");
 }
 
 // An EC P-256 certificate for ten years, covering the names and addresses given.
-export async function make_device_certificate(crypto: Crypto, name: string, names: DeviceCertificateNames): Promise<DeviceCertificate> {
+export async function make_device_certificate(crypto: WebCrypto, name: string, names: DeviceCertificateNames): Promise<DeviceCertificate> {
   const now = new Date();
   const until = new Date(now);
   until.setFullYear(until.getFullYear() + valid_years);

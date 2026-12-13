@@ -7,7 +7,7 @@
 
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
-import { make_device_certificate, type DeviceCertificate } from "./device_certificate.ts";
+import { make_device_certificate, type DeviceCertificate, type WebCrypto } from "./device_certificate.ts";
 import type { SyncPeer } from "./sync_peer.ts";
 import { peer_device_header, peer_key_header, type FoundServer } from "./sync_protocol.ts";
 import { from_base64, to_base64 } from "./sync_seal.ts";
@@ -79,7 +79,7 @@ export interface PhoneMesh {
 
 // The phone's certificate, kept under "<app>-peer-certificate" so its fingerprint stays the same and a device that trusted
 // it keeps reaching it; a missing or damaged one is made again.
-export function kept_phone_certificate(app: string, storage: Pick<Storage, "getItem" | "setItem"> = localStorage, crypto: Crypto = globalThis.crypto) {
+export function kept_phone_certificate(app: string, storage: Pick<Storage, "getItem" | "setItem"> = localStorage, crypto: WebCrypto = globalThis.crypto) {
   const key = `${app}-peer-certificate`;
   return async (addresses: string[]): Promise<DeviceCertificate> => {
     try {

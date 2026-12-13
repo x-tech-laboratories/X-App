@@ -111,11 +111,13 @@ export function asks_for_code(error: unknown): boolean {
 
 // Devices and servers are reached over https only; plain http is let through to this computer's own loopback address
 // alone, where nothing crosses a network, such as a test's server.
-export function is_https_or_loopback(address: string | URL): boolean {
-  const url = typeof address === "string" ? new URL(address) : address;
-  if (url.protocol === "https:") return true;
-  const host = url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
-  return url.protocol === "http:" && (host === "localhost" || host === "::1" || host.startsWith("127."));
+export function is_https_or_loopback(address: string): boolean {
+  const parts = /^([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(address.trim());
+  if (!parts) return false;
+  const scheme = parts[1]!.toLowerCase();
+  if (scheme === "https") return true;
+  const host = parts[2]!.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  return scheme === "http" && (host === "localhost" || host === "::1" || host.startsWith("127."));
 }
 
 // A typed server address made whole: "tasks.example.org" becomes "https://tasks.example.org", with no trailing slash.

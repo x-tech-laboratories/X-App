@@ -171,7 +171,7 @@ function describe_failure(error: unknown): string {
 // A trailing slash keeps a device's own folder when the call's path is resolved against its address.
 export function normalise_address(address: string): string {
   const url = new URL(address.trim());
-  if (!is_https_or_loopback(url)) throw new Error("a device's address must start with https://");
+  if (!is_https_or_loopback(url.href)) throw new Error("a device's address must start with https://");
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
 }
 
