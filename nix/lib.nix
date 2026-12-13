@@ -289,11 +289,11 @@ in
 
       config_file = (pkgs.formats.json { }).generate "${app.name}.json" (
         {
-          database = "${state_directory}/${app.database_file}";
-          backups_folder = "${state_directory}/backups";
+          database = "${cfg.dataDir}/${app.database_file}";
+          backups_folder = "${cfg.dataDir}/backups";
         }
-        # The app's own keys, such as a folder of its own in the state directory.
-        // (app.server_config or (_: { })) state_directory
+        # The app's own keys, such as a folder of its own in the data folder.
+        // (app.server_config or (_: { })) cfg.dataDir
         // lib.optionalAttrs (cfg.syncAddress != null) { sync_address = cfg.syncAddress; }
         // lib.optionalAttrs (cfg.notifyChannels != [ ]) { notify_channels = cfg.notifyChannels; }
         // cfg.settings
@@ -350,11 +350,35 @@ in
         };
 
         adminsFile = mkOption {
-          type = types.str;
+          type = types.nullOr types.str;
           description = ''
             File of `name:hash` lines for the admins, made with `${app.name}-hash-password <name> <file>`. Everyone else
-            is added from the page by an admin.
+            is added from the page by an admin. Null when the app's own module sets `<PREFIX>_PASSWORD_HASH_FILE`, such as
+            to a file it writes as the server starts.
           '';
+        };
+
+        user = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "x-nix";
+          description = ''
+            A fixed account to run the server as, which the app's own module creates, for one other services or sudo
+            rules name; null runs it as a dynamic user made for each start.
+          '';
+        };
+
+        dataDir = mkOption {
+          type = types.str;
+          default = state_directory;
+          defaultText = literalExpression ''"/var/lib/${state_name}"'';
+          description = "Folder holding the database and its backups; one outside the state directory must exist and be the server's to write.";
+        };
+
+        sandbox = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Keep the server to its own state with systemd's sandbox; off for an app whose server runs commands as root through sudo.";
         };
 
         oidc = {
@@ -426,8 +450,8 @@ in
             "${app.env_prefix}_CONFIG" = toString config_file;
             "${app.env_prefix}_HOST" = cfg.host;
             "${app.env_prefix}_PORT" = toString cfg.port;
-            "${app.env_prefix}_PASSWORD_HASH_FILE" = "%d/admins";
           }
+          // lib.optionalAttrs (cfg.adminsFile != null) { "${app.env_prefix}_PASSWORD_HASH_FILE" = "%d/admins"; }
           // lib.optionalAttrs (cfg.oidc.issuer != null) {
             "${app.env_prefix}_OIDC_ISSUER" = cfg.oidc.issuer;
             "${app.env_prefix}_OIDC_CLIENT_ID" = cfg.oidc.clientId;
@@ -442,41 +466,48 @@ in
 
           serviceConfig = {
             ExecStart = lib.getExe cfg.package;
-            DynamicUser = true;
+            DynamicUser = cfg.user == null;
             StateDirectory = state_name;
             StateDirectoryMode = "0700";
-            LoadCredential = [
-              "admins:${cfg.adminsFile}"
-            ]
-            ++ lib.optional (
-              cfg.oidc.issuer != null && cfg.oidc.clientSecretFile != null
-            ) "oidc-client-secret:${cfg.oidc.clientSecretFile}";
+            LoadCredential =
+              lib.optional (cfg.adminsFile != null) "admins:${cfg.adminsFile}"
+              ++ lib.optional (
+                cfg.oidc.issuer != null && cfg.oidc.clientSecretFile != null
+              ) "oidc-client-secret:${cfg.oidc.clientSecretFile}";
             Restart = "on-failure";
             RestartSec = "5s";
-
-            CapabilityBoundingSet = "";
-            LockPersonality = true;
-            NoNewPrivileges = true;
-            PrivateDevices = true;
-            ProtectClock = true;
-            ProtectControlGroups = true;
-            ProtectHome = true;
-            ProtectHostname = true;
-            ProtectKernelLogs = true;
-            ProtectKernelModules = true;
-            ProtectKernelTunables = true;
-            ProtectSystem = "strict";
-            RestrictAddressFamilies = [
-              "AF_INET"
-              "AF_INET6"
-              "AF_UNIX"
-            ];
-            RestrictNamespaces = true;
-            RestrictRealtime = true;
-            SystemCallArchitectures = "native";
-            SystemCallFilter = [ "@system-service" ];
             UMask = "0077";
-          };
+          }
+          // lib.optionalAttrs (cfg.user != null) {
+            User = cfg.user;
+            Group = cfg.user;
+          }
+          // lib.optionalAttrs cfg.sandbox (
+            {
+              CapabilityBoundingSet = "";
+              LockPersonality = true;
+              NoNewPrivileges = true;
+              PrivateDevices = true;
+              ProtectClock = true;
+              ProtectControlGroups = true;
+              ProtectHome = true;
+              ProtectHostname = true;
+              ProtectKernelLogs = true;
+              ProtectKernelModules = true;
+              ProtectKernelTunables = true;
+              ProtectSystem = "strict";
+              RestrictAddressFamilies = [
+                "AF_INET"
+                "AF_INET6"
+                "AF_UNIX"
+              ];
+              RestrictNamespaces = true;
+              RestrictRealtime = true;
+              SystemCallArchitectures = "native";
+              SystemCallFilter = [ "@system-service" ];
+            }
+            // lib.optionalAttrs (cfg.dataDir != state_directory) { ReadWritePaths = [ cfg.dataDir ]; }
+          );
         };
 
         networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ cfg.port ];
