@@ -159,3 +159,33 @@ multi-user app needs it first.
   each other with no list, and removing one device revokes just its signature.
 - **The Application Standard** describes the connection manager and portal apps
   (`src/content/docs/standards/application.mdx`). It needs the same change before apps follow this design.
+
+## Building it
+
+Each phase is its own X-App release, so apps can move one step at a time. Phases 1 to 3 add to what exists and
+break nothing. Phase 4 removes Connections and portals, and is the breaking release.
+
+1. **Signing in to a server links the device.** The server gets a route behind its sign-in, `sync/link`. A device
+   that signed in with its own device token sends its sync identity (device id, public key, name), and the server adds
+   the device as a peer and answers with its own identity and `sync_address`. On the device, `sign_in_to_server`
+   (address, name, password) joins the device methods, and the server is kept as a peer marked as a server. Servers
+   announce themselves over mDNS like desktops do. Sign-in through the server's page in a browser comes later in this
+   phase, once the name and password route works.
+2. **Linking a device with a short code.** This replaces `create_pairing_code` and `pair_device` with
+   `start_linking` on the new device (it shows the code and the QR code) and `approve_link` on a device already
+   linked. The exchange goes through the server when the group has one, or over mDNS when it has none. It starts with
+   a spike to choose the PAKE library and to check how it behaves in a phone's WebView.
+3. **One Sync section and the first start.** `SyncSettings` takes on the layout described above (status, devices,
+   server, Link a device, and Advanced folded). The first start asks where the data lives and the device's name.
+   Connections leaves the Settings page, though the code stays until phase 4.
+4. **No remote control.** `daemon_router` sends every call to the local daemon. `connections`, the remote side of
+   `daemon_link`, `desktop: "portal"`, `phone: "portal"` and `offers_local` go away. A device's saved remote daemon
+   becomes its server sign-in. The thin client (b11) keeps a pinned host and a small slice of `daemon_link`, offered
+   only on the first start under Advanced.
+5. **Requests and live output.** An X-App `requests` feature: a synced table, requests signed with the asking
+   device's key and checked against the group, a runner an app registers handlers on, and a `stream` call over the
+   peer connection for live output.
+6. **Moving the portal apps.** X-Backups, X-Nix, X-Monitor, and the X-Dev, X-Chat and X-Control phone apps keep
+   their own copies, and their actions become requests. This needs an answer first to the open question of data too
+   big for a phone.
+7. **Users and shared spaces**, when a multi-user app needs them first.
