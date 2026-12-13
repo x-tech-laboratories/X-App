@@ -1,0 +1,26 @@
+# Updates X-App's own flake lock daily and merges it once CI passes, through the shared nix-lock-update workflow.
+name: lock-update
+
+on:
+  schedule:
+    # 22:55 in Jamaica, which keeps no daylight saving
+    - cron: "55 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: nix-lock-update
+  cancel-in-progress: false
+
+jobs:
+  nix-lock-update:
+    uses: ./.github/workflows/nix-lock-update.yml
+    with:
+      flake: .
+      cache: ""
+      app-id: ${{ vars.X_APPS_BOT_ID }}
+    secrets: inherit

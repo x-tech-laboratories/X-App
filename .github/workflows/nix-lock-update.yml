@@ -22,7 +22,7 @@ on:
         type: string
         default: ci.yml
       cache:
-        description: The app's nix-cache workflow file, run on main once the update merges
+        description: The app's nix-cache workflow file, run on main once the update merges; empty for none
         type: string
         default: nix-cache.yml
       app-id:
@@ -52,6 +52,7 @@ jobs:
           private-key: ${{ secrets.X_APPS_BOT_KEY }}
       # A merge by the workflow token starts no push workflows, so a Dependabot merge leaves main with no cache build.
       - name: Publish main's builds if nothing has yet
+        if: inputs.cache != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -95,4 +96,4 @@ jobs:
           [ -n "$run" ] || { echo "CI never started on $head"; exit 1; }
           gh run watch "$run" --exit-status --interval 60 > /dev/null || { echo "CI failed on the update: $(gh run view "$run" --json url --jq .url)"; exit 1; }
           gh pr merge "$PR" --merge --delete-branch --match-head-commit "$head"
-          gh workflow run "$CACHE" --ref main
+          if [ -n "$CACHE" ]; then gh workflow run "$CACHE" --ref main; fi
