@@ -1,0 +1,150 @@
+// Settings rows drawn from the settings' specs: each key's label, hint and control come from its `show`, so an app lists
+// the keys a section holds instead of writing a row, a control and its save for each one.
+
+// ── Imports ──────────────────────────────────────────────────────────────────
+
+import { useState } from "react";
+
+import type { SettingControl, SettingSpec, Settings } from "../../settings.ts";
+import { CommitInput, NumberField, Segmented, Select, Switch } from "./controls.tsx";
+import { SettingRow } from "./layout.tsx";
+import { attempt, show_error, toast } from "./toasts.tsx";
+
+// ── Rows ─────────────────────────────────────────────────────────────────────
+
+export interface SettingRowsProps {
+  // Every spec the app declares, or only some; a key with no `show` is left out.
+  specs: Record<string, SettingSpec>;
+  // The keys to draw, in order.
+  keys: readonly string[];
+  settings: Settings;
+  set_setting: (key: string, value: unknown) => Promise<void>;
+}
+
+// The rows of the keys given, each from its spec; a failed save shows as a bad toast and a switch flips back.
+export function SettingRows({ specs, keys, settings, set_setting }: SettingRowsProps) {
+  return (
+    <>
+      {keys.map((key) => {
+        const show = specs[key]?.show;
+        if (!show) return null;
+        const value = key in settings ? settings[key] : specs[key]?.default;
+        return (
+          <SpecRow key={key} setting={key} label={show.label} hint={show.hint} control={show.control} value={value} set_setting={set_setting} />
+        );
+      })}
+    </>
+  );
+}
+
+interface SpecRowProps {
+  setting: string;
+  label: string;
+  hint?: string;
+  control: SettingControl;
+  value: unknown;
+  set_setting: (key: string, value: unknown) => Promise<void>;
+}
+
+function SpecRow({ setting, label, hint, control, value, set_setting }: SpecRowProps) {
+  const save = (next: unknown) => attempt(set_setting(setting, next));
+  switch (control.kind) {
+    case "switch":
+      return (
+        <SettingRow label={label} hint={hint} as_label>
+          <Switch label={label} checked={value === true} on_change={(on) => set_setting(setting, on)} />
+        </SettingRow>
+      );
+    case "select":
+      return (
+        <SettingRow label={label} hint={hint} as_label>
+          <Select
+            bare
+            label={label}
+            searchable={control.searchable}
+            options={control.choices.map((choice): [string | number, string] => [choice.value, choice.label])}
+            value={value as string | number}
+            on_change={save}
+          />
+        </SettingRow>
+      );
+    case "segmented":
+      return (
+        <SettingRow label={label} hint={hint}>
+          <Segmented label={label} choices={[...control.choices]} value={String(value)} on_change={save} />
+        </SettingRow>
+      );
+    case "number":
+      return (
+        <SettingRow label={label} hint={hint}>
+          <NumberField bare label={label} value={typeof value === "number" ? value : null} min={control.min} max={control.max} step={control.step} unit={control.unit} on_change={(next) => { if (next !== null) save(next); }} />
+        </SettingRow>
+      );
+    case "text":
+      return (
+        <SettingRow label={label} hint={hint}>
+          <CommitInput aria-label={label} placeholder={control.placeholder} value={typeof value === "string" ? value : ""} on_commit={(event) => save(event.currentTarget.value.trim())} />
+        </SettingRow>
+      );
+    case "secret":
+      return <SecretRow setting={setting} label={label} hint={hint} placeholder={control.placeholder} is_set={typeof value === "string" && value !== ""} set_setting={set_setting} />;
+  }
+}
+
+// ── Secrets ──────────────────────────────────────────────────────────────────
+
+interface SecretRowProps {
+  setting: string;
+  label: string;
+  hint?: string;
+  placeholder?: string;
+  is_set: boolean;
+  set_setting: (key: string, value: unknown) => Promise<void>;
+}
+
+// Typed in and saved with a button; one already set is never shown again, only said to be set, and can be removed.
+export function SecretRow({ setting, label, hint, placeholder = "", is_set, set_setting }: SecretRowProps) {
+  const [typed, set_typed] = useState("");
+  const name = label.toLowerCase();
+
+  async function save(next: string, done: string): Promise<void> {
+    try {
+      await set_setting(setting, next);
+      set_typed("");
+      toast(done, { tone: "good" });
+    } catch (error) {
+      show_error(error);
+    }
+  }
+
+  const state = is_set ? "One is set." : "None is set yet.";
+  return (
+    <SettingRow label={label} hint={hint ? `${hint} ${state}` : state}>
+      <form
+        className="row-actions"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (typed.trim()) void save(typed.trim(), `Saved the ${name}.`);
+        }}
+      >
+        <input
+          type="password"
+          aria-label={label}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={is_set ? "Enter a new one to replace it" : placeholder}
+          value={typed}
+          onChange={(event) => set_typed(event.currentTarget.value)}
+        />
+        <button type="submit" aria-label={`Save the ${name}`} disabled={!typed.trim()}>
+          Save
+        </button>
+        {is_set && (
+          <button type="button" aria-label={`Remove the ${name}`} onClick={() => void save("", `Removed the ${name}.`)}>
+            Remove
+          </button>
+        )}
+      </form>
+    </SettingRow>
+  );
+}

@@ -24,6 +24,41 @@ export interface SettingSpec {
   hide?: (value: unknown) => unknown;
   // What is stored when a value comes back, given the value held now, such as a hidden token put back as it was.
   keep?: (stored: unknown, incoming: unknown) => unknown;
+  // How Settings shows it, so `web/react/setting_rows` draws its row; plain data, so other programs can read it too.
+  show?: SettingShow;
+}
+
+// ── How a setting is shown ───────────────────────────────────────────────────
+
+export interface SettingChoice<Value extends string | number = string | number> {
+  value: Value;
+  label: string;
+}
+
+// The control a setting's row draws, picked by the kind of value it holds.
+export type SettingControl =
+  // On or off.
+  | { kind: "switch" }
+  // One of several, in a select; `searchable` narrows a long list as it is typed into.
+  | { kind: "select"; choices: readonly SettingChoice[]; searchable?: boolean }
+  // One of a few, side by side.
+  | { kind: "segmented"; choices: readonly SettingChoice<string>[] }
+  // A number kept within its bounds, moved by `step`, with its unit after it, such as "minutes".
+  | { kind: "number"; min?: number; max?: number; step?: number; unit?: string }
+  // A line of text, saved once the field is left or on Enter.
+  | { kind: "text"; placeholder?: string }
+  // A key or token, typed in and saved with a button, never shown again once set, only said to be set.
+  | { kind: "secret"; placeholder?: string };
+
+export interface SettingShow {
+  label: string;
+  hint?: string;
+  control: SettingControl;
+}
+
+// A setting's words and control, for a spec: `shown("Clear My Day each day", { kind: "switch" }, "My Day starts empty every morning.")`.
+export function shown(label: string, control: SettingControl, hint?: string): { show: SettingShow } {
+  return { show: hint === undefined ? { label, control } : { label, hint, control } };
 }
 
 // The same spec for every key in a table of defaults, such as a feature's settings that are all the user's alone.
