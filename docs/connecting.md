@@ -33,7 +33,8 @@ reasons are in [decisions.md](decisions.md).
 - A server is a peer that is always on and reachable. Its extra role is that devices find each other through it, and it
   introduces each new device to the rest of the group.
 - No window ever shows another device's database. `connections`, `daemon_link`, `daemon_router`, `ConnectionSettings`,
-  `desktop: "portal"`, `phone: "portal"` and `offers_local: false` go away.
+  `desktop: "portal"`, `phone: "portal"` and `offers_local: false` go away, except for the
+  [thin client](#thin-clients) on devices too small for a copy.
 
 ## Where the data lives
 
@@ -122,6 +123,20 @@ One section in Settings, named Sync, replaces Connections and Sync:
 
 `SyncButton` stays in the sidebar's foot.
 
+## Thin clients
+
+A device too small to keep a copy, such as Glass XE or a watch, is the one exception. The first start has a
+thin-client mode under Advanced: you choose a host once, the choice is pinned, and the app opens straight onto that
+host's copy from then on. It keeps no data of its own and never shows a list of daemons. Of `connections` and
+`daemon_link`, only this much remains.
+
+## Users and shared spaces
+
+On a server with several users, each user's devices are a sync group of their own. Signing in as a user links the
+device to that user's group. Synced rows carry their owner, a user or a shared space with a list of members, and
+`sync_peer` sends a device only its user's rows and the rows of spaces that user belongs to. This is built when a
+multi-user app needs it first.
+
 ## Moving existing installs
 
 - Each remote daemon in a device's `connections` list becomes the server this device signs in to, keeping its token. If
@@ -135,11 +150,6 @@ One section in Settings, named Sync, replaces Connections and Sync:
   leave out some tables or older rows on a phone, which the sync engine cannot do today.
 - **Secrets.** X-Control's and X-Nix's host keys and tokens live with their daemon today. Do they sync, or are they kept
   on their own device and left out of sync?
-- **More than one person on a server.** A server serves several users, but sync today keeps one group per app with no
-  notion of whose data a row is. Either each user's devices form a group of their own and sync only that user's rows,
-  with shared spaces listed by member for data two people share, or a server stays single-user for sync.
-- **Devices too small for a copy.** Glass XE or a watch may not hold an app's database. A thin-client mode, hidden
-  under Advanced on the first start and pinned to one host once chosen, would be the one place remote control is left.
 - **Who vouches for a device.** Today the group's device list travels with sync, and any linked device can approve a
   new one. Alternatively, a key per user could sign each device's key, so that any two devices of the same user trust
   each other with no list, and removing one device revokes just its signature.
