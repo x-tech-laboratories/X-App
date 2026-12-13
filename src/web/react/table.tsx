@@ -700,8 +700,6 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         ref={(cell) => { if (cell) header_cells.current.set(id, cell); else header_cells.current.delete(id); }}
         className={class_name}
         scope="col"
-        // Named by its label alone, so the resize and filter controls inside it are not read out with every cell.
-        aria-label={column.label}
         style={width !== undefined ? { width, minWidth: width, maxWidth: width } : filling && column.min_width !== undefined ? { minWidth: column.min_width } : undefined}
         aria-sort={sortable ? (key ? (key.descending ? "descending" : "ascending") : "none") : undefined}
         draggable={movable || undefined}
