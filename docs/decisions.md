@@ -108,10 +108,23 @@ Decided 2026-12-13 (the user's choice).
 Every device answers the others, not only desktops and servers: a phone opens a port on the local network while the app
 is open and while its foreground service runs. Any linked device can take a link request and pass it on, two phones link
 and sync directly when they share a network, and the server is one more always-on member rather than a hub. Devices find
-each other by mDNS, a phone through a Capacitor mDNS plugin, or by a QR code holding the address. Linking needs only
+each other by mDNS, a phone through X-App's own Android plugin on NsdManager, or by a QR code holding the address. Linking needs only
 that one device can reach one other, in either direction; the mesh carries the rest.
 
 **Why.** No device should be needed for others to link or sync. A home with only phones, or a laptop and a phone away
 from home, should work the same as one with a server.
 
 **Ruled out.** Phones that only reach out, which left phone-to-phone needing a server or a desktop between them.
+
+## Desktops let other devices connect unless turned off
+
+Decided 2026-12-13 (the user's choice).
+
+A desktop daemon opens its sync port before anyone chose: "Let other devices connect" is on by default, and the switch and
+the port stay under Advanced for turning it off or moving the port. Every call on that port is sealed between two devices
+of the group, and a device not in it can only ask to link, which a user must accept on both screens.
+
+**Why.** The mesh relies on members that answer. With the port closed a phone could neither find the desktop nor reach
+it, so linking and syncing without a server would need a setting most people never open.
+
+**Ruled out.** Off until the user turns it on, as before the mesh.

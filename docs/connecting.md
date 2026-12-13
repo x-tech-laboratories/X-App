@@ -43,7 +43,8 @@ The first start, and the Sync section, offer three choices:
 1. **This device only.** Nothing syncs. This is the default, so an app works the moment it opens.
 2. **Sync with your server.** You choose a server, and every device that signs in to it syncs through it.
 3. **Sync with your devices, no server** (under Advanced). Devices reach each other directly on the local network. This
-   is the only choice that shows "Let other devices connect" and the port.
+   Desktops let other devices connect from the start, since the mesh needs members that answer; "Let other devices
+   connect" and the port sit under Advanced for turning it off or moving it.
 
 Choices 2 and 3 can be combined: a group with a server still lets two devices on the same network sync directly.
 
