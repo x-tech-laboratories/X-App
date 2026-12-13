@@ -43,8 +43,8 @@ test("every state word is in sentence case, and a word badge shows it in its one
 test("a monitor badge words a status from the shared vocabulary, and one never checked as not checked", () => {
   render(<><MonitorBadge status="online" /><MonitorBadge status="unavailable" /><MonitorBadge status={null} /></>);
 
-  expect(screen.getByText("OK").className).toBe("badge tone-good");
-  expect(screen.getByText("Unreachable").className).toBe("badge tone-warn");
+  expect(screen.getByText("Online").className).toBe("badge tone-good");
+  expect(screen.getByText("Offline").className).toBe("badge tone-warn");
   expect(screen.getByText("Not checked").className).toBe("badge tone-none");
 });
 

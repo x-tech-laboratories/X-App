@@ -38,19 +38,19 @@ export function sentence_case(name: string): string {
 export const state_words = {
   // Green: healthy, done well or present.
   ok: ["OK", "good"],
+  online: ["Online", "good"],
   succeeded: ["Succeeded", "good"],
   connected: ["Connected", "good"],
   active: ["Active", "good"],
   // Amber: needs a look.
   warning: ["Warning", "warn"],
-  unreachable: ["Unreachable", "warn"],
   waiting: ["Waiting", "warn"],
+  offline: ["Offline", "warn"],
   not_set_up: ["Not set up", "warn"],
   // Red: broken or gone.
   failed: ["Failed", "bad"],
   error: ["Error", "bad"],
   critical: ["Critical", "bad"],
-  offline: ["Offline", "bad"],
   lost: ["Lost", "bad"],
   // Blue: under way, or put forward and awaiting a decision.
   running: ["Running", "info"],
@@ -80,7 +80,7 @@ export function WordBadge({ word, text, detail }: { word: StateWord; text?: stri
 // A monitor's status as X-Monitor, X-Nix and X-Backups read it from a check, and its word; null before the first check.
 export type MonitorStatus = "online" | "info" | "unavailable" | "warning" | "failed";
 
-export const monitor_status_words: Record<MonitorStatus, StateWord> = { online: "ok", info: "ok", warning: "warning", unavailable: "unreachable", failed: "failed" };
+export const monitor_status_words: Record<MonitorStatus, StateWord> = { online: "online", info: "ok", warning: "warning", unavailable: "offline", failed: "failed" };
 
 export function MonitorBadge({ status, detail }: { status: MonitorStatus | null; detail?: string }) {
   return <WordBadge word={status === null ? "not_checked" : monitor_status_words[status]} detail={detail} />;
