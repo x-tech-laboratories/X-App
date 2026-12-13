@@ -5,6 +5,9 @@
 #   jobs:
 #     nix-lock-update:
 #       uses: x-tech-laboratories/X-App/.github/workflows/nix-lock-update.yml@main
+#       with:
+#         app-id: ${{ vars.X_APPS_BOT_ID }}
+#       secrets: inherit
 name: nix-lock-update
 
 on:
@@ -22,6 +25,10 @@ on:
         description: The app's nix-cache workflow file, run on main once the update merges
         type: string
         default: nix-cache.yml
+      app-id:
+        description: The org's automation GitHub App, whose key is the X_APPS_BOT_KEY secret; the workflow token without it
+        type: string
+        default: ""
 
 permissions:
   actions: write
@@ -33,13 +40,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       CI: ${{ inputs.ci }}
       CACHE: ${{ inputs.cache }}
     steps:
+      - id: app
+        if: inputs.app-id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.X_APPS_BOT_KEY }}
       # A merge by the workflow token starts no push workflows, so a Dependabot merge leaves main with no cache build.
       - name: Publish main's builds if nothing has yet
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
           runs=$(gh run list --workflow "$CACHE" --commit "$head" --json databaseId --jq length)
@@ -54,11 +68,20 @@ jobs:
           commit-msg: "build(nix): update the flake's inputs"
           pr-title: "build(nix): update the flake's inputs"
           pr-labels: dependencies
+          token: ${{ steps.app.outputs.token || github.token }}
+      # The app's pull request starts CI itself and its merge starts main's push workflows, nix-cache among them.
+      - name: Merge once CI passes, as the app
+        if: steps.update.outputs.pull-request-number != '' && steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.update.outputs.pull-request-number }}
+        run: gh pr merge "$PR" --auto --merge --delete-branch
       # A pull request the workflow token opened starts no workflows, so CI is dispatched on its branch, and its checks on
       # the head commit are the ones main's ruleset requires.
-      - name: Merge once CI passes
-        if: steps.update.outputs.pull-request-number != ''
+      - name: Merge once CI passes, as the workflow
+        if: steps.update.outputs.pull-request-number != '' && steps.app.outputs.token == ''
         env:
+          GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.update.outputs.pull-request-number }}
         run: |
           head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
