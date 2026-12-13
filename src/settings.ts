@@ -45,9 +45,12 @@ export type SettingControl =
   | { kind: "segmented"; choices: readonly SettingChoice<string>[] }
   // A number kept within its bounds, moved by `step`, with its unit after it, such as "minutes".
   | { kind: "number"; min?: number; max?: number; step?: number; unit?: string }
-  // A line of text, saved once the field is left or on Enter.
-  | { kind: "text"; placeholder?: string }
-  // A key or token, typed in and saved with a button, never shown again once set, only said to be set.
+  // A line of text, saved once the field is left or on Enter; `autocomplete` such as "off" keeps the browser from
+  // offering saved values, as for a broker's address.
+  | { kind: "text"; placeholder?: string; autocomplete?: string }
+  // A time of day, "HH:MM", saved once the field is left.
+  | { kind: "time" }
+  // A key or token, saved once the field is left or on Enter, never shown again once set, only said to be set.
   | { kind: "secret"; placeholder?: string };
 
 export interface SettingShow {
