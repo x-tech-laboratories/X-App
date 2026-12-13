@@ -75,6 +75,20 @@ test("the form says why signing in failed and offers single sign-on", async () =
   expect(screen.getByRole("link", { name: "Sign in with Example ID" }).getAttribute("href")).toBe("/api/auth/oidc/start?remember=0");
 });
 
+test("with password sign-in off the form offers single sign-on alone", async () => {
+  const client = create_accounts_client({
+    fetch: server({
+      "/api/auth/info": () => json({ app_name: "X-Test", password: false, oidc: { label: "Example ID", start: "/api/auth/oidc/start" } }),
+    }),
+  });
+  render(<SignInForm client={client} title="X-Test" on_signed_in={() => {}} />);
+
+  await waitFor(() => expect(screen.getByRole("link", { name: "Sign in with Example ID" })).toBeTruthy());
+  expect(screen.queryByLabelText("User name")).toBeNull();
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+});
+
 function AccountProbe({ client }: { client: ReturnType<typeof create_accounts_client> }) {
   const { account } = use_account(client);
   return <p>{account.state === "signed_in" ? account.me.name : account.state}</p>;

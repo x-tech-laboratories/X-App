@@ -89,6 +89,8 @@ export interface AccountSignInOptions {
   // a device's included, is refused them, by their marks before the body is read and by the app's rule once it is.
   page_only?: PageOnlyCalls | null;
   oidc?: OidcClient | null;
+  // Whether a name and password sign in; false leaves single sign-on and the trusted proxy as the only ways in.
+  password_sign_in?: boolean;
   proxy?: ProxySignIn | null;
   // How long a session lasts with "Keep me signed in" unticked; null, the default, ends it when the browser closes.
   session_seconds?: number | null;
@@ -137,7 +139,7 @@ export function token_refusal(viewer: Pick<Viewer, "scope">, call: string | null
 
 export async function register_accounts(app: FastifyInstance, options: AccountSignInOptions): Promise<void> {
   const {
-    accounts, cookie_name, oidc = null, proxy = null, needed = () => "any" as const, call_of = () => null, is_read_only = () => false,
+    accounts, cookie_name, oidc = null, password_sign_in = true, proxy = null, needed = () => "any" as const, call_of = () => null, is_read_only = () => false,
     session_seconds = null, remembered_seconds = null, tries_allowed = 5, try_window = "5 minutes", second_factor_from = null, page_only = null, prefs = null,
     address_tries_allowed = default_address_tries_allowed, address_try_window_seconds = default_address_try_window_seconds,
   } = options;
@@ -306,12 +308,17 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       return typeof body?.name === "string" ? body.name.trim().toLowerCase() : "";
     };
 
-    scope.get(routes.info, async () => ({ app_name: accounts.app_name, oidc: oidc === null ? null : { label: oidc.settings.label, start: routes.oidc_start } }));
+    scope.get(routes.info, async () => ({
+      app_name: accounts.app_name, password: password_sign_in, oidc: oidc === null ? null : { label: oidc.settings.label, start: routes.oidc_start },
+    }));
 
     // Tries count per name and address once the body is read, and per address whatever the name while they run or once they fail.
     scope.post<{ Body: { name?: unknown; password?: unknown; code?: unknown; remember?: unknown; device?: unknown } }>(routes.login, {
       config: { rateLimit: { max: tries_allowed, timeWindow: try_window, hook: "preHandler", keyGenerator: (request) => `${request.ip}\n${login_name(request)}` } },
     }, async (request, reply) => {
+      if (!password_sign_in) {
+        return reply.code(403).send({ error: oidc === null ? "Signing in with a password is off." : `Signing in with a password is off; sign in with ${oidc.settings.label}.` });
+      }
       const address_wait = address_tries.take(request.ip);
       if (address_wait > 0) return reply.code(429).header("retry-after", String(address_wait)).send({ error: too_many_tries_text });
       const body = request.body ?? {};

@@ -104,29 +104,33 @@ export function SignInForm({ client, title, icon, on_signed_in }: SignInFormProp
     }
   };
 
+  const passwords = info?.password !== false;
+
   return (
     <form className="login" onSubmit={(event) => void submit(event)}>
       <div className="login-brand">{icon && <img src={icon} alt="" width={96} height={96} />}<h1>{title}</h1></div>
-      <label className="field">
-        <span className="field-label">User name</span>
-        <input ref={name} type="text" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required />
-      </label>
-      <label className="field">
-        <span className="field-label">Password</span>
-        <input ref={password} type="password" name="password" autoComplete="current-password" required />
-      </label>
-      <label className="field" hidden={!asks_code}>
-        <span className="field-label">Code from your authenticator app, or a recovery code</span>
-        <input ref={code} type="text" name="one-time-code" autoComplete="one-time-code" inputMode="numeric" />
-      </label>
+      {passwords && <>
+        <label className="field">
+          <span className="field-label">User name</span>
+          <input ref={name} type="text" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required />
+        </label>
+        <label className="field">
+          <span className="field-label">Password</span>
+          <input ref={password} type="password" name="password" autoComplete="current-password" required />
+        </label>
+        <label className="field" hidden={!asks_code}>
+          <span className="field-label">Code from your authenticator app, or a recovery code</span>
+          <input ref={code} type="text" name="one-time-code" autoComplete="one-time-code" inputMode="numeric" />
+        </label>
+      </>}
       <label className="check">
         <input type="checkbox" checked={remember} onChange={(event) => set_remember(event.currentTarget.checked)} /> Keep me signed in
       </label>
-      <button type="submit" className="accent solid" disabled={busy}>Sign in</button>
+      {passwords && <button type="submit" className="accent solid" disabled={busy}>Sign in</button>}
       <p className="tone-bad" role="alert">{message}</p>
       {info?.oidc && <>
-        <p className="muted small">or</p>
-        <a className="button" href={`${info.oidc.start}?remember=${remember ? 1 : 0}`}>{`Sign in with ${info.oidc.label}`}</a>
+        {passwords && <p className="muted small">or</p>}
+        <a className={passwords ? "button" : "button accent solid"} href={`${info.oidc.start}?remember=${remember ? 1 : 0}`}>{`Sign in with ${info.oidc.label}`}</a>
       </>}
     </form>
   );

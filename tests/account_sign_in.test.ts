@@ -728,3 +728,14 @@ describe("media links", () => {
     expect((await app.inject({ method: "POST", url: "/api/media_link", cookies: { x_test_session: cookie.value }, payload: ["/api/stream/m1"] })).statusCode).toBe(404);
   });
 });
+
+it("with password sign-in off the right password is refused and the info says so", async () => {
+  await serve({ password_sign_in: false });
+
+  const response = await sign_in({ name: "root", password });
+  const info = await app.inject({ method: "GET", url: "/api/auth/info" });
+
+  expect(response.statusCode).toBe(403);
+  expect(cookie_of(response)).toBeUndefined();
+  expect(info.json()).toMatchObject({ password: false });
+});
