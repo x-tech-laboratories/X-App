@@ -49,6 +49,8 @@ jobs:
         with:
           extra_nix_config: |
             accept-flake-config = true
+            connect-timeout = 60
+            download-attempts = 10
             extra-substituters = https://github.com/WPE-Node/wpe-node/releases/download/nix-cache https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
             extra-trusted-public-keys = wpe-node-1:pF0NnI4/p/bLlYNRqxS3brafH5XasCEh8PA/WUTjO7c= x-apps-1:sM/jr7PzzcLe0V9ykoXdqWf4BqtVJq/mkWKa3osFdIY=
       - name: Build
@@ -69,8 +71,14 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          status=0
-          nix build -L --keep-going --no-link "${targets[@]}" > build.log 2>&1 || status=$?
+          # Release downloads time out now and then, and Nix won't build what a substituter failed to
+          # serve, so a failed build retries; finished paths stay in the store and aren't redone.
+          for attempt in 1 2 3; do
+            status=0
+            nix build -L --keep-going --no-link "${targets[@]}" > build.log 2>&1 || status=$?
+            if [ "$status" -eq 0 ] || ! grep -q "no substituter that can build it" build.log; then break; fi
+            echo "Attempt $attempt hit a failed download; retrying."
+          done
           echo "status=$status" >> "$GITHUB_OUTPUT"
           if [ "$status" -ne 0 ]; then
             grep -E "error:|FAILED|failed with exit code" build.log | head -60 || true
