@@ -128,7 +128,7 @@ export function SecretRow({ setting, label, hint, placeholder = "", is_set, set_
   return (
     <SettingRow label={label} hint={hint ? `${hint} ${state}` : state}>
       <form
-        className="row-actions"
+        className="inline-row"
         onSubmit={(event) => {
           event.preventDefault();
           if (typed.trim()) void save(typed.trim(), `Saved the ${name}.`);
