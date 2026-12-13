@@ -46,6 +46,9 @@ The first start, and the Sync section, offer three choices:
 
 Choices 2 and 3 can be combined: a group with a server still lets two devices on the same network sync directly.
 
+After choosing, the first start asks for this device's name, filled in from the host name, such as "odin" or
+"pinephone". The other devices list it by that name.
+
 ## Signing in to a server
 
 1. The app lists X-App servers it finds on the local network (`sync_peer_discovery`, mDNS), with **Enter address
@@ -82,18 +85,36 @@ to the daemon that does the work. Now:
 
 - The request is a row in a synced table: what to do, which device should do it, who asked, and its state (`waiting`,
   `running`, `done` or `failed`, with the result).
+- The asking device signs the request with its own key. The daemon named in the row checks that signature against the
+  group's device list before it does anything, so a row that arrived through other devices cannot be forged on the way.
 - The daemon named in the row picks it up when the row reaches it, does the work, and writes the state back. Every other
-  copy sees the progress as it syncs.
+  copy sees the progress as it syncs. A request for a device that is offline waits and runs when that device is next
+  reached, and the page says so ("Queued, runs when glass-xe is back").
+- What a machine reports about itself, such as its NixOS generation, its last backup or its disk use, is written by that
+  machine alone, in rows keyed by its device id, so two machines never write the same value. Pages show the machine as
+  a column or a filter, not as a server to connect to.
 - This is a feature of X-App (a `requests` table and a runner an app registers handlers on), so every app does it the
   same way.
+
+## Live output and big files
+
+Synced rows stay small: summaries, lists, states and results.
+
+- Output that changes many times a second, such as a build's log, a terminal, `journalctl -f` or per-second metrics, is
+  never synced. When a page shows it live, its own daemon opens a stream to the daemon on the machine doing the work,
+  over the same sealed peer connection sync uses, and passes it to the page. When that machine cannot be reached, the
+  page shows the last synced state and when the machine was last seen.
+- Periodic summaries of that output, such as hourly metrics or a build's last lines, are synced rows.
+- Big payloads, such as Nix closures or backup chunks, travel between the two machines directly and never through sync.
 
 ## The Sync section
 
 One section in Settings, named Sync, replaces Connections and Sync:
 
 - **Status**: synced, syncing, offline or failed, and how many changes are waiting.
-- **Devices**: this device first, then the server, then the other devices, each with when it was last reached and
-  Remove.
+- **Devices**: this device first, then the server, then the other devices, each with when it was last reached and how
+  (on the local network or through the server), Sync now, and Remove. This is laid out like Signal's Linked devices and
+  Tailscale's list of machines.
 - **Server**: "Signed in to stream.example.org as alice" with Sign out, or Sign in to a server.
 - **Link a device**: the button from the previous section.
 - **Advanced**, folded: "Sync with your devices, no server", "Let other devices connect", the port, and trusted
@@ -110,11 +131,17 @@ One section in Settings, named Sync, replaces Connections and Sync:
 
 ## Open questions
 
-- **Live output.** Logs, terminal output and progress that change many times a second are too much to sync as rows.
-  These might stream straight from the device doing the work while it can be reached, with only the final state synced.
 - **Data that is too big for a phone.** X-Backups' history, X-Nix's build logs and X-Stream's library might need sync to
   leave out some tables or older rows on a phone, which the sync engine cannot do today.
 - **Secrets.** X-Control's and X-Nix's host keys and tokens live with their daemon today. Do they sync, or are they kept
   on their own device and left out of sync?
+- **More than one person on a server.** A server serves several users, but sync today keeps one group per app with no
+  notion of whose data a row is. Either each user's devices form a group of their own and sync only that user's rows,
+  with shared spaces listed by member for data two people share, or a server stays single-user for sync.
+- **Devices too small for a copy.** Glass XE or a watch may not hold an app's database. A thin-client mode, hidden
+  under Advanced on the first start and pinned to one host once chosen, would be the one place remote control is left.
+- **Who vouches for a device.** Today the group's device list travels with sync, and any linked device can approve a
+  new one. Alternatively, a key per user could sign each device's key, so that any two devices of the same user trust
+  each other with no list, and removing one device revokes just its signature.
 - **The Application Standard** describes the connection manager and portal apps
   (`src/content/docs/standards/application.mdx`). It needs the same change before apps follow this design.
