@@ -1,4 +1,4 @@
-// Icons drawn as Halon asks: Google's Material Symbols, Rounded and filled where the set has a filled form, in the
+// Icons drawn as Halon asks: Google's Material Symbols, Rounded and outlined, so every icon has the same weight, in the
 // text's colour. Each is a component like any SVG icon, so an app can also pass its own, such as a Lucide icon.
 
 import type { ComponentType, CSSProperties, SVGProps } from "react";
@@ -12,7 +12,7 @@ export type IconGlyphProps = SVGProps<SVGSVGElement> & { size?: number | string 
 // Any of the glyphs below, or another SVG icon component the app brings itself, such as one from Lucide.
 export type IconGlyph = ComponentType<IconGlyphProps>;
 
-// A Material Symbols icon by its name in the set, drawn filled in the text's colour; its paths are written by
+// A Material Symbols icon by its name in the set, its outline drawn as a shape in the text's colour; its paths are written by
 // scripts/material_icons.mjs.
 function material(name: string): IconGlyph {
   const path = material_paths[name];

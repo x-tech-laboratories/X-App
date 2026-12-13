@@ -25,7 +25,7 @@ test("an icon with a label is an image named by it", () => {
   expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
 });
 
-test("draws a filled Material Symbol in the text's colour at Halon's icon sizes", () => {
+test("draws a Material Symbol in the text's colour at Halon's icon sizes", () => {
   const { container } = render(<><Icon icon={PlayIcon} /><Icon icon={PlayIcon} size="large" className="extra" /></>);
   const [small, large] = [...container.querySelectorAll("svg")];
 
