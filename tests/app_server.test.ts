@@ -269,16 +269,24 @@ describe("run_server", { timeout: 30_000 }, () => {
     const password_file = join(folder, "password.hash");
     writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const port = await free_port();
+    const stop_announcing = vi.fn();
+    const announce = vi.fn(() => ({ stop: stop_announcing }));
 
     running = await run_server(sample_app, {
       web_folder: pathToFileURL(join(folder, "web")),
-      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      argv: ["--port", String(port), "--host", "127.0.0.1"],
       env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file },
+      announce,
     });
     const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
 
     expect(running.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(signed_in.statusCode).toBeLessThan(300);
+    // It announces where its sign-in is on the local network, and stops announcing when it stops.
+    expect(announce).toHaveBeenCalledWith(expect.objectContaining({ app: "x-sample", address: "https://notes.example.org", port }));
+    await running.stop();
+    expect(stop_announcing).toHaveBeenCalled();
   });
 
   it("moves accounts an older version kept in the data's own file into accounts.db, once, after a backup", async () => {

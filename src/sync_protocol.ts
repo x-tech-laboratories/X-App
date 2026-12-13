@@ -75,6 +75,13 @@ export interface SavedServer {
   device: string;
 }
 
+// A server found announcing itself on the local network, such as for the sign-in dialog to offer.
+export interface FoundServer {
+  name: string;
+  // Where its sign-in is, such as "https://tasks.example.org".
+  address: string;
+}
+
 // The server as the page sees it; the token stays with the device.
 export interface ServerSummary {
   address: string;
@@ -241,6 +248,8 @@ export interface SyncDeviceMethods {
   sign_in_to_server: (address: string, credentials: ServerCredentials) => Promise<SyncStatus>;
   // Stops syncing with the server and gives its token back; the data stays on this device.
   sign_out_of_server: () => Promise<SyncStatus>;
+  // Servers of this app announcing themselves on the local network; none where the device cannot listen for them.
+  list_found_servers: () => FoundServer[];
 }
 
 export const sync_device_method_names = [
@@ -251,6 +260,7 @@ export const sync_device_method_names = [
   "sync_now",
   "sign_in_to_server",
   "sign_out_of_server",
+  "list_found_servers",
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];
 
 // The same calls as the page makes them, each answered later, as a bridge's client gives them.

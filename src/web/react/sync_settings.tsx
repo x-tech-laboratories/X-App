@@ -6,7 +6,7 @@
 
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { asks_for_code, format_device_id, server_address, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
+import { asks_for_code, format_device_id, server_address, type FoundServer, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_error } from "../errors.ts";
 import { StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
@@ -171,6 +171,8 @@ interface ServerSignInDialogProps {
   on_signed_in: (status: SyncStatus) => void;
 }
 
+const FOUND_SERVERS_POLL_MS = 1500;
+
 // The server's address and the user's name and password, and the authenticator code once the server asks for it.
 function ServerSignInDialog({ device, certificates, data_name, on_close, on_signed_in }: ServerSignInDialogProps) {
   const [address, set_address] = useState("");
@@ -179,7 +181,16 @@ function ServerSignInDialog({ device, certificates, data_name, on_close, on_sign
   const [code, set_code] = useState("");
   const [asks_code, set_asks_code] = useState(false);
   const [busy, set_busy] = useState(false);
+  const [found, set_found] = useState<FoundServer[]>([]);
   const ids = { address: useId(), name: useId(), password: useId(), code: useId() };
+
+  // Servers announcing themselves on this network, read again every second or so while the dialog is open.
+  useEffect(() => {
+    const read = () => void device.list_found_servers().then(set_found, () => {});
+    read();
+    const timer = setInterval(read, FOUND_SERVERS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [device]);
 
   // Offers to trust the server's certificate when it is one this device refuses; an address that does not parse has none.
   async function trusted_after_review(): Promise<boolean> {
@@ -209,8 +220,11 @@ function ServerSignInDialog({ device, certificates, data_name, on_close, on_sign
   return (
     <Dialog title="Sign in to a server" on_close={on_close} form={{ on_submit: () => void submit(), submit_label: "Sign in", submit_disabled: busy || address.trim() === "" || name.trim() === "" }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
       <div className="form-rows">
-        <FormRow label="Server address" id={ids.address}>
-          <input id={ids.address} type="text" inputMode="url" autoCapitalize="none" spellCheck={false} autoFocus placeholder="tasks.example.org" value={address} onChange={(event) => set_address(event.currentTarget.value)} />
+        <FormRow label="Server address" id={ids.address} hint={found.length > 0 ? `Found on this network: ${found.map((server) => server.name).join(", ")}. Pick one from the list, or type another.` : undefined}>
+          <input id={ids.address} type="text" inputMode="url" autoCapitalize="none" spellCheck={false} autoFocus placeholder="tasks.example.org" list={`${ids.address}-found`} value={address} onChange={(event) => set_address(event.currentTarget.value)} />
+          <datalist id={`${ids.address}-found`}>
+            {found.map((server) => <option key={server.address} value={server.address}>{server.name}</option>)}
+          </datalist>
         </FormRow>
         <FormRow label="User name" id={ids.name}>
           <input id={ids.name} type="text" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={name} onChange={(event) => set_name(event.currentTarget.value)} />

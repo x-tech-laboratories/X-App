@@ -24,6 +24,7 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     sync_now: async () => status(),
     sign_in_to_server: async () => status(),
     sign_out_of_server: async () => status(),
+    list_found_servers: async () => [],
     ...overrides,
   };
 }
@@ -206,4 +207,13 @@ test("signs in to a server from a dialog, asking for the code when the server do
   await waitFor(() => expect(screen.getAllByRole("button", { name: "Sign out" })).toHaveLength(2));
   fireEvent.click(screen.getAllByRole("button", { name: "Sign out" }).at(-1)!);
   await waitFor(() => screen.getByRole("button", { name: "Sign in to a server" }));
+});
+
+test("offers the servers found on this network in the sign-in dialog", async () => {
+  const device = device_with(() => off, { list_found_servers: async () => [{ name: "X-Tasks server on nas", address: "https://tasks.example.org" }] });
+  render(<><SyncSettings device={device} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
+  await waitFor(() => screen.getByText(/Found on this network: X-Tasks server on nas/));
+  expect(document.querySelector("datalist option")?.getAttribute("value")).toBe("https://tasks.example.org");
 });

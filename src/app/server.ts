@@ -46,6 +46,7 @@ import { tidy_database, tidy_every_ms, type SqlDatabase } from "../sql.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { read_server_theme, type ServerTheme } from "../web/theme.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
+import { announce_server, sign_in_address_of } from "../sync_peer_discovery.ts";
 import { data_change_of, type DataChange } from "../sync_protocol.ts";
 import { route_of, type App, type HostKind } from "./define.ts";
 import { call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
@@ -413,6 +414,8 @@ interface ServerConfig {
   plugins_folder?: string;
   // Where other devices reach this server's sync, such as "https://budget.example.org/api/"; none unless set.
   sync_address?: string;
+  // Whether a server with a sync_address announces itself on the local network, so devices there offer it at sign-in.
+  announce_on_network?: boolean;
   // How long a session lasts unticked and with "Keep me signed in", in seconds.
   session_seconds?: number;
   remembered_seconds?: number;
@@ -448,6 +451,8 @@ export interface RunServerOptions {
   services?: StartServices;
   // The app's own routes beside its calls, such as a webhook's.
   routes?: AppRoutes;
+  // Announces the server on the local network; a test hands in its own.
+  announce?: typeof announce_server;
 }
 
 export interface RunningServer {
@@ -552,6 +557,9 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
   sync?.start();
+  const announcement = sync && config.sync_address && config.announce_on_network !== false
+    ? (options.announce ?? announce_server)({ app: app.id, name: `${app.name} server on ${hostname()}`, address: sign_in_address_of(config.sync_address), port: server_config.port })
+    : null;
 
   const sides = side_databases(database_path);
   services = options.services
@@ -597,6 +605,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     (stopping ??= server.close().then(async () => {
       await services.stop();
       stop_watching();
+      announcement?.stop();
       sync?.stop();
       sides.close_all();
       opened.close();

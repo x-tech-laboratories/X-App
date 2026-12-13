@@ -26,6 +26,7 @@ import {
   type PeerState,
   type PeerStatus,
   type PeerStorage,
+  type FoundServer,
   type PairingOffer,
   type SavedServer,
   type ServerCredentials,
@@ -52,6 +53,8 @@ export interface SyncPeerOptions {
   addresses?: () => string[];
   // Runs whenever changes from elsewhere land in the database, or files they name arrive.
   on_remote_change?: () => void;
+  // Servers of this app found on the local network, such as from `find_servers`; none unless set.
+  found_servers?: () => FoundServer[];
   // Runs whenever the status changes, for a page that shows it.
   on_status?: (status: SyncStatus) => void;
   fetch?: typeof fetch;
@@ -757,7 +760,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
     }
   }
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, sign_out_of_server, found_address, answer };
+  const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
+
+  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, sign_out_of_server, list_found_servers, found_address, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -770,5 +775,6 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     sync_now: peer.sync_now,
     sign_in_to_server: peer.sign_in_to_server,
     sign_out_of_server: peer.sign_out_of_server,
+    list_found_servers: peer.list_found_servers,
   };
 }
