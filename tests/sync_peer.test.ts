@@ -61,6 +61,7 @@ class Network {
     }
     const device = this.devices.get(url.origin);
     if (!device || this.down.has(url.origin)) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
+    if (url.pathname.endsWith("/sync/peer/hello")) return new Response(JSON.stringify(device.hello()), { status: 200 });
     const headers = init?.headers as Record<string, string>;
     const reply = await device.answer({ device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init!.body as Uint8Array) });
     return new Response(reply.body as BodyInit, { status: reply.status });
@@ -484,5 +485,101 @@ describe("signing in to a server", () => {
     expect(server_address(" Tasks.Example.org/x/ ")).toBe("https://tasks.example.org/x");
     expect(server_address("http://10.0.0.2:8080")).toBe("http://10.0.0.2:8080");
     expect(() => server_address("ftp://x")).toThrow("http:// or https://");
+  });
+});
+
+// ── Linking ──────────────────────────────────────────────────────────────────
+
+describe("linking a device with matching codes", () => {
+  // Lets every device trade what it has with the others it reaches, a few times, as the waiting calls would.
+  async function settle(...devices: Device[]): Promise<void> {
+    for (let round = 0; round < 3; round++) {
+      for (const each of devices) await each.peer.sync_now();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  }
+
+  async function group_of_two(network: Network) {
+    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const laptop = device(network, "Laptop", null);
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    return { desktop, laptop };
+  }
+
+  it("links a phone through the desktop it reaches, approved on a laptop that reaches only the desktop, once both accept", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await group_of_two(network);
+    const phone = device(network, "Phone", null, { link_poll_ms: 5 });
+    desktop.database.exec("INSERT INTO lists VALUES ('l1', 'From the group')");
+
+    await phone.peer.start_linking("http://desktop.lan:3920");
+    expect(phone.peer.get_status().links).toMatchObject([{ role: "new", name: "Desktop", state: "waiting" }]);
+    await settle(laptop);
+    const [request] = laptop.peer.get_status().links!;
+    expect(request).toMatchObject({ role: "linked", name: "Phone", state: "waiting", code: null });
+    expect(desktop.peer.get_status().links).toMatchObject([{ name: "Phone", state: "waiting" }]);
+
+    laptop.peer.answer_link(request!.id);
+    await vi.waitFor(async () => {
+      await settle(laptop);
+      expect(laptop.peer.get_status().links![0]!.code).not.toBeNull();
+      expect(phone.peer.get_status().links![0]!.code).not.toBeNull();
+    });
+    const on_laptop = laptop.peer.get_status().links![0]!;
+    const on_phone = phone.peer.get_status().links![0]!;
+    expect(on_phone.code).toEqual(on_laptop.code);
+    expect(on_phone).toMatchObject({ name: "Laptop", state: "comparing" });
+    // The desktop passed the messages on but is not the one comparing, so it shows nothing more.
+    expect(desktop.peer.get_status().links).toEqual([]);
+
+    phone.peer.accept_link(on_phone.id);
+    laptop.peer.accept_link(on_laptop.id);
+    await vi.waitFor(async () => {
+      await settle(laptop, desktop);
+      expect(phone.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Laptop"]);
+      expect(laptop.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Phone"]);
+    });
+    await settle(phone, desktop);
+    expect(desktop.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Laptop", "Phone"]);
+    expect(names(phone.database)).toEqual(["From the group"]);
+    expect(phone.peer.get_status().links).toEqual([]);
+    expect(laptop.peer.get_status().links).toEqual([]);
+  });
+
+  it("links nothing until both sides accept, and a cancel on either side ends it", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await group_of_two(network);
+    const phone = device(network, "Phone", null, { link_poll_ms: 5 });
+    await phone.peer.start_linking("http://desktop.lan:3920");
+    await settle(laptop);
+    const id = laptop.peer.get_status().links![0]!.id;
+    laptop.peer.answer_link(id);
+    await vi.waitFor(async () => {
+      await settle(laptop);
+      expect(phone.peer.get_status().links![0]!.code).not.toBeNull();
+    });
+    laptop.peer.accept_link(id);
+    await settle(laptop, desktop);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(phone.peer.get_status().peers).toEqual([]);
+    expect(laptop.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Desktop"]);
+
+    laptop.peer.cancel_link(id);
+    await vi.waitFor(async () => {
+      await settle(laptop);
+      expect(phone.peer.get_status().links![0]).toMatchObject({ state: "failed", error: expect.stringContaining("cancelled") });
+    });
+  });
+
+  it("refuses a request from a device already in the group, answers who it is at the hello path, and refuses another app", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await group_of_two(network);
+    expect(desktop.peer.hello()).toEqual({ app: "x-test", device: desktop.peer.device, public_key: expect.any(String), name: "Desktop" });
+    await expect(laptop.peer.start_linking("http://desktop.lan:3920")).rejects.toThrow("in a group already");
+    const other = device(network, "Other app", "http://other.lan:3920/", { app: "x-other" });
+    const phone = device(network, "Phone", null);
+    await expect(phone.peer.start_linking("http://other.lan:3920")).rejects.toThrow("not this app");
+    await expect(phone.peer.start_linking("http://nowhere.lan:3920")).rejects.toThrow("nothing answers");
+    void other;
   });
 });

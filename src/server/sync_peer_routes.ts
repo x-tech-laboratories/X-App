@@ -10,7 +10,7 @@ import { networkInterfaces } from "node:os";
 import fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 
 import type { SyncPeer } from "../sync_peer.ts";
-import { peer_device_header, peer_key_header, sync_peer_path } from "../sync_protocol.ts";
+import { peer_device_header, peer_key_header, sync_hello_path, sync_peer_path } from "../sync_protocol.ts";
 import { register_open_cors } from "./cors.ts";
 import { send_text } from "./replies.ts";
 
@@ -30,6 +30,9 @@ export function register_sync_peer_routes(app: FastifyInstance, peer: SyncPeer, 
   if (!app.hasContentTypeParser("application/octet-stream")) {
     app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: body_limit }, (_request, body, done) => done(null, body));
   }
+
+  // Who answers here, without a seal, so a device not in the group yet can seal its first call to this one.
+  app.get(`/${sync_hello_path}`, async () => peer.hello());
 
   app.post(`/${sync_peer_path}`, { bodyLimit: body_limit }, async (request, reply) => {
     const device = request.headers[peer_device_header];

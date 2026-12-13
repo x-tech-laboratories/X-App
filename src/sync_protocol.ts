@@ -149,6 +149,8 @@ export interface PeerExchangeRequest {
   // The migration step each owner of this device's data has run, so devices keeping it in different layouts stop
   // before trading changes; absent from a device older than this check.
   schema?: Record<string, number>;
+  // Devices waiting to be linked, passed on through the group; absent from a device older than linking.
+  links?: LinkEntry[];
 }
 
 export interface PeerExchangeResponse {
@@ -158,6 +160,7 @@ export interface PeerExchangeResponse {
   up_to_seq: number;
   peers: PeerRecord[];
   schema?: Record<string, number>;
+  links?: LinkEntry[];
 }
 
 export interface PeerSnapshot {
@@ -177,6 +180,69 @@ export interface PeerCalls {
   files_missing: { args: { names: string[] }; result: { missing: string[] } };
   file_get: { args: { name: string }; result: { found: boolean } };
   file_put: { args: { name: string }; result: { kept: boolean } };
+  // From a device that is not in the group yet, sealed with the key it sends: a request to be linked, and its asking
+  // after the request, which carries what it adds and answers what the group added.
+  link_request: { args: { entry: LinkEntry }; result: { entry: LinkEntry } };
+  link_poll: { args: { id: string; reveal?: LinkReveal; new_proof?: string; cancelled?: boolean }; result: { entry: LinkEntry | null } };
+}
+
+// ── Linking ──────────────────────────────────────────────────────────────────
+
+// Who a device is, answered to anyone without a seal, so a device not in the group yet can seal its first call.
+export interface PeerHello {
+  app: string;
+  device: string;
+  public_key: string;
+  name: string;
+}
+
+export const sync_hello_path = "sync/peer/hello";
+
+// A linked device's answer: its device key and a fresh one-time key.
+export interface LinkAnswer {
+  by: string;
+  device_key: string;
+  name: string;
+  one_time: string;
+}
+
+// The new device's one-time key, revealed to the one answer it chose, after that answer arrived.
+export interface LinkReveal {
+  to: string;
+  one_time: string;
+}
+
+// A request to link a device, passed on through the group: each part is written once, by the device it belongs to.
+export interface LinkEntry {
+  id: string;
+  new_device: PeerRecord;
+  // A hash of the new device's one-time key, sent before it sees any answer.
+  commitment: string;
+  // The group member the new device reached, which carries its messages.
+  contact: string;
+  expires_at: number;
+  answers: Record<string, LinkAnswer>;
+  reveal?: LinkReveal;
+  // Each side's proof that the user pressed Accept; the linked device's vouches for the group's device list it sends.
+  new_proof?: string;
+  linked_proof?: { proof: string; peers: PeerRecord[] };
+  cancelled?: boolean;
+}
+
+export type LinkState = "waiting" | "comparing" | "accepted" | "linked" | "failed";
+
+// A link as the page shows it, on either device.
+export interface LinkView {
+  id: string;
+  // "new" on the device being linked, "linked" on a device of the group.
+  role: "new" | "linked";
+  // The other device's name, or the group member reached while no one has answered yet.
+  name: string;
+  state: LinkState;
+  // The code both screens show, once both one-time keys are known.
+  code: { emoji: string[]; numbers: number[] } | null;
+  expires_at: string;
+  error: string;
 }
 
 export type PeerCallName = keyof PeerCalls;
@@ -245,6 +311,8 @@ export interface SyncStatus {
   server?: ServerSummary | null;
   // A sign-in in a browser this device is waiting on, or null.
   server_sign_in?: ServerSignIn | null;
+  // Links this device started, and requests from devices waiting to join the group.
+  links?: LinkView[];
 }
 
 // ── Device calls ─────────────────────────────────────────────────────────────
@@ -268,6 +336,13 @@ export interface SyncDeviceMethods {
   sign_out_of_server: () => Promise<SyncStatus>;
   // Servers of this app announcing themselves on the local network; none where the device cannot listen for them.
   list_found_servers: () => FoundServer[];
+  // Asks to join the group through the member answering at the address; every member then shows the request.
+  start_linking: (address: string) => Promise<SyncStatus>;
+  // On a member: takes up a waiting request, after which both screens show the same code.
+  answer_link: (id: string) => SyncStatus;
+  // On either side, once the user saw the codes match; the device is linked once both sides accepted.
+  accept_link: (id: string) => SyncStatus;
+  cancel_link: (id: string) => SyncStatus;
 }
 
 export const sync_device_method_names = [
@@ -281,6 +356,10 @@ export const sync_device_method_names = [
   "cancel_server_sign_in",
   "sign_out_of_server",
   "list_found_servers",
+  "start_linking",
+  "answer_link",
+  "accept_link",
+  "cancel_link",
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];
 
 // The same calls as the page makes them, each answered later, as a bridge's client gives them.

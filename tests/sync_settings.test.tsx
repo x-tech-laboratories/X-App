@@ -27,6 +27,10 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     list_found_servers: async () => [],
     start_server_sign_in: async () => ({ address: "https://tasks.example.org", code: "K7QM-4XPD", link: "https://tasks.example.org/#/link-device?code=K7QM-4XPD", expires_at: "", error: "" }),
     cancel_server_sign_in: async () => status(),
+    start_linking: async () => status(),
+    answer_link: async () => status(),
+    accept_link: async () => status(),
+    cancel_link: async () => status(),
     ...overrides,
   };
 }
