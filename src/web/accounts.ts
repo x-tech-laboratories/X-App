@@ -31,6 +31,8 @@ export interface SignInInfo {
   app_name: string;
   // The single sign-on provider's button and where it starts, or null when there is none.
   oidc: { label: string; start: string } | null;
+  // False when a name and password no longer sign in, so the form offers single sign-on alone; an older server leaves it out.
+  password?: boolean;
 }
 
 export interface AccountUser {

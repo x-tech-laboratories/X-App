@@ -252,6 +252,8 @@ export interface ServerOptions {
   https?: { cert: Buffer; key: Buffer };
   // Single sign-on through an OpenID Connect provider, beside names and passwords.
   oidc?: OidcClient | null;
+  // Whether a name and password sign in; true unless set.
+  password_sign_in?: boolean;
   // How long a session lasts unticked and with "Keep me signed in", in seconds; the sign-in's own unless set.
   session_seconds?: number | null;
   remembered_seconds?: number | null;
@@ -314,6 +316,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     open_prefixes: options.routes?.open_prefixes ?? [],
     guarded_paths: options.routes?.guarded_paths ?? [],
     oidc: options.oidc ?? null,
+    password_sign_in: options.password_sign_in ?? true,
     proxy: options.proxy ?? null,
     ...(options.session_seconds !== undefined ? { session_seconds: options.session_seconds } : {}),
     ...(options.remembered_seconds !== undefined ? { remembered_seconds: options.remembered_seconds } : {}),
@@ -502,6 +505,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     declared_tokens: declared_tokens.filter((token) => token.role !== null),
   });
   const oidc_settings = oidc_from_environment(prefix, options.env ?? process.env);
+  const password_sign_in = (options.env ?? process.env)[`${prefix}_PASSWORD_SIGN_IN`] !== "off";
+  if (!password_sign_in && !oidc_settings) throw new Error(`${prefix}_PASSWORD_SIGN_IN is off, so ${prefix}_OIDC_ISSUER must be set, or no one could sign in.`);
 
   // Every page hears of a change, whether a page or another device made it, and which tables it touched.
   // Answers the host tables and the app's routes once started; before then they say the server is still starting.
@@ -535,6 +540,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     ...(sync ? { sync } : {}),
     ...(options.routes ? { routes: options.routes } : {}),
     ...(oidc_settings ? { oidc: new OidcClient(oidc_settings) } : {}),
+    password_sign_in,
     ...(config.session_seconds !== undefined ? { session_seconds: config.session_seconds } : {}),
     ...(config.remembered_seconds !== undefined ? { remembered_seconds: config.remembered_seconds } : {}),
     ...(config.second_factor_from ? { second_factor_from: config.second_factor_from } : {}),

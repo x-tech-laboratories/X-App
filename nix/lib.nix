@@ -390,6 +390,12 @@ in
             description = "What the sign-in button names, as in \"Sign in with <label>\".";
           };
 
+          passwordSignIn = mkOption {
+            type = types.bool;
+            default = true;
+            description = "Whether a name and password still sign in beside the provider; false offers the provider alone.";
+          };
+
           usernameClaim = mkOption {
             type = types.str;
             default = "preferred_username";
@@ -404,6 +410,10 @@ in
             assertion =
               cfg.oidc.issuer == null || (cfg.oidc.clientSecretFile != null && cfg.oidc.redirectUrl != null);
             message = "services.${app.name}.oidc.issuer is set, so oidc.clientSecretFile and oidc.redirectUrl must be too.";
+          }
+          {
+            assertion = cfg.oidc.passwordSignIn || cfg.oidc.issuer != null;
+            message = "services.${app.name}.oidc.passwordSignIn is off, so oidc.issuer must be set, or no one could sign in.";
           }
         ];
 
@@ -425,6 +435,7 @@ in
             "${app.env_prefix}_OIDC_REDIRECT_URL" = cfg.oidc.redirectUrl;
             "${app.env_prefix}_OIDC_LABEL" = cfg.oidc.label;
             "${app.env_prefix}_OIDC_USERNAME_CLAIM" = cfg.oidc.usernameClaim;
+            "${app.env_prefix}_PASSWORD_SIGN_IN" = if cfg.oidc.passwordSignIn then "on" else "off";
             # Node trusts only its own bundled roots, so a provider signed by a private CA fails without the system's bundle
             NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
           };
