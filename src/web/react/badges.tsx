@@ -64,17 +64,17 @@ export const state_words = {
   error: ["Error", "bad"],
   critical: ["Critical", "bad"],
   lost: ["Lost", "bad"],
-  // Blue: under way, or put forward and awaiting a decision.
+  // Blue: under way, put forward and awaiting a decision, or worth noticing but not a problem.
   running: ["Running", "info"],
   verifying: ["Verifying", "info"],
   proposed: ["Proposed", "info"],
+  info: ["Info", "info"],
   // Grey: queued, ended by hand, or nothing to say.
   queued: ["Queued", "none"],
   cancelled: ["Cancelled", "none"],
   stopped: ["Stopped", "none"],
   skipped: ["Skipped", "none"],
   retired: ["Retired", "none"],
-  info: ["Info", "none"],
   not_checked: ["Not checked", "none"],
   none: ["None", "none"],
 } as const satisfies Record<string, readonly [text: string, tone: Tone]>;
