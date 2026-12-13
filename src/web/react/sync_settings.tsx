@@ -6,7 +6,7 @@
 
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { asks_for_code, format_device_id, server_address, type FoundServer, type PeerListening, type ServerSignIn, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
+import { asks_for_code, format_device_id, server_address, type FoundServer, type LinkView, type PeerListening, type ServerSignIn, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_error } from "../errors.ts";
 import { StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
@@ -165,6 +165,12 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
             : <button type="button" onClick={sign_in}>Sign in to a server</button>}
         </SettingRow>
       )}
+      {(status.links ?? []).map((link) => <LinkRow key={link.id} link={link} device={device} on_status={set_status} />)}
+      {status.peers.length === 0 && !(status.links ?? []).some((link) => link.role === "new") && (
+        <SettingRow label="Link to your other devices" hint={`Joins the group your other devices are in, so the ${data_name} are kept alike. One of them must be on this network or reachable at an address.`}>
+          <button type="button" onClick={() => open_dialog((close) => <StartLinkDialog device={device} certificates={certificates} on_close={close} on_status={set_status} />)}>Link to your devices</button>
+        </SettingRow>
+      )}
       {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} is_server={peer.device === status.server?.device} on_remove={() => remove(peer)} />)}
       <form onSubmit={(event) => void pair(event)}>
         <SettingRow label="Pair with a device" hint="Enter the pairing code the other device shows under Sync." as_label>
@@ -174,6 +180,100 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
       </form>
       {extra}
     </>
+  );
+}
+
+// ── Linking ──────────────────────────────────────────────────────────────────
+
+function LinkCodeShown({ code }: { code: NonNullable<LinkView["code"]> }) {
+  return (
+    <span className="link-code" aria-label={`Code: ${code.numbers.join(" ")}`}>
+      <span className="link-code-emoji" aria-hidden="true">{code.emoji.join(" ")}</span>{" "}
+      <span className="muted">{code.numbers.join(" ")}</span>
+    </span>
+  );
+}
+
+const link_hints: Record<LinkView["role"], Record<LinkView["state"], (name: string) => string>> = {
+  new: {
+    waiting: (name) => `Asked to join through ${name}. Open Sync on one of your devices to answer.`,
+    comparing: (name) => `Check that ${name} shows the same code, then press They match on both.`,
+    accepted: (name) => `Waiting for ${name} to accept too.`,
+    linked: () => "Linked.",
+    failed: () => "Linking failed.",
+  },
+  linked: {
+    waiting: (name) => `${name} wants to join your devices.`,
+    comparing: (name) => `Check that ${name} shows the same code, then press They match on both.`,
+    accepted: (name) => `Waiting for ${name} to accept too.`,
+    linked: () => "Linked.",
+    failed: () => "Linking failed.",
+  },
+};
+
+function LinkRow({ link, device, on_status }: { link: LinkView; device: SyncDeviceClient; on_status: (status: SyncStatus) => void }) {
+  const run = (call: Promise<SyncStatus>) => void call.then(on_status, (error: unknown) => toast(error_text(error), { tone: "bad" }));
+  const hint = link.error ? `${link_hints[link.role].failed(link.name)} ${link.error}` : link_hints[link.role][link.state](link.name);
+  return (
+    <SettingRow label={link.role === "new" ? `Linking to ${link.name}` : `${link.name} wants to link`} hint={hint}>
+      {link.code && link.state !== "failed" && <LinkCodeShown code={link.code} />}
+      {link.role === "linked" && link.state === "waiting" && <button type="button" onClick={() => run(device.answer_link(link.id))}>Compare codes</button>}
+      {link.state === "comparing" && <button type="button" onClick={() => run(device.accept_link(link.id))}>They match</button>}
+      <button type="button" onClick={() => run(device.cancel_link(link.id))}>
+        {link.state === "failed" ? "Close" : link.state === "comparing" ? "They don't match" : "Cancel"}
+      </button>
+    </SettingRow>
+  );
+}
+
+// The address of a device already linked, or one of the servers found on this network.
+function StartLinkDialog({ device, certificates, on_close, on_status }: { device: SyncDeviceClient; certificates: CertificateClient | undefined; on_close: () => void; on_status: (status: SyncStatus) => void }) {
+  const [address, set_address] = useState("");
+  const [busy, set_busy] = useState(false);
+  const [found, set_found] = useState<FoundServer[]>([]);
+  const id = useId();
+
+  useEffect(() => {
+    const read = () => void device.list_found_servers().then(set_found, () => {});
+    read();
+    const timer = setInterval(read, FOUND_SERVERS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [device]);
+
+  // A desktop's own certificate signs itself, so the first time it is reviewed and trusted before asking again.
+  async function trusted_after_review(): Promise<boolean> {
+    if (!certificates) return false;
+    try {
+      return await offer_certificate_trust(server_address(address), certificates);
+    } catch {
+      return false;
+    }
+  }
+
+  async function submit(is_retry = false): Promise<void> {
+    set_busy(true);
+    try {
+      on_status(await device.start_linking(address));
+      on_close();
+    } catch (error) {
+      if (!is_retry && (await trusted_after_review())) return void (await submit(true));
+      toast(error_text(error), { tone: "bad" });
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  return (
+    <Dialog title="Link to your devices" subtitle="Enter the address one of your devices shows under Sync, or pick your server. Your devices then show a request with a code to compare." on_close={on_close} form={{ on_submit: () => void submit(), submit_label: "Ask to link", submit_disabled: busy || address.trim() === "" }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
+      <div className="form-rows">
+        <FormRow label="Device or server address" id={id} hint={found.length > 0 ? `Found on this network: ${found.map((server) => server.name).join(", ")}.` : undefined}>
+          <input id={id} type="text" inputMode="url" autoCapitalize="none" spellCheck={false} autoFocus placeholder="192.168.1.5:3920 or tasks.example.org" list={`${id}-found`} value={address} onChange={(event) => set_address(event.currentTarget.value)} />
+          <datalist id={`${id}-found`}>
+            {found.map((server) => <option key={server.address} value={server.address}>{server.name}</option>)}
+          </datalist>
+        </FormRow>
+      </div>
+    </Dialog>
   );
 }
 

@@ -820,7 +820,19 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // revealing its key to the first answer, and joining once both sides accepted.
   async function start_linking(address: string): Promise<SyncStatus> {
     if (active_peers().length > 0) throw new Error("this device is in a group already; remove its devices first to join another");
-    const contact = await hello_at(address);
+    // A desktop answers at its own root and a server under /api/, so both are tried, as typed first.
+    const typed = server_address(address);
+    let contact: PeerRecord | null = null;
+    let first_failure: unknown = null;
+    for (const candidate of [`${typed}/`, `${typed}/api/`]) {
+      try {
+        contact = await hello_at(candidate);
+        break;
+      } catch (error) {
+        first_failure ??= error;
+      }
+    }
+    if (!contact) throw first_failure;
     if (contact.device === me) throw new Error("that address is this device's own");
     my_request?.stop.abort();
     const id = random_secret();
