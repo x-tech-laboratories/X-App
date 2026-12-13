@@ -1,0 +1,130 @@
+# Builds an X-app's Nix packages for x86_64 and aarch64, natively on GitHub's runners, and publishes what no public
+# cache has to the app's nix-cache release, signed with the x-apps-1 key in its NIX_CACHE_PRIVATE_KEY secret, as X-DE and WPE-Node do. The
+# release's download URL is then a substituter for hosts that install the app from its flake. Old builds' files are
+# pruned afterwards, keeping the release under GitHub's 1000 files. Each app calls this from its own workflow:
+#
+#   jobs:
+#     nix-cache:
+#       uses: x-tech-laboratories/X-App/.github/workflows/nix-cache.yml@main
+#       secrets: inherit
+name: nix-cache
+
+on:
+  workflow_call:
+    inputs:
+      flake:
+        description: The flake's folder in the app's repository
+        type: string
+        default: nix
+      packages:
+        description: The flake's packages to build and publish, separated by spaces
+        type: string
+        default: default
+      tag:
+        description: The release that holds the cache
+        type: string
+        default: nix-cache
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, system: x86_64-linux }
+          - { runner: ubuntu-24.04-arm, system: aarch64-linux }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: x-tech-laboratories/X-App
+          path: .x-app
+          sparse-checkout: scripts
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+        with:
+          extra_nix_config: |
+            accept-flake-config = true
+            extra-substituters = https://github.com/WPE-Node/wpe-node/releases/download/nix-cache https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
+            extra-trusted-public-keys = wpe-node-1:pF0NnI4/p/bLlYNRqxS3brafH5XasCEh8PA/WUTjO7c= x-apps-1:sM/jr7PzzcLe0V9ykoXdqWf4BqtVJq/mkWKa3osFdIY=
+      - name: Build
+        id: build
+        env:
+          FLAKE: ${{ inputs.flake }}
+          PACKAGES: ${{ inputs.packages }}
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          targets=()
+          for package in $PACKAGES; do targets+=("./$FLAKE#packages.$SYSTEM.$package"); done
+          echo "targets=${targets[*]}" >> "$GITHUB_OUTPUT"
+          plan=$(nix build --dry-run "${targets[@]}" 2>&1) || { echo "$plan"; exit 1; }
+          if ! grep -q "will be built" <<< "$plan"; then
+            echo "Everything is in a cache already."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          status=0
+          nix build -L --keep-going --no-link "${targets[@]}" > build.log 2>&1 || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -ne 0 ]; then
+            grep -E "error:|FAILED|failed with exit code" build.log | head -60 || true
+            tail -n 60 build.log
+          fi
+      - name: Keep the build log
+        if: always() && steps.build.outputs.skip != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-log-${{ matrix.system }}
+          path: build.log
+      # The signing key reaches only a private temporary file, removed straight after.
+      - name: Publish what was built
+        if: always() && steps.build.outputs.skip != 'true' && steps.build.outputs.targets != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SIGNING_KEY: ${{ secrets.NIX_CACHE_PRIVATE_KEY }}
+          TAG: ${{ inputs.tag }}
+          TARGETS: ${{ steps.build.outputs.targets }}
+        run: |
+          umask 077
+          key_file="$RUNNER_TEMP/cache.key"
+          printf '%s\n' "$SIGNING_KEY" > "$key_file"
+          read -ra targets <<< "$TARGETS"
+          NIX_CACHE_KEY_FILE="$key_file" .x-app/scripts/publish_new_paths.sh "$TAG" "${targets[@]}"
+          rm -f "$key_file"
+      - name: Fail on a failed build
+        if: steps.build.outputs.status != '' && steps.build.outputs.status != '0'
+        run: exit 1
+
+  prune:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: x-tech-laboratories/X-App
+          path: .x-app
+          sparse-checkout: scripts
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+        with:
+          extra_nix_config: accept-flake-config = true
+      - name: Delete files no current build uses
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FLAKE: ${{ inputs.flake }}
+          PACKAGES: ${{ inputs.packages }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          targets=()
+          for system in x86_64-linux aarch64-linux; do
+            for package in $PACKAGES; do targets+=("./$FLAKE#packages.$system.$package"); done
+          done
+          if ! gh release view "$TAG" >/dev/null 2>&1; then echo "No cache release yet."; exit 0; fi
+          .x-app/scripts/prune_nix_cache.sh "$TAG" "${targets[@]}"
