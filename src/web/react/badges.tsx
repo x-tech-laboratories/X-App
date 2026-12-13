@@ -64,12 +64,11 @@ export const state_words = {
   error: ["Error", "bad"],
   critical: ["Critical", "bad"],
   lost: ["Lost", "bad"],
-  // Blue: under way, put forward and awaiting a decision, or worth noticing but not a problem.
+  // Blue: under way, or put forward and awaiting a decision.
   running: ["Running", "info"],
   verifying: ["Verifying", "info"],
   proposed: ["Proposed", "info"],
-  info: ["Info", "info"],
-  // Grey: queued, ended by hand, or nothing to say.
+  // Dark grey: waiting its turn, ended by hand, or not there.
   queued: ["Queued", "none"],
   cancelled: ["Cancelled", "none"],
   stopped: ["Stopped", "none"],
@@ -77,7 +76,10 @@ export const state_words = {
   retired: ["Retired", "none"],
   not_checked: ["Not checked", "none"],
   none: ["None", "none"],
-} as const satisfies Record<string, readonly [text: string, tone: Tone]>;
+  // No tone: nothing to see, drawn like a fact in the light fact grey, so a log of Info lines stays quiet and only its
+  // warnings and errors draw the eye.
+  info: ["Info", undefined],
+} as const satisfies Record<string, readonly [text: string, tone: Tone | undefined]>;
 
 export type StateWord = keyof typeof state_words;
 

@@ -31,7 +31,7 @@ describe("badges", () => {
   it("show an event level read in any case as its shared word, and an unknown one in sentence case", () => {
     render(<><LevelBadge level="INFO" /><LevelBadge level="WARNING" /><LevelBadge level="critical" /><LevelBadge level="debug" /></>);
 
-    expect(screen.getByText("Info").className).toBe("badge tone-info");
+    expect(screen.getByText("Info").className).toBe("badge");
     expect(screen.getByText("Warning").className).toBe("badge tone-warn");
     expect(screen.getByText("Critical").className).toBe("badge tone-bad");
     expect(screen.getByText("Debug").className).toBe("badge tone-none");
