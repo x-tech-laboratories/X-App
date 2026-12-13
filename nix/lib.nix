@@ -502,9 +502,11 @@ in
               ProtectKernelModules = true;
               ProtectKernelTunables = true;
               ProtectSystem = "strict";
+              # AF_NETLINK lets os.networkInterfaces() list the host's addresses, which mDNS peer discovery reads.
               RestrictAddressFamilies = [
                 "AF_INET"
                 "AF_INET6"
+                "AF_NETLINK"
                 "AF_UNIX"
               ];
               RestrictNamespaces = true;
