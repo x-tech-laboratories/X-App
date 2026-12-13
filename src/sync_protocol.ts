@@ -52,6 +52,73 @@ export interface PeerStorage {
   read_peers: () => PeerRecord[];
   write_peers: (peers: PeerRecord[]) => void;
   back_up_before_replace: () => void | Promise<void>;
+  // The server this device signed in to, kept with its token; a storage without these keeps none.
+  read_server?: () => SavedServer | null;
+  write_server?: (server: SavedServer | null) => void;
+}
+
+// ── Servers ──────────────────────────────────────────────────────────────────
+
+// What signing in to a server takes: the user's name and password, and the authenticator code when the server asks.
+export interface ServerCredentials {
+  name: string;
+  password: string;
+  code?: string;
+}
+
+// The server a device signed in to, as its storage keeps it, with the token the server gave this device.
+export interface SavedServer {
+  address: string;
+  user: string;
+  token: string;
+  // The server's own sync device id, which is the peer it pairs this device with.
+  device: string;
+}
+
+// A server found announcing itself on the local network, such as for the sign-in dialog to offer.
+export interface FoundServer {
+  name: string;
+  // Where its sign-in is, such as "https://tasks.example.org".
+  address: string;
+}
+
+// A sign-in this device started that waits for the user to approve it on the server's page, in a browser.
+export interface ServerSignIn {
+  address: string;
+  // The code the server's page shows beside this device's name, such as "K7QM-4XPD".
+  code: string;
+  // The server's page where the user approves this device.
+  link: string;
+  expires_at: string;
+  // Set once the sign-in failed, such as when it ran out.
+  error: string;
+}
+
+// The server as the page sees it; the token stays with the device.
+export interface ServerSummary {
+  address: string;
+  user: string;
+  device: string;
+}
+
+// What a server says when the password was right and only the authenticator code is missing.
+const code_needed_text = "Enter the code from your authenticator app.";
+
+// Whether a refused sign-in asks for the authenticator code, even after crossing to the page as plain text.
+export function asks_for_code(error: unknown): boolean {
+  return String(error instanceof Error ? error.message : error).includes(code_needed_text);
+}
+
+// A typed server address made whole: "tasks.example.org" becomes "https://tasks.example.org", with no trailing slash.
+export function server_address(typed: string): string {
+  const text = typed.trim();
+  if (text === "") throw new Error("Enter the server's address.");
+  const whole = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(whole)![1]!.toLowerCase();
+  if (scheme !== "http" && scheme !== "https") throw new Error("The server's address must start with http:// or https://.");
+  const parts = /^https?:\/\/([^/?#\s]+)([^?#\s]*)$/i.exec(whole);
+  if (!parts) throw new Error(`"${text}" is not a server's address.`);
+  return `${scheme}://${parts[1]!.toLowerCase()}${parts[2]!.replace(/\/+$/, "")}`;
 }
 
 // ── Calls between devices ────────────────────────────────────────────────────
@@ -174,6 +241,10 @@ export interface SyncStatus {
   // How many rows this device changed that some paired device has not had yet.
   pending_changes: number;
   error: string;
+  // The server this device signed in to, or null.
+  server?: ServerSummary | null;
+  // A sign-in in a browser this device is waiting on, or null.
+  server_sign_in?: ServerSignIn | null;
 }
 
 // ── Device calls ─────────────────────────────────────────────────────────────
@@ -187,6 +258,16 @@ export interface SyncDeviceMethods {
   pair_device: (code: string) => Promise<SyncStatus>;
   remove_device: (device: string) => SyncStatus;
   sync_now: () => Promise<SyncStatus>;
+  // Signs this device in to the server and pairs it with the server's copy in the same step; signing in again replaces it.
+  sign_in_to_server: (address: string, credentials: ServerCredentials) => Promise<SyncStatus>;
+  // Starts signing in through the server's own page, for a server with single sign-on or when the user would rather not
+  // type the password here; the page opens `link`, and the device links itself once the user approves it there.
+  start_server_sign_in: (address: string) => Promise<ServerSignIn>;
+  cancel_server_sign_in: () => SyncStatus;
+  // Stops syncing with the server and gives its token back; the data stays on this device.
+  sign_out_of_server: () => Promise<SyncStatus>;
+  // Servers of this app announcing themselves on the local network; none where the device cannot listen for them.
+  list_found_servers: () => FoundServer[];
 }
 
 export const sync_device_method_names = [
@@ -195,6 +276,11 @@ export const sync_device_method_names = [
   "pair_device",
   "remove_device",
   "sync_now",
+  "sign_in_to_server",
+  "start_server_sign_in",
+  "cancel_server_sign_in",
+  "sign_out_of_server",
+  "list_found_servers",
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];
 
 // The same calls as the page makes them, each answered later, as a bridge's client gives them.

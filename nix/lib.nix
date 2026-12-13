@@ -295,6 +295,7 @@ in
         # The app's own keys, such as a folder of its own in the data folder.
         // (app.server_config or (_: { })) cfg.dataDir
         // lib.optionalAttrs (cfg.syncAddress != null) { sync_address = cfg.syncAddress; }
+        // lib.optionalAttrs (!cfg.announceOnNetwork) { announce_on_network = false; }
         // lib.optionalAttrs (cfg.notifyChannels != [ ]) { notify_channels = cfg.notifyChannels; }
         // cfg.settings
       );
@@ -327,6 +328,11 @@ in
           default = null;
           example = app.sync_example;
           description = "Where devices reach this server's sync, ending in /api/; without it devices can still pair from a code made on another device.";
+        };
+        announceOnNetwork = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Announce the server over mDNS on the local network once syncAddress is set, so devices there offer it when signing in.";
         };
 
         openFirewall = mkOption {

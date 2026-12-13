@@ -22,6 +22,11 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     pair_device: async () => status(),
     remove_device: async () => status(),
     sync_now: async () => status(),
+    sign_in_to_server: async () => status(),
+    sign_out_of_server: async () => status(),
+    list_found_servers: async () => [],
+    start_server_sign_in: async () => ({ address: "https://tasks.example.org", code: "K7QM-4XPD", link: "https://tasks.example.org/#/link-device?code=K7QM-4XPD", expires_at: "", error: "" }),
+    cancel_server_sign_in: async () => status(),
     ...overrides,
   };
 }
@@ -172,4 +177,68 @@ test("asks to review and trust a desktop's self-signed certificate when pairing 
   expect(await screen.findByText("AB:CD")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Trust this certificate" }));
   await waitFor(() => expect(tries).toBe(2));
+});
+
+test("signs in to a server from a dialog, asking for the code when the server does, then signs out", async () => {
+  let status = off;
+  const tried: unknown[] = [];
+  const device = device_with(() => status, {
+    sign_in_to_server: async (address, credentials) => {
+      tried.push([address, credentials]);
+      if (!credentials.code) throw new Error("Error invoking remote method 'sign_in_to_server': Error: Enter the code from your authenticator app.");
+      status = { ...status, state: "idle", peers: [{ ...desktop, name: "Tasks server" }], server: { address: "https://tasks.example.org", user: "alice", device: desktop.device } };
+      return status;
+    },
+    sign_out_of_server: async () => ((status = off), status),
+  });
+  render(<><SyncSettings device={device} data_name="tasks" /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
+  fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "tasks.example.org" } });
+  fireEvent.change(screen.getByLabelText("User name"), { target: { value: "alice" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  fireEvent.change(await screen.findByLabelText(/authenticator app/), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+  await waitFor(() => screen.getByText("Signed in to https://tasks.example.org as alice."));
+  expect(screen.getByText(/^Server · /)).toBeTruthy();
+  expect(tried).toEqual([["tasks.example.org", { name: "alice", password: "secret" }], ["tasks.example.org", { name: "alice", password: "secret", code: "123456" }]]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Sign out" })).toHaveLength(2));
+  fireEvent.click(screen.getAllByRole("button", { name: "Sign out" }).at(-1)!);
+  await waitFor(() => screen.getByRole("button", { name: "Sign in to a server" }));
+});
+
+test("offers the servers found on this network in the sign-in dialog", async () => {
+  const device = device_with(() => off, { list_found_servers: async () => [{ name: "X-Tasks server on nas", address: "https://tasks.example.org" }] });
+  render(<><SyncSettings device={device} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
+  await waitFor(() => screen.getByText(/Found on this network: X-Tasks server on nas/));
+  expect(document.querySelector("datalist option")?.getAttribute("value")).toBe("https://tasks.example.org");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
+test("signs in on the server's page: opens it, waits with the code, and can be cancelled", async () => {
+  let status = off;
+  const opened: string[] = [];
+  const sign_in = { address: "https://tasks.example.org", code: "K7QM-4XPD", link: "https://tasks.example.org/#/link-device?code=K7QM-4XPD", expires_at: "", error: "" };
+  const device = device_with(() => status, {
+    start_server_sign_in: async () => ((status = { ...status, server_sign_in: sign_in }), sign_in),
+    cancel_server_sign_in: async () => ((status = { ...status, server_sign_in: null }), status),
+  });
+  render(<><SyncSettings device={device} open_link={(url) => opened.push(url)} /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
+  fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "tasks.example.org" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in on the server's page" }));
+
+  await waitFor(() => screen.getByText(/Approve this device on https:\/\/tasks.example.org in your browser. The page shows the code K7QM-4XPD./));
+  expect(opened).toEqual([sign_in.link]);
+  fireEvent.click(screen.getByRole("button", { name: "Open the page again" }));
+  expect(opened).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => screen.getByRole("button", { name: "Sign in to a server" }));
 });

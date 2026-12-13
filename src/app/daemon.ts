@@ -22,6 +22,7 @@ import { EventStream } from "../server/events.ts";
 import { register_error_replies, register_lenient_json_body } from "../server/replies.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { create_sync_peer, sync_device_methods } from "../sync_peer.ts";
+import { find_servers } from "../sync_peer_discovery.ts";
 import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
 import { mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
@@ -57,6 +58,8 @@ export interface DaemonOptions {
   // Shows a notice on this computer's screen, and takes one back by its key; notify-send unless a test hands in its own.
   show_notice?: (notice: AppNotice) => void;
   withdraw_notice?: (key: string) => void;
+  // Listens for servers of the app on the local network; a test hands in its own.
+  find_servers?: typeof find_servers;
 }
 
 export interface Daemon {
@@ -91,8 +94,13 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // The app's synced files, such as covers, kept beside the database.
   const files = app.synced_files ? folder_file_store(join(profile, app.synced_files.folder)) : null;
 
+  // Servers of the app announcing themselves on this network, for the sign-in to offer; it starts listening for them
+  // the first time the page asks, and keeps listening until the daemon stops.
+  let servers: ReturnType<typeof find_servers> | null = null;
+
   // This computer is one sync peer among the devices, reaching out to the ones it is paired with.
   const sync = create_sync_peer({
+    found_servers: () => (servers ??= (options.find_servers ?? find_servers)({ app: app.id })).list(),
     app: app.id,
     require_peer_schema: app.require_peer_schema === true,
     engine: app.sync_engine,
@@ -242,6 +250,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       await remote?.stop();
       await services.stop();
       sync.stop();
+      servers?.stop();
       await local_mcp?.stop();
       await daemon.close();
       await listening.stop();

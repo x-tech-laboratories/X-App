@@ -148,13 +148,14 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
   const oidc_cookie_name = `${cookie_name}_oidc`;
   const routes = {
     info: `${prefix}/auth/info`, login: `${prefix}/login`, logout: `${prefix}/logout`, me: `${prefix}/me`,
+    device_start: `${prefix}/login/device/start`, device_poll: `${prefix}/login/device/poll`, device_pending: `${prefix}/login/device/pending`, device_approve: `${prefix}/login/device/approve`,
     oidc_start: `${prefix}/auth/oidc/start`, oidc_callback: `${prefix}/auth/oidc/callback`,
     account: `${prefix}/account`, users: `${prefix}/users`, tokens: `${prefix}/tokens`, prefs: `${prefix}/account/prefs`,
   };
   const open_prefixes = [...(options.open_prefixes ?? [])];
   const guarded_paths = new Set(options.guarded_paths ?? []);
   const read_only_paths = new Set(options.read_only_paths ?? []);
-  const open_paths = new Set([routes.info, routes.login, routes.oidc_start, routes.oidc_callback, ...(options.open_paths ?? [])]);
+  const open_paths = new Set([routes.info, routes.login, routes.oidc_start, routes.oidc_callback, routes.device_start, routes.device_poll, ...(options.open_paths ?? [])]);
   const admin: Need = { role: accounts.top_role };
   if (second_factor_from !== null && !accounts.roles.includes(second_factor_from)) throw new Error(`No role named '${second_factor_from}' to require a second factor from.`);
   // Whether a user's role needs a second factor they have not set up.
@@ -382,6 +383,68 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       };
     });
 
+    // ── Signing a device in from the browser ─────────────────────────────────
+
+    // A device asks to be signed in and shows a code; the user signs in on this server's page in a browser, sees the same
+    // code with the device's name, and approves it there, so the device never sees the password and single sign-on and
+    // the second factor apply. The device then collects a token of its own, once, by the secret only it holds.
+    const pending_devices = new Map<string, PendingDevice>();
+    const forget_expired = () => {
+      for (const [poll, pending] of pending_devices) if (pending.expires_at < Date.now()) pending_devices.delete(poll);
+    };
+    const pending_by_code = (code: unknown): PendingDevice | null => {
+      forget_expired();
+      const wanted = typeof code === "string" ? normalise_device_code(code) : "";
+      return [...pending_devices.values()].find((pending) => pending.code === wanted) ?? null;
+    };
+
+    scope.post<{ Body: { device?: unknown } }>(routes.device_start, {
+      config: { rateLimit: { max: tries_allowed, timeWindow: try_window } },
+    }, async (request, reply) => {
+      const device = typeof request.body?.device === "string" ? request.body.device.trim().slice(0, 120) : "";
+      if (device === "") return reply.code(400).send({ error: "Name the device that is signing in." });
+      forget_expired();
+      if (pending_devices.size >= most_pending_devices) return reply.code(429).send({ error: too_many_tries_text });
+      const pending: PendingDevice = { poll: random_text(32), code: make_device_code(), device, expires_at: Date.now() + device_sign_in_ms, token: null, user: null };
+      pending_devices.set(pending.poll, pending);
+      return reply.code(201).send({ poll: pending.poll, code: pending.code, link: `/#/link-device?code=${pending.code}`, expires_at: new Date(pending.expires_at).toISOString() });
+    });
+
+    scope.post<{ Body: { poll?: unknown } }>(routes.device_poll, async (request, reply) => {
+      forget_expired();
+      const pending = typeof request.body?.poll === "string" ? pending_devices.get(request.body.poll) : undefined;
+      if (!pending) return reply.code(404).send({ error: "That sign-in ran out or was finished already; start again." });
+      if (pending.token === null) return reply.code(202).send({ waiting: true });
+      pending_devices.delete(pending.poll);
+      return reply.code(200).send({ token: pending.token, user: pending.user });
+    });
+
+    // Only the person at the page approves, never a token, so a token cannot sign further devices in.
+    const approver = (request: FastifyRequest): User => {
+      const viewer = request.viewer!;
+      if (viewer.via !== "session" && viewer.via !== "proxy") throw new AccountError("Approve a device on the page, signed in.", 403);
+      const user = accounts.user(viewer.name);
+      if (user === null) throw new AccountError("Sign in first.", 401);
+      if (lacks_second_factor(user)) throw new AccountError("Set up a second factor on the page before signing in a device.", 403);
+      return user;
+    };
+
+    scope.get<{ Querystring: { code?: string } }>(routes.device_pending, async (request, reply) => {
+      approver(request);
+      const pending = pending_by_code(request.query.code);
+      if (!pending || pending.token !== null) return reply.code(404).send({ error: "No device is waiting with that code; it may have run out." });
+      return { device: pending.device, code: pending.code, expires_at: new Date(pending.expires_at).toISOString() };
+    });
+
+    scope.post<{ Body: { code?: unknown } }>(routes.device_approve, async (request, reply) => {
+      const user = approver(request);
+      const pending = pending_by_code(request.body?.code);
+      if (!pending || pending.token !== null) return reply.code(404).send({ error: "No device is waiting with that code; it may have run out." });
+      pending.token = accounts.create_token(user.name, { name: pending.device, read_only: false, kind: "device" }).token;
+      pending.user = user.name;
+      return { device: pending.device };
+    });
+
     // ── Single sign-on ───────────────────────────────────────────────────────
 
     if (oidc !== null) {
@@ -517,6 +580,39 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+// ── Device sign-in ───────────────────────────────────────────────────────────
+
+interface PendingDevice {
+  // The secret the device collects its token with.
+  poll: string;
+  // What the device and the page both show, such as "K7QM-4XPD".
+  code: string;
+  device: string;
+  expires_at: number;
+  token: string | null;
+  user: string | null;
+}
+
+const device_sign_in_ms = 10 * 60_000;
+const most_pending_devices = 100;
+// Letters and digits that are not mistaken for each other.
+const code_letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function random_text(bytes: number): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("base64url");
+}
+
+function make_device_code(): string {
+  const picked = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => code_letters[byte % code_letters.length]).join("");
+  return `${picked.slice(0, 4)}-${picked.slice(4)}`;
+}
+
+// A code as typed or carried in a link, such as "k7qm 4xpd", in the form the server made it.
+export function normalise_device_code(typed: string): string {
+  const letters = typed.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return letters.length === 8 ? `${letters.slice(0, 4)}-${letters.slice(4)}` : "";
+}
 
 function as_viewer(user: User, via: Viewer["via"], read_only: boolean, credential_id: number | null): Viewer {
   return { name: user.name, role: user.role, access: user.access, via, read_only, credential_id };

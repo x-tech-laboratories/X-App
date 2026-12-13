@@ -14,6 +14,7 @@ import { SyncCertificatePrompt } from "../../web/react/certificates.tsx";
 import { ConnectionSettings } from "../../web/react/connections.tsx";
 import { PageHeading } from "../../web/react/layout.tsx";
 import { Shell, use_route, type ShellSection, type ShellView } from "../../web/react/shell.tsx";
+import { DeviceLinkPrompt, keep_link_code } from "../../web/react/link_device.tsx";
 import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
 import { SyncButton } from "../../web/react/sync_settings.tsx";
 import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
@@ -243,7 +244,10 @@ function BrowserApp({ pages }: { pages: AppPages }) {
   if (account.state === "checking") return null;
   if (signed_in_as !== null && reach_read !== signed_in_as && page().reread_abilities) return null;
   if (account.state === "signed_out") return <SignInForm client={accounts} title={pages.app.name} icon={pages.brand_icon ?? "icon.svg"} on_signed_in={refresh} />;
-  return <Pages pages={pages} account={{ me: account.me, refresh, sign_out }} />;
+  return <>
+    <DeviceLinkPrompt />
+    <Pages pages={pages} account={{ me: account.me, refresh, sign_out }} />
+  </>;
 }
 
 // A phone that keeps no data and has no host yet adds one before anything else.
@@ -311,6 +315,8 @@ export async function render_app(pages: AppPages & { app: App }, root: HTMLEleme
   const api = await host_api(pages.app, pages);
   // A browser takes the look its server pins before anything draws, the sign-in page included.
   if (api.host === "web") {
+    // A device signing in from the browser sends the user here with its code, which waits through the sign-in.
+    keep_link_code();
     const server_theme = await read_theme_of_server();
     api.server_theme = server_theme;
     apply_theme_colors(server_theme.colors);

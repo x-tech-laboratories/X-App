@@ -146,6 +146,93 @@ describe("app server", () => {
     expect((await server!.inject({ method: "POST", url: "/api/backups/drop_everything", payload: [], headers: { cookie } })).statusCode).toBe(404);
   });
 
+  it("links a device that signs in to it as an admin, and takes it out of the group when it signs out", async () => {
+    await start();
+    accounts.create_user({ name: "reader", role: "user", access: null, password: "another made-up password" });
+    // Every call to the server's address reaches this server, as the network would.
+    const through_server: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const body = init?.body;
+      const answer = await server!.inject({
+        method: (init?.method ?? "GET") as "POST",
+        url: url.pathname,
+        headers: init?.headers as Record<string, string>,
+        ...(body instanceof Uint8Array ? { payload: Buffer.from(body) } : body !== undefined ? { payload: String(body) } : {}),
+      });
+      return new Response(answer.statusCode === 204 ? null : new Uint8Array(answer.rawPayload), { status: answer.statusCode });
+    };
+    const laptop_database = new DatabaseSync(":memory:");
+    sample_app.open_store(laptop_database);
+    const laptop = create_sync_peer({
+      app: "x-sample",
+      engine: sample_app.sync_engine,
+      database: () => laptop_database,
+      storage: file_sync_storage({ file: join(mkdtempSync(join(tmpdir(), "x-libs-app-laptop-")), "sync-peers.json"), back_up_before_replace: vi.fn() }),
+      device_name: "X-Sample on laptop",
+      fetch: through_server,
+    });
+
+    await expect(laptop.sign_in_to_server("notes.example.org", { name: "reader", password: "another made-up password" })).rejects.toThrow("Only an admin");
+    const status = await laptop.sign_in_to_server("notes.example.org", { name: "admin", password: test_password });
+
+    expect(status.server).toMatchObject({ address: "https://notes.example.org", user: "admin" });
+    expect(status.peers.map((peer) => [peer.name, peer.state])).toEqual([["X-Sample test server", "idle"]]);
+    const listed = (await server!.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers: { cookie } })).json() as { peers: { name: string }[] };
+    expect(listed.peers.map((peer) => peer.name)).toEqual(["X-Sample on laptop"]);
+
+    const signed_out = await laptop.sign_out_of_server();
+    expect(signed_out.server).toBeNull();
+    const after = (await server!.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers: { cookie } })).json() as { peers: unknown[] };
+    expect(after.peers).toEqual([]);
+  });
+
+  it("signs a device in from the browser: the page approves the code the device shows, and the device links itself", async () => {
+    await start();
+    const through_server: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const body = init?.body;
+      const answer = await server!.inject({
+        method: (init?.method ?? "GET") as "POST",
+        url: url.pathname,
+        headers: init?.headers as Record<string, string>,
+        ...(body instanceof Uint8Array ? { payload: Buffer.from(body) } : body !== undefined ? { payload: String(body) } : {}),
+      });
+      return new Response(answer.statusCode === 204 ? null : new Uint8Array(answer.rawPayload), { status: answer.statusCode });
+    };
+    const phone_database = new DatabaseSync(":memory:");
+    sample_app.open_store(phone_database);
+    const phone = create_sync_peer({
+      app: "x-sample",
+      engine: sample_app.sync_engine,
+      database: () => phone_database,
+      storage: file_sync_storage({ file: join(mkdtempSync(join(tmpdir(), "x-libs-app-phone-")), "sync-peers.json"), back_up_before_replace: vi.fn() }),
+      device_name: "X-Sample on phone",
+      fetch: through_server,
+      sign_in_poll_ms: 5,
+    });
+
+    const started = await phone.start_server_sign_in("notes.example.org");
+    expect(started.link).toBe(`https://notes.example.org/#/link-device?code=${started.code}`);
+    expect(phone.get_status().server_sign_in?.code).toBe(started.code);
+
+    const { token } = accounts.create_token("admin", { name: "script", read_only: false });
+    const by_token = await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { authorization: `Bearer ${token}` } });
+    expect(by_token.statusCode).toBe(403);
+    const pending = await server!.inject({ method: "GET", url: `/api/login/device/pending?code=${started.code.toLowerCase().replace("-", " ")}`, headers: { cookie } });
+    expect(pending.json()).toMatchObject({ device: "X-Sample on phone", code: started.code });
+    const approved = await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { cookie } });
+    expect(approved.json()).toEqual({ device: "X-Sample on phone" });
+
+    await vi.waitFor(() => expect(phone.get_status().server).toMatchObject({ address: "https://notes.example.org", user: "admin" }));
+    expect(phone.get_status().server_sign_in).toBeNull();
+    expect(phone.get_status().peers.map((peer) => peer.name)).toEqual(["X-Sample test server"]);
+    expect(accounts.tokens("admin").map((each) => each.name)).toContain("X-Sample on phone");
+    expect((await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { cookie } })).statusCode).toBe(404);
+    expect((await server!.inject({ method: "POST", url: "/api/login/device/poll", payload: { poll: "made-up" } })).statusCode).toBe(404);
+    expect((await server!.inject({ method: "POST", url: "/api/login/device/start", payload: {} })).statusCode).toBe(400);
+    expect((await server!.inject({ method: "GET", url: "/api/login/device/pending?code=K7QM-4XPD" })).statusCode).toBe(401);
+  });
+
   it("turns away a page that has not signed in, but not another device's sealed sync", async () => {
     await start();
 
@@ -229,16 +316,24 @@ describe("run_server", { timeout: 30_000 }, () => {
     const password_file = join(folder, "password.hash");
     writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const port = await free_port();
+    const stop_announcing = vi.fn();
+    const announce = vi.fn(() => ({ stop: stop_announcing }));
 
     running = await run_server(sample_app, {
       web_folder: pathToFileURL(join(folder, "web")),
-      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      argv: ["--port", String(port), "--host", "127.0.0.1"],
       env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file },
+      announce,
     });
     const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
 
     expect(running.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(signed_in.statusCode).toBeLessThan(300);
+    // It announces where its sign-in is on the local network, and stops announcing when it stops.
+    expect(announce).toHaveBeenCalledWith(expect.objectContaining({ app: "x-sample", address: "https://notes.example.org", port }));
+    await running.stop();
+    expect(stop_announcing).toHaveBeenCalled();
   });
 
   it("moves accounts an older version kept in the data's own file into accounts.db, once, after a backup", async () => {

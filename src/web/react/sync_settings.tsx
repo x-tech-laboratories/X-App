@@ -4,15 +4,15 @@
 // which copy to keep. It pairs with sync_peer, which runs wherever the app keeps its database.
 // SyncButton is the same status as a sidebar row that syncs on a click.
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { format_device_id, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
+import { asks_for_code, format_device_id, server_address, type FoundServer, type PeerListening, type ServerSignIn, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_error } from "../errors.ts";
 import { StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
 import { Switch } from "./controls.tsx";
-import { confirm_dialog, text_dialog } from "./dialog.tsx";
-import { SettingRow } from "./layout.tsx";
+import { confirm_dialog, Dialog, open_dialog, text_dialog } from "./dialog.tsx";
+import { FormRow, SettingRow } from "./layout.tsx";
 import { toast } from "./toasts.tsx";
 
 export interface SyncSettingsProps {
@@ -26,6 +26,8 @@ export interface SyncSettingsProps {
   extra?: ReactNode;
   // Asks to review and trust the other device's self-signed certificate when pairing fails over it, then pairs again.
   certificates?: CertificateClient;
+  // Opens the server's page for a sign-in in the browser; a new window unless set.
+  open_link?: (url: string) => void;
 }
 
 const tones = { off: "none", idle: "good", syncing: "info", offline: "warn", failed: "bad" } as const;
@@ -51,9 +53,9 @@ function when_text(iso_time: string): string {
   return iso_time ? new Date(iso_time).toLocaleString() : "never";
 }
 
-function PeerRow({ peer, on_remove }: { peer: PeerStatus; on_remove: () => void }) {
+function PeerRow({ peer, is_server, on_remove }: { peer: PeerStatus; is_server: boolean; on_remove: () => void }) {
   const reached = peer.addresses.length > 0 ? peer.addresses.join(", ") : "reaches this device";
-  const hint = `${format_device_id(peer.device)} · ${reached} · last synced ${when_text(peer.last_synced_at)}${peer.error ? ` · ${peer.error}` : ""}`;
+  const hint = `${is_server ? "Server · " : ""}${format_device_id(peer.device)} · ${reached} · last synced ${when_text(peer.last_synced_at)}${peer.error ? ` · ${peer.error}` : ""}`;
   return (
     <SettingRow label={peer.name} hint={hint}>
       <StatusPill tone={tones[peer.state]} busy={peer.state === "syncing"} label={state_text[peer.state]} />
@@ -62,7 +64,9 @@ function PeerRow({ peer, on_remove }: { peer: PeerStatus; on_remove: () => void 
   );
 }
 
-export function SyncSettings({ device, subscribe, data_name = "data", extra, certificates }: SyncSettingsProps) {
+const open_in_browser = (url: string) => void window.open(url, "_blank", "noopener");
+
+export function SyncSettings({ device, subscribe, data_name = "data", extra, certificates, open_link = open_in_browser }: SyncSettingsProps) {
   const [status, set_status] = useState<SyncStatus | null>(null);
   const [code, set_code] = useState("");
   const [busy, set_busy] = useState(false);
@@ -106,6 +110,25 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
     }
   }
 
+  function sign_in(): void {
+    open_dialog((close) => <ServerSignInDialog device={device} certificates={certificates} data_name={data_name} on_close={close} on_signed_in={set_status} on_browser_sign_in={(started) => {
+      open_link(started.link);
+      void device.get_sync_status().then(set_status);
+    }} />);
+  }
+
+  function sign_out(): void {
+    const server = status?.server;
+    if (!server) return;
+    confirm_dialog({
+      title: `Sign out of ${new URL(server.address).host}?`,
+      message: `This device stops syncing with the server and the devices linked through it, and gives back its sign-in. The ${data_name} on this device stay as they are.`,
+      confirm_label: "Sign out",
+      danger: true,
+      run: async () => set_status(await device.sign_out_of_server()),
+    });
+  }
+
   function remove(peer: PeerStatus): void {
     confirm_dialog({
       title: `Remove ${peer.name}?`,
@@ -128,7 +151,21 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
       <SettingRow label={`This device: ${status.name}`} hint={`${format_device_id(status.device)} · ${status.addresses.length > 0 ? status.addresses.join(", ") : "other devices cannot reach it; it reaches them"}`}>
         {status.addresses.length > 0 && <button type="button" onClick={() => void show_code()}>Show pairing code</button>}
       </SettingRow>
-      {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} on_remove={() => remove(peer)} />)}
+      {status.server_sign_in ? (
+        <SettingRow label="Server" hint={status.server_sign_in.error
+          ? `Signing in to ${status.server_sign_in.address} failed: ${status.server_sign_in.error}`
+          : `Approve this device on ${status.server_sign_in.address} in your browser. The page shows the code ${status.server_sign_in.code}.`}>
+          {!status.server_sign_in.error && <button type="button" onClick={() => open_link(status.server_sign_in!.link)}>Open the page again</button>}
+          <button type="button" onClick={() => void device.cancel_server_sign_in().then(set_status)}>{status.server_sign_in.error ? "Close" : "Cancel"}</button>
+        </SettingRow>
+      ) : (
+        <SettingRow label="Server" hint={status.server ? `Signed in to ${status.server.address} as ${status.server.user}.` : `Sign in to your server to keep the ${data_name} alike with it and every device signed in to it.`}>
+          {status.server
+            ? <button type="button" onClick={sign_out}>Sign out</button>
+            : <button type="button" onClick={sign_in}>Sign in to a server</button>}
+        </SettingRow>
+      )}
+      {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} is_server={peer.device === status.server?.device} on_remove={() => remove(peer)} />)}
       <form onSubmit={(event) => void pair(event)}>
         <SettingRow label="Pair with a device" hint="Enter the pairing code the other device shows under Sync." as_label>
           <input type="text" autoCapitalize="none" autoComplete="off" spellCheck={false} placeholder="x-sync:…" value={code} onChange={(event) => set_code(event.currentTarget.value)} />
@@ -137,6 +174,103 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
       </form>
       {extra}
     </>
+  );
+}
+
+// ── Server ───────────────────────────────────────────────────────────────────
+
+interface ServerSignInDialogProps {
+  device: SyncDeviceClient;
+  certificates: CertificateClient | undefined;
+  data_name: string;
+  on_close: () => void;
+  on_signed_in: (status: SyncStatus) => void;
+  on_browser_sign_in: (started: ServerSignIn) => void;
+}
+
+const FOUND_SERVERS_POLL_MS = 1500;
+
+// The server's address and the user's name and password, and the authenticator code once the server asks for it.
+function ServerSignInDialog({ device, certificates, data_name, on_close, on_signed_in, on_browser_sign_in }: ServerSignInDialogProps) {
+  const [address, set_address] = useState("");
+  const [name, set_name] = useState("");
+  const [password, set_password] = useState("");
+  const [code, set_code] = useState("");
+  const [asks_code, set_asks_code] = useState(false);
+  const [busy, set_busy] = useState(false);
+  const [found, set_found] = useState<FoundServer[]>([]);
+  const ids = { address: useId(), name: useId(), password: useId(), code: useId() };
+
+  // Servers announcing themselves on this network, read again every second or so while the dialog is open.
+  useEffect(() => {
+    const read = () => void device.list_found_servers().then(set_found, () => {});
+    read();
+    const timer = setInterval(read, FOUND_SERVERS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [device]);
+
+  // Offers to trust the server's certificate when it is one this device refuses; an address that does not parse has none.
+  async function trusted_after_review(): Promise<boolean> {
+    if (!certificates) return false;
+    try {
+      return await offer_certificate_trust(server_address(address), certificates);
+    } catch {
+      return false;
+    }
+  }
+
+  async function submit(is_retry = false): Promise<void> {
+    set_busy(true);
+    try {
+      on_signed_in(await device.sign_in_to_server(address, { name, password, ...(asks_code ? { code } : {}) }));
+      toast(`Signed in. The ${data_name} on this device and the server are merged, the newest change to each winning.`, { tone: "good" });
+      on_close();
+    } catch (error) {
+      if (asks_for_code(error) && !asks_code) set_asks_code(true);
+      else if (!is_retry && (await trusted_after_review())) return void (await submit(true));
+      else toast(error_text(error), { tone: "bad" });
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  // Signs in on the server's own page instead, which a server with single sign-on needs.
+  async function in_browser(is_retry = false): Promise<void> {
+    set_busy(true);
+    try {
+      on_browser_sign_in(await device.start_server_sign_in(address));
+      on_close();
+    } catch (error) {
+      if (!is_retry && (await trusted_after_review())) return void (await in_browser(true));
+      toast(error_text(error), { tone: "bad" });
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  const browser_button = <button type="button" disabled={busy || address.trim() === ""} onClick={() => void in_browser()}>Sign in on the server's page</button>;
+  return (
+    <Dialog title="Sign in to a server" subtitle="Type your name and password here, or sign in on the server's own page in your browser, which single sign-on needs." on_close={on_close} form={{ on_submit: () => void submit(), submit_label: "Sign in", submit_disabled: busy || address.trim() === "" || name.trim() === "" }} buttons={<>{browser_button}<button type="button" onClick={on_close}>Cancel</button></>}>
+      <div className="form-rows">
+        <FormRow label="Server address" id={ids.address} hint={found.length > 0 ? `Found on this network: ${found.map((server) => server.name).join(", ")}. Pick one from the list, or type another.` : undefined}>
+          <input id={ids.address} type="text" inputMode="url" autoCapitalize="none" spellCheck={false} autoFocus placeholder="tasks.example.org" list={`${ids.address}-found`} value={address} onChange={(event) => set_address(event.currentTarget.value)} />
+          <datalist id={`${ids.address}-found`}>
+            {found.map((server) => <option key={server.address} value={server.address}>{server.name}</option>)}
+          </datalist>
+        </FormRow>
+        <FormRow label="User name" id={ids.name}>
+          <input id={ids.name} type="text" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={name} onChange={(event) => set_name(event.currentTarget.value)} />
+        </FormRow>
+        <FormRow label="Password" id={ids.password}>
+          <input id={ids.password} type="password" name="password" autoComplete="current-password" value={password} onChange={(event) => set_password(event.currentTarget.value)} />
+        </FormRow>
+        {asks_code && (
+          <FormRow label="Code from your authenticator app, or a recovery code" id={ids.code}>
+            <input id={ids.code} type="text" name="one-time-code" autoComplete="one-time-code" inputMode="numeric" autoFocus value={code} onChange={(event) => set_code(event.currentTarget.value)} />
+          </FormRow>
+        )}
+      </div>
+    </Dialog>
   );
 }
 

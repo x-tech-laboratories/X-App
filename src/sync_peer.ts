@@ -26,6 +26,13 @@ import {
   type PeerState,
   type PeerStatus,
   type PeerStorage,
+  type FoundServer,
+  type PairingOffer,
+  type SavedServer,
+  type ServerCredentials,
+  type ServerSignIn,
+  type ServerSummary,
+  server_address,
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
@@ -47,6 +54,8 @@ export interface SyncPeerOptions {
   addresses?: () => string[];
   // Runs whenever changes from elsewhere land in the database, or files they name arrive.
   on_remote_change?: () => void;
+  // Servers of this app found on the local network, such as from `find_servers`; none unless set.
+  found_servers?: () => FoundServer[];
   // Runs whenever the status changes, for a page that shows it.
   on_status?: (status: SyncStatus) => void;
   fetch?: typeof fetch;
@@ -56,6 +65,8 @@ export interface SyncPeerOptions {
   // How long a waiting call is held before it answers that nothing changed.
   wait_ms?: number;
   pairing_code_ms?: number;
+  // How often a device signing in from a browser asks whether the user approved it.
+  sign_in_poll_ms?: number;
   // How far apart two devices' clocks may be before their calls are refused as stale.
   clock_skew_ms?: number;
   // Refuse a device that does not say which migration steps it has run, as one older than the schema check, such as
@@ -103,6 +114,15 @@ const file_timeout_ms = 300_000;
 const wait_poll_ms = 500;
 const longest_wait_ms = 30_000;
 const files_in_flight = 4;
+
+// Where a server signs a device in and out, and makes a pairing code for an admin.
+const server_sign_in_path = "/api/login";
+const server_sign_out_path = "/api/logout";
+const server_pairing_path = "/api/sync/create_pairing_code";
+const server_removal_path = "/api/sync/remove_device";
+const device_sign_in_start_path = "/api/login/device/start";
+const device_sign_in_poll_path = "/api/login/device/poll";
+
 
 // fetch reports every network problem as "fetch failed", so the reason underneath is shown with it.
 // The migration step each owner of the data has run, from `migrate`'s schema_versions; none before any has run.
@@ -259,7 +279,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const last_synced_at = peers.map((peer) => peer.last_synced_at).sort().at(-1) ?? "";
     const error = state === "idle" || state === "syncing" ? "" : (peers.find((peer) => peer.error)?.error ?? "");
     const pending_changes = engine.count_unsent_rows(database(), peers.map((peer) => peer.device));
-    return { state, device: me, name: options.device_name, addresses: addresses(), peers, last_synced_at, pending_changes, error };
+    return { state, device: me, name: options.device_name, addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null };
   }
 
   function set_link(device: string, changes: Partial<Link>): void {
@@ -447,7 +467,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
   }
 
   async function pair_device(code: string): Promise<SyncStatus> {
-    const offer = decode_pairing_offer(code);
+    await pair_with(decode_pairing_offer(code));
+    return get_status();
+  }
+
+  async function pair_with(offer: PairingOffer): Promise<void> {
     if (offer.app !== options.app) throw new Error(`that pairing code is for ${offer.app}, not this app`);
     if (offer.device === me) throw new Error("that pairing code was made on this device; enter it on the other one");
     const peer: PeerRecord = { device: offer.device, public_key: offer.public_key, name: offer.name, addresses: offer.addresses, updated_at: 0, removed: false };
@@ -457,12 +481,162 @@ export function create_sync_peer(options: SyncPeerOptions) {
     add_paired(result.me);
     merge_roster(result.peers);
     await sync_with(offer.device);
+  }
+
+  // ── Server ───────────────────────────────────────────────────────────────
+
+  function saved_server(): SavedServer | null {
+    return storage.read_server?.() ?? null;
+  }
+
+  function server_summary(): ServerSummary | null {
+    const server = saved_server();
+    return server ? { address: server.address, user: server.user, device: server.device } : null;
+  }
+
+  // Posts to the server, answering its JSON; a refusal keeps the server's own words, such as asking for the code.
+  async function post_to_server(address: string, path: string, body: unknown, token?: string): Promise<Record<string, unknown>> {
+    let response: Response;
+    try {
+      response = await (options.fetch ?? fetch)(`${address}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
+      throw new Error(`The server at ${address} did not answer${cause}.`);
+    }
+    const text = await response.text();
+    let answer: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed && typeof parsed === "object") answer = parsed as Record<string, unknown>;
+    } catch {
+      // A plain-text answer, such as a refused call.
+    }
+    if (!response.ok) {
+      if (response.status === 403 && path.startsWith(server_pairing_path)) throw new Error("Only an admin of the server can link a device to it.");
+      throw new Error(typeof answer.error === "string" ? answer.error : text.trim() || `The server answered ${response.status}.`);
+    }
+    return answer;
+  }
+
+  // Gives the token back so the server forgets this device; a server out of reach keeps it until revoked there.
+  function give_back(server: Pick<SavedServer, "address" | "token">): void {
+    void post_to_server(server.address, server_sign_out_path, {}, server.token).catch(() => {});
+  }
+
+  // Signs in for a token of this device's own, then links with it.
+  async function sign_in_to_server(typed_address: string, credentials: ServerCredentials): Promise<SyncStatus> {
+    if (!storage.write_server) throw new Error("This device cannot keep a server sign-in.");
+    const address = server_address(typed_address);
+    const signed_in = await post_to_server(address, server_sign_in_path, { name: credentials.name, password: credentials.password, ...(credentials.code ? { code: credentials.code } : {}), device: options.device_name });
+    const token = typeof signed_in.token === "string" ? signed_in.token : "";
+    if (token === "") throw new Error(`The server at ${address} gave no token.`);
+    await link_with_token(address, credentials.name.trim().toLowerCase(), token);
+    return get_status();
+  }
+
+  // Has the server make a pairing code with the token and pairs with that, so signing in is the whole of linking the
+  // device to a server; the server's own copy merges with this one, nothing asked. The token goes back if it fails.
+  async function link_with_token(address: string, user: string, token: string): Promise<void> {
+    try {
+      const made = await post_to_server(address, server_pairing_path, [], token);
+      if (typeof made.code !== "string") throw new Error(`The server at ${address} made no pairing code.`);
+      const offer = decode_pairing_offer(made.code);
+      const before = saved_server();
+      await pair_with(offer);
+      if (before && before.device !== offer.device) remove_device(before.device);
+      else if (before) give_back(before);
+      storage.write_server!({ address, user, token, device: offer.device });
+    } catch (error) {
+      give_back({ address, token });
+      throw error;
+    }
+    options.on_status?.(get_status());
+  }
+
+  // ── Signing in from a browser ────────────────────────────────────────────
+
+  let browser_sign_in: { shown: ServerSignIn; poll: string; stop: AbortController } | null = null;
+
+  function end_browser_sign_in(error = ""): void {
+    if (!browser_sign_in) return;
+    browser_sign_in.stop.abort();
+    browser_sign_in = error ? { ...browser_sign_in, shown: { ...browser_sign_in.shown, error } } : null;
+    options.on_status?.(get_status());
+  }
+
+  async function start_server_sign_in(typed_address: string): Promise<ServerSignIn> {
+    if (!storage.write_server) throw new Error("This device cannot keep a server sign-in.");
+    const address = server_address(typed_address);
+    const started = await post_to_server(address, device_sign_in_start_path, { device: options.device_name });
+    if (typeof started.poll !== "string" || typeof started.code !== "string" || typeof started.link !== "string") throw new Error(`The server at ${address} cannot sign a device in from the browser; update it.`);
+    browser_sign_in?.stop.abort();
+    const shown: ServerSignIn = { address, code: started.code, link: new URL(started.link, `${address}/`).href, expires_at: String(started.expires_at ?? ""), error: "" };
+    const current = { shown, poll: started.poll, stop: new AbortController() };
+    browser_sign_in = current;
+    void wait_for_approval(current);
+    options.on_status?.(get_status());
+    return { ...shown };
+  }
+
+  // Asks every few seconds whether the user approved the device on the server's page, then links with the token.
+  async function wait_for_approval(current: NonNullable<typeof browser_sign_in>): Promise<void> {
+    const { address } = current.shown;
+    while (!current.stop.signal.aborted) {
+      await sleep(options.sign_in_poll_ms ?? 2000, current.stop.signal);
+      if (current.stop.signal.aborted) return;
+      let answer: Record<string, unknown>;
+      try {
+        answer = await post_to_server(address, device_sign_in_poll_path, { poll: current.poll });
+      } catch (error) {
+        if (browser_sign_in === current) end_browser_sign_in(describe_failure(error));
+        return;
+      }
+      if (typeof answer.token !== "string") continue;
+      try {
+        await link_with_token(address, String(answer.user ?? "").toLowerCase(), answer.token);
+        if (browser_sign_in === current) end_browser_sign_in();
+      } catch (error) {
+        if (browser_sign_in === current) end_browser_sign_in(describe_failure(error));
+      }
+      return;
+    }
+  }
+
+  function cancel_server_sign_in(): SyncStatus {
+    browser_sign_in?.stop.abort();
+    browser_sign_in = null;
+    return get_status();
+  }
+
+  // Signing out takes this device out of the group: the server removes it, which reaches every other device, and this
+  // device forgets the group. The data stays here.
+  async function sign_out_of_server(): Promise<SyncStatus> {
+    const server = saved_server();
+    if (!server) return get_status();
+    await post_to_server(server.address, server_removal_path, [me], server.token).catch(() => {});
+    storage.write_server?.(null);
+    give_back(server);
+    const opened = database();
+    for (const peer of roster) if (peer.device !== me) engine.remove_peer(opened, peer.device);
+    save_roster(roster.filter((peer) => peer.device === me));
+    for (const link of links.values()) link.waiting?.abort();
+    links.clear();
+    refresh_links();
     return get_status();
   }
 
   // The removal reaches the rest of the group with the next exchange, and the device is refused from then on.
   function remove_device(device: string): SyncStatus {
     const record = roster.find((peer) => peer.device === device);
+    const server = saved_server();
+    if (server?.device === device) {
+      storage.write_server?.(null);
+      give_back(server);
+    }
     if (record && device !== me) {
       save_roster([...roster.filter((peer) => peer.device !== device), { ...record, addresses: [], updated_at: Math.max(Date.now(), record.updated_at + 1), removed: true }]);
       engine.remove_peer(database(), device);
@@ -652,7 +826,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
     }
   }
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, found_address, answer };
+  const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
+
+  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, found_address, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -663,5 +839,10 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     pair_device: peer.pair_device,
     remove_device: peer.remove_device,
     sync_now: peer.sync_now,
+    sign_in_to_server: peer.sign_in_to_server,
+    start_server_sign_in: peer.start_server_sign_in,
+    cancel_server_sign_in: peer.cancel_server_sign_in,
+    sign_out_of_server: peer.sign_out_of_server,
+    list_found_servers: peer.list_found_servers,
   };
 }
