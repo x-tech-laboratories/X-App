@@ -80,3 +80,23 @@ X-Budget.
 **Why.** With one group per app, a household server would hand every user's rows to every linked device.
 
 **Ruled out.** A server whose sync copy belongs to one person only. Leaving the question undecided.
+
+## Linking a device works like verifying a session in Element
+
+Decided 2026-12-13 (the user's choice). Replaces typing a short code shown on the new device, which the entry
+[Devices link with a short code shown on the new device](#devices-link-with-a-short-code-shown-on-the-new-device-serverless-sync-stays)
+set out. Serverless sync stays.
+
+The new device sends a link request to a relay both devices reach: the server, or a desktop that lets other devices
+connect. Every linked device shows the request. Both devices then show the same short code, derived from both devices'
+keys. The user checks the codes match and presses Accept on both, and the device is linked with nothing more asked. See
+[Connecting devices](connecting.md#linking-a-device).
+
+**Why.** A phone cannot accept connections or look for devices on the network. So a code shown on a new phone had no way
+to reach the device approving it. Matrix solves the same problem with a relay (the homeserver) and codes to compare. That
+also leaves the user nothing to type, and a hash commitment keeps the relay from faking a match.
+
+**Ruled out.**
+- Typing the code into the approving device, over CPace: the CPace implementation of 6b22d93 is dropped.
+- Keeping today's direction, where the reachable device shows a code.
+- Code linking through a server only.

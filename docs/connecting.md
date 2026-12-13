@@ -66,22 +66,33 @@ Signing out stops syncing and gives the token back to the server. The data stays
 
 ## Linking a device
 
-This replaces copying an `x-sync:` string from one device to another.
+This replaces copying an `x-sync:` string from one device to another. It works like verifying a new session in
+Element (Matrix): both devices reach the same relay, both show the same short code, and once both press Accept the
+new device is in.
 
-1. On the new device, **Link to your other devices** shows a short code (eight characters, in two groups of four) and a
-   QR code holding the same offer.
-2. On any device already in the group, **Link a device** opens a field for the code and, on a phone, the camera to scan
-   the QR code. The user approves the new device by its name and fingerprint.
-3. With a server in the group, the code is registered with the server, so the two devices never need to reach each
-   other directly. The server introduces the new device to the rest of the group.
-4. With no server, the new device announces itself over mDNS on the local network, and the approving device finds it
-   there.
-5. The code works once and for a few minutes only.
-6. Eight characters are too few to serve as a key on their own: someone who records the exchange could try every
-   code offline. So the code is used in a password-authenticated key exchange (PAKE, such as CPace on
-   `@noble/curves`), where each wrong guess costs a live attempt, and a device stops after a few. Both screens then
-   show the same short fingerprint of the agreed keys, which the user confirms, as Signal and Matrix do. With a
-   server in the group, the server's TLS and the signed-in token protect the exchange as well.
+1. **The relay.** Both devices must reach one device of the group that accepts connections: the server, or a desktop
+   that lets other devices connect. A phone can only reach out, so it never relays. The new device picks the relay
+   from servers and desktops it finds on the network (on a desktop), or from an address typed once.
+2. **The request.** On the new device, **Link to your other devices** sends the relay a link request: its name, its
+   device key, a fresh one-time key, and a hash committing to that one-time key. The relay keeps it for ten minutes.
+3. **The prompt.** Every linked device that is open hears of the request through the waiting call it already holds to
+   the relay, and shows "Pixel wants to link" in its Sync section. Anyone can start from either side.
+4. **The codes.** When a linked device opens the prompt, it sends its own one-time key; the new device then reveals the
+   one its hash committed to. Each side derives the same short code from the shared secret of the two one-time keys and
+   both device keys: seven emoji, or three groups of four digits for those who prefer numbers. Both screens show it.
+5. **Accept.** The user checks the codes match and presses Accept on both devices. Each device sends the other a
+   confirmation keyed by the shared secret. Once each has the other's, the linked device adds the new one to the group,
+   which travels on to every other device, and sends it the group's device list. Nothing else is asked.
+6. **No match, or Cancel** on either side ends it, and the new device must start again. A request runs out after ten
+   minutes, the relay keeps a few at a time, and refuses a device that keeps asking.
+
+The commitment matters: the relay passes every message, but since the new device committed to its one-time key before
+it saw the other's, the relay cannot try keys until the codes happen to match. Its one chance of faking a match is about
+one in a trillion. A phone joining another phone needs a server or a listening desktop between them, as Matrix needs a
+homeserver.
+
+Signing in to a server (above) stays as the way to join a group whose devices are all out of reach, or with no other
+device at hand.
 
 ## Work only one machine can do
 
@@ -171,10 +182,9 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
    (address, name, password) joins the device methods, and the server is kept as a peer marked as a server. Servers
    announce themselves over mDNS like desktops do. Sign-in through the server's page in a browser comes later in this
    phase, once the name and password route works.
-2. **Linking a device with a short code.** This replaces `create_pairing_code` and `pair_device` with
-   `start_linking` on the new device (it shows the code and the QR code) and `approve_link` on a device already
-   linked. The exchange goes through the server when the group has one, or over mDNS when it has none. It starts with
-   a spike to choose the PAKE library and to check how it behaves in a phone's WebView.
+2. **Linking a device with matching codes.** This replaces `create_pairing_code` and `pair_device` with
+   `start_linking(relay)` on the new device and `list_link_requests`, `answer_link` and `accept_link` on a linked one,
+   with the relay's `sync/link` calls and a new peer call that hands waiting requests to linked devices.
 3. **One Sync section and the first start.** `SyncSettings` takes on the layout described above (status, devices,
    server, Link a device, and Advanced folded). The first start asks where the data lives and the device's name.
    Connections leaves the Settings page, though the code stays until phase 4.
