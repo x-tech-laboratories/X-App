@@ -25,6 +25,41 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
   the device, a draft of unsaved changes, and a header picker (Default plus the saved ones, Save view, and a menu with
   Save as new, Rename, Revert and Delete). Generic over the state it stores, it would pair with `use_table_layout`
   (see the CODEX entry above) for X-Media-Tracker's and X-Budget's tables.
+- From X-Nix's review (2026-12-13), each found while fixing X-Nix and worked around there (paths in X-Nix):
+  - Topics on the change feed, so a page refetches only what changed. `services.announce` and the page's `data_watch`
+    carry no topic, so each store write in X-Nix (`src/server/services.ts`) makes every open page reload every
+    resource; an owner or kind on the announcement, matched by `use_resource`, would end the refetch storm.
+  - `DataSource.load` given the metrics its cards show, not only `since`: X-Nix's dashboard
+    (`src/web/dashboard_sources.ts`) has to load every metric's samples for the period, as it cannot tell which ones
+    the cards draw.
+  - `environment_text` exported from `x-app-agent`'s `long_runs`: X-Nix keeps its own copy in `src/agent/tasks.ts`
+    for its switch watchdog's environment file.
+  - Generic pieces of X-Nix's own: the config `Reader` that names the entry and key in every error
+    (`src/server/config.ts`), `run_output` for a long run's output with repeated lines folded and a size limit that
+    keeps marker lines (`src/agent/output.ts`), `land_as_pull_request`, which pushes a commit to its own branch and
+    opens or updates a pull request from it (`src/agent/operations/deploy.ts`), `lazy()` for routes registered before
+    the services start (`src/server/app.ts`), and the overdue-job allowance judged from the owner's recent jobs of the
+    kind (`src/server/overdue.ts`).
+  - A vendor chunk in `web_vite_config`: X-Nix splits React into a chunk of its own (`config/vite.config.ts`) so it
+    stays cached across releases. With it: the plugin loader brings `semver` (about 18 kB) into every app's web
+    bundle (`packages/agent/src/plugins.ts` imports it for version checks a page does not need).
+  - A logger in `HostContext`, passed to the services: X-Nix routes its services' messages through a `ServerLog` of
+    its own (`src/server/services.ts`), as X-App gives them none. And a tick hook on `CyclePoller`, which X-Nix wraps
+    to know when the last cycle ran for its readiness and metrics (`src/server/poller.ts`).
+  - `CyclePoller.tick` goes on using an item after `stop()`: it checks `running` only in `schedule`, so a cycle in
+    flight at stop still calls `item.busy()`, and an app that closes its store on stop (X-Nix's `nix_services`) gets an
+    unhandled rejection. `tick` should return as soon as the cycle ends once the poller is stopped.
+  - Route schemas from a `RouteSpec` table: X-Nix's `route_schema` and `serve` (`src/server/route_schema.ts`) give
+    Fastify the path, query and body JSON Schemas of each route and type its handler from them, with the
+    JSON-Schema-to-type mapper in `src/shared/route_types.ts`; they would sit beside `route_tools` and
+    `route_openapi_document`.
+  - Guards and decoders for untrusted JSON (`src/shared/guards.ts`: `Guard`, `nullable`, `one_of`, `array_of`,
+    `fields`, ...) and a SQLite `row_decoder` that checks each column of a table's rows and reads a corrupt JSON
+    document as none (`src/server/rows.ts`).
+  - A readiness route and a reload hook: X-Nix serves `/api/ready` itself (`src/server/app.ts`, `src/server/metrics.ts`)
+    and rereads its config on SIGHUP for `systemctl reload` (`src/server/reload.ts`, on its `worktree-review-fixes`
+    branch). X-App's `run_server` has neither; `config_watch` follows file changes but offers no signal or
+    `services.reload(config)` an app could hang its own keys on.
 - From WPE-Node (2026-12-04): four jobs X-App does by touching the OS itself should go through the platform's driver, so a desktop shell such as X-DE can own them: starting and supervising the daemon (`local_daemon.ts` `start_daemon` spawns `<app> --daemon`), starting at login (`autostart.ts` writes `~/.config/autostart`), idle time (`idle_watch.ts`) and the tray (`electron/tray.ts`). `run_desktop` already takes `start_daemon`, `set_autostart`, `tray` and `show_notice` as options, so the seam exists: standalone keeps today's behaviour, and X-DE answers them itself (the daemon as a worker it supervises, autostart in its lifecycle, its own idle, tray rows in its shell). The desktop modules stay written against Electron's API, since they must keep working on Electron and Capacitor.
 - From X-Tasks on the PinePhone (2026-12-05): load the system TLS certificates lazily, on the first TLS use. `trust_certificates` in `certificates.js`, called from `run_desktop`, takes about 0.5 s of startup there.
 - From WPE-Node (2026-12-05): `webview_package` reuses native modules rebuilt for Electron's ABI, which fail under WPE-Node's plain Node (X-Control's `usocket`). The WPE-Node package should rebuild them for the Node it runs on.
