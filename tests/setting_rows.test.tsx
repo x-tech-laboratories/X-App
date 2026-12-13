@@ -18,6 +18,7 @@ const specs: Record<string, SettingSpec> = {
   user_agent: { default: "", ...shown("User agent", { kind: "text", placeholder: "X-App" }) },
   api_key: { default: "", secret: true, ...shown("API key", { kind: "secret", placeholder: "Paste the key" }) },
   hidden: { default: 1 },
+  tone: { default: false, ...shown("Tone", { kind: "switch" }, undefined, { enabled_when: { key: "clear_daily" } }) },
 };
 
 function draw(settings: Record<string, unknown>, keys: string[], set_setting = vi.fn(async () => {})) {
@@ -44,6 +45,14 @@ describe("SettingRows", () => {
     expect(box.checked).toBe(true);
     fireEvent.click(box);
     await waitFor(() => expect(set_setting).toHaveBeenCalledWith("clear_daily", false));
+  });
+
+  it("disables a row while the setting it is enabled by is off, its default counting", () => {
+    draw({}, ["tone"]);
+    expect(screen.getByRole("switch", { name: "Tone" }).matches(":disabled")).toBe(false);
+    cleanup();
+    draw({ clear_daily: false }, ["tone"]);
+    expect(screen.getByRole("switch", { name: "Tone" }).matches(":disabled")).toBe(true);
   });
 
   it("saves a select's and a segmented control's choice", async () => {

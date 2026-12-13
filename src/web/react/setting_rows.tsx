@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import type { SettingControl, SettingSpec, Settings } from "../../settings.ts";
 import { CommitInput, NumberField, Segmented, Select, Switch } from "./controls.tsx";
@@ -24,7 +24,8 @@ export interface SettingRowsProps {
   on_change?: Readonly<Record<string, (value: unknown) => void>>;
 }
 
-// The rows of the keys given, each from its spec; a failed save shows as a bad toast and a switch flips back.
+// The rows of the keys given, each from its spec; a failed save shows as a bad toast and a switch flips back. A row with
+// `enabled_when` is disabled while the setting it names holds anything else.
 export function SettingRows({ specs, keys, settings, set_setting: save_setting, on_change = {} }: SettingRowsProps) {
   const set_setting = (key: string, value: unknown) => {
     on_change[key]?.(value);
@@ -35,10 +36,15 @@ export function SettingRows({ specs, keys, settings, set_setting: save_setting, 
       {keys.map((key) => {
         const show = specs[key]?.show;
         if (!show) return null;
-        const fallback = specs[key]?.default;
-        const value = key in settings ? settings[key] : fallback;
+        const value_of = (name: string) => (name in settings ? settings[name] : specs[name]?.default);
+        const when = show.enabled_when;
+        const row = <SpecRow setting={key} label={show.label} hint={show.hint} control={show.control} value={value_of(key)} fallback={specs[key]?.default} set_setting={set_setting} />;
+        if (!when) return <Fragment key={key}>{row}</Fragment>;
+        // A fieldset disables every control inside it, a secret's buttons included; `contents` keeps it out of the layout.
         return (
-          <SpecRow key={key} setting={key} label={show.label} hint={show.hint} control={show.control} value={value} fallback={fallback} set_setting={set_setting} />
+          <fieldset key={key} disabled={value_of(when.key) !== (when.equals ?? true)} style={{ display: "contents" }}>
+            {row}
+          </fieldset>
         );
       })}
     </>
