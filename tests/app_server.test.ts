@@ -186,6 +186,53 @@ describe("app server", () => {
     expect(after.peers).toEqual([]);
   });
 
+  it("signs a device in from the browser: the page approves the code the device shows, and the device links itself", async () => {
+    await start();
+    const through_server: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const body = init?.body;
+      const answer = await server!.inject({
+        method: (init?.method ?? "GET") as "POST",
+        url: url.pathname,
+        headers: init?.headers as Record<string, string>,
+        ...(body instanceof Uint8Array ? { payload: Buffer.from(body) } : body !== undefined ? { payload: String(body) } : {}),
+      });
+      return new Response(answer.statusCode === 204 ? null : new Uint8Array(answer.rawPayload), { status: answer.statusCode });
+    };
+    const phone_database = new DatabaseSync(":memory:");
+    sample_app.open_store(phone_database);
+    const phone = create_sync_peer({
+      app: "x-sample",
+      engine: sample_app.sync_engine,
+      database: () => phone_database,
+      storage: file_sync_storage({ file: join(mkdtempSync(join(tmpdir(), "x-libs-app-phone-")), "sync-peers.json"), back_up_before_replace: vi.fn() }),
+      device_name: "X-Sample on phone",
+      fetch: through_server,
+      sign_in_poll_ms: 5,
+    });
+
+    const started = await phone.start_server_sign_in("notes.example.org");
+    expect(started.link).toBe(`https://notes.example.org/#/link-device?code=${started.code}`);
+    expect(phone.get_status().server_sign_in?.code).toBe(started.code);
+
+    const { token } = accounts.create_token("admin", { name: "script", read_only: false });
+    const by_token = await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { authorization: `Bearer ${token}` } });
+    expect(by_token.statusCode).toBe(403);
+    const pending = await server!.inject({ method: "GET", url: `/api/login/device/pending?code=${started.code.toLowerCase().replace("-", " ")}`, headers: { cookie } });
+    expect(pending.json()).toMatchObject({ device: "X-Sample on phone", code: started.code });
+    const approved = await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { cookie } });
+    expect(approved.json()).toEqual({ device: "X-Sample on phone" });
+
+    await vi.waitFor(() => expect(phone.get_status().server).toMatchObject({ address: "https://notes.example.org", user: "admin" }));
+    expect(phone.get_status().server_sign_in).toBeNull();
+    expect(phone.get_status().peers.map((peer) => peer.name)).toEqual(["X-Sample test server"]);
+    expect(accounts.tokens("admin").map((each) => each.name)).toContain("X-Sample on phone");
+    expect((await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { cookie } })).statusCode).toBe(404);
+    expect((await server!.inject({ method: "POST", url: "/api/login/device/poll", payload: { poll: "made-up" } })).statusCode).toBe(404);
+    expect((await server!.inject({ method: "POST", url: "/api/login/device/start", payload: {} })).statusCode).toBe(400);
+    expect((await server!.inject({ method: "GET", url: "/api/login/device/pending?code=K7QM-4XPD" })).statusCode).toBe(401);
+  });
+
   it("turns away a page that has not signed in, but not another device's sealed sync", async () => {
     await start();
 

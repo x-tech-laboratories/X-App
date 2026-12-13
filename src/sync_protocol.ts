@@ -82,6 +82,18 @@ export interface FoundServer {
   address: string;
 }
 
+// A sign-in this device started that waits for the user to approve it on the server's page, in a browser.
+export interface ServerSignIn {
+  address: string;
+  // The code the server's page shows beside this device's name, such as "K7QM-4XPD".
+  code: string;
+  // The server's page where the user approves this device.
+  link: string;
+  expires_at: string;
+  // Set once the sign-in failed, such as when it ran out.
+  error: string;
+}
+
 // The server as the page sees it; the token stays with the device.
 export interface ServerSummary {
   address: string;
@@ -231,6 +243,8 @@ export interface SyncStatus {
   error: string;
   // The server this device signed in to, or null.
   server?: ServerSummary | null;
+  // A sign-in in a browser this device is waiting on, or null.
+  server_sign_in?: ServerSignIn | null;
 }
 
 // ── Device calls ─────────────────────────────────────────────────────────────
@@ -246,6 +260,10 @@ export interface SyncDeviceMethods {
   sync_now: () => Promise<SyncStatus>;
   // Signs this device in to the server and pairs it with the server's copy in the same step; signing in again replaces it.
   sign_in_to_server: (address: string, credentials: ServerCredentials) => Promise<SyncStatus>;
+  // Starts signing in through the server's own page, for a server with single sign-on or when the user would rather not
+  // type the password here; the page opens `link`, and the device links itself once the user approves it there.
+  start_server_sign_in: (address: string) => Promise<ServerSignIn>;
+  cancel_server_sign_in: () => SyncStatus;
   // Stops syncing with the server and gives its token back; the data stays on this device.
   sign_out_of_server: () => Promise<SyncStatus>;
   // Servers of this app announcing themselves on the local network; none where the device cannot listen for them.
@@ -259,6 +277,8 @@ export const sync_device_method_names = [
   "remove_device",
   "sync_now",
   "sign_in_to_server",
+  "start_server_sign_in",
+  "cancel_server_sign_in",
   "sign_out_of_server",
   "list_found_servers",
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];

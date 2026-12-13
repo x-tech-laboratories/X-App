@@ -25,6 +25,8 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     sign_in_to_server: async () => status(),
     sign_out_of_server: async () => status(),
     list_found_servers: async () => [],
+    start_server_sign_in: async () => ({ address: "https://tasks.example.org", code: "K7QM-4XPD", link: "https://tasks.example.org/#/link-device?code=K7QM-4XPD", expires_at: "", error: "" }),
+    cancel_server_sign_in: async () => status(),
     ...overrides,
   };
 }
@@ -216,4 +218,27 @@ test("offers the servers found on this network in the sign-in dialog", async () 
   fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
   await waitFor(() => screen.getByText(/Found on this network: X-Tasks server on nas/));
   expect(document.querySelector("datalist option")?.getAttribute("value")).toBe("https://tasks.example.org");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
+test("signs in on the server's page: opens it, waits with the code, and can be cancelled", async () => {
+  let status = off;
+  const opened: string[] = [];
+  const sign_in = { address: "https://tasks.example.org", code: "K7QM-4XPD", link: "https://tasks.example.org/#/link-device?code=K7QM-4XPD", expires_at: "", error: "" };
+  const device = device_with(() => status, {
+    start_server_sign_in: async () => ((status = { ...status, server_sign_in: sign_in }), sign_in),
+    cancel_server_sign_in: async () => ((status = { ...status, server_sign_in: null }), status),
+  });
+  render(<><SyncSettings device={device} open_link={(url) => opened.push(url)} /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
+  fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "tasks.example.org" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in on the server's page" }));
+
+  await waitFor(() => screen.getByText(/Approve this device on https:\/\/tasks.example.org in your browser. The page shows the code K7QM-4XPD./));
+  expect(opened).toEqual([sign_in.link]);
+  fireEvent.click(screen.getByRole("button", { name: "Open the page again" }));
+  expect(opened).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => screen.getByRole("button", { name: "Sign in to a server" }));
 });
