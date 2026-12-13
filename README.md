@@ -343,7 +343,7 @@ The rest of an app's files are short calls into X-App too:
   the module's `notifyChannels` and `settings` options add to that file, `settings` with keys of the machine's own,
   winning over the module's, so an app's own module can set its keys from options of its own, its credentials and
   firewall ports merging as in any module; its `oidc` options (`issuer`, `clientSecretFile`, `redirectUrl`, and
-  `clientId`, `label` and `usernameClaim` with defaults, and `passwordSignIn`, off for single sign-on alone) set `<PREFIX>_OIDC_*`, pass the secret as a credential and
+  `clientId`, `label` and `usernameClaim` with defaults, and `passwordSignIn`, off for single sign-on alone); `user` runs the server as a fixed account the app's module makes instead of a dynamic one, `dataDir` moves the database and its backups out of `/var/lib/<name>`, `sandbox = false` drops systemd's sandbox for a server that runs commands through sudo, and a null `adminsFile` leaves `<PREFIX>_PASSWORD_HASH_FILE` to the app's module set `<PREFIX>_OIDC_*`, pass the secret as a credential and
   point Node at the system's certificate bundle, so a provider behind a private CA is trusted; the desktop wrapper sets
   `<PREFIX>_LAUNCHER` so the login entry runs the installed command. `android_emulator_shell nixpkgs system app` adds an
   Android 36 emulator to the Android shell, with `<name>-emulator` to start it and `<name>-emulator-install` to build
