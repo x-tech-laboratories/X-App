@@ -1,0 +1,75 @@
+# Updates an X-app's flake lock, merges it once the app's CI passes on it, and publishes its builds to the nix-cache
+# release. Without it the lock's X-App pin falls behind the X-App the app's npm dependency follows, and a host that
+# refreshes its lock gets the old module. Each app calls this from its own workflow:
+#
+#   jobs:
+#     nix-lock-update:
+#       uses: x-tech-laboratories/X-App/.github/workflows/nix-lock-update.yml@main
+name: nix-lock-update
+
+on:
+  workflow_call:
+    inputs:
+      flake:
+        description: The flake's folder in the app's repository
+        type: string
+        default: nix
+      ci:
+        description: The app's CI workflow file, which the update must pass before it merges
+        type: string
+        default: ci.yml
+      cache:
+        description: The app's nix-cache workflow file, run on main once the update merges
+        type: string
+        default: nix-cache.yml
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CI: ${{ inputs.ci }}
+      CACHE: ${{ inputs.cache }}
+    steps:
+      # A merge by the workflow token starts no push workflows, so a Dependabot merge leaves main with no cache build.
+      - name: Publish main's builds if nothing has yet
+        run: |
+          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          runs=$(gh run list --workflow "$CACHE" --commit "$head" --json databaseId --jq length)
+          if [ "$runs" = 0 ]; then gh workflow run "$CACHE" --ref main; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - id: update
+        uses: DeterminateSystems/update-flake-lock@da03c0f078bc4b2c37ee4f7e072d34bf8f188bb3 # v29
+        with:
+          path-to-flake-dir: ${{ inputs.flake }}
+          branch: nix-lock-update
+          commit-msg: "build(nix): update the flake's inputs"
+          pr-title: "build(nix): update the flake's inputs"
+          pr-labels: dependencies
+      # A pull request the workflow token opened starts no workflows, so CI is dispatched on its branch, and its checks on
+      # the head commit are the ones main's ruleset requires.
+      - name: Merge once CI passes
+        if: steps.update.outputs.pull-request-number != ''
+        env:
+          PR: ${{ steps.update.outputs.pull-request-number }}
+        run: |
+          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          gh workflow run "$CI" --ref nix-lock-update
+          run=""
+          for _ in $(seq 30); do
+            sleep 10
+            run=$(gh run list --workflow "$CI" --branch nix-lock-update --event workflow_dispatch --commit "$head" --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$run" ] && break
+          done
+          [ -n "$run" ] || { echo "CI never started on $head"; exit 1; }
+          gh run watch "$run" --exit-status --interval 60 > /dev/null || { echo "CI failed on the update: $(gh run view "$run" --json url --jq .url)"; exit 1; }
+          gh pr merge "$PR" --merge --delete-branch --match-head-commit "$head"
+          gh workflow run "$CACHE" --ref main
