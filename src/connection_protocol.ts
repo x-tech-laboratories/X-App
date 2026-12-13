@@ -14,13 +14,7 @@ export interface ConnectionCredentials {
   code?: string;
 }
 
-// What a daemon says when the password was right and only the authenticator code is missing.
-const code_needed_text = "Enter the code from your authenticator app.";
-
-// Whether a refused sign-in asks for the authenticator code, even after crossing to the page as plain text.
-export function asks_for_code(error: unknown): boolean {
-  return String(error instanceof Error ? error.message : error).includes(code_needed_text);
-}
+export { asks_for_code } from "./sync_protocol.ts";
 
 export interface ConnectionSummary {
   id: string;

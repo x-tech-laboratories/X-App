@@ -6,7 +6,7 @@ import { migrate, type SqlDatabase } from "../src/sql.ts";
 import { create_sync_engine } from "../src/sync_engine.ts";
 import { put_file, type SyncFileStore } from "../src/sync_files.ts";
 import { create_sync_peer, normalise_address, schema_problem, sync_device_methods, type SyncPeer, type SyncPeerOptions } from "../src/sync_peer.ts";
-import { peer_device_header, peer_key_header, type PeerIdentity, type PeerRecord, type PeerStorage } from "../src/sync_protocol.ts";
+import { peer_device_header, peer_key_header, server_address, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
 import { encode_pairing_offer, open_sealed, seal } from "../src/sync_seal.ts";
 
 // ── Devices ──────────────────────────────────────────────────────────────────
@@ -20,10 +20,13 @@ function open_database(): SqlDatabase {
   return database;
 }
 
-function memory_storage(back_up = vi.fn()): PeerStorage & { back_up: typeof back_up } {
+function memory_storage(back_up = vi.fn()): PeerStorage & Required<Pick<PeerStorage, "read_server" | "write_server">> & { back_up: typeof back_up } {
   let identity: PeerIdentity | null = null;
   let peers: PeerRecord[] = [];
+  let server: SavedServer | null = null;
   return {
+    read_server: () => server,
+    write_server: (written) => void (server = written),
     read_identity: () => identity,
     write_identity: (written) => void (identity = written),
     read_peers: () => peers,
@@ -43,8 +46,19 @@ class Network {
   devices = new Map<string, SyncPeer>();
   down = new Set<string>();
 
+  // Account calls a server answers at an origin, by path, such as /api/login.
+  accounts = new Map<string, (path: string, body: unknown, token: string) => { status: number; json: unknown }>();
+
   fetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
+    const account = this.accounts.get(url.origin);
+    if (account && url.pathname !== "/api/sync/peer") {
+      if (this.down.has(url.origin)) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const token = (headers.authorization ?? "").replace(/^Bearer /, "");
+      const answer = account(url.pathname, JSON.parse(String(init?.body ?? "null")), token);
+      return new Response(JSON.stringify(answer.json), { status: answer.status });
+    }
     const device = this.devices.get(url.origin);
     if (!device || this.down.has(url.origin)) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
     const headers = init?.headers as Record<string, string>;
@@ -355,5 +369,120 @@ describe("sync peer calls", () => {
     expect((await methods.sync_now()).state).toBe("idle");
     expect(methods.remove_device(desktop.peer.device).state).toBe("off");
     expect(() => normalise_address("ftp://desktop.lan")).toThrow("http://");
+  });
+});
+
+// ── Servers ──────────────────────────────────────────────────────────────────
+
+// A server at srv.example whose sign-in takes alice's password, gives admin tokens to alice and a plain one to bob.
+function server(network: Network, options: { code?: boolean } = {}) {
+  const srv = device(network, "Server", "https://srv.example/api/");
+  const tokens = new Map<string, { user: string; device: string; admin: boolean }>();
+  const calls: string[] = [];
+  network.accounts.set("https://srv.example", (path, body, token) => {
+    calls.push(path);
+    const args = body as Record<string, string> & string[];
+    if (path === "/api/login") {
+      const name = String(args.name).toLowerCase();
+      const admin = name === "alice" && args.password === "secret";
+      const user = name === "bob" && args.password === "pw";
+      if (!admin && !user) return { status: 401, json: { error: "Wrong name or password." } };
+      if (options.code && admin && args.code !== "123456") return { status: 401, json: { error: "Enter the code from your authenticator app." } };
+      const issued = `token-${tokens.size + 1}`;
+      tokens.set(issued, { user: name, device: args.device, admin });
+      return { status: 200, json: { token: issued } };
+    }
+    const holder = tokens.get(token);
+    if (!holder) return { status: 401, json: { error: "Sign in." } };
+    if (path === "/api/logout") return (tokens.delete(token), { status: 204, json: null });
+    if (!holder.admin) return { status: 403, json: { error: "Forbidden." } };
+    if (path === "/api/sync/create_pairing_code") return { status: 200, json: srv.peer.create_pairing_code() };
+    if (path === "/api/sync/remove_device") return { status: 200, json: srv.peer.remove_device(args[0]!) };
+    return { status: 404, json: null };
+  });
+  return { ...srv, tokens, calls };
+}
+
+describe("signing in to a server", () => {
+  it("links the device in the same step, merging both copies, and keeps the server with its own token", async () => {
+    const network = new Network();
+    const srv = server(network);
+    const laptop = device(network, "Laptop", null);
+    srv.database.exec("INSERT INTO lists VALUES ('l1', 'On the server')");
+    laptop.database.exec("INSERT INTO lists VALUES ('l2', 'On the laptop')");
+
+    const status = await laptop.peer.sign_in_to_server("SRV.example/", { name: "Alice", password: "secret" });
+
+    expect(names(laptop.database)).toEqual(["On the server", "On the laptop"]);
+    expect(names(srv.database)).toEqual(["On the server", "On the laptop"]);
+    expect(status.server).toEqual({ address: "https://srv.example", user: "alice", device: srv.peer.device });
+    expect(status.peers.map((peer) => peer.name)).toEqual(["Server"]);
+    expect(laptop.storage.read_server()).toMatchObject({ token: "token-1" });
+    expect([...srv.tokens.values()]).toEqual([{ user: "alice", device: "Laptop", admin: true }]);
+  });
+
+  it("passes on the server's refusals, asks for the code, and refuses a user who is not an admin, giving the token back", async () => {
+    const network = new Network();
+    const srv = server(network, { code: true });
+    const laptop = device(network, "Laptop", null);
+
+    await expect(laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "wrong" })).rejects.toThrow("Wrong name or password.");
+    await expect(laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" })).rejects.toThrow("authenticator");
+    await expect(laptop.peer.sign_in_to_server("srv.example", { name: "bob", password: "pw" })).rejects.toThrow("Only an admin");
+    expect(srv.tokens.size).toBe(0);
+    await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret", code: "123456" });
+    expect(laptop.peer.get_status().server?.user).toBe("alice");
+    await expect(laptop.peer.sign_in_to_server("", { name: "alice", password: "secret" })).rejects.toThrow("Enter the server's address.");
+    network.down.add("https://srv.example");
+    await expect(laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" })).rejects.toThrow("did not answer");
+  });
+
+  it("signing in again renews the token rather than linking twice", async () => {
+    const network = new Network();
+    const srv = server(network);
+    const laptop = device(network, "Laptop", null);
+    await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
+    await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
+
+    expect(laptop.peer.get_status().peers).toHaveLength(1);
+    expect([...srv.tokens.keys()]).toEqual(["token-2"]);
+  });
+
+  it("signing out takes the device out of the group, which reaches the others, and keeps the data", async () => {
+    const network = new Network();
+    const srv = server(network);
+    const laptop = device(network, "Laptop", null);
+    const phone = device(network, "Phone", null);
+    laptop.database.exec("INSERT INTO lists VALUES ('l1', 'Kept')");
+    await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
+    await phone.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
+
+    const status = await laptop.peer.sign_out_of_server();
+
+    expect(status.server).toBeNull();
+    expect(status.peers).toEqual([]);
+    expect(names(laptop.database)).toEqual(["Kept"]);
+    expect(srv.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Phone"]);
+    await phone.peer.sync_now();
+    expect(phone.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Server"]);
+    expect([...srv.tokens.values()].map((token) => token.device)).toEqual(["Phone"]);
+  });
+
+  it("forgets the sign-in when the server is removed from the group", async () => {
+    const network = new Network();
+    const srv = server(network);
+    const laptop = device(network, "Laptop", null);
+    await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
+
+    const status = laptop.peer.remove_device(srv.peer.device);
+
+    expect(status.server).toBeNull();
+    expect(srv.tokens.size).toBe(0);
+  });
+
+  it("makes a typed address whole", () => {
+    expect(server_address(" Tasks.Example.org/x/ ")).toBe("https://tasks.example.org/x");
+    expect(server_address("http://10.0.0.2:8080")).toBe("http://10.0.0.2:8080");
+    expect(() => server_address("ftp://x")).toThrow("http:// or https://");
   });
 });

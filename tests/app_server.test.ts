@@ -146,6 +146,46 @@ describe("app server", () => {
     expect((await server!.inject({ method: "POST", url: "/api/backups/drop_everything", payload: [], headers: { cookie } })).statusCode).toBe(404);
   });
 
+  it("links a device that signs in to it as an admin, and takes it out of the group when it signs out", async () => {
+    await start();
+    accounts.create_user({ name: "reader", role: "user", access: null, password: "another made-up password" });
+    // Every call to the server's address reaches this server, as the network would.
+    const through_server: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const body = init?.body;
+      const answer = await server!.inject({
+        method: (init?.method ?? "GET") as "POST",
+        url: url.pathname,
+        headers: init?.headers as Record<string, string>,
+        ...(body instanceof Uint8Array ? { payload: Buffer.from(body) } : body !== undefined ? { payload: String(body) } : {}),
+      });
+      return new Response(answer.statusCode === 204 ? null : new Uint8Array(answer.rawPayload), { status: answer.statusCode });
+    };
+    const laptop_database = new DatabaseSync(":memory:");
+    sample_app.open_store(laptop_database);
+    const laptop = create_sync_peer({
+      app: "x-sample",
+      engine: sample_app.sync_engine,
+      database: () => laptop_database,
+      storage: file_sync_storage({ file: join(mkdtempSync(join(tmpdir(), "x-libs-app-laptop-")), "sync-peers.json"), back_up_before_replace: vi.fn() }),
+      device_name: "X-Sample on laptop",
+      fetch: through_server,
+    });
+
+    await expect(laptop.sign_in_to_server("notes.example.org", { name: "reader", password: "another made-up password" })).rejects.toThrow("Only an admin");
+    const status = await laptop.sign_in_to_server("notes.example.org", { name: "admin", password: test_password });
+
+    expect(status.server).toMatchObject({ address: "https://notes.example.org", user: "admin" });
+    expect(status.peers.map((peer) => [peer.name, peer.state])).toEqual([["X-Sample test server", "idle"]]);
+    const listed = (await server!.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers: { cookie } })).json() as { peers: { name: string }[] };
+    expect(listed.peers.map((peer) => peer.name)).toEqual(["X-Sample on laptop"]);
+
+    const signed_out = await laptop.sign_out_of_server();
+    expect(signed_out.server).toBeNull();
+    const after = (await server!.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers: { cookie } })).json() as { peers: unknown[] };
+    expect(after.peers).toEqual([]);
+  });
+
   it("turns away a page that has not signed in, but not another device's sealed sync", async () => {
     await start();
 

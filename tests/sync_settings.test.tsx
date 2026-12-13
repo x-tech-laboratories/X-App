@@ -22,6 +22,8 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     pair_device: async () => status(),
     remove_device: async () => status(),
     sync_now: async () => status(),
+    sign_in_to_server: async () => status(),
+    sign_out_of_server: async () => status(),
     ...overrides,
   };
 }
@@ -172,4 +174,36 @@ test("asks to review and trust a desktop's self-signed certificate when pairing 
   expect(await screen.findByText("AB:CD")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Trust this certificate" }));
   await waitFor(() => expect(tries).toBe(2));
+});
+
+test("signs in to a server from a dialog, asking for the code when the server does, then signs out", async () => {
+  let status = off;
+  const tried: unknown[] = [];
+  const device = device_with(() => status, {
+    sign_in_to_server: async (address, credentials) => {
+      tried.push([address, credentials]);
+      if (!credentials.code) throw new Error("Error invoking remote method 'sign_in_to_server': Error: Enter the code from your authenticator app.");
+      status = { ...status, state: "idle", peers: [{ ...desktop, name: "Tasks server" }], server: { address: "https://tasks.example.org", user: "alice", device: desktop.device } };
+      return status;
+    },
+    sign_out_of_server: async () => ((status = off), status),
+  });
+  render(<><SyncSettings device={device} data_name="tasks" /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
+  fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "tasks.example.org" } });
+  fireEvent.change(screen.getByLabelText("User name"), { target: { value: "alice" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  fireEvent.change(await screen.findByLabelText(/authenticator app/), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+  await waitFor(() => screen.getByText("Signed in to https://tasks.example.org as alice."));
+  expect(screen.getByText(/^Server · /)).toBeTruthy();
+  expect(tried).toEqual([["tasks.example.org", { name: "alice", password: "secret" }], ["tasks.example.org", { name: "alice", password: "secret", code: "123456" }]]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Sign out" })).toHaveLength(2));
+  fireEvent.click(screen.getAllByRole("button", { name: "Sign out" }).at(-1)!);
+  await waitFor(() => screen.getByRole("button", { name: "Sign in to a server" }));
 });

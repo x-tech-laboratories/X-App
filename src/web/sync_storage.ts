@@ -1,6 +1,6 @@
 // Where a phone's page keeps its sync keys and paired devices: the app's own local storage, which no other app can read.
 
-import type { PeerIdentity, PeerRecord, PeerStorage } from "../sync_protocol.ts";
+import type { PeerIdentity, PeerRecord, PeerStorage, SavedServer } from "../sync_protocol.ts";
 
 export interface LocalSyncStorageOptions {
   // The local storage key, such as "x-tasks-sync-peers".
@@ -12,6 +12,7 @@ export interface LocalSyncStorageOptions {
 interface SavedPeers {
   identity?: PeerIdentity;
   peers?: PeerRecord[];
+  server?: SavedServer | null;
 }
 
 export function local_sync_storage({ key, back_up_before_replace }: LocalSyncStorageOptions): PeerStorage {
@@ -31,6 +32,8 @@ export function local_sync_storage({ key, back_up_before_replace }: LocalSyncSto
     write_identity: (identity) => write({ identity }),
     read_peers: () => (Array.isArray(read().peers) ? read().peers! : []),
     write_peers: (peers) => write({ peers }),
+    read_server: () => read().server ?? null,
+    write_server: (server) => write({ server }),
     back_up_before_replace,
   };
 }
