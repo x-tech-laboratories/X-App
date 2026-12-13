@@ -99,7 +99,7 @@ describe("app daemon", { timeout: 30_000 }, () => {
     await start();
 
     expect(await call_daemon(socket_path, "/api/device/get_sync_status", [])).toMatchObject({ state: "off", peers: [] });
-    expect(await call_daemon(socket_path, "/api/peer_listening/get_peer_listening", [])).toMatchObject({ on: false });
+    expect(await call_daemon(socket_path, "/api/peer_listening/get_peer_listening", [])).toMatchObject({ on: true });
     expect(await call_daemon(socket_path, "/api/backups/list_backups", [])).toEqual(expect.any(Array));
     expect(await call_daemon(socket_path, "/api/certificates/list_trusted_certificates", [])).toEqual([]);
     await call_daemon(socket_path, "/api/daemon/set_desktop_setting", ["start_at_login", false]);

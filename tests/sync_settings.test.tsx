@@ -27,6 +27,10 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     list_found_servers: async () => [],
     start_server_sign_in: async () => ({ address: "https://tasks.example.org", code: "K7QM-4XPD", link: "https://tasks.example.org/#/link-device?code=K7QM-4XPD", expires_at: "", error: "" }),
     cancel_server_sign_in: async () => status(),
+    start_linking: async () => status(),
+    answer_link: async () => status(),
+    accept_link: async () => status(),
+    cancel_link: async () => status(),
     ...overrides,
   };
 }
@@ -241,4 +245,43 @@ test("signs in on the server's page: opens it, waits with the code, and can be c
   expect(opened).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => screen.getByRole("button", { name: "Sign in to a server" }));
+});
+
+test("links to the group: asks through an address, shows the same code, and accepts when they match", async () => {
+  const linking: SyncStatus["links"] = [{ id: "r1", role: "new", name: "Desktop", state: "waiting", code: null, expires_at: "", error: "" }];
+  let status: SyncStatus = off;
+  const calls: string[] = [];
+  const code = { emoji: ["🐶", "🐱", "🦁", "🐎", "🦄", "🐷", "🐘"], numbers: [1234, 5678, 9012] };
+  const device = device_with(() => status, {
+    start_linking: async (address) => (calls.push(`start ${address}`), (status = { ...status, links: linking }), status),
+    accept_link: async (id) => (calls.push(`accept ${id}`), (status = { ...status, links: [{ ...linking[0]!, name: "Laptop", state: "accepted", code }] }), status),
+  });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link to your devices" }));
+  fireEvent.change(screen.getByLabelText("Device or server address"), { target: { value: "192.168.1.5:3920" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  await waitFor(() => screen.getByText("Linking to Desktop"));
+  expect(screen.getByText(/Open Sync on one of your devices to answer/)).toBeTruthy();
+
+  status = { ...status, links: [{ ...linking[0]!, name: "Laptop", state: "comparing", code }] };
+  cleanup();
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+  await waitFor(() => screen.getByText("🐶 🐱 🦁 🐎 🦄 🐷 🐘"));
+  expect(screen.getByText("1234 5678 9012")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "They match" }));
+  await waitFor(() => screen.getByText("Waiting for Laptop to accept too."));
+  expect(calls).toEqual(["start 192.168.1.5:3920", "accept r1"]);
+});
+
+test("shows a device that wants to link, and compares codes on a click", async () => {
+  const status: SyncStatus = { ...off, state: "idle", peers: [desktop], links: [{ id: "r2", role: "linked", name: "Phone", state: "waiting", code: null, expires_at: "", error: "" }] };
+  const answered: string[] = [];
+  const device = device_with(() => status, { answer_link: async (id) => (answered.push(id), status) });
+  render(<><SyncSettings device={device} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Compare codes" }));
+  await waitFor(() => expect(answered).toEqual(["r2"]));
+  expect(screen.getByText("Phone wants to link")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Link to your devices" })).toBeNull();
 });

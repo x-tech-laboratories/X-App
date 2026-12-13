@@ -7,7 +7,16 @@
 import { Bonjour, type Service } from "bonjour-service";
 
 import type { SyncPeer } from "./sync_peer.ts";
-import type { FoundServer } from "./sync_protocol.ts";
+import { is_https_or_loopback, type FoundServer } from "./sync_protocol.ts";
+
+// Only servers announcing an https sign-in are offered.
+function is_https(address: string): boolean {
+  try {
+    return is_https_or_loopback(address);
+  } catch {
+    return false;
+  }
+}
 
 // ── Discovery ────────────────────────────────────────────────────────────────
 
@@ -31,7 +40,8 @@ export function address_of_service(service: Pick<Service, "addresses" | "port" |
   const candidates = [...(service.addresses ?? []), ...(service.referer ? [service.referer.address] : [])];
   const chosen = candidates.find((address) => !address.includes(":")) ?? candidates.find((address) => !address.toLowerCase().startsWith("fe80"));
   if (!chosen) return null;
-  return chosen.includes(":") ? `http://[${chosen}]:${service.port}/` : `http://${chosen}:${service.port}/`;
+  // Every device answers others over https.
+  return chosen.includes(":") ? `https://[${chosen}]:${service.port}/` : `https://${chosen}:${service.port}/`;
 }
 
 export function discover_peers(options: PeerDiscoveryOptions): PeerDiscovery {
@@ -92,7 +102,7 @@ export function find_servers(options: ServerFinderOptions): { list: () => FoundS
   const browser = bonjour.find({ type: server_service_type });
   browser.on("up", (service: Service) => {
     const txt = (service.txt ?? {}) as { app?: unknown; address?: unknown };
-    if (txt.app !== options.app || typeof txt.address !== "string" || !/^https?:\/\//.test(txt.address)) return;
+    if (txt.app !== options.app || typeof txt.address !== "string" || !is_https(txt.address)) return;
     found.set(service.name, { name: service.name, address: txt.address });
   });
   browser.on("down", (service: Service) => void found.delete(service.name));

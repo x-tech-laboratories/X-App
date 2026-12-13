@@ -29,7 +29,7 @@ describe("sync peer discovery", () => {
     bonjour.announce({ txt: { app: "x-fitness", device: "OTHER" }, addresses: ["192.168.1.8"], port: 3921 });
     bonjour.announce({ txt: { app: "x-tasks", device: "ME" }, addresses: ["192.168.1.5"], port: 3920 });
     bonjour.announce({ txt: { app: "x-tasks", device: "EMPTY" }, addresses: [], port: 3920 });
-    expect(peer.found_address.mock.calls).toEqual([["LAPTOP", "http://192.168.1.7:3920/"]]);
+    expect(peer.found_address.mock.calls).toEqual([["LAPTOP", "https://192.168.1.7:3920/"]]);
 
     discovery.stop();
     expect(bonjour.browser.stop).toHaveBeenCalled();
@@ -40,7 +40,7 @@ describe("sync peer discovery", () => {
     const bonjour = fake_bonjour();
     discover_peers({ peer: { device: "ME", found_address: vi.fn() }, app: "x-tasks", bonjour: bonjour as never });
     expect(bonjour.publish).not.toHaveBeenCalled();
-    expect(address_of_service({ addresses: ["fe80::1", "fd7a::5"], port: 3920 })).toBe("http://[fd7a::5]:3920/");
+    expect(address_of_service({ addresses: ["fe80::1", "fd7a::5"], port: 3920 })).toBe("https://[fd7a::5]:3920/");
   });
 });
 
@@ -59,7 +59,7 @@ describe("finding servers", () => {
     browser.emit("up", { name: "Another", txt: { app: "x-tasks", address: "http://10.0.0.2:3900" } });
     browser.emit("up", { name: "Fitness", txt: { app: "x-fitness", address: "https://fit.example.org" } });
     browser.emit("up", { name: "Odd", txt: { app: "x-tasks", address: "ftp://odd" } });
-    expect(finder.list()).toEqual([{ name: "Another", address: "http://10.0.0.2:3900" }, { name: "X-Tasks server on nas", address: "https://tasks.example.org" }]);
+    expect(finder.list()).toEqual([{ name: "X-Tasks server on nas", address: "https://tasks.example.org" }]);
 
     browser.emit("down", { name: "Another" });
     expect(finder.list().map((server) => server.name)).toEqual(["X-Tasks server on nas"]);

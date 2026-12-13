@@ -27,15 +27,23 @@ import {
   type PeerStatus,
   type PeerStorage,
   type FoundServer,
+  type LinkAnswer,
+  type LinkEntry,
+  type LinkReveal,
+  type LinkView,
+  type PeerHello,
+  sync_hello_path,
   type PairingOffer,
   type SavedServer,
   type ServerCredentials,
   type ServerSignIn,
   type ServerSummary,
+  is_https_or_loopback,
   server_address,
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
+import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -50,7 +58,7 @@ export interface SyncPeerOptions {
   device_name: string;
   // Files the rows name, such as covers, sent and fetched after each exchange of changes.
   files?: SyncFilesOptions<SqlDatabase>;
-  // Where other devices can reach this one, such as "http://192.168.1.5:3920/"; none when it only reaches out.
+  // Where other devices can reach this one, such as "https://192.168.1.5:3920/"; none when it only reaches out.
   addresses?: () => string[];
   // Runs whenever changes from elsewhere land in the database, or files they name arrive.
   on_remote_change?: () => void;
@@ -65,6 +73,8 @@ export interface SyncPeerOptions {
   // How long a waiting call is held before it answers that nothing changed.
   wait_ms?: number;
   pairing_code_ms?: number;
+  // How often a device waiting to be linked asks after its request.
+  link_poll_ms?: number;
   // How often a device signing in from a browser asks whether the user approved it.
   sign_in_poll_ms?: number;
   // How far apart two devices' clocks may be before their calls are refused as stale.
@@ -120,6 +130,11 @@ const server_sign_in_path = "/api/login";
 const server_sign_out_path = "/api/logout";
 const server_pairing_path = "/api/sync/create_pairing_code";
 const server_removal_path = "/api/sync/remove_device";
+// How long a link request waits, and how many wait on one device at a time.
+const link_ms = 10 * 60_000;
+const most_link_requests = 8;
+// Calls a device not in the group yet may make, sealed with the key it sends along.
+const unpaired_calls = new Set<PeerCallName>(["pair", "link_request", "link_poll"]);
 const device_sign_in_start_path = "/api/login/device/start";
 const device_sign_in_poll_path = "/api/login/device/poll";
 
@@ -156,7 +171,7 @@ function describe_failure(error: unknown): string {
 // A trailing slash keeps a device's own folder when the call's path is resolved against its address.
 export function normalise_address(address: string): string {
   const url = new URL(address.trim());
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("a device's address must start with http:// or https://");
+  if (!is_https_or_loopback(url.href)) throw new Error("a device's address must start with https://");
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
 }
 
@@ -279,7 +294,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const last_synced_at = peers.map((peer) => peer.last_synced_at).sort().at(-1) ?? "";
     const error = state === "idle" || state === "syncing" ? "" : (peers.find((peer) => peer.error)?.error ?? "");
     const pending_changes = engine.count_unsent_rows(database(), peers.map((peer) => peer.device));
-    return { state, device: me, name: options.device_name, addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null };
+    return { state, device: me, name: options.device_name, addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views() };
   }
 
   function set_link(device: string, changes: Partial<Link>): void {
@@ -363,6 +378,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       replaces,
       peers: group(),
       schema: schema_of(opened),
+      links: board_entries(),
     };
     const { result } = await call(peer, "exchange", request);
     if (!is_change_list(result.changes)) throw new PeerRefused(`${peer.name} sent changes this device cannot read`);
@@ -380,6 +396,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       ...(replaces ? { claimed: state.claim_generation } : {}),
     });
     merge_roster(result.peers);
+    merge_links(result.links);
     if (applied > 0) options.on_remote_change?.();
     if (await move_files(peer)) options.on_remote_change?.();
     set_link(peer.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
@@ -653,6 +670,271 @@ export function create_sync_peer(options: SyncPeerOptions) {
     sync_soon(device);
   }
 
+  // ── Linking ──────────────────────────────────────────────────────────────
+
+  // Requests to join the group, passed on with every exchange; each part is written once, by the device it belongs to.
+  const board = new Map<string, LinkEntry>();
+  let board_version = 0;
+  // This device's own side of each link: the new device's one request, or the answers it gave as a member.
+  let my_request: {
+    id: string; contact: PeerRecord; once: OneTimeKey; accepted: boolean; stop: AbortController; expires_at: number;
+    // The device's name as the page shows it: the member reached, then the member that answered.
+    name: string; state: LinkView["state"]; code: LinkView["code"]; error: string;
+  } | null = null;
+  const my_answers = new Map<string, { once: OneTimeKey; accepted: boolean; done: boolean }>();
+
+  function forget_expired_links(): void {
+    const now = Date.now();
+    for (const [id, entry] of board) if (entry.expires_at < now) board.delete(id);
+    for (const id of my_answers.keys()) if (!board.has(id)) my_answers.delete(id);
+  }
+
+  function board_entries(): LinkEntry[] {
+    forget_expired_links();
+    return [...board.values()];
+  }
+
+  // Keeps the entry, tells the group of it straight away, and moves this device's own side on.
+  function put_link(entry: LinkEntry): void {
+    board.set(entry.id, entry);
+    board_version += 1;
+    for (const peer of active_peers()) sync_soon(peer.device);
+    advance_answers();
+    options.on_status?.(get_status());
+  }
+
+  // Takes what other members know of each request: every part this device lacks, never a part it has already.
+  function merge_links(incoming: unknown): void {
+    if (!Array.isArray(incoming)) return;
+    let changed = false;
+    for (const theirs of incoming as LinkEntry[]) {
+      if (typeof theirs?.id !== "string" || typeof theirs.expires_at !== "number" || theirs.expires_at < Date.now()) continue;
+      if (theirs.new_device?.device === me || typeof theirs.new_device?.public_key !== "string") continue;
+      if (device_id_of(theirs.new_device.public_key) !== theirs.new_device.device) continue;
+      const mine = board.get(theirs.id);
+      const merged: LinkEntry = mine ? { ...mine, answers: { ...mine.answers } } : { ...theirs, answers: {} };
+      for (const [by, answer] of Object.entries(theirs.answers ?? {})) {
+        if (merged.answers[by] || answer?.by !== by || typeof answer.device_key !== "string" || device_id_of(answer.device_key) !== by) continue;
+        merged.answers[by] = answer;
+      }
+      merged.reveal ??= theirs.reveal;
+      merged.new_proof ??= theirs.new_proof;
+      merged.linked_proof ??= theirs.linked_proof;
+      merged.cancelled = merged.cancelled === true || theirs.cancelled === true;
+      if (JSON.stringify(merged) === JSON.stringify(mine)) continue;
+      board.set(merged.id, merged);
+      changed = true;
+    }
+    if (!changed) return;
+    board_version += 1;
+    advance_answers();
+    options.on_status?.(get_status());
+  }
+
+  function transcript_of(entry: LinkEntry, answer: { device_key: string; one_time: string }) {
+    return { request: entry.id, new_device_key: entry.new_device.public_key, new_one_time: entry.reveal!.one_time, linked_device_key: answer.device_key, linked_one_time: answer.one_time };
+  }
+
+  // The group's device list the linked device vouches for, in an order every device computes alike.
+  const roster_text = (peers: PeerRecord[]) => JSON.stringify([...peers].map((peer) => [peer.device, peer.public_key]).sort());
+
+  // On a member: once the new device revealed its key to this device's answer, checks it against the commitment, and once
+  // both sides accepted, adds the device to the group.
+  function advance_answers(): void {
+    for (const [id, mine] of my_answers) {
+      const entry = board.get(id);
+      if (!entry || mine.done || entry.cancelled || entry.reveal?.to !== me) continue;
+      if (!matches_commitment(entry.commitment, entry.id, entry.new_device.public_key, entry.reveal.one_time)) {
+        put_link({ ...entry, cancelled: true });
+        continue;
+      }
+      const answer = entry.answers[me]!;
+      const secret = link_secret(transcript_of(entry, answer), mine.once.secret_key, entry.reveal.one_time);
+      if (!secret || !mine.accepted) continue;
+      if (!entry.linked_proof) {
+        const peers = group();
+        board.set(id, { ...entry, linked_proof: { proof: accept_proof(secret, "linked", answer.device_key, roster_text(peers)), peers } });
+        board_version += 1;
+        for (const peer of active_peers()) sync_soon(peer.device);
+      }
+      if (entry.new_proof && checks_proof(entry.new_proof, secret, "new", entry.new_device.public_key)) {
+        mine.done = true;
+        add_paired({ ...entry.new_device, updated_at: 0, removed: false });
+      }
+    }
+  }
+
+  function answer_link(id: string): SyncStatus {
+    forget_expired_links();
+    const entry = board.get(id);
+    if (!entry || entry.cancelled) throw new Error("that device is no longer waiting to be linked");
+    if (!my_answers.has(id)) {
+      const once = one_time_key();
+      my_answers.set(id, { once, accepted: false, done: false });
+      put_link({ ...entry, answers: { ...entry.answers, [me]: { by: me, device_key: identity.public_key, name: options.device_name, one_time: once.public_key } } });
+    }
+    return get_status();
+  }
+
+  function accept_link(id: string): SyncStatus {
+    if (my_request?.id === id) {
+      my_request.accepted = true;
+      if (my_request.state === "comparing") my_request.state = "accepted";
+    } else {
+      const mine = my_answers.get(id);
+      if (!mine) throw new Error("answer that device first");
+      mine.accepted = true;
+      advance_answers();
+    }
+    options.on_status?.(get_status());
+    return get_status();
+  }
+
+  function cancel_link(id: string): SyncStatus {
+    if (my_request?.id === id) {
+      my_request.stop.abort();
+      void call(my_request.contact, "link_poll", { id, cancelled: true }, { pairing: true }).catch(() => {});
+      my_request = null;
+    } else {
+      const entry = board.get(id);
+      if (entry) put_link({ ...entry, cancelled: true });
+      my_answers.delete(id);
+    }
+    return get_status();
+  }
+
+  // Who answers at an address, asked without a seal, since this device does not know the other's key yet.
+  async function hello_at(address: string): Promise<PeerRecord> {
+    let response: Response;
+    try {
+      response = await do_fetch(new URL(sync_hello_path, normalise_address(address)), { method: "GET" });
+    } catch (error) {
+      throw new PeerOffline(`nothing answers at ${address}: ${describe_failure(error)}`);
+    }
+    const hello = (await response.json().catch(() => null)) as PeerHello | null;
+    if (!response.ok || !hello || typeof hello.public_key !== "string" || device_id_of(hello.public_key) !== hello.device) throw new PeerRefused(`${address} is not a device of an X-app`);
+    if (hello.app !== options.app) throw new PeerRefused(`${address} is ${hello.app}, not this app`);
+    return { device: hello.device, public_key: hello.public_key, name: hello.name, addresses: [normalise_address(address)], updated_at: 0, removed: false };
+  }
+
+  // On the new device: asks to join through the member at the address, then asks after the request every second or so,
+  // revealing its key to the first answer, and joining once both sides accepted.
+  async function start_linking(address: string): Promise<SyncStatus> {
+    if (active_peers().length > 0) throw new Error("this device is in a group already; remove its devices first to join another");
+    // A desktop answers at its own root and a server under /api/, so both are tried, as typed first.
+    const typed = server_address(address);
+    let contact: PeerRecord | null = null;
+    let first_failure: unknown = null;
+    for (const candidate of [`${typed}/`, `${typed}/api/`]) {
+      try {
+        contact = await hello_at(candidate);
+        break;
+      } catch (error) {
+        first_failure ??= error;
+      }
+    }
+    if (!contact) throw first_failure;
+    if (contact.device === me) throw new Error("that address is this device's own");
+    my_request?.stop.abort();
+    const id = random_secret();
+    const once = one_time_key();
+    const entry: LinkEntry = {
+      id, contact: contact.device, answers: {}, expires_at: Date.now() + link_ms,
+      new_device: { ...my_record(), addresses: addresses() },
+      commitment: commitment_of(id, identity.public_key, once.public_key),
+    };
+    await call(contact, "link_request", { entry }, { pairing: true });
+    const current: NonNullable<typeof my_request> = { id, contact, once, accepted: false, stop: new AbortController(), expires_at: entry.expires_at, name: contact.name, state: "waiting", code: null, error: "" };
+    my_request = current;
+    board_version += 1;
+    void follow_my_request(current, entry);
+    options.on_status?.(get_status());
+    return get_status();
+  }
+
+  async function follow_my_request(current: NonNullable<typeof my_request>, first: LinkEntry): Promise<void> {
+    // The answer this device revealed its key to, and the secret shared with it.
+    let chosen: { answer: LinkAnswer; secret: Uint8Array } | null = null;
+    let proof_sent = false;
+    const fail = (error: string) => {
+      current.state = "failed";
+      current.error = error;
+      options.on_status?.(get_status());
+    };
+    while (!current.stop.signal.aborted) {
+      await sleep(options.link_poll_ms ?? 1000, current.stop.signal);
+      if (current.stop.signal.aborted) return;
+      if (Date.now() > first.expires_at) return fail("nobody answered in time; start again");
+      const reveal: LinkReveal | undefined = chosen ? { to: chosen.answer.by, one_time: current.once.public_key } : undefined;
+      const new_proof: string | undefined = chosen && current.accepted && !proof_sent ? accept_proof(chosen.secret, "new", identity.public_key) : undefined;
+      let entry: LinkEntry | null;
+      try {
+        entry = (await call(current.contact, "link_poll", { id: current.id, ...(reveal ? { reveal } : {}), ...(new_proof ? { new_proof } : {}) }, { pairing: true })).result.entry;
+      } catch (error) {
+        if (error instanceof PeerOffline) continue;
+        return fail(describe_failure(error));
+      }
+      if (!entry) return fail("the request ran out; start again");
+      if (new_proof) proof_sent = true;
+      if (entry.cancelled) return fail("the link was cancelled, or the codes did not match");
+      if (!chosen) {
+        // The first answer, in an order every device sees alike, is the one this device reveals its key to.
+        const answer: LinkAnswer | undefined = Object.values(entry.answers).sort((a, b) => a.by.localeCompare(b.by))[0];
+        if (!answer) continue;
+        const secret = link_secret({ request: current.id, new_device_key: identity.public_key, new_one_time: current.once.public_key, linked_device_key: answer.device_key, linked_one_time: answer.one_time }, current.once.secret_key, answer.one_time);
+        if (!secret) return fail(`${answer.name} answered with a key that cannot be used; start again`);
+        chosen = { answer, secret };
+        current.state = current.accepted ? "accepted" : "comparing";
+        current.code = link_code(secret);
+        current.name = answer.name;
+        options.on_status?.(get_status());
+        continue;
+      }
+      if (!proof_sent || !entry.linked_proof) continue;
+      const { proof, peers } = entry.linked_proof;
+      if (!checks_proof(proof, chosen.secret, "linked", chosen.answer.device_key, roster_text(peers))) return fail("the other device's proof did not check out; start again");
+      current.stop.abort();
+      my_request = null;
+      const linked = chosen.answer;
+      add_paired({ device: linked.by, public_key: linked.device_key, name: linked.name, addresses: peers.find((peer) => peer.device === linked.by)?.addresses ?? [], updated_at: 0, removed: false });
+      merge_roster(peers);
+      found_addresses.set(current.contact.device, current.contact.addresses[0]!);
+      await sync_with(current.contact.device).catch(() => {});
+      options.on_status?.(get_status());
+      return;
+    }
+  }
+
+  function link_views(): LinkView[] {
+    const views: LinkView[] = [];
+    if (my_request) {
+      const { id, name, state, code, expires_at, error } = my_request;
+      views.push({ id, role: "new", name, state, code, expires_at: new Date(expires_at).toISOString(), error });
+    }
+    for (const entry of board_entries()) {
+      if (entry.cancelled || entry.new_device.device === me) continue;
+      const mine = my_answers.get(entry.id);
+      if (mine?.done || find_peer(entry.new_device.device)) continue;
+      const answered_elsewhere = entry.reveal !== undefined && entry.reveal.to !== me;
+      if (answered_elsewhere) continue;
+      let code = null;
+      if (mine && entry.reveal?.to === me && matches_commitment(entry.commitment, entry.id, entry.new_device.public_key, entry.reveal.one_time)) {
+        const secret = link_secret(transcript_of(entry, entry.answers[me]!), mine.once.secret_key, entry.reveal.one_time);
+        code = secret ? link_code(secret) : null;
+      }
+      views.push({
+        id: entry.id, role: "linked", name: entry.new_device.name, code,
+        state: !mine ? "waiting" : mine.accepted ? "accepted" : code ? "comparing" : "waiting",
+        expires_at: new Date(entry.expires_at).toISOString(), error: "",
+      });
+    }
+    return views;
+  }
+
+  function hello(): PeerHello {
+    return { app: options.app, device: me, public_key: identity.public_key, name: options.device_name };
+  }
+
   // ── Answering another device ─────────────────────────────────────────────
 
   type Handler = (args: never, from: { device: string; key: string }, bytes: Uint8Array) => Promise<{ result: unknown; bytes?: Uint8Array }>;
@@ -683,9 +965,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const outgoing = engine.collect_changes_since(opened, since, args.site);
       engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: outgoing.up_to_seq });
       merge_roster(args.peers);
+      merge_links(args.links);
       if (applied > 0) options.on_remote_change?.();
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
-      return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, peers: group(), schema: mine } };
+      return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, peers: group(), schema: mine, links: board_entries() } };
     },
 
     snapshot: async () => {
@@ -697,9 +980,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
     wait: async (args: PeerCalls["wait"]["args"]) => {
       const until = Date.now() + Math.min(Number(args.wait_ms) || 0, longest_wait_ms);
+      const board_at_start = board_version;
       for (;;) {
         const state = engine.read_state(database());
         if (args.cursor?.generation !== state.generation || state.last_seq > Number(args.cursor.seq)) return { result: { changed: true } };
+        if (board_version !== board_at_start) return { result: { changed: true } };
         if (Date.now() >= until) return { result: { changed: false } };
         await sleep(wait_poll_ms);
       }
@@ -718,6 +1003,39 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (!store || !is_file_name(args.name)) throw new CallRefused("a file's name is the sha256 of its bytes");
       const bytes = await store.read(args.name);
       return bytes ? { result: { found: true }, bytes } : { result: { found: false } };
+    },
+
+    link_request: async (args: PeerCalls["link_request"]["args"], from) => {
+      const entry = args.entry;
+      if (!entry || typeof entry.id !== "string" || entry.new_device?.device !== from.device || entry.new_device.public_key !== from.key) {
+        throw new CallRefused("a link request names the device that sealed it");
+      }
+      if (find_peer(from.device)) throw new CallRefused("that device is in the group already");
+      forget_expired_links();
+      const waiting = [...board.values()].filter((each) => !each.cancelled);
+      if (waiting.length >= most_link_requests || waiting.some((each) => each.new_device.device === from.device && each.id !== entry.id)) {
+        throw new CallRefused("too many devices are waiting to be linked; try again in a few minutes");
+      }
+      const kept: LinkEntry = {
+        id: entry.id, commitment: String(entry.commitment), contact: me, answers: {},
+        new_device: { ...entry.new_device, name: String(entry.new_device.name).slice(0, 120), addresses: [], updated_at: 0, removed: false },
+        expires_at: Math.min(Number(entry.expires_at) || 0, Date.now() + link_ms),
+      };
+      put_link(kept);
+      return { result: { entry: kept } };
+    },
+
+    link_poll: async (args: PeerCalls["link_poll"]["args"], from) => {
+      forget_expired_links();
+      const entry = board.get(String(args.id));
+      if (!entry) return { result: { entry: null } };
+      if (entry.new_device.device !== from.device) throw new CallRefused("that link request belongs to another device");
+      const next: LinkEntry = { ...entry };
+      if (args.reveal && !entry.reveal && typeof args.reveal.to === "string" && typeof args.reveal.one_time === "string") next.reveal = { to: args.reveal.to, one_time: args.reveal.one_time };
+      if (typeof args.new_proof === "string" && !entry.new_proof) next.new_proof = args.new_proof;
+      if (args.cancelled === true) next.cancelled = true;
+      if (JSON.stringify(next) !== JSON.stringify(entry)) put_link(next);
+      return { result: { entry: board.get(entry.id) ?? null } };
     },
 
     file_put: async (args: PeerCalls["file_put"]["args"], _from, bytes) => {
@@ -747,7 +1065,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     forget_old_nonces(now);
     if (seen_nonces.has(opened.nonce)) return { status: 400, body: "the call was already answered" };
     seen_nonces.set(opened.nonce, now + 2 * clock_skew_ms);
-    if (!peer && call_body.call !== "pair") return { status: 403, body: "this device is not paired with that one" };
+    if (!peer && !unpaired_calls.has(call_body.call)) return { status: 403, body: "this device is not paired with that one" };
 
     let reply: PeerAnswerBody;
     let bytes: Uint8Array | undefined;
@@ -828,7 +1146,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, found_address, answer };
+  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, hello, found_address, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -844,5 +1162,9 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     cancel_server_sign_in: peer.cancel_server_sign_in,
     sign_out_of_server: peer.sign_out_of_server,
     list_found_servers: peer.list_found_servers,
+    start_linking: peer.start_linking,
+    answer_link: peer.answer_link,
+    accept_link: peer.accept_link,
+    cancel_link: peer.cancel_link,
   };
 }

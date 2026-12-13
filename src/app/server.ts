@@ -313,7 +313,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     cookie_name: `${app.id.replaceAll("-", "_")}_session`,
     // Each peer call is sealed between the two devices, so it needs no sign-in, and the app's open routes check their
     // callers themselves.
-    open_paths: ["/api/sync/peer", "/api/theme", ...(options.routes?.open_paths ?? [])],
+    open_paths: ["/api/sync/peer", "/api/sync/peer/hello", "/api/theme", ...(options.routes?.open_paths ?? [])],
     open_prefixes: options.routes?.open_prefixes ?? [],
     guarded_paths: options.routes?.guarded_paths ?? [],
     oidc: options.oidc ?? null,

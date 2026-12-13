@@ -1,8 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
+import tls from "node:tls";
 
 import fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { make_peer_certificate } from "../../src/peer_certificate.ts";
 import { listen_for_peers, reachable_addresses, register_sync_peer_routes, type PeerListener } from "../../src/server/sync_peer_routes.ts";
 import type { SqlDatabase } from "../../src/sql.ts";
 import { create_sync_engine } from "../../src/sync_engine.ts";
@@ -44,18 +46,24 @@ function peer_on(database: SqlDatabase, storage: PeerStorage, files: SyncFileSto
 
 let listener: PeerListener | undefined;
 
+const default_authorities = tls.getCACertificates("default");
+
 afterEach(async () => {
   await listener?.close();
   listener = undefined;
+  tls.setDefaultCACertificates(default_authorities);
 });
 
 describe("sync peer routes", () => {
-  it("syncs rows and files over a real listener, the phone only reaching out", async () => {
+  it("syncs rows and files over a real https listener, the phone only reaching out", async () => {
     let port = 0;
     const desktop_database = open_database();
     const desktop_files = memory_files();
-    const desktop = peer_on(desktop_database, memory_storage(), desktop_files, () => [`http://127.0.0.1:${port}/`]);
-    listener = await listen_for_peers({ peer: desktop, host: "127.0.0.1", port: 0 });
+    const desktop = peer_on(desktop_database, memory_storage(), desktop_files, () => [`https://127.0.0.1:${port}/`]);
+    // The phone trusts the desktop's self-signed certificate, as its user would once.
+    const certificate = await make_peer_certificate("Desktop", ["127.0.0.1"]);
+    tls.setDefaultCACertificates([...default_authorities, certificate.cert]);
+    listener = await listen_for_peers({ peer: desktop, host: "127.0.0.1", port: 0, https: { cert: certificate.cert, key: certificate.key } });
     port = listener.port;
 
     const phone_database = open_database();
@@ -86,7 +94,7 @@ describe("sync peer routes", () => {
   it("answers a sealed call with a sealed answer, refusing in plain words what the call got wrong", async () => {
     const app = fastify();
     const desktop_storage = memory_storage();
-    const desktop = peer_on(open_database(), desktop_storage, memory_files(), () => ["http://desktop.lan:3920/"]);
+    const desktop = peer_on(open_database(), desktop_storage, memory_files(), () => ["https://desktop.lan:3920/"]);
     register_sync_peer_routes(app, desktop);
     const phone_storage = memory_storage();
     const phone = peer_on(open_database(), phone_storage, memory_files(), () => []);
@@ -122,6 +130,6 @@ describe("sync peer routes", () => {
         { address: "fd7a:115c::5", family: "IPv6", internal: false },
       ],
     } as unknown as Parameters<typeof reachable_addresses>[1];
-    expect(reachable_addresses(3920, interfaces)).toEqual(["http://192.168.1.5:3920/", "http://[fd7a:115c::5]:3920/"]);
+    expect(reachable_addresses(3920, interfaces)).toEqual(["https://192.168.1.5:3920/", "https://[fd7a:115c::5]:3920/"]);
   });
 });

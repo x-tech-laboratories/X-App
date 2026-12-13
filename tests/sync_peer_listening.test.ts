@@ -1,6 +1,6 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -23,8 +23,19 @@ function setup(listen_fails = false) {
 }
 
 describe("keep_listening_for_peers", () => {
-  it("stays off until turned on, looking for paired devices all the same", async () => {
+  it("is on before anyone chose, since devices form a mesh, and announces the port it opened", async () => {
     const { control, listen, discover } = setup();
+    await control.start();
+    expect(control.methods.get_peer_listening()).toEqual({ on: true, port: 3920, addresses: ["http://192.168.1.5:3920/"], fingerprint: "AB:CD", error: "" });
+    expect(listen).toHaveBeenCalledWith(expect.objectContaining({ port: 3920 }));
+    expect(discover).toHaveBeenCalledWith(expect.objectContaining({ app: "x-test", port: 3920 }));
+    await control.stop();
+  });
+
+  it("stays off once turned off, looking for paired devices all the same", async () => {
+    const { file, control, listen, discover } = setup();
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ on: false, port: 3920 }));
     await control.start();
     expect(control.methods.get_peer_listening()).toEqual({ on: false, port: 3920, addresses: [], fingerprint: "", error: "" });
     expect(listen).not.toHaveBeenCalled();
@@ -48,12 +59,12 @@ describe("keep_listening_for_peers", () => {
     await control.stop();
   });
 
-  it("reports a port it cannot open, refuses a port out of range, and reads a damaged file as off", async () => {
+  it("reports a port it cannot open, refuses a port out of range, and reads a damaged file as on", async () => {
     const { file, control } = setup(true);
     const state = await control.methods.set_peer_listening(true);
     expect(state.error).toContain("EADDRINUSE");
     await expect(control.methods.set_peer_listening(true, 70000)).rejects.toThrow("1 to 65535");
     writeFileSync(file, "not json");
-    expect(control.methods.get_peer_listening()).toMatchObject({ on: false, port: 3920 });
+    expect(control.methods.get_peer_listening()).toMatchObject({ on: true, port: 3920 });
   });
 });
