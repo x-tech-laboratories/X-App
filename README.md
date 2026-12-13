@@ -341,7 +341,9 @@ The rest of an app's files are short calls into X-App too:
   data folder `/var/lib/<state_name>`, and `server_config`, such as `dir: { stages_folder = "${dir}/stages"; }`, adds the app's own keys to the server's config file; `sources`, such as `[ "src/core" "src/monitors" ]`, are more folders the server package runs from, and `programs`, such as `{ x-monitor-agent = "src/agent/main.ts"; }`, more commands it installs; `native_modules`, such as `[ "usocket" ]`, are built for Node in the server and WPE-Node packages and for Electron in the desktop one;
   the module's `notifyChannels` and `settings` options add to that file, `settings` with keys of the machine's own,
   winning over the module's, so an app's own module can set its keys from options of its own, its credentials and
-  firewall ports merging as in any module; the desktop wrapper sets
+  firewall ports merging as in any module; its `oidc` options (`issuer`, `clientSecretFile`, `redirectUrl`, and
+  `clientId`, `label` and `usernameClaim` with defaults) set `<PREFIX>_OIDC_*`, pass the secret as a credential and
+  point Node at the system's certificate bundle, so a provider behind a private CA is trusted; the desktop wrapper sets
   `<PREFIX>_LAUNCHER` so the login entry runs the installed command. `android_emulator_shell nixpkgs system app` adds an
   Android 36 emulator to the Android shell, with `<name>-emulator` to start it and `<name>-emulator-install` to build
   and open the app on it, never on a connected phone.

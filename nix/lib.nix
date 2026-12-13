@@ -356,9 +356,57 @@ in
             is added from the page by an admin.
           '';
         };
+
+        oidc = {
+          issuer = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            example = "https://auth.example.org";
+            description = "OpenID Connect provider the sign-in page offers beside the password; null offers none.";
+          };
+
+          clientId = mkOption {
+            type = types.str;
+            default = app.name;
+            description = "Client ID registered with the provider.";
+          };
+
+          clientSecretFile = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "File holding the client secret registered with the provider, read as a credential.";
+          };
+
+          redirectUrl = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            example = "https://${app.name}.example.org/api/auth/oidc/callback";
+            description = "Public URL of `/api/auth/oidc/callback`, exactly as registered with the provider.";
+          };
+
+          label = mkOption {
+            type = types.str;
+            default = "single sign-on";
+            description = "What the sign-in button names, as in \"Sign in with <label>\".";
+          };
+
+          usernameClaim = mkOption {
+            type = types.str;
+            default = "preferred_username";
+            description = "ID token claim holding the name of the app's user to sign in as; that user must already exist.";
+          };
+        };
       };
 
       config = mkIf cfg.enable {
+        assertions = [
+          {
+            assertion =
+              cfg.oidc.issuer == null || (cfg.oidc.clientSecretFile != null && cfg.oidc.redirectUrl != null);
+            message = "services.${app.name}.oidc.issuer is set, so oidc.clientSecretFile and oidc.redirectUrl must be too.";
+          }
+        ];
+
         systemd.services.${app.name} = {
           description = app.display_name;
           wantedBy = [ "multi-user.target" ];
@@ -369,6 +417,16 @@ in
             "${app.env_prefix}_HOST" = cfg.host;
             "${app.env_prefix}_PORT" = toString cfg.port;
             "${app.env_prefix}_PASSWORD_HASH_FILE" = "%d/admins";
+          }
+          // lib.optionalAttrs (cfg.oidc.issuer != null) {
+            "${app.env_prefix}_OIDC_ISSUER" = cfg.oidc.issuer;
+            "${app.env_prefix}_OIDC_CLIENT_ID" = cfg.oidc.clientId;
+            "${app.env_prefix}_OIDC_CLIENT_SECRET_FILE" = "%d/oidc-client-secret";
+            "${app.env_prefix}_OIDC_REDIRECT_URL" = cfg.oidc.redirectUrl;
+            "${app.env_prefix}_OIDC_LABEL" = cfg.oidc.label;
+            "${app.env_prefix}_OIDC_USERNAME_CLAIM" = cfg.oidc.usernameClaim;
+            # Node trusts only its own bundled roots, so a provider signed by a private CA fails without the system's bundle
+            NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
           };
 
           serviceConfig = {
@@ -376,7 +434,12 @@ in
             DynamicUser = true;
             StateDirectory = state_name;
             StateDirectoryMode = "0700";
-            LoadCredential = [ "admins:${cfg.adminsFile}" ];
+            LoadCredential = [
+              "admins:${cfg.adminsFile}"
+            ]
+            ++ lib.optional (
+              cfg.oidc.issuer != null && cfg.oidc.clientSecretFile != null
+            ) "oidc-client-secret:${cfg.oidc.clientSecretFile}";
             Restart = "on-failure";
             RestartSec = "5s";
 
