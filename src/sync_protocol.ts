@@ -38,7 +38,7 @@ export interface PeerRecord {
   public_key: string;
   // What the device calls itself, such as "X-Tasks on laptop".
   name: string;
-  // Where the device answers other devices, such as "http://192.168.1.5:3920/"; empty when it only reaches out.
+  // Where the device answers other devices, such as "https://192.168.1.5:3920/"; empty when it only reaches out.
   addresses: string[];
   updated_at: number;
   // Removed from the group, kept so the removal reaches every device.
@@ -109,16 +109,27 @@ export function asks_for_code(error: unknown): boolean {
   return String(error instanceof Error ? error.message : error).includes(code_needed_text);
 }
 
+// Devices and servers are reached over https only; plain http is let through to this computer's own loopback address
+// alone, where nothing crosses a network, such as a test's server.
+export function is_https_or_loopback(address: string | URL): boolean {
+  const url = typeof address === "string" ? new URL(address) : address;
+  if (url.protocol === "https:") return true;
+  const host = url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  return url.protocol === "http:" && (host === "localhost" || host === "::1" || host.startsWith("127."));
+}
+
 // A typed server address made whole: "tasks.example.org" becomes "https://tasks.example.org", with no trailing slash.
 export function server_address(typed: string): string {
   const text = typed.trim();
   if (text === "") throw new Error("Enter the server's address.");
   const whole = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(whole)![1]!.toLowerCase();
-  if (scheme !== "http" && scheme !== "https") throw new Error("The server's address must start with http:// or https://.");
+  if (scheme !== "http" && scheme !== "https") throw new Error("The server's address must start with https://.");
   const parts = /^https?:\/\/([^/?#\s]+)([^?#\s]*)$/i.exec(whole);
   if (!parts) throw new Error(`"${text}" is not a server's address.`);
-  return `${scheme}://${parts[1]!.toLowerCase()}${parts[2]!.replace(/\/+$/, "")}`;
+  const address = `${scheme}://${parts[1]!.toLowerCase()}${parts[2]!.replace(/\/+$/, "")}`;
+  if (!is_https_or_loopback(address)) throw new Error("The server's address must start with https://.");
+  return address;
 }
 
 // ── Calls between devices ────────────────────────────────────────────────────

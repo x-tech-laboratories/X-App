@@ -9,9 +9,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 
-// The certificate library needs the metadata polyfill loaded before it.
-import "reflect-metadata";
-import * as x509 from "@peculiar/x509";
+import { make_device_certificate } from "./device_certificate.ts";
 
 // ── Certificate ──────────────────────────────────────────────────────────────
 
@@ -22,40 +20,9 @@ export interface PeerCertificate {
   fingerprint: string;
 }
 
-const valid_years = 10;
-
-const signing = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" } as const;
-
-// The names and addresses the certificate covers, so a device reaching one of them sees no wrong-name problem.
-function alt_names(addresses: readonly string[]): x509.JsonGeneralNames {
-  return [{ type: "dns", value: hostname() }, { type: "dns", value: `${hostname()}.local` }, { type: "dns", value: "localhost" }, ...addresses.map((ip) => ({ type: "ip" as const, value: ip }))];
-}
-
-function pem(label: string, der: ArrayBuffer): string {
-  const lines = Buffer.from(der).toString("base64").match(/.{1,64}/g) ?? [];
-  return `-----BEGIN ${label}-----\n${lines.join("\n")}\n-----END ${label}-----\n`;
-}
-
-// An EC P-256 certificate for ten years, made with Node's own crypto.
-export async function make_peer_certificate(name: string, addresses: readonly string[]): Promise<PeerCertificate> {
-  const now = new Date();
-  const until = new Date(now);
-  until.setFullYear(until.getFullYear() + valid_years);
-  const keys = (await webcrypto.subtle.generateKey(signing, true, ["sign", "verify"])) as webcrypto.CryptoKeyPair;
-  const made = await x509.X509CertificateGenerator.createSelfSigned(
-    {
-      name: [{ CN: [name] }],
-      notBefore: now,
-      notAfter: until,
-      signingAlgorithm: signing,
-      // Node's and the DOM's key types differ in name only.
-      keys: keys as never,
-      extensions: [new x509.SubjectAlternativeNameExtension(alt_names(addresses))],
-    },
-    webcrypto as never,
-  );
-  const cert = made.toString("pem");
-  return { cert, key: pem("PRIVATE KEY", await webcrypto.subtle.exportKey("pkcs8", keys.privateKey)), fingerprint: new X509Certificate(cert).fingerprint256 };
+// An EC P-256 certificate for ten years, made with Node's own crypto, covering this computer's names and the addresses given.
+export function make_peer_certificate(name: string, addresses: readonly string[]): Promise<PeerCertificate> {
+  return make_device_certificate(webcrypto as unknown as Crypto, name, { dns: [hostname(), `${hostname()}.local`, "localhost"], ip: addresses });
 }
 
 // Reads the kept certificate, or makes and keeps one when there is none or the file is damaged.

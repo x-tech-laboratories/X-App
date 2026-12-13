@@ -12,6 +12,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,6 +24,13 @@ import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -36,12 +44,16 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+
 import org.json.JSONArray;
 
 // A phone's side of the mesh: other devices reach the app's sync on a port of the phone's own, and the phone finds
 // them, and is found, on the local network through Android's NsdManager (mDNS). Each HTTP request is handed to the
-// page as a "request" event and answered when the page calls reply(); the page's sync peer opens and seals the calls,
-// so plain http is safe here, as between any two devices. Found services come as "found" and "lost" events.
+// page as a "request" event and answered when the page calls reply(). It listens over https only, with the certificate
+// the page made once and keeps, as every device does; the page's sync peer also seals each call between the two
+// devices. Found services come as "found" and "lost" events.
 @CapacitorPlugin(name = "XLibsPeerListener")
 public class PeerListenerPlugin extends Plugin {
 
@@ -72,12 +84,18 @@ public class PeerListenerPlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
         int port = call.getInt("port", 0);
+        String cert = call.getString("cert", "");
+        String key = call.getString("key", "");
+        if (cert.isEmpty() || key.isEmpty()) {
+            call.reject("listening needs the https certificate and its key");
+            return;
+        }
         try {
             stop_listening();
-            server = new ServerSocket();
+            server = tls_context(cert, key).getServerSocketFactory().createServerSocket();
             server.setReuseAddress(true);
             server.bind(new InetSocketAddress(port));
-        } catch (IOException error) {
+        } catch (IOException | GeneralSecurityException | IllegalArgumentException error) {
             call.reject("the port could not be opened: " + error.getMessage());
             return;
         }
@@ -109,6 +127,32 @@ public class PeerListenerPlugin extends Plugin {
         JSObject answer = new JSObject();
         answer.put("addresses", server == null || server.isClosed() ? new JSONArray() : addresses(server.getLocalPort()));
         call.resolve(answer);
+    }
+
+    // The phone's own IPv4 addresses, listening or not, for the certificate to cover.
+    @PluginMethod
+    public void network_addresses(PluginCall call) {
+        JSONArray found = new JSONArray();
+        for (String address : ipv4_addresses()) found.put(address);
+        JSObject answer = new JSObject();
+        answer.put("addresses", found);
+        call.resolve(answer);
+    }
+
+    // TLS with the page's self-signed certificate and its PKCS #8 EC key, both PEM, held in memory only.
+    private static SSLContext tls_context(String cert_pem, String key_pem) throws IOException, GeneralSecurityException {
+        Certificate certificate = CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(cert_pem.getBytes(StandardCharsets.US_ASCII)));
+        String body = key_pem.replaceAll("-----[A-Z ]+-----", "").replaceAll("\\s", "");
+        PrivateKey private_key = KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(Base64.decode(body, Base64.DEFAULT)));
+        char[] password = new char[0];
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(null, null);
+        store.setKeyEntry("peer", private_key, password, new Certificate[] { certificate });
+        KeyManagerFactory keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keys.init(store, password);
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(keys.getKeyManagers(), null, null);
+        return context;
     }
 
     // The page's answer to one request, by the id its "request" event carried.
@@ -162,6 +206,11 @@ public class PeerListenerPlugin extends Plugin {
             }
             if (length < 0 || length > MOST_BODY_BYTES) {
                 write(open.getOutputStream(), 413, "text/plain; charset=utf-8", "too large".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            // A phone's page calling with the sync headers asks first; the answer lets any page send them.
+            if (request_line[0].equals("OPTIONS")) {
+                write_preflight(open.getOutputStream());
                 return;
             }
             byte[] body = new byte[length];
@@ -218,19 +267,38 @@ public class PeerListenerPlugin extends Plugin {
         output.flush();
     }
 
-    // Where other devices reach the phone: each IPv4 address of a network that is up, other than loopback.
-    private static JSONArray addresses(int port) {
-        JSONArray found = new JSONArray();
+    private static void write_preflight(OutputStream output) throws IOException {
+        String head = "HTTP/1.1 204 No Content\r\n"
+            + "Access-Control-Allow-Origin: *\r\n"
+            + "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+            + "Access-Control-Allow-Headers: content-type, x-sync-device, x-sync-key\r\n"
+            + "Access-Control-Max-Age: 600\r\n"
+            + "Content-Length: 0\r\n"
+            + "Connection: close\r\n\r\n";
+        output.write(head.getBytes(StandardCharsets.ISO_8859_1));
+        output.flush();
+    }
+
+    // Each IPv4 address of a network that is up, other than loopback and link-local.
+    private static List<String> ipv4_addresses() {
+        List<String> found = new ArrayList<>();
         try {
             for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!network.isUp() || network.isLoopback()) continue;
                 for (InetAddress address : Collections.list(network.getInetAddresses())) {
-                    if (address instanceof Inet4Address && !address.isLinkLocalAddress()) found.put("http://" + address.getHostAddress() + ":" + port + "/");
+                    if (address instanceof Inet4Address && !address.isLinkLocalAddress()) found.add(address.getHostAddress());
                 }
             }
         } catch (IOException ignored) {
             // None then.
         }
+        return found;
+    }
+
+    // Where other devices reach the phone, over https.
+    private static JSONArray addresses(int port) {
+        JSONArray found = new JSONArray();
+        for (String address : ipv4_addresses()) found.put("https://" + address + ":" + port + "/");
         return found;
     }
 

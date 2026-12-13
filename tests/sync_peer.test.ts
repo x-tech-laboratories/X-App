@@ -104,7 +104,7 @@ function names(database: SqlDatabase): string[] {
 describe("sync peer pairing", () => {
   it("pairs two devices with a code and merges both copies, the newest write of each value winning", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     desktop.database.exec("INSERT INTO lists VALUES ('l1', 'Older name'), ('l2', 'Desk only')");
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -120,7 +120,7 @@ describe("sync peer pairing", () => {
 
   it("refuses a used code, a code of another app, its own code, and a mistyped one", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     const laptop = device(network, "Laptop", null);
     const { code } = desktop.peer.create_pairing_code();
@@ -137,7 +137,7 @@ describe("sync peer pairing", () => {
 
   it("lets a code run out", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/", { pairing_code_ms: -1 });
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { pairing_code_ms: -1 });
     const phone = device(network, "Phone", null);
     await expect(phone.peer.pair_device(desktop.peer.create_pairing_code().code)).rejects.toThrow("ran out");
   });
@@ -147,7 +147,7 @@ describe("sync peer group", () => {
   it("introduces devices to each other and passes changes on through a device both reach", async () => {
     const network = new Network();
     const server = device(network, "Server", "https://tasks.example.org/api/");
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     await desktop.peer.pair_device(server.peer.create_pairing_code().code);
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
@@ -174,7 +174,7 @@ describe("sync peer group", () => {
   it("refuses a removed device, and the removal reaches the rest of the group", async () => {
     const network = new Network();
     const server = device(network, "Server", "https://tasks.example.org/api/");
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     await desktop.peer.pair_device(server.peer.create_pairing_code().code);
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
@@ -193,11 +193,11 @@ describe("sync peer group", () => {
 
   it("tells a device it cannot reach apart from one that refused it", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
 
-    network.down.add("http://desktop.lan:3920");
+    network.down.add("https://desktop.lan:3920");
     const status = await phone.peer.sync_now();
     expect(status.state).toBe("offline");
     expect(status.error).toContain("ECONNREFUSED");
@@ -207,7 +207,7 @@ describe("sync peer group", () => {
 describe("sync peer schema", () => {
   it("refuses to trade changes with a device keeping its data in another layout until both have run the same steps", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     for (const each of [desktop, phone]) migrate(each.database, ["CREATE TABLE notes (id TEXT PRIMARY KEY)"], { owner: "notes" });
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
@@ -236,7 +236,7 @@ describe("sync peer schema", () => {
 describe("sync peer calls", () => {
   it("refuses a call from an unpaired device, a call sealed for another device, and a replayed one", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     const stranger = device(network, "Stranger", null);
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
@@ -266,7 +266,7 @@ describe("sync peer calls", () => {
 
   it("refuses calls it cannot carry out in plain words, and answers a wait with nothing changed", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
     const phone_keys = phone.storage.read_identity()!;
@@ -290,7 +290,7 @@ describe("sync peer calls", () => {
 
   it("makes every device match a restored copy once, each keeping a copy first", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     desktop.database.exec("INSERT INTO lists VALUES ('l1', 'Kept')");
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
@@ -311,7 +311,7 @@ describe("sync peer calls", () => {
 
   it("sends a device's changes again from the start after its counter started over", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     phone.database.exec("INSERT INTO lists VALUES ('l1', 'From the phone')");
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
@@ -326,7 +326,7 @@ describe("sync peer calls", () => {
 
   it("moves the files the rows name both ways", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     const from_phone = await put_file(phone.files, new TextEncoder().encode("phone photo"));
     const from_desktop = await put_file(desktop.files, new TextEncoder().encode("desktop cover"));
@@ -341,7 +341,7 @@ describe("sync peer calls", () => {
 
   it("hears of the other device's changes at once while it runs", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const on_remote_change = vi.fn();
     const phone = device(network, "Phone", null, { wait_ms: 200, on_remote_change, full_sync_ms: 60_000 });
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
@@ -358,18 +358,20 @@ describe("sync peer calls", () => {
 
   it("answers the page's calls under their bridge names, and takes addresses found on the network", async () => {
     const network = new Network();
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
     const methods = sync_device_methods(phone.peer);
     expect(methods.get_sync_status().state).toBe("off");
     await methods.pair_device(desktop.peer.create_pairing_code().code);
 
-    network.devices.set("http://192.168.1.9:3920", desktop.peer);
-    network.down.add("http://desktop.lan:3920");
-    phone.peer.found_address(desktop.peer.device, "http://192.168.1.9:3920");
+    network.devices.set("https://192.168.1.9:3920", desktop.peer);
+    network.down.add("https://desktop.lan:3920");
+    phone.peer.found_address(desktop.peer.device, "https://192.168.1.9:3920");
     expect((await methods.sync_now()).state).toBe("idle");
     expect(methods.remove_device(desktop.peer.device).state).toBe("off");
-    expect(() => normalise_address("ftp://desktop.lan")).toThrow("http://");
+    expect(() => normalise_address("ftp://desktop.lan")).toThrow("https://");
+    expect(() => normalise_address("http://192.168.1.9:3920")).toThrow("https://");
+    expect(normalise_address("http://127.0.0.1:3920")).toBe("http://127.0.0.1:3920/");
   });
 });
 
@@ -483,8 +485,9 @@ describe("signing in to a server", () => {
 
   it("makes a typed address whole", () => {
     expect(server_address(" Tasks.Example.org/x/ ")).toBe("https://tasks.example.org/x");
-    expect(server_address("http://10.0.0.2:8080")).toBe("http://10.0.0.2:8080");
-    expect(() => server_address("ftp://x")).toThrow("http:// or https://");
+    expect(() => server_address("http://10.0.0.2:8080")).toThrow("https://");
+    expect(server_address("http://localhost:8080")).toBe("http://localhost:8080");
+    expect(() => server_address("ftp://x")).toThrow("https://");
   });
 });
 
@@ -500,7 +503,7 @@ describe("linking a device with matching codes", () => {
   }
 
   async function group_of_two(network: Network) {
-    const desktop = device(network, "Desktop", "http://desktop.lan:3920/");
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const laptop = device(network, "Laptop", null);
     await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
     return { desktop, laptop };
@@ -512,7 +515,7 @@ describe("linking a device with matching codes", () => {
     const phone = device(network, "Phone", null, { link_poll_ms: 5 });
     desktop.database.exec("INSERT INTO lists VALUES ('l1', 'From the group')");
 
-    await phone.peer.start_linking("http://desktop.lan:3920");
+    await phone.peer.start_linking("https://desktop.lan:3920");
     expect(phone.peer.get_status().links).toMatchObject([{ role: "new", name: "Desktop", state: "waiting" }]);
     await settle(laptop);
     const [request] = laptop.peer.get_status().links!;
@@ -550,7 +553,7 @@ describe("linking a device with matching codes", () => {
     const network = new Network();
     const { desktop, laptop } = await group_of_two(network);
     const phone = device(network, "Phone", null, { link_poll_ms: 5 });
-    await phone.peer.start_linking("http://desktop.lan:3920");
+    await phone.peer.start_linking("https://desktop.lan:3920");
     await settle(laptop);
     const id = laptop.peer.get_status().links![0]!.id;
     laptop.peer.answer_link(id);
@@ -575,11 +578,11 @@ describe("linking a device with matching codes", () => {
     const network = new Network();
     const { desktop, laptop } = await group_of_two(network);
     expect(desktop.peer.hello()).toEqual({ app: "x-test", device: desktop.peer.device, public_key: expect.any(String), name: "Desktop" });
-    await expect(laptop.peer.start_linking("http://desktop.lan:3920")).rejects.toThrow("in a group already");
-    const other = device(network, "Other app", "http://other.lan:3920/", { app: "x-other" });
+    await expect(laptop.peer.start_linking("https://desktop.lan:3920")).rejects.toThrow("in a group already");
+    const other = device(network, "Other app", "https://other.lan:3920/", { app: "x-other" });
     const phone = device(network, "Phone", null);
-    await expect(phone.peer.start_linking("http://other.lan:3920")).rejects.toThrow("not this app");
-    await expect(phone.peer.start_linking("http://nowhere.lan:3920")).rejects.toThrow("nothing answers");
+    await expect(phone.peer.start_linking("https://other.lan:3920")).rejects.toThrow("not this app");
+    await expect(phone.peer.start_linking("https://nowhere.lan:3920")).rejects.toThrow("nothing answers");
     void other;
   });
 });

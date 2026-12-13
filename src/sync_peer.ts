@@ -38,6 +38,7 @@ import {
   type ServerCredentials,
   type ServerSignIn,
   type ServerSummary,
+  is_https_or_loopback,
   server_address,
   type SyncDeviceMethods,
   type SyncStatus,
@@ -57,7 +58,7 @@ export interface SyncPeerOptions {
   device_name: string;
   // Files the rows name, such as covers, sent and fetched after each exchange of changes.
   files?: SyncFilesOptions<SqlDatabase>;
-  // Where other devices can reach this one, such as "http://192.168.1.5:3920/"; none when it only reaches out.
+  // Where other devices can reach this one, such as "https://192.168.1.5:3920/"; none when it only reaches out.
   addresses?: () => string[];
   // Runs whenever changes from elsewhere land in the database, or files they name arrive.
   on_remote_change?: () => void;
@@ -170,7 +171,7 @@ function describe_failure(error: unknown): string {
 // A trailing slash keeps a device's own folder when the call's path is resolved against its address.
 export function normalise_address(address: string): string {
   const url = new URL(address.trim());
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("a device's address must start with http:// or https://");
+  if (!is_https_or_loopback(url)) throw new Error("a device's address must start with https://");
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
 }
 

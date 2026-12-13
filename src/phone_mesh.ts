@@ -1,12 +1,13 @@
 // A phone as a full member of the mesh: it answers other devices on a port of its own while the app is open, announces
 // itself on the local network, and finds the app's other devices and servers there, through X-App's XLibsPeerListener
-// plugin (a small HTTP listener and Android's NsdManager). Every call is sealed between the two devices by the sync
-// peer, so plain http is safe on the network, as between any two devices.
+// plugin (a small https listener and Android's NsdManager). It answers over https with a self-signed certificate made
+// once on the phone and kept with the app's data, as a desktop does; every call is also sealed between the two devices.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
+import { make_device_certificate, type DeviceCertificate } from "./device_certificate.ts";
 import type { SyncPeer } from "./sync_peer.ts";
 import { peer_device_header, peer_key_header, type FoundServer } from "./sync_protocol.ts";
 import { from_base64, to_base64 } from "./sync_seal.ts";
@@ -30,7 +31,10 @@ export interface FoundServiceEvent {
 }
 
 export interface PeerListenerPlugin {
-  start: (options: { port: number }) => Promise<{ port: number; addresses: string[] }>;
+  // Opens the port over https with the certificate and its PKCS #8 key, both PEM.
+  start: (options: { port: number; cert: string; key: string }) => Promise<{ port: number; addresses: string[] }>;
+  // The phone's own IPv4 addresses, listening or not, for the certificate to cover.
+  network_addresses: () => Promise<{ addresses: string[] }>;
   stop: () => Promise<void>;
   addresses: () => Promise<{ addresses: string[] }>;
   reply: (options: { id: number; status: number; body: string; base64: boolean; content_type: string }) => Promise<void>;
@@ -56,6 +60,8 @@ export interface PhoneMeshOptions {
   // The port it asks for; another is used when that one is taken.
   port: number;
   plugin?: PeerListenerPlugin;
+  // The certificate it answers with, made once and kept in the page's storage unless set.
+  certificate?: (addresses: string[]) => Promise<DeviceCertificate>;
 }
 
 export interface PhoneMesh {
@@ -67,10 +73,31 @@ export interface PhoneMesh {
   refresh: () => Promise<void>;
   // The app's servers announcing themselves on this network.
   found_servers: () => FoundServer[];
+  // The SHA-256 fingerprint of the certificate it answers with, for the other device's user to check; empty before it listened.
+  fingerprint: () => string;
+}
+
+// The phone's certificate, kept under "<app>-peer-certificate" so its fingerprint stays the same and a device that trusted
+// it keeps reaching it; a missing or damaged one is made again.
+export function kept_phone_certificate(app: string, storage: Pick<Storage, "getItem" | "setItem"> = localStorage, crypto: Crypto = globalThis.crypto) {
+  const key = `${app}-peer-certificate`;
+  return async (addresses: string[]): Promise<DeviceCertificate> => {
+    try {
+      const saved = JSON.parse(storage.getItem(key) ?? "null") as Partial<DeviceCertificate> | null;
+      if (saved && typeof saved.cert === "string" && typeof saved.key === "string" && typeof saved.fingerprint === "string") return saved as DeviceCertificate;
+    } catch {
+      // A damaged entry is replaced below.
+    }
+    const made = await make_device_certificate(crypto, `${app} on this phone`, { dns: ["localhost"], ip: addresses });
+    storage.setItem(key, JSON.stringify(made));
+    return made;
+  };
 }
 
 export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
   const plugin = options.plugin ?? peer_listener_plugin;
+  const certificate = options.certificate ?? kept_phone_certificate(options.app);
+  let fingerprint = "";
   let reached_at: string[] = [];
   let listening = false;
   const servers = new Map<string, FoundServer>();
@@ -103,11 +130,11 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
     if (txt.app !== options.app) return;
     const host = service.host.includes(":") ? `[${service.host}]` : service.host;
     if (service.type.includes("x-app-server")) {
-      if (typeof txt.address === "string" && /^https?:\/\//.test(txt.address)) servers.set(service.name, { name: service.name, address: txt.address });
+      if (typeof txt.address === "string" && txt.address.startsWith("https://")) servers.set(service.name, { name: service.name, address: txt.address });
       return;
     }
     if (service.type.includes("x-sync") && txt.device && txt.device !== options.peer().device) {
-      options.peer().found_address(txt.device, `http://${host}:${service.port}/`);
+      options.peer().found_address(txt.device, `https://${host}:${service.port}/`);
     }
   }
 
@@ -121,7 +148,9 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
       const settled = await Promise.allSettled(handles);
       const refused = settled.find((each) => each.status === "rejected");
       if (refused) throw refused.reason;
-      const opened = await plugin.start({ port: options.port });
+      const own = await certificate((await plugin.network_addresses()).addresses);
+      const opened = await plugin.start({ port: options.port, cert: own.cert, key: own.key });
+      fingerprint = own.fingerprint;
       reached_at = opened.addresses;
       listening = true;
       const device = options.peer().device;
@@ -140,5 +169,6 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
       if (listening) reached_at = (await plugin.addresses()).addresses;
     },
     found_servers: () => [...servers.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    fingerprint: () => fingerprint,
   };
 }
