@@ -10,8 +10,10 @@ import { browser_storage, read_pref, write_pref } from "../prefs.ts";
 import { clamp_width, column_id, compare_values, move_column, ordered_columns, sort_after_click, sorting_list, type Sorting, type SortValue } from "../tables.ts";
 import { placement_at, type DropPlacement } from "../tree.ts";
 import { virtual_window } from "../virtual.ts";
-import { SearchBox } from "./controls.tsx";
+import { SearchBox, Segmented } from "./controls.tsx";
 import { CloseIcon, DragIcon, Icon } from "./icons.tsx";
+import { Section } from "./layout.tsx";
+import { MediaGrid, MediaTile, type MediaGridSize } from "./media.tsx";
 import { ContextMenu, Popover } from "./menus.tsx";
 import { use_phone } from "./phone.ts";
 import { ResizeHandle } from "./split.tsx";
@@ -55,6 +57,25 @@ export interface TableColumn<Row> {
   // Set false to leave the column's name off its cells in a phone's cards, for cells that say what they are, such as a
   // nutrient's name and its unit.
   card_label?: false;
+}
+
+// Whether a table with a grid shows its rows as the table or as tiles.
+export type TableView = "table" | "grid";
+
+// The rows as tiles, one per row, in place of the table, with the same control row: search, filters, Group and Columns
+// work as in the table, Columns choosing the lines under each tile's title, and Sort stands in for the headings.
+export interface TableGrid<Row> {
+  // The tile's picture, such as an exercise's photo.
+  image?: (row: Row) => string | null | undefined;
+  // Where a tile leads, opened in a new tab, and what a plain click on its picture or title does in place.
+  href?: (row: Row) => string;
+  on_open?: (row: Row) => void;
+  // The buttons in a tile's corner, such as a menu; the actions column's buttons when not given.
+  actions?: (row: Row) => ReactNode;
+  size?: MediaGridSize;
+  // The view shown and its change; the table keeps the user's choice itself, starting as the table, when not given.
+  view?: TableView;
+  on_view_change?: (view: TableView) => void;
 }
 
 export interface RowGroup<Row> {
@@ -103,6 +124,8 @@ export interface DataTableProps<Row> {
   tools?: ReactNode;
   view_tools?: ReactNode;
   toolbar?: false;
+  // Tiles as a second view of the rows, chosen from Table and Grid at the start of the control row's right side.
+  grid?: TableGrid<Row>;
   // A search box after Add that keeps the rows holding every typed word in any column's text; true names it from the
   // caption ("Search exercises"), a string names it.
   search?: boolean | string;
@@ -469,6 +492,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const [open_filter, set_open_filter] = useState<{ id: string; anchor: HTMLElement } | null>(null);
   const filter_closed = useRef({ id: "", at: 0 });
   const [columns_menu, set_columns_menu] = useState<{ x: number; y: number } | null>(null);
+  const [sort_menu, set_sort_menu] = useState<{ x: number; y: number } | null>(null);
   const [dragged, set_dragged] = useState<string | null>(null);
   const [drop_target, set_drop_target] = useState<{ id: string; after: boolean } | null>(null);
   const resizing = useRef(false);
@@ -492,6 +516,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const [own_hidden, set_own_hidden] = useState<string[]>(() => remembered.saved.hidden_columns ?? props.hidden_columns ?? []);
   const [own_widths, set_own_widths] = useState<Record<string, number>>(() => remembered.saved.column_widths ?? props.column_widths ?? {});
   const [own_order, set_own_order] = useState<string[] | undefined>(() => remembered.saved.column_order);
+  const [own_view, set_own_view] = useState<TableView>(() => remembered.saved.view ?? "table");
+  const shown_view: TableView = props.grid && !form ? props.grid.view ?? own_view : "table";
   // Widths and order the app leaves to the table, which then sizes and moves its columns itself.
   const sizes_itself = !props.on_column_widths_change;
   const orders_itself = !props.on_column_order_change && props.column_order === undefined;
@@ -692,6 +718,38 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     set_own_filters({});
     set_own_search("");
     if (app_filtered) props.on_clear_filters?.();
+  }
+
+  // ── Views ──
+
+  function choose_view(next: TableView): void {
+    if (props.grid?.view === undefined) {
+      set_own_view(next);
+      remembered.keep({ view: next });
+    }
+    props.grid?.on_view_change?.(next);
+  }
+
+  // The grid has no headings to click, so Sort picks the column and the direction.
+  function set_sorting(next: Sorting[]): void {
+    if (sorts_itself) {
+      set_own_sorting(next);
+      return remembered.keep({ sorting: next });
+    }
+    if (props.on_sorting_change) return props.on_sorting_change(next);
+    if (next[0]) props.on_sort?.(next[0]);
+  }
+
+  const sort_choices = columns.filter((column) => is_sortable(column));
+  const sort_first = sorting[0];
+  const sort_items = [
+    ...sort_choices.map((column) => ({ label: column.label, checked: sort_first?.key === column_id(column), radio: true, run: () => set_sorting([{ key: column_id(column), descending: sort_first?.descending ?? false }]) })),
+    ...(sort_first ? [false, true].map((descending, index) => ({ label: descending ? "Descending" : "Ascending", checked: sort_first.descending === descending, radio: true, separator_before: index === 0, run: () => set_sorting([{ ...sort_first, descending }, ...sorting.slice(1)]) })) : []),
+  ];
+
+  function open_sort_menu(event: MouseEvent<HTMLElement>): void {
+    const button = event.currentTarget.getBoundingClientRect();
+    set_sort_menu({ x: button.left, y: button.bottom + 4 });
   }
 
   // ── Grouping ──
@@ -1206,7 +1264,9 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const own_tools = props.toolbar !== false;
   const group_label = group_choices.find((column) => column_id(column) === group_by)?.label;
   const search_label = typeof props.search === "string" ? props.search : `Search ${(caption ?? "rows").toLocaleLowerCase()}`;
-  const bar = own_tools && (props.search || props.tools || props.view_tools || can_clear || group_choices.length > 0 || can_hide || adds);
+  const grid = form ? undefined : props.grid;
+  const bar = own_tools && (props.search || props.tools || props.view_tools || grid || can_clear || group_choices.length > 0 || can_hide || adds);
+  const sort_label = sort_first && by_id.get(sort_first.key)?.label;
 
   // The control row and its table make one block, so the row sits as far above the table as the page's title above it.
   const control_row = bar ? (
@@ -1216,7 +1276,13 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
           {props.tools}
           {can_clear && <button type="button" onClick={clear_filters}>Clear filters</button>}
           <div className="table-bar-end">
+            {grid && <Segmented label={`Show ${(caption ?? "rows").toLocaleLowerCase()} as`} choices={view_choices} value={shown_view} on_change={choose_view} />}
             {props.view_tools}
+            {shown_view === "grid" && sort_choices.length > 0 && (
+              <button type="button" aria-haspopup="menu" title="Put the tiles in order by a column" onClick={open_sort_menu}>
+                {sort_label ? `Sort: ${sort_label}` : "Sort"}
+              </button>
+            )}
             {group_choices.length > 0 && (
               <button type="button" className={group_by === null ? undefined : "active"} aria-haspopup="menu" title="Show the rows under headings by a column" onClick={open_group_menu}>
                 {group_label ? `Group: ${group_label}` : "Group"}
@@ -1263,9 +1329,43 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       </div>
   );
 
+  // Each row as a tile: the first shown column's cell is its title and the others' its lines, under the group headings.
+  function tile(row: Row, key: string): ReactNode {
+    const [first, ...rest] = shown.filter((column) => column_id(column) !== "actions");
+    const actions_cell = shown.find((column) => column_id(column) === "actions");
+    const filled = (column: TableColumn<Row>) => (column.text ? column.text(row) !== "" : true);
+    return (
+      <MediaTile
+        key={key}
+        title={first ? first.cell(row) : key}
+        href={grid?.href?.(row) ?? "#"}
+        on_open={grid?.on_open ? () => grid.on_open!(row) : undefined}
+        image={grid?.image?.(row)}
+        lines={rest.filter(filled).map((column) => column.cell(row))}
+        actions={grid?.actions ? grid.actions(row) : actions_cell?.cell(row)}
+      />
+    );
+  }
+
+  function grid_sections(): ReactNode {
+    const sections: { group?: RowGroup<Row>; tiles: ReactNode[] }[] = [];
+    for (const line of lines) {
+      if (line.kind === "group") sections.push({ group: line.group, tiles: [] });
+      else if (line.row.depth === 0) {
+        if (sections.length === 0) sections.push({ tiles: [] });
+        sections.at(-1)!.tiles.push(tile(line.row.original, line.key));
+      }
+    }
+    return sections.map((section, index) => section.group
+      ? <Section key={section.group.key} level={3} title={section.group.label}><MediaGrid label={typeof section.group.label === "string" ? section.group.label : undefined} size={grid?.size}>{section.tiles}</MediaGrid></Section>
+      : <MediaGrid key={index} label={caption} size={grid?.size}>{section.tiles}</MediaGrid>);
+  }
+
+  const body = shown_view === "grid" ? <div className={cx("stack", props.wrap_class)}>{grid_sections()}</div> : table_wrap;
+
   return (
     <>
-      {control_row ? <div className="table-block">{control_row}{table_wrap}</div> : table_wrap}
+      {control_row ? <div className="table-block">{control_row}{body}</div> : body}
       {open_filter && filtered_column && filter_body !== undefined && (
         <Popover anchor={open_filter.anchor} label={`Filter by ${filtered_column.label}`} on_close={close_filter}>
           {typeof filter_body === "function" ? filter_body(close_filter) : filter_body}
@@ -1273,9 +1373,15 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       )}
       {group_menu && <ContextMenu x={group_menu.x} y={group_menu.y} label="Group by" items={group_items} on_close={() => set_group_menu(null)} />}
       {columns_menu && <ContextMenu x={columns_menu.x} y={columns_menu.y} label="Columns" items={column_choices} on_close={() => set_columns_menu(null)} />}
+      {sort_menu && <ContextMenu x={sort_menu.x} y={sort_menu.y} label="Sort by" items={sort_items} on_close={() => set_sort_menu(null)} />}
     </>
   );
 }
+
+const view_choices: { value: TableView; label: string }[] = [
+  { value: "table", label: "Table" },
+  { value: "grid", label: "Grid" },
+];
 
 // ── Persisted table layout ───────────────────────────────────────────────────
 
@@ -1286,6 +1392,7 @@ export interface RememberedLayout {
   column_widths?: Record<string, number>;
   hidden_columns?: string[];
   group_by?: string | null;
+  view?: TableView;
 }
 
 const is_strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((each) => typeof each === "string");
@@ -1298,7 +1405,8 @@ export function is_remembered_layout(value: unknown): value is RememberedLayout 
   return sorting_ok && widths_ok
     && (layout.column_order === undefined || is_strings(layout.column_order))
     && (layout.hidden_columns === undefined || is_strings(layout.hidden_columns))
-    && (layout.group_by === undefined || layout.group_by === null || typeof layout.group_by === "string");
+    && (layout.group_by === undefined || layout.group_by === null || typeof layout.group_by === "string")
+    && (layout.view === undefined || layout.view === "table" || layout.view === "grid");
 }
 
 // What was kept under the name when the table first drew, and a keep that adds a change to it; nothing is kept without a name.
