@@ -56,6 +56,8 @@ export interface NotesField<R> extends FieldBase<R> {
   label: string;
   placeholder?: string;
   rows?: number;
+  // The field is all its section holds, so the section's heading names it and the row shows no label of its own.
+  alone?: boolean;
 }
 
 export interface NumberSpec<R> extends FieldBase<R> {
@@ -291,12 +293,15 @@ function FieldRow<R>({ field, record, change, id }: RowProps<R>) {
       return <FormRow label={field.label} id={id} hint={field.hint}>{control(field, record, change, id)}</FormRow>;
     case "number":
       return <SettingRow label={field.label} hint={field.hint}>{control(field, record, change)}</SettingRow>;
-    case "notes":
+    case "notes": {
+      const box = (named: boolean) => <textarea id={id} aria-label={named ? field.label : undefined} rows={field.rows ?? 3} placeholder={field.placeholder} value={String(get(record, field.key) ?? "")} onChange={(event) => change({ [field.key]: event.currentTarget.value } as Partial<R>)} />;
+      if (field.alone) return <div className="setting-row list">{box(true)}</div>;
       return (
         <FormRow label={field.label} id={id} hint={field.hint} wide>
-          <textarea id={id} rows={field.rows ?? 3} placeholder={field.placeholder} value={String(get(record, field.key) ?? "")} onChange={(event) => change({ [field.key]: event.currentTarget.value } as Partial<R>)} />
+          {box(false)}
         </FormRow>
       );
+    }
     case "switch":
       return (
         <SettingRow label={field.label} hint={field.hint} as_label>

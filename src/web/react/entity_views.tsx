@@ -86,7 +86,7 @@ export function entity_form_spec<Row>(entity: EntityShape, options: EntityViewOp
   return {
     sections: [
       { heading: null, fields: fields.filter((field) => field.kind !== "notes") },
-      ...notes.map((field) => ({ heading: (field as { label: string }).label, fields: [field] })),
+      ...notes.map((field) => ({ heading: (field as { label: string }).label, fields: [{ ...field, alone: true } as FieldSpec<Row>] })),
     ],
   };
 }
