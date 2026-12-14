@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  hash_password, hash_password_async, load_accounts, parse_accounts, PasswordHashesBusy, PasswordHashSlots, set_account, verify_password, verify_password_async,
+  hash_password, hash_password_async, load_owner_password, owner_password, owner_password_text, parse_accounts, PasswordHashesBusy, PasswordHashSlots, verify_password, verify_password_async,
   type PasswordHasher,
 } from "../../src/server/passwords.ts";
 
@@ -17,7 +17,7 @@ describe("passwords", () => {
     expect(verify_password("correct horse", "plain$text")).toBe(false);
   });
 
-  it("reads one user per line, and a bare hash as admin", () => {
+  it("reads one entry per line, and a bare hash as admin", () => {
     const first = hash_password("one");
     const second = hash_password("two");
 
@@ -26,30 +26,37 @@ describe("passwords", () => {
     expect([...accounts]).toEqual([["admin", first], ["user", second]]);
   });
 
-  it("refuses a bad name, a line with no hash, and a user named twice", () => {
+  it("refuses a bad name, a line with no hash, and a name given twice", () => {
     const stored = hash_password("x");
 
-    expect(() => parse_accounts(`Bad Name:${stored}`)).toThrow(/line 1: 'Bad Name' is not a user name/);
+    expect(() => parse_accounts(`Bad Name:${stored}`)).toThrow(/line 1: 'Bad Name' is not a name/);
     expect(() => parse_accounts("user:plain")).toThrow(/line 1 does not hold a hash/);
     expect(() => parse_accounts(`user:${stored}\nuser:${stored}`)).toThrow(/line 2 names 'user' a second time/);
   });
 
-  it("names the app's variable when the file is unset or holds nobody", () => {
+  it("takes the owner's password from the first entry, warning that the others are ignored", () => {
+    const first = hash_password("one");
+    const second = hash_password("two");
+    const warnings: string[] = [];
+
+    expect(owner_password(`# owner\nroot:${first}\nvera:${second}\n`, "accounts", "admin", (message) => warnings.push(message))).toEqual({ hash: first, identity: "root" });
+    expect(warnings).toEqual(["accounts names 2 accounts, but an install has one owner: signing in with the first, 'root', and ignoring 'vera'."]);
+    expect(owner_password(`${first}\n`, "accounts", "admin", (message) => warnings.push(message))).toEqual({ hash: first, identity: "admin" });
+    expect(owner_password("# nothing\n")).toBeNull();
+    expect(warnings).toHaveLength(1);
+  });
+
+  it("names the app's variable when the file is unset or holds no password", () => {
     const empty = join(mkdtempSync(join(tmpdir(), "x-libs-accounts-")), "empty");
     writeFileSync(empty, "# nobody yet\n");
 
-    expect(() => load_accounts("X_TEST_ACCOUNTS_FILE", "")).toThrow(/^X_TEST_ACCOUNTS_FILE is not set/);
-    expect(() => load_accounts("X_TEST_ACCOUNTS_FILE", empty)).toThrow(/holds no users/);
+    expect(() => load_owner_password("X_TEST_ACCOUNTS_FILE", "")).toThrow(/^X_TEST_ACCOUNTS_FILE is not set/);
+    expect(() => load_owner_password("X_TEST_ACCOUNTS_FILE", empty)).toThrow(/holds no password/);
   });
 
-  it("replaces a user's own line, and a bare hash for admin, keeping the rest", () => {
-    const old_admin = hash_password("old");
-    const user = hash_password("user");
-
-    const text = set_account(`${old_admin}\nuser:${user}\n`, "admin", "scrypt$new$hash");
-
-    expect(text).toBe(`user:${user}\nadmin:scrypt$new$hash\n`);
-    expect(set_account("", "user", "scrypt$a$b")).toBe("user:scrypt$a$b\n");
+  it("writes the owner's password alone, bare or under a name", () => {
+    expect(owner_password_text("scrypt$a$b")).toBe("scrypt$a$b\n");
+    expect(owner_password_text("scrypt$a$b", "root")).toBe("root:scrypt$a$b\n");
   });
 });
 

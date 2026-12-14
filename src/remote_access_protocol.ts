@@ -37,9 +37,9 @@ export function read_remote_access(saved: unknown, default_port: number): Remote
 }
 
 // Why the settings cannot be used as they are, or "" when they can.
-export function remote_access_problem(settings: RemoteAccessSettings, admins: string[]): string {
+export function remote_access_problem(settings: RemoteAccessSettings, has_password: boolean): string {
   if (!settings.enabled) return "";
-  if (admins.length === 0) return "Add an admin first, so a device has someone to sign in as.";
+  if (!has_password) return "Set the owner password first, so a device can sign in.";
   if ((settings.certificate_file === "") !== (settings.key_file === "")) return "Give both the certificate and its key, or neither.";
   return "";
 }
@@ -48,8 +48,8 @@ export function remote_access_problem(settings: RemoteAccessSettings, admins: st
 
 export interface RemoteAccessStatus {
   settings: RemoteAccessSettings;
-  // The names that sign in from other devices as admins.
-  admins: string[];
+  // Whether the owner's password is set, with which other devices sign in.
+  has_password: boolean;
   // The address other devices reach, such as https://0.0.0.0:7760, or "" while not listening.
   listening: string;
   // Why it is not listening though turned on; "" otherwise.
@@ -60,12 +60,11 @@ export interface RemoteAccessStatus {
 export interface RemoteAccessMethods {
   get_remote_access: () => RemoteAccessStatus;
   set_remote_access: (settings: RemoteAccessSettings) => Promise<RemoteAccessStatus>;
-  // Adds an admin or changes their password.
-  set_remote_admin: (name: string, password: string) => Promise<RemoteAccessStatus>;
-  remove_remote_admin: (name: string) => Promise<RemoteAccessStatus>;
+  // Sets the owner's password, or changes it.
+  set_remote_password: (password: string) => Promise<RemoteAccessStatus>;
 }
 
-export const remote_access_method_names = ["get_remote_access", "set_remote_access", "set_remote_admin", "remove_remote_admin"] as const satisfies readonly (keyof RemoteAccessMethods)[];
+export const remote_access_method_names = ["get_remote_access", "set_remote_access", "set_remote_password"] as const satisfies readonly (keyof RemoteAccessMethods)[];
 
 // The calls as a page makes them, each answering later.
 export type RemoteAccessClient = { [Name in keyof RemoteAccessMethods]: (...args: Parameters<RemoteAccessMethods[Name]>) => Promise<Awaited<ReturnType<RemoteAccessMethods[Name]>>> };

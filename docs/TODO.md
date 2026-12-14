@@ -158,13 +158,12 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 
 ## Settings, History and Users in Settings (Application Standard, 2026-11-13)
 
-The standard now gives every app a Settings page (`SettingsPage`) and a History page, puts Users and Tokens in Settings
-through `users_settings` (X-Libs 0.41.0) rather than a Users page or row, and asks every app to sync where it can. Apps
-that do not yet:
+The standard now gives every app a Settings page (`SettingsPage`) and a History page, and asks every app to sync where
+it can. Users went with the one-owner change (`users_settings` and `UsersView` are gone), so an app's own Users page
+goes too. Apps that do not yet:
 
-- X-Backups: no Settings page in `src/`; Users is a page and a sidebar row (`src/web/main.tsx`, `src/web/views/users.tsx`). History is left out in its README (items come from config); no sync (server, agent and web only).
-- X-Budget: Users sits at the foot of Your account (`src/web/App.tsx`); move it to `users_settings`.
-- X-Fitness: Users sits at the foot of Your account, the base's account page; move it to `users_settings`.
+- X-Backups: no Settings page in `src/`; Users is a page and a sidebar row (`src/web/main.tsx`, `src/web/views/users.tsx`), which goes with its roles. History is left out in its README (items come from config); no sync (server, agent and web only).
+- X-Budget: Users sits at the foot of Your account (`src/web/App.tsx`); remove it.
 - X-Music: no sync (Electron only, no server).
 - X-Nix: History is left out in its README (a log; items from config); no sync.
 - X-Stream: Settings does not use `SettingsPage` (`src/pages/Settings/Settings.tsx`); its playlist versions have no History page of their own (`/history` is watch history); no X-App sync.

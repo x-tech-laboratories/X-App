@@ -10,7 +10,7 @@ async function build(options: { tries_allowed?: number; password_hashes?: Passwo
   app = fastify();
   register_error_replies(app, { format: "json" });
   await register_password_sign_in(app, {
-    accounts: new Map([["ada", hash_password("right")]]), cookie_name: "x_test_session", open_paths: ["/api/health"], ...options,
+    password_hash: hash_password("right"), cookie_name: "x_test_session", open_paths: ["/api/health"], ...options,
   });
   app.get("/api/things", async () => ({ things: [] }));
   app.get("/api/health", async () => ({ ok: true }));
@@ -18,8 +18,8 @@ async function build(options: { tries_allowed?: number; password_hashes?: Passwo
   return app;
 }
 
-function log_in(name: string, password: string) {
-  return app.inject({ method: "POST", url: "/api/login", payload: { name, password } });
+function log_in(password: string, remoteAddress = "127.0.0.1") {
+  return app.inject({ method: "POST", url: "/api/login", payload: { password }, remoteAddress });
 }
 
 function session_cookie(response: Awaited<ReturnType<typeof log_in>>): string {
@@ -42,32 +42,30 @@ describe("password sign-in", () => {
     expect((await app.inject({ method: "GET", url: "/" })).statusCode).toBe(200);
   });
 
-  it("opens a session for the right name and password, whatever the name's case", async () => {
+  it("opens a session for the owner's password, with no name asked", async () => {
     await build();
 
-    const login = await log_in(" Ada ", "right");
+    const login = await log_in("right");
     const cookie = session_cookie(login);
     const me = await app.inject({ method: "GET", url: "/api/me", headers: { cookie } });
 
     expect(login.statusCode).toBe(204);
-    expect(me.json()).toEqual({ logged_in: true, name: "ada" });
+    expect(me.json()).toEqual({ logged_in: true });
     expect((await app.inject({ method: "GET", url: "/api/things", headers: { cookie } })).statusCode).toBe(200);
   });
 
-  it("refuses a wrong password and an unknown name alike", async () => {
+  it("refuses a wrong password", async () => {
     await build();
 
-    const wrong = await log_in("ada", "wrong");
-    const unknown = await log_in("bob", "right");
+    const wrong = await log_in("wrong");
 
     expect(wrong.statusCode).toBe(401);
-    expect(unknown.statusCode).toBe(401);
-    expect(wrong.json()).toEqual(unknown.json());
+    expect(wrong.json()).toEqual({ error: "Wrong password." });
   });
 
   it("ends the session at logout", async () => {
     await build();
-    const cookie = session_cookie(await log_in("ada", "right"));
+    const cookie = session_cookie(await log_in("right"));
 
     await app.inject({ method: "POST", url: "/api/logout", headers: { cookie } });
 
@@ -77,23 +75,22 @@ describe("password sign-in", () => {
   it("makes an address wait after too many tries", async () => {
     await build({ tries_allowed: 2 });
 
-    await log_in("ada", "wrong");
-    await log_in("ada", "wrong");
-    const third = await log_in("ada", "right");
+    await log_in("wrong");
+    await log_in("wrong");
+    const third = await log_in("right");
 
     expect(third.statusCode).toBe(429);
     expect(third.json()).toEqual({ error: "Too many tries; wait a few minutes." });
   });
 
-  it("makes an address that gives a new name each time wait, whatever the names", async () => {
+  it("counts tries per address", async () => {
     await build({ tries_allowed: 3 });
-    const from = (name: string, remoteAddress = "10.0.0.1") => app.inject({ method: "POST", url: "/api/login", payload: { name, password: "wrong" }, remoteAddress });
 
     const statuses = [];
-    for (const name of ["one", "two", "three", "four"]) statuses.push((await from(name)).statusCode);
+    for (let index = 0; index < 4; index += 1) statuses.push((await log_in("wrong", "10.0.0.1")).statusCode);
 
     expect(statuses).toEqual([401, 401, 401, 429]);
-    expect((await from("five", "10.0.0.2")).statusCode).toBe(401);
+    expect((await log_in("wrong", "10.0.0.2")).statusCode).toBe(401);
   });
 
   it("answers 429 with Retry-After when every password slot is taken", async () => {
@@ -107,9 +104,9 @@ describe("password sign-in", () => {
     };
     await build({ password_hashes: new PasswordHashSlots({ at_once: 1, waiting: 0, hasher }) });
 
-    const running = log_in("ada", "right");
+    const running = log_in("right");
     while (finishers.length === 0) await new Promise((settle) => setTimeout(settle, 5));
-    const refused = await log_in("bob", "wrong");
+    const refused = await log_in("wrong", "10.0.0.3");
     finishers.shift()!();
 
     expect(refused.statusCode).toBe(429);

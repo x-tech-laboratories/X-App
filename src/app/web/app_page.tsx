@@ -9,7 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
-import { AccountView, UsersView } from "../../web/react/accounts.tsx";
+import { AccountView } from "../../web/react/accounts.tsx";
 import { SyncCertificatePrompt } from "../../web/react/certificates.tsx";
 import { ConnectionSettings } from "../../web/react/connections.tsx";
 import { PageHeading } from "../../web/react/layout.tsx";
@@ -37,26 +37,15 @@ export { PageDashboardsHere } from "./page_dashboards.tsx";
 // Relative, so a server behind a proxy under a folder keeps it.
 const accounts = create_accounts_client({ base: "api" });
 
-// Signed in, in a browser: who, and how to sign out.
+// Signed in, in a browser: how, and how to sign out.
 interface Account {
   me: Me;
   refresh: () => Promise<void>;
   sign_out: () => Promise<void>;
 }
 
-// The highest role, which manages users and the server's backups.
-function is_admin(me: Me): boolean {
-  return me.role === me.roles[me.roles.length - 1];
-}
-
 function AccountPage({ account }: { account: Account }) {
-  return (
-    <>
-      <PageHeading title="Your account" subtitle={account.me.name} />
-      <AccountView client={accounts} on_change={() => void account.refresh()} />
-      {is_admin(account.me) && <UsersView client={accounts} me={account.me} />}
-    </>
-  );
+  return <AccountView client={accounts} on_change={() => void account.refresh()} />;
 }
 
 // Sync on a device that syncs, above the Shell's own theme, account and Settings rows.
@@ -196,7 +185,7 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
   });
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
   const own_view = shown ? with_dashboards(shown, rest, app.id, account ? accounts : null) : null;
-  const view = shown ? own_view : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} is_admin={account === null || is_admin(account.me)} viewer={account ? { client: accounts, me: account.me } : null} />;
+  const view = shown ? own_view : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} />;
   const framed = <Fragment key={view_key}>{view}</Fragment>;
   if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}</>;
   return (
@@ -215,7 +204,7 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
       theme={theme}
       sidebar_width={chrome.sidebar_width ?? { ...default_sidebar_width, storage_key: `${app.id}-sidebar-width` }}
       view_key={view_key}
-      user={account ? account.me.name : undefined}
+      user={account ? "Your account" : undefined}
       user_href={account ? "#/account" : undefined}
       on_logout={account ? () => void account.sign_out() : undefined}
       sidebar_foot={<SidebarFoot />}
@@ -233,7 +222,7 @@ function BrowserApp({ pages }: { pages: AppPages }) {
   const { account, refresh, sign_out } = use_account(accounts);
   // What the server lets this viewer reach is read again once they are signed in, as it was read before.
   const [reach_read, set_reach_read] = useState<string | null>(null);
-  const signed_in_as = account.state === "signed_in" ? account.me.name : null;
+  const signed_in_as = account.state === "signed_in" ? "owner" : null;
   useEffect(() => {
     if (signed_in_as === null || reach_read === signed_in_as) return;
     void (page().reread_abilities?.() ?? Promise.resolve({})).then((reach) => {

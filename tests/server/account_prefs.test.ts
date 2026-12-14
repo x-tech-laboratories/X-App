@@ -30,8 +30,8 @@ const prefs: AccountPrefsOptions = {
 
 function store(declared_tokens: DeclaredToken[] = []): AccountStore {
   return new AccountStore({
-    database: new DatabaseSync(":memory:"), app_name: "X-Test", roles: ["viewer", "admin"],
-    declared: new Map([["root", hash_password(password)]]), declared_tokens,
+    database: new DatabaseSync(":memory:"), app_name: "X-Test",
+    owner_password: { hash: hash_password(password), identity: "root" }, declared_tokens,
   });
 }
 
@@ -39,13 +39,12 @@ async function serve(accounts: AccountStore, options: Partial<AccountSignInOptio
   app = Fastify();
   await register_accounts(app, {
     accounts, cookie_name: "x_test_session", prefs,
-    needed: (method) => (method === "GET" ? "any" : { role: "admin" }),
     ...options,
   });
 }
 
-async function session_of(name: string): Promise<{ x_test_session: string }> {
-  const response = await app.inject({ method: "POST", url: "/api/login", payload: { name, password } });
+async function owner_session(): Promise<{ x_test_session: string }> {
+  const response = await app.inject({ method: "POST", url: "/api/login", payload: { password } });
   return { x_test_session: response.cookies.find((cookie) => cookie.name === "x_test_session")!.value };
 }
 
@@ -54,46 +53,36 @@ async function session_of(name: string): Promise<{ x_test_session: string }> {
 // ============================================================================
 
 describe("account preferences in the store", () => {
-  it("keeps one value per user and key, cleaned by its check, and reads it back", () => {
+  it("keeps one value per key, cleaned by its check, and reads it back", () => {
     const accounts = store();
-    const written = write_account_pref(accounts, prefs, "root", "dashboards", [" Hosts ", "Jobs"]);
+    const written = write_account_pref(accounts, prefs, "dashboards", [" Hosts ", "Jobs"]);
 
     expect(written).toEqual({ key: "dashboards", value: ["Hosts", "Jobs"], changed_epoch: expect.any(Number) });
-    expect(read_account_pref(accounts, prefs, "root", "dashboards")).toEqual(written);
-    expect(read_account_pref(accounts, prefs, "other", "dashboards")).toEqual({ key: "dashboards", value: null, changed_epoch: null });
+    expect(read_account_pref(accounts, prefs, "dashboards")).toEqual(written);
+    expect(read_account_pref(accounts, prefs, "theme")).toEqual({ key: "theme", value: null, changed_epoch: null });
   });
 
   it("refuses an unknown key, a value its check refuses and one too large", () => {
     const accounts = store();
     const small = { keys: { notes: (value: unknown) => value }, largest_bytes: 10 };
 
-    expect(() => read_account_pref(accounts, prefs, "root", "constructor")).toThrow("No preference named 'constructor'.");
-    expect(() => write_account_pref(accounts, prefs, "root", "dashboards", "Hosts")).toThrow("Dashboards are a list of names.");
-    expect(() => write_account_pref(accounts, prefs, "root", "theme", "pink")).toThrow("The preference 'theme' is not valid: pick light or dark");
-    expect(() => write_account_pref(accounts, small, "root", "notes", "far more than ten bytes")).toThrow("may take at most 10 bytes");
-    expect(() => write_account_pref(accounts, small, "root", "notes", undefined)).toThrow("has no value to keep");
+    expect(() => read_account_pref(accounts, prefs, "constructor")).toThrow("No preference named 'constructor'.");
+    expect(() => write_account_pref(accounts, prefs, "dashboards", "Hosts")).toThrow("Dashboards are a list of names.");
+    expect(() => write_account_pref(accounts, prefs, "theme", "pink")).toThrow("The preference 'theme' is not valid: pick light or dark");
+    expect(() => write_account_pref(accounts, small, "notes", "far more than ten bytes")).toThrow("may take at most 10 bytes");
+    expect(() => write_account_pref(accounts, small, "notes", undefined)).toThrow("has no value to keep");
     expect(default_largest_pref_bytes).toBe(256 * 1024);
   });
 
   it("reads a stored value that no longer passes its check as none", () => {
     const accounts = store();
-    accounts.set_pref("root", "theme", "\"sepia\"");
-    accounts.set_pref("root", "dashboards", "not json{");
+    accounts.set_pref("theme", "\"sepia\"");
+    accounts.set_pref("dashboards", "not json{");
 
-    expect(read_account_pref(accounts, prefs, "root", "theme").value).toBeNull();
-    expect(read_account_pref(accounts, prefs, "root", "dashboards").changed_epoch).toBeNull();
+    expect(read_account_pref(accounts, prefs, "theme").value).toBeNull();
+    expect(read_account_pref(accounts, prefs, "dashboards").changed_epoch).toBeNull();
   });
 
-  it("removes a user's preferences with the user", () => {
-    const accounts = store();
-    accounts.create_user({ name: "vera", role: "viewer", access: null, password });
-    accounts.set_pref("vera", "theme", "\"dark\"");
-
-    accounts.delete_user("vera");
-    accounts.create_user({ name: "vera", role: "viewer", access: null, password });
-
-    expect(accounts.pref("vera", "theme")).toBeNull();
-  });
 });
 
 // ============================================================================
@@ -101,24 +90,20 @@ describe("account preferences in the store", () => {
 // ============================================================================
 
 describe("account preference routes", () => {
-  it("let any signed-in user read and write only their own", async () => {
-    const accounts = store();
-    accounts.create_user({ name: "vera", role: "viewer", access: null, password });
-    await serve(accounts);
-    const vera = await session_of("vera");
-    const root = await session_of("root");
+  it("let the owner read and write them", async () => {
+    await serve(store());
+    const root = await owner_session();
 
-    const put = await app.inject({ method: "PUT", url: "/api/account/prefs/theme", cookies: vera, payload: { value: "dark" } });
+    const put = await app.inject({ method: "PUT", url: "/api/account/prefs/theme", cookies: root, payload: { value: "dark" } });
     expect(put.statusCode).toBe(200);
     expect(put.json()).toMatchObject({ key: "theme", value: "dark" });
 
-    expect((await app.inject({ url: "/api/account/prefs/theme", cookies: vera })).json()).toMatchObject({ value: "dark" });
-    expect((await app.inject({ url: "/api/account/prefs/theme", cookies: root })).json()).toEqual({ key: "theme", value: null, changed_epoch: null });
+    expect((await app.inject({ url: "/api/account/prefs/theme", cookies: root })).json()).toMatchObject({ value: "dark" });
   });
 
   it("refuse nobody signed in, an unknown key, a bad value and a body without one", async () => {
     await serve(store());
-    const root = await session_of("root");
+    const root = await owner_session();
 
     expect((await app.inject({ url: "/api/account/prefs/theme" })).statusCode).toBe(401);
     const unknown = await app.inject({ url: "/api/account/prefs/colour", cookies: root });
@@ -131,7 +116,7 @@ describe("account preference routes", () => {
 
   it("refuse a value past the app's limit, and a body far past it before reading it", async () => {
     await serve(store(), { prefs: { keys: { notes: (value) => value }, largest_bytes: 2048 } });
-    const root = await session_of("root");
+    const root = await owner_session();
 
     const large = await app.inject({ method: "PUT", url: "/api/account/prefs/notes", cookies: root, payload: { value: "x".repeat(3000) } });
     expect([large.statusCode, large.json()]).toEqual([413, { error: "The preference 'notes' may take at most 2 KB." }]);
@@ -141,11 +126,11 @@ describe("account preference routes", () => {
 
   it("let a full token read and write, a read-only one only read, and a config token neither", async () => {
     const config_secret = "a token from the config file";
-    const accounts = store([{ name: "deploy", digest: digest(config_secret), scope: "admin", role: "admin", read_only: false, limited_to: null }]);
+    const accounts = store([{ name: "deploy", digest: digest(config_secret), scope: "admin", signs_in: true, read_only: false, limited_to: null }]);
     const config = { authorization: `Bearer ${config_secret}` };
     await serve(accounts);
-    const full = { authorization: `Bearer ${accounts.create_token("root", { name: "laptop", read_only: false, kind: "device" }).token}` };
-    const reader = { authorization: `Bearer ${accounts.create_token("root", { name: "script", read_only: true }).token}` };
+    const full = { authorization: `Bearer ${accounts.create_token({ name: "laptop", read_only: false, kind: "device" }).token}` };
+    const reader = { authorization: `Bearer ${accounts.create_token({ name: "script", read_only: true }).token}` };
 
     expect((await app.inject({ method: "PUT", url: "/api/account/prefs/theme", headers: full, payload: { value: "light" } })).statusCode).toBe(200);
     expect((await app.inject({ url: "/api/account/prefs/theme", headers: reader })).json()).toMatchObject({ value: "light" });
@@ -159,7 +144,7 @@ describe("account preference routes", () => {
   it("leave the account routes to tokens closed when no preferences are given", async () => {
     const accounts = store();
     await serve(accounts, { prefs: null });
-    const full = { authorization: `Bearer ${accounts.create_token("root", { name: "laptop", read_only: false, kind: "device" }).token}` };
+    const full = { authorization: `Bearer ${accounts.create_token({ name: "laptop", read_only: false, kind: "device" }).token}` };
 
     expect((await app.inject({ url: "/api/account/prefs/theme", headers: full })).statusCode).toBe(403);
   });

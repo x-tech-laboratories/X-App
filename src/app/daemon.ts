@@ -139,7 +139,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 
   // This computer's own AI clients reach the host tables too, as callers from elsewhere do, so what only this
   // computer's user may change stays refused.
-  const local_tools = mcp_tools(app, { kind: "desktop", from_network: true, is_admin: () => true, has_role: () => true }, services_now, opened.database, () => changes.announce_change());
+  const local_tools = mcp_tools(app, { kind: "desktop", from_network: true, is_admin: () => true }, services_now, opened.database, () => changes.announce_change());
 
   // Off until turned on in Settings; a change made through it reaches the open windows and syncs like any other.
   const local_mcp: LocalMcp | null = app.local_mcp
@@ -188,16 +188,16 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // The daemon runs as out/main/daemon.js, beside the desktop app's built page.
   const web_folder = options.web_folder ?? join(dirname(process.argv[1] ?? "."), "../renderer");
 
-  // Off until turned on; then other devices sign in as an admin this computer added and reach the same calls and the
-  // host tables but those kept to this computer.
+  // Off until turned on; then other devices sign in with the owner's password this computer set and reach the same calls
+  // and the host tables but those kept to this computer.
   const remote: RemoteAccess | null = accounts_database
     ? create_remote_access({
         profile,
         default_port: app.ports.server,
-        build: (admins, https) =>
+        build: (password, https) =>
           build_server(app, {
             database: opened.database,
-            accounts: new AccountStore({ database: accounts_database, app_name: app.name, declared: admins, ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}), ...(app.check_access ? { check_access: app.check_access } : {}) }),
+            accounts: new AccountStore({ database: accounts_database, app_name: app.name, owner_password: password, ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}) }),
             web_folder,
             changes,
             backup_methods: opened.backup_methods,
@@ -230,7 +230,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       register_call_table(api, "/daemon", daemon_methods, { is_read_only, on_change: tell_others });
       if (remote) register_call_table(api, "/remote", remote.methods, { is_read_only });
       // This computer's own window reaches every host table, those kept to it included.
-      const reach: HostReach = { kind: "desktop", from_network: false, is_admin: () => true, has_role: () => true };
+      const reach: HostReach = { kind: "desktop", from_network: false, is_admin: () => true };
       register_host_tables(api, app, reach, services_now, changes);
       if (files) register_synced_files(api, files);
     },

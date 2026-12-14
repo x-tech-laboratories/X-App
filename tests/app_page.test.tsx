@@ -46,7 +46,7 @@ function browser_page(me: object | null): void {
   set_page_api({ host: "web", calls, device: null, backups: null, on_change: () => () => undefined });
 }
 
-const admin = { name: "admin", role: "admin", roles: ["user", "admin"], access: null, via: "session", read_only: false };
+const admin = { via: "session", read_only: false, totp_enabled: false, source: "declared", has_password: true };
 
 // ============================================================================
 // Pages
@@ -274,34 +274,13 @@ describe("app page", () => {
     expect((await screen.findAllByRole("heading", { name: "Your account" })).length).toBeGreaterThan(0);
   });
 
-  it("gives a signed-in admin the server's users and tokens in Settings, and nobody else", async () => {
+  it("shows no Users in Settings, as an install has one owner", async () => {
     browser_page(admin);
     window.location.hash = "/settings";
     render(<AppView pages={pages} />);
-    expect(await screen.findByRole("heading", { name: "Tokens" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add user" })).toBeTruthy();
-    cleanup();
-
-    browser_page({ ...admin, name: "ula", role: "user" });
-    render(<AppView pages={pages} />);
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Tokens" })).toBeNull();
-    window.location.hash = "";
-  });
-
-  it("shows each user's access in the app's own words, and lets an admin pick it with the app's editor", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
-      if (path.endsWith("/me")) return new Response(JSON.stringify(admin), { status: 200 });
-      if (path.endsWith("/users")) return new Response(JSON.stringify([{ name: "reader", role: "user", access: ["work"], has_password: true, source: "page", totp_enabled: false, created_epoch: 0 }]), { status: 200 });
-      return new Response("[]", { status: 200 });
-    }));
-    set_page_api({ host: "web", calls, device: null, backups: null, on_change: () => () => undefined });
-    window.location.hash = "/settings";
-    const NotebookPicker = () => <p>Notebook picker</p>;
-
-    render(<AppView pages={{ ...pages, access_text: (access) => (Array.isArray(access) ? `notebooks ${access.join(", ")}` : "everything"), access_editor: NotebookPicker }} />);
-
-    expect(await screen.findByText("notebooks work")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Users" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add user" })).toBeNull();
     window.location.hash = "";
   });
 

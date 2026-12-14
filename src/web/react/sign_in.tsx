@@ -1,5 +1,5 @@
-// Signing in on the page: the form every app with accounts shows (name, password, the second factor when asked for,
-// "Keep me signed in" and single sign-on), and the account the page is signed in as, lost whenever a request anywhere
+// Signing in on the page: the form every app with a sign-in shows (the owner's password, the second factor when asked
+// for, "Keep me signed in" and single sign-on), and how the page is signed in, lost whenever a request anywhere
 // throws LoginNeeded. It pairs with server/account_sign_in through web/accounts.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -64,7 +64,6 @@ interface SignInFormProps {
 }
 
 export function SignInForm({ client, title, icon, on_signed_in }: SignInFormProps) {
-  const name = useRef<HTMLInputElement>(null);
   const password = useRef<HTMLInputElement>(null);
   const code = useRef<HTMLInputElement>(null);
   const [remember, set_remember] = useState(false);
@@ -76,7 +75,7 @@ export function SignInForm({ client, title, icon, on_signed_in }: SignInFormProp
 
   useEffect(() => {
     document.title = `Sign in · ${title}`;
-    name.current?.focus();
+    password.current?.focus();
     client.info().then(set_info, () => {});
   }, [client, title]);
 
@@ -89,7 +88,7 @@ export function SignInForm({ client, title, icon, on_signed_in }: SignInFormProp
     set_busy(true);
     set_message("");
     try {
-      await client.sign_in({ name: name.current!.value, password: password.current!.value, code: asks_code ? code.current!.value : undefined, remember });
+      await client.sign_in({ password: password.current!.value, code: asks_code ? code.current!.value : undefined, remember });
       if (location.hash.includes("sign_in_error=")) history.replaceState(null, "", location.pathname + "#/");
       await on_signed_in();
     } catch (error) {
@@ -110,10 +109,6 @@ export function SignInForm({ client, title, icon, on_signed_in }: SignInFormProp
     <form className="login" onSubmit={(event) => void submit(event)}>
       <div className="login-brand">{icon && <img src={icon} alt="" width={96} height={96} />}<h1>{title}</h1></div>
       {passwords && <>
-        <label className="field">
-          <span className="field-label">User name</span>
-          <input ref={name} type="text" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required />
-        </label>
         <label className="field">
           <span className="field-label">Password</span>
           <input ref={password} type="password" name="password" autoComplete="current-password" required />

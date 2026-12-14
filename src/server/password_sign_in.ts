@@ -1,7 +1,6 @@
-// Signing in by name and password: the names and hashes come from an accounts file, a right pair opens a session the
-// server keeps, and every API path but the open ones needs it. A wrong name takes as long to refuse as a wrong password,
-// an address gets a few tries whatever names it gives before it waits, passwords are hashed off the main thread a few at
-// a time, and a restart signs everyone out.
+// Signing in with the owner's password: its hash comes from the accounts file, the right password opens a session the
+// server keeps, and every API path but the open ones needs it. An address gets a few tries before it waits, passwords
+// are hashed off the main thread a few at a time, and a restart signs everyone out.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -13,20 +12,21 @@ import fastify_session from "@fastify/session";
 import type { FastifyInstance } from "fastify";
 
 import { too_many_tries_text } from "./attempt_limit.ts";
-import { hash_password, PasswordHashesBusy, shared_password_hashes, type Accounts, type PasswordHashSlots } from "./passwords.ts";
+import { PasswordHashesBusy, shared_password_hashes, type PasswordHashSlots } from "./passwords.ts";
 import { register_sign_in_guard } from "./sign_in.ts";
 
 declare module "fastify" {
   interface Session {
-    // The account the session is signed in as.
-    name?: string;
+    // Whether the session is signed in.
+    signed_in?: boolean;
   }
 }
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 export interface PasswordSignInOptions {
-  accounts: Accounts;
+  // The owner's password hash, such as `load_owner_password(...).hash`.
+  password_hash: string;
   // The session cookie's name, such as "x_nix_session".
   cookie_name: string;
   // How long a session lasts; twelve hours unless set.
@@ -46,12 +46,9 @@ export interface PasswordSignInOptions {
 
 const default_lifetime_in_milliseconds = 12 * 60 * 60 * 1000;
 
-// An unknown name is checked against this hash, so it takes as long to refuse as a wrong password.
-const stand_in_hash = hash_password(randomBytes(16).toString("hex"));
-
 // ── Registration ─────────────────────────────────────────────────────────────
 
-// POST <prefix>/login takes { name, password }, POST <prefix>/logout ends the session, GET <prefix>/me names who is in.
+// POST <prefix>/login takes { password }, POST <prefix>/logout ends the session, GET <prefix>/me says the owner is in.
 export async function register_password_sign_in(app: FastifyInstance, options: PasswordSignInOptions): Promise<void> {
   const prefix = options.api_prefix ?? "/api";
   const login_path = `${prefix}/login`;
@@ -71,7 +68,7 @@ export async function register_password_sign_in(app: FastifyInstance, options: P
 
   // The page loads without a session and signs in itself, so only API calls are turned away.
   register_sign_in_guard(app, {
-    is_signed_in: (request) => request.session.name !== undefined,
+    is_signed_in: (request) => request.session.signed_in === true,
     api_prefix: `${prefix}/`,
     login_path: null,
     refusal: "json",
@@ -79,23 +76,21 @@ export async function register_password_sign_in(app: FastifyInstance, options: P
     open_paths: [login_path, ...(options.open_paths ?? [])],
   });
 
-  app.post<{ Body: { name?: unknown; password?: unknown } }>(login_path, {
+  app.post<{ Body: { password?: unknown } }>(login_path, {
     config: { rateLimit: { max: options.tries_allowed ?? 5, timeWindow: options.try_window ?? "5 minutes" } },
   }, async (request, reply) => {
-    const name = typeof request.body?.name === "string" ? request.body.name.trim().toLowerCase() : "";
     const password = request.body?.password;
-    const stored = options.accounts.get(name);
     let matches = false;
     try {
-      matches = typeof password === "string" && await password_hashes.verify(password, stored ?? stand_in_hash);
+      matches = typeof password === "string" && await password_hashes.verify(password, options.password_hash);
     } catch (error) {
       if (!(error instanceof PasswordHashesBusy)) throw error;
       return reply.code(429).header("retry-after", String(error.retry_after_seconds)).send({ error: error.message });
     }
-    if (stored === undefined || !matches) return reply.code(401).send({ error: "Wrong name or password." });
+    if (!matches) return reply.code(401).send({ error: "Wrong password." });
     // A fresh session id at login, so one handed out before it cannot ride along.
     await request.session.regenerate();
-    request.session.name = name;
+    request.session.signed_in = true;
     return reply.code(204).send();
   });
 
@@ -104,5 +99,5 @@ export async function register_password_sign_in(app: FastifyInstance, options: P
     return reply.code(204).send();
   });
 
-  app.get(`${prefix}/me`, async (request) => ({ logged_in: true, name: request.session.name }));
+  app.get(`${prefix}/me`, async () => ({ logged_in: true }));
 }

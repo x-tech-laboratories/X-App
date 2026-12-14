@@ -13,10 +13,10 @@ function recording() {
 }
 
 describe("the accounts client", () => {
-  it("reaches each account and user route under its base, names escaped", async () => {
+  it("reaches each account route under its base, with no user name", async () => {
     const { sent, fetch } = recording();
     const client = create_accounts_client({ base: "https://server.example/api/", fetch });
-    await client.sign_in_device({ name: "ana", password: "word", device: "Phone" });
+    await client.sign_in_device({ password: "word", device: "Phone" });
     await client.sign_out();
     await client.change_password("old", "new");
     await client.start_totp();
@@ -30,17 +30,9 @@ describe("the accounts client", () => {
     await client.create_token("ci", false, "read", 30);
     await client.token_scopes();
     await client.delete_own_token(7);
-    await client.users();
-    await client.create_user({ name: "bo", role: "user" } as never);
-    await client.update_user("bo b", { role: "admin" } as never);
-    await client.delete_user("bo b");
-    await client.reset_totp("bo");
-    await client.sign_user_out("bo");
-    await client.all_tokens();
-    await client.delete_token(9);
     const base = "https://server.example/api";
     expect(sent.map((line) => line.replace(base, ""))).toEqual([
-      'POST /login {"name":"ana","password":"word","device":"Phone"}',
+      'POST /login {"password":"word","device":"Phone"}',
       "POST /logout",
       'PUT /account/password {"current":"old","next":"new"}',
       "POST /account/totp/start {}",
@@ -54,14 +46,6 @@ describe("the accounts client", () => {
       'POST /account/tokens {"name":"ci","read_only":false,"scope":"read","days":30}',
       "GET /account/token_scopes",
       "DELETE /account/tokens/7",
-      "GET /users",
-      'POST /users {"name":"bo","role":"user"}',
-      'PUT /users/bo%20b {"role":"admin"}',
-      "DELETE /users/bo%20b",
-      "POST /users/bo/totp/reset {}",
-      "DELETE /users/bo/sessions",
-      "GET /tokens",
-      "DELETE /tokens/9",
     ]);
   });
 });

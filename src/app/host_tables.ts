@@ -22,17 +22,8 @@ export interface HostReach {
   kind: HostKind;
   // True on the web server and a daemon other devices connect to; false on the daemon's own socket.
   from_network: boolean;
-  // Whether the request comes from someone holding the top role; always true on the socket.
+  // Whether the request comes from the owner, which anyone signed in is; always true on the socket.
   is_admin: (request: FastifyRequest) => boolean;
-  // Whether the one asking holds the role given or a more able one; always true on the socket.
-  has_role: (request: FastifyRequest, role: string) => boolean;
-}
-
-// Why the one asking may not make a call of a table's that needs a role of its own, or null when they may.
-function role_refusal(table: HostTable, reach: HostReach, method: string, request: FastifyRequest | undefined): string | null {
-  const role = table.needs?.(method);
-  if (!role || !request || reach.has_role(request, role)) return null;
-  return `${method} needs the ${role} role.`;
 }
 
 // Runs a route table's call as its route, inside the server, as the one asking, so their sign-in and the route's own
@@ -68,9 +59,7 @@ export function register_host_tables(api: FastifyInstance, app: App, reach: Host
     api.post<{ Params: { method: string } }>(`/${name}/:method`, async (request, reply) => {
       const { method } = request.params;
       if (!Object.hasOwn(table.api, method)) return send_text(reply, 404, `no call named ${method}`);
-      if (reach.from_network && table.network !== "any" && !reach.is_admin(request)) return send_text(reply, 403, `${method} needs an admin.`);
-      const refusal = reach.from_network ? role_refusal(table, reach, method, request) : null;
-      if (refusal) return send_text(reply, 403, refusal);
+      if (reach.from_network && table.network !== "any" && !reach.is_admin(request)) return send_text(reply, 403, `${method} needs the owner.`);
       const methods = route_of(table, method) ? null : served_methods(services, name, reach.from_network);
       if (!route_of(table, method) && (!methods || typeof methods[method] !== "function")) return send_text(reply, 503, `${app.name} is still starting; try ${method} again in a moment.`);
       const body: unknown = request.body ?? [];
@@ -118,9 +107,7 @@ export function mcp_tools(app: App, reach: HostReach, services: () => HostServic
     call: async (method, args, request) => {
       const name = names.find((each) => Object.hasOwn(app.host_tables[each]!.api, method));
       if (name === undefined) return app.mcp.call(database, announce, method, args);
-      if (app.host_tables[name]!.network !== "any" && request && !reach.is_admin(request)) throw new Error(`${method} needs an admin's token`);
-      const refusal = role_refusal(app.host_tables[name]!, reach, method, request);
-      if (refusal) throw new Error(refusal);
+      if (app.host_tables[name]!.network !== "any" && request && !reach.is_admin(request)) throw new Error(`${method} needs the owner's token`);
       if (route_of(app.host_tables[name]!, method)) {
         if (!request) throw new Error(`${method} is answered only on the server.`);
         return run_route(app.host_tables[name]!, method, args, request);

@@ -1,9 +1,9 @@
-// Who may sign in and what each may do, kept in the app's SQLite database: users with a role and the app's own access
-// rules, their second factor, the sessions they are signed in with, the tokens their devices and scripts use, and each
-// user's own preferences as JSON text by key.
+// The install's one owner, kept in the app's SQLite database: their second factor, the sessions they are signed in
+// with, the tokens their devices and programs use, and their preferences as JSON text by key. Every install of an X-app
+// belongs to one person, so there are no user names or roles; a token limits what a program may do, not who it is.
 //
-// Users named in the accounts file are declared: they hold the highest role, and the page cannot change their role or
-// password, only their second factor. Every other user lives in the database and is managed from the page.
+// The owner's password comes from the accounts file, which the page cannot change; without one it is the password kept
+// in the database. An older install's several accounts become the owner's once, as `keep_one_owner` says.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -11,7 +11,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { migrate, type SqlDatabase, type SqlValue } from "../sql.ts";
 import { AttemptLimit, too_many_tries_text } from "./attempt_limit.ts";
-import { account_name_pattern, hash_password, shared_password_hashes, verify_password, type Accounts, type PasswordHashSlots } from "./passwords.ts";
+import { hash_password, shared_password_hashes, verify_password, type OwnerPassword, type PasswordHashSlots } from "./passwords.ts";
 import { match_declared_token, type DeclaredToken } from "./declared_tokens.ts";
 import { matching_step, new_secret, otpauth_uri } from "./totp.ts";
 import type { TokenKind } from "./viewers.ts";
@@ -20,20 +20,16 @@ export type { TokenKind };
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export interface User {
-  name: string;
-  role: string;
-  // The app's own rules for what the user reaches, or null for everything.
-  access: unknown;
+// The owner as the account page shows them.
+export interface Owner {
   totp_enabled: boolean;
   has_password: boolean;
+  // Where the password comes from: the accounts file, which the page cannot change, or the page.
   source: "declared" | "page";
-  created_epoch: number;
 }
 
 export interface SessionInfo {
   id: number;
-  name: string;
   // Whether "Keep me signed in" was ticked.
   remember: boolean;
   // What signed in, such as the browser.
@@ -47,8 +43,7 @@ export interface SessionInfo {
 export interface Token {
   id: number;
   name: string;
-  owner: string;
-  // A device's token may make what only the user may change; a program's may not.
+  // A device's token may make what only the owner may change; a program's may not.
   kind: TokenKind;
   // A read-only token can only make GET requests.
   read_only: boolean;
@@ -79,7 +74,7 @@ export interface TokenScopeInfo {
   calls: string[];
 }
 
-// One of a user's preferences as stored, its value still JSON text.
+// One of the owner's preferences as stored, its value still JSON text.
 export interface StoredPref {
   key: string;
   value: string;
@@ -99,24 +94,9 @@ export class AccountError extends Error {
   }
 }
 
-// A new user as a form sends it, checked by the store.
-export interface NewUserFields {
-  name: unknown;
-  role: unknown;
-  access: unknown;
-  password: unknown;
-}
-
-// The changes to a user as a form sends them, each left as it was when missing, and the password when empty too.
-export interface UserChanges {
-  role?: unknown;
-  access?: unknown;
-  password?: unknown;
-}
-
-// What a sign-in check found: the user when all matched, whether a code is asked for, and the wait after too many wrong codes.
+// What a sign-in check found: the owner when all matched, whether a code is asked for, and the wait after too many wrong codes.
 export interface SignInCheck {
-  user: User | null;
+  owner: Owner | null;
   needs_code: boolean;
   retry_after_seconds?: number;
 }
@@ -125,23 +105,19 @@ export interface AccountStoreOptions {
   database: SqlDatabase;
   // The app's name, shown in authenticator apps.
   app_name: string;
-  // The roles from least to most able; ["user", "admin"] unless set.
-  roles?: readonly string[];
-  // The users from the accounts file, who hold the highest role.
-  declared?: Accounts;
-  // Checks the app's access rules for a user, throwing AccountError when they are wrong; only null is accepted unless set.
-  check_access?: (value: unknown) => unknown;
+  // The owner's password from the accounts file, which the page cannot change; the one kept in the database unless set.
+  owner_password?: OwnerPassword | null;
   // What a token starts with, so it can be recognised; "xt" unless set.
   token_prefix?: string;
   // The fewest characters a password may have; 12 unless set.
   shortest_password?: number;
   // Tokens from the app's config, read by `read_declared_tokens`, which no page can list or revoke.
   declared_tokens?: readonly DeclaredToken[];
-  // The narrower tokens a user may make, by id, such as { add_items: { label: "Add items", calls: ["add_item"] } }.
+  // The narrower tokens the owner may make, by id, such as { add_items: { label: "Add items", calls: ["add_item"] } }.
   token_scopes?: Record<string, TokenScope>;
   // The most days a token lasts, which is also how long one lasts when made without its own; null, the default, allows tokens that never end.
   longest_token_days?: number | null;
-  // How many wrong codes, and apart from those wrong current passwords, one user may send before waiting; 5 in 300 seconds unless set.
+  // How many wrong codes, and apart from those wrong current passwords, may be sent before waiting; 5 in 300 seconds unless set.
   secret_tries_allowed?: number;
   secret_try_window_seconds?: number;
   // Where the request handlers' password hashes run; the process's `shared_password_hashes` unless set.
@@ -153,7 +129,9 @@ export interface AccountStoreOptions {
 const recovery_code_count = 8;
 const default_secret_tries_allowed = 5;
 const default_secret_try_window_seconds = 5 * 60;
-const default_roles = ["user", "admin"] as const;
+
+// The name the owner's rows are kept under, in tables whose rows an older version kept per user.
+export const owner_name = "owner";
 
 // A session's last-seen time is written at most this often.
 const seen_interval_in_seconds = 60;
@@ -253,14 +231,52 @@ export function move_accounts(from: SqlDatabase, to: SqlDatabase): boolean {
   return true;
 }
 
+// ── One owner ────────────────────────────────────────────────────────────────
+
+// Makes an older install's accounts the one owner's, once and idempotently: the account the accounts file names
+// (declared_name) is kept, failing that the oldest admin made on the page, failing that the oldest account. Its rows
+// are renamed to `owner_name`, and every other account goes with its sessions, tokens and preferences. Answers the name
+// kept, or null when there was nothing to change.
+export function keep_one_owner(database: SqlDatabase, declared_name: string | null): string | null {
+  const names = new Set((database.prepare(`
+    SELECT name FROM account_users UNION SELECT name FROM account_sessions UNION SELECT owner FROM account_tokens UNION SELECT name FROM account_prefs
+  `).all() as { name: string }[]).map((row) => row.name));
+  names.delete(owner_name);
+  if (names.size === 0) return null;
+  const has_owner = database.prepare("SELECT 1 FROM account_users WHERE name = ?").get(owner_name) !== undefined;
+  const oldest_admin = database.prepare("SELECT name FROM account_users ORDER BY role = 'admin' DESC, created_epoch, name LIMIT 1").get() as { name: string } | undefined;
+  const kept = has_owner ? owner_name : declared_name !== null && names.has(declared_name) ? declared_name : oldest_admin?.name ?? null;
+  database.exec("BEGIN");
+  try {
+    const others = [...names].filter((name) => name !== kept);
+    for (const name of others) {
+      database.prepare("DELETE FROM account_users WHERE name = ?").run(name);
+      database.prepare("DELETE FROM account_sessions WHERE name = ?").run(name);
+      database.prepare("DELETE FROM account_tokens WHERE owner = ?").run(name);
+      database.prepare("DELETE FROM account_prefs WHERE name = ?").run(name);
+    }
+    if (kept !== null && kept !== owner_name) {
+      database.prepare("DELETE FROM account_users WHERE name = ?").run(owner_name);
+      database.prepare("DELETE FROM account_prefs WHERE name = ?").run(owner_name);
+      database.prepare("UPDATE account_users SET name = ?, role = ?, access = NULL WHERE name = ?").run(owner_name, owner_name, kept);
+      database.prepare("UPDATE account_sessions SET name = ? WHERE name = ?").run(owner_name, kept);
+      database.prepare("UPDATE account_tokens SET owner = ? WHERE owner = ?").run(owner_name, kept);
+      database.prepare("UPDATE account_prefs SET name = ? WHERE name = ?").run(owner_name, kept);
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+  return kept;
+}
+
 // ── Store ────────────────────────────────────────────────────────────────────
 
 export class AccountStore {
   readonly app_name: string;
-  readonly roles: readonly string[];
   private readonly database: SqlDatabase;
-  private readonly declared: Accounts;
-  private readonly check_access: (value: unknown) => unknown;
+  private readonly declared: OwnerPassword | null;
   private readonly token_prefix: string;
   private readonly shortest_password: number;
   private declared_token_list: readonly DeclaredToken[];
@@ -277,197 +293,103 @@ export class AccountStore {
     this.password_hashes = options.password_hashes ?? shared_password_hashes;
     this.database = options.database;
     this.app_name = options.app_name;
-    this.roles = options.roles ?? default_roles;
-    this.declared = options.declared ?? new Map();
-    // An app's own check may throw a plain Error, such as one defined beside its page; it is refused as an account error.
-    const check = options.check_access ?? only_everything;
-    this.check_access = (value) => {
-      try {
-        return check(value);
-      } catch (error) {
-        throw error instanceof AccountError ? error : new AccountError(error instanceof Error ? error.message : String(error));
-      }
-    };
+    this.declared = options.owner_password ?? null;
     this.token_prefix = options.token_prefix ?? "xt";
     this.shortest_password = options.shortest_password ?? 12;
     this.declared_token_list = options.declared_tokens ?? [];
     this.scopes = options.token_scopes ?? {};
     this.longest_token_days = options.longest_token_days ?? null;
-    if (this.roles.length === 0) throw new Error("An account store needs at least one role.");
     migrate(this.database, schema, { owner: "accounts" });
+    keep_one_owner(this.database, this.declared?.identity ?? null);
   }
 
-  // The role that can do everything, which declared users hold.
-  get top_role(): string {
-    return this.roles[this.roles.length - 1]!;
+  // The name single sign-on or the trusted proxy must give to sign the owner in, from the accounts file, or null when it
+  // names none, so neither signs anyone in.
+  get identity(): string | null {
+    return this.declared?.identity ?? null;
   }
 
-  has_role(role: string, needed: string): boolean {
-    return this.roles.indexOf(role) >= this.roles.indexOf(needed);
-  }
+  // ── Owner ────────────────────────────────────────────────────────────────
 
-  // ── Users ────────────────────────────────────────────────────────────────
-
-  user(name: string): User | null {
-    const row = this.get("SELECT * FROM account_users WHERE name = ?", name);
-    if (this.declared.has(name)) {
-      return {
-        name, role: this.top_role, access: null, has_password: true, source: "declared",
-        totp_enabled: Boolean(row?.totp_secret), created_epoch: Number(row?.created_epoch ?? 0),
-      };
-    }
-    return row ? user_of(row) : null;
-  }
-
-  users(): User[] {
-    const page = this.all("SELECT * FROM account_users ORDER BY name").filter((row) => !this.declared.has(String(row.name))).map(user_of);
-    return [...[...this.declared.keys()].sort().map((name) => this.user(name)!), ...page];
+  owner(): Owner {
+    const row = this.get("SELECT * FROM account_users WHERE name = ?", owner_name);
+    return {
+      totp_enabled: Boolean(row?.totp_secret),
+      has_password: this.password_hash() !== null,
+      source: this.declared === null ? "page" : "declared",
+    };
   }
 
   // Checks the password and then any second factor, hashing on the thread, so a request handler uses `authenticate_async`.
-  authenticate(name: string, password: string, code: string | undefined): SignInCheck {
-    const stored = this.password_hash(name);
-    // A missing user still costs a hash, so timing does not tell which names exist.
+  authenticate(password: string, code: string | undefined): SignInCheck {
+    const stored = this.password_hash();
+    // No password at all still costs a hash, so timing does not tell whether one is set.
     const password_ok = verify_password(password, stored ?? stand_in_hash);
-    return this.after_password(name, stored !== null && password_ok, code);
+    return this.after_password(stored !== null && password_ok, code);
   }
 
   // The same check with the hash in one of the shared slots, which throws `PasswordHashesBusy` when they are full.
-  async authenticate_async(name: string, password: string, code: string | undefined): Promise<SignInCheck> {
-    const stored = this.password_hash(name);
-    // A missing user still costs a hash, so timing does not tell which names exist.
+  async authenticate_async(password: string, code: string | undefined): Promise<SignInCheck> {
+    const stored = this.password_hash();
     const password_ok = await this.password_hashes.verify(password, stored ?? stand_in_hash);
-    return this.after_password(name, stored !== null && password_ok, code);
+    return this.after_password(stored !== null && password_ok, code);
   }
 
   // Checks the second factor once the password is right, a recovery code standing in for a code once, each counted as a try.
-  private after_password(name: string, password_ok: boolean, code: string | undefined): SignInCheck {
-    const user = this.user(name);
-    if (user === null || !password_ok) return { user: null, needs_code: false };
-    if (!user.totp_enabled) return { user, needs_code: false };
-    if (!code) return { user: null, needs_code: true };
-    const wait = this.secret_tries.take(`code\n${name}`);
-    if (wait > 0) return { user: null, needs_code: true, retry_after_seconds: wait };
-    if (!this.second_factor(name, code)) return { user: null, needs_code: true };
-    this.secret_tries.give_back(`code\n${name}`);
-    return { user, needs_code: true };
-  }
-
-  // This hashes on the thread, so a request handler uses `create_user_async`.
-  create_user(fields: NewUserFields): User {
-    const checked = this.checked_new_user(fields);
-    return this.insert_user(checked, checked.password === null ? null : hash_password(checked.password));
-  }
-
-  async create_user_async(fields: NewUserFields): Promise<User> {
-    const checked = this.checked_new_user(fields);
-    return this.insert_user(checked, checked.password === null ? null : await this.password_hashes.hash(checked.password));
-  }
-
-  private checked_new_user(fields: NewUserFields): { name: string; role: string; access: unknown; password: string | null } {
-    const name = String(fields.name ?? "").trim();
-    if (!account_name_pattern.test(name)) throw new AccountError("A user name is lowercase letters, digits, '.', '_' or '-', starting with a letter or digit.");
-    this.refuse_existing(name);
-    const role = this.checked_role(fields.role);
-    const access = this.check_access(fields.access ?? null);
-    const password = fields.password === undefined || fields.password === "" ? null : this.checked_password(fields.password);
-    return { name, role, access, password };
-  }
-
-  private insert_user(checked: { name: string; role: string; access: unknown }, password_hash: string | null): User {
-    // Checked again, as another request may have added the name while the hash ran.
-    this.refuse_existing(checked.name);
-    this.run(
-      "INSERT INTO account_users (name, role, access, password_hash, created_epoch) VALUES (?, ?, ?, ?, ?)",
-      checked.name, checked.role, checked.access === null ? null : JSON.stringify(checked.access), password_hash, now_seconds(),
-    );
-    return this.user(checked.name)!;
-  }
-
-  private refuse_existing(name: string): void {
-    if (this.user(name) !== null) throw new AccountError(`A user named '${name}' already exists.`, 409);
-  }
-
-  // This hashes on the thread, so a request handler uses `update_user_async`.
-  update_user(name: string, fields: UserChanges): User {
-    const password = this.checked_changes(name, fields);
-    return this.apply_changes(name, fields, password === null ? null : hash_password(password));
-  }
-
-  async update_user_async(name: string, fields: UserChanges): Promise<User> {
-    const password = this.checked_changes(name, fields);
-    return this.apply_changes(name, fields, password === null ? null : await this.password_hashes.hash(password));
-  }
-
-  // Checks every change before any is made, and answers the new password, or null when it stays.
-  private checked_changes(name: string, fields: UserChanges): string | null {
-    this.refuse_declared(name, "its role and password come from the accounts file");
-    if (this.user(name) === null) throw new AccountError(`No user named '${name}'.`, 404);
-    if (fields.role !== undefined) this.checked_role(fields.role);
-    if (fields.access !== undefined) this.check_access(fields.access);
-    return fields.password !== undefined && fields.password !== "" ? this.checked_password(fields.password) : null;
-  }
-
-  private apply_changes(name: string, fields: UserChanges, password_hash: string | null): User {
-    // Checked again, as another request may have removed the user while the hash ran.
-    if (this.user(name) === null) throw new AccountError(`No user named '${name}'.`, 404);
-    if (fields.role !== undefined) this.run("UPDATE account_users SET role = ? WHERE name = ?", this.checked_role(fields.role), name);
-    if (fields.access !== undefined) {
-      const access = this.check_access(fields.access);
-      this.run("UPDATE account_users SET access = ? WHERE name = ?", access === null ? null : JSON.stringify(access), name);
-    }
-    if (password_hash !== null) this.run("UPDATE account_users SET password_hash = ? WHERE name = ?", password_hash, name);
-    return this.user(name)!;
-  }
-
-  // Removes the user with their sessions, tokens and preferences.
-  delete_user(name: string): void {
-    this.refuse_declared(name, "it is in the accounts file");
-    if (this.user(name) === null) throw new AccountError(`No user named '${name}'.`, 404);
-    this.run("DELETE FROM account_users WHERE name = ?", name);
-    this.run("DELETE FROM account_sessions WHERE name = ?", name);
-    this.run("DELETE FROM account_tokens WHERE owner = ?", name);
-    this.run("DELETE FROM account_prefs WHERE name = ?", name);
+  private after_password(password_ok: boolean, code: string | undefined): SignInCheck {
+    if (!password_ok) return { owner: null, needs_code: false };
+    const owner = this.owner();
+    if (!owner.totp_enabled) return { owner, needs_code: false };
+    if (!code) return { owner: null, needs_code: true };
+    const wait = this.secret_tries.take("code");
+    if (wait > 0) return { owner: null, needs_code: true, retry_after_seconds: wait };
+    if (!this.second_factor(code)) return { owner: null, needs_code: true };
+    this.secret_tries.give_back("code");
+    return { owner, needs_code: true };
   }
 
   // This hashes on the thread, so a request handler uses `change_password_async`.
-  change_password(name: string, current: unknown, next: unknown): void {
-    const stored = this.take_password_try(name);
+  change_password(current: unknown, next: unknown): void {
+    const stored = this.take_password_try();
     if (stored === null || typeof current !== "string" || !verify_password(current, stored)) throw new AccountError("The current password is wrong.", 403);
-    this.secret_tries.give_back(`password\n${name}`);
-    this.run("UPDATE account_users SET password_hash = ? WHERE name = ?", hash_password(this.checked_password(next)), name);
+    this.secret_tries.give_back("password");
+    this.set_password_hash(hash_password(this.checked_password(next)));
   }
 
-  async change_password_async(name: string, current: unknown, next: unknown): Promise<void> {
-    const stored = this.take_password_try(name);
+  async change_password_async(current: unknown, next: unknown): Promise<void> {
+    const stored = this.take_password_try();
     if (stored === null || typeof current !== "string" || !(await this.password_hashes.verify(current, stored))) {
       throw new AccountError("The current password is wrong.", 403);
     }
-    this.secret_tries.give_back(`password\n${name}`);
-    const password_hash = await this.password_hashes.hash(this.checked_password(next));
-    this.run("UPDATE account_users SET password_hash = ? WHERE name = ?", password_hash, name);
+    this.secret_tries.give_back("password");
+    this.set_password_hash(await this.password_hashes.hash(this.checked_password(next)));
   }
 
-  // Counts a try at the user's current password, refusing it once they have used up their tries, and answers the stored hash.
-  private take_password_try(name: string): string | null {
-    this.refuse_declared(name, "its password is in the accounts file");
-    const wait = this.secret_tries.take(`password\n${name}`);
+  // Counts a try at the current password, refusing it once the tries are used up, and answers the stored hash.
+  private take_password_try(): string | null {
+    if (this.declared !== null) throw new AccountError("The password cannot be changed here: it is in the accounts file.", 403);
+    const wait = this.secret_tries.take("password");
     if (wait > 0) throw new AccountError(too_many_tries_text, 429, wait);
-    return this.password_hash(name);
+    return this.password_hash();
+  }
+
+  private set_password_hash(password_hash: string): void {
+    this.ensure_row();
+    this.run("UPDATE account_users SET password_hash = ? WHERE name = ?", password_hash, owner_name);
   }
 
   // ── Second factor ────────────────────────────────────────────────────────
 
   // Starts setting up a second factor: the secret waits until a code from it proves the app has it.
-  start_totp(name: string): { secret: string; uri: string } {
-    this.ensure_row(name);
+  start_totp(): { secret: string; uri: string } {
+    this.ensure_row();
     const secret = new_secret();
-    this.run("UPDATE account_users SET totp_pending = ? WHERE name = ?", secret, name);
-    return { secret, uri: otpauth_uri(secret, name, this.app_name) };
+    this.run("UPDATE account_users SET totp_pending = ? WHERE name = ?", secret, owner_name);
+    return { secret, uri: otpauth_uri(secret, this.identity ?? owner_name, this.app_name) };
   }
 
-  confirm_totp(name: string, code: unknown): string[] {
-    const row = this.get("SELECT totp_pending FROM account_users WHERE name = ?", name);
+  confirm_totp(code: unknown): string[] {
+    const row = this.get("SELECT totp_pending FROM account_users WHERE name = ?", owner_name);
     const pending = row?.totp_pending ? String(row.totp_pending) : null;
     if (pending === null) throw new AccountError("Start setting up the second factor first.");
     const step = matching_step(pending, String(code ?? ""));
@@ -475,64 +397,59 @@ export class AccountStore {
     const codes = Array.from({ length: recovery_code_count }, () => randomBytes(5).toString("hex"));
     this.run(
       "UPDATE account_users SET totp_secret = ?, totp_pending = NULL, totp_last_step = ?, recovery_codes = ? WHERE name = ?",
-      pending, step, JSON.stringify(codes.map(digest)), name,
+      pending, step, JSON.stringify(codes.map(digest)), owner_name,
     );
     return codes;
   }
 
   // Turning the second factor off takes a code, counted against the same tries as signing in with one.
-  disable_totp(name: string, code: unknown): void {
-    const wait = this.secret_tries.take(`code\n${name}`);
+  disable_totp(code: unknown): void {
+    const wait = this.secret_tries.take("code");
     if (wait > 0) throw new AccountError(too_many_tries_text, 429, wait);
-    if (!this.second_factor(name, String(code ?? ""))) throw new AccountError("That code does not match.", 403);
-    this.secret_tries.give_back(`code\n${name}`);
-    this.reset_totp(name);
-  }
-
-  // For an admin helping someone who lost their phone.
-  reset_totp(name: string): void {
-    this.run("UPDATE account_users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = NULL, recovery_codes = NULL WHERE name = ?", name);
+    if (!this.second_factor(String(code ?? ""))) throw new AccountError("That code does not match.", 403);
+    this.secret_tries.give_back("code");
+    this.run("UPDATE account_users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = NULL, recovery_codes = NULL WHERE name = ?", owner_name);
   }
 
   // A code from the app, each used once, or one of the recovery codes, each used once.
-  private second_factor(name: string, code: string): boolean {
-    const row = this.get("SELECT totp_secret, totp_last_step, recovery_codes FROM account_users WHERE name = ?", name);
+  private second_factor(code: string): boolean {
+    const row = this.get("SELECT totp_secret, totp_last_step, recovery_codes FROM account_users WHERE name = ?", owner_name);
     if (!row?.totp_secret) return false;
     const step = matching_step(String(row.totp_secret), code);
     if (step !== null) {
       if (row.totp_last_step !== null && step <= Number(row.totp_last_step)) return false;
-      this.run("UPDATE account_users SET totp_last_step = ? WHERE name = ?", step, name);
+      this.run("UPDATE account_users SET totp_last_step = ? WHERE name = ?", step, owner_name);
       return true;
     }
     const recovery = JSON.parse(String(row.recovery_codes ?? "[]")) as string[];
     const index = recovery.indexOf(digest(code.trim().toLowerCase()));
     if (index === -1) return false;
     recovery.splice(index, 1);
-    this.run("UPDATE account_users SET recovery_codes = ? WHERE name = ?", JSON.stringify(recovery), name);
+    this.run("UPDATE account_users SET recovery_codes = ? WHERE name = ?", JSON.stringify(recovery), owner_name);
     return true;
   }
 
   // ── Sessions ─────────────────────────────────────────────────────────────
 
   // Opens a session and hands back the secret its cookie holds; only a digest of it is kept.
-  open_session(name: string, fields: { remember: boolean; label: string; lifetime_in_seconds: number | null }): { secret: string; id: number } {
+  open_session(fields: { remember: boolean; label: string; lifetime_in_seconds: number | null }): { secret: string; id: number } {
     const secret = randomBytes(32).toString("base64url");
     const now = now_seconds();
     const expires = fields.lifetime_in_seconds === null ? null : now + fields.lifetime_in_seconds;
     const id = this.run(
       "INSERT INTO account_sessions (hash, name, remember, label, created_epoch, last_seen_epoch, expires_epoch) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      digest(secret), name, fields.remember ? 1 : 0, fields.label.slice(0, 200), now, now, expires,
+      digest(secret), owner_name, fields.remember ? 1 : 0, fields.label.slice(0, 200), now, now, expires,
     );
     return { secret, id };
   }
 
-  // The session the secret opens, noting it was seen, or null when it is unknown, ended or its user is gone.
+  // The session the secret opens, noting it was seen, or null when it is unknown or ended.
   session(secret: string): SessionInfo | null {
-    const row = this.get("SELECT * FROM account_sessions WHERE hash = ?", digest(secret));
+    const row = this.get("SELECT * FROM account_sessions WHERE hash = ? AND name = ?", digest(secret), owner_name);
     if (!row) return null;
     const session = session_of(row);
     const now = now_seconds();
-    if ((session.expires_epoch !== null && session.expires_epoch <= now) || this.user(session.name) === null) {
+    if (session.expires_epoch !== null && session.expires_epoch <= now) {
       this.run("DELETE FROM account_sessions WHERE id = ?", session.id);
       return null;
     }
@@ -543,30 +460,29 @@ export class AccountStore {
     return session;
   }
 
-  sessions(name: string): SessionInfo[] {
+  sessions(): SessionInfo[] {
     this.run("DELETE FROM account_sessions WHERE expires_epoch IS NOT NULL AND expires_epoch <= ?", now_seconds());
-    return this.all("SELECT * FROM account_sessions WHERE name = ? ORDER BY last_seen_epoch DESC", name).map(session_of);
+    return this.all("SELECT * FROM account_sessions WHERE name = ? ORDER BY last_seen_epoch DESC", owner_name).map(session_of);
   }
 
-  // Ends one of the user's sessions.
-  close_session(name: string, id: number): void {
-    const changed = this.run("DELETE FROM account_sessions WHERE id = ? AND name = ?", id, name);
+  // Ends one session.
+  close_session(id: number): void {
+    const changed = this.run("DELETE FROM account_sessions WHERE id = ? AND name = ?", id, owner_name);
     if (changed === 0) throw new AccountError("No such session.", 404);
   }
 
-  // Ends every session of the user except the one kept, such as after their password or access changed.
-  close_sessions(name: string, keep: number | null = null): void {
-    this.run("DELETE FROM account_sessions WHERE name = ? AND id IS NOT ?", name, keep);
+  // Ends every session except the one kept, such as after the password changed.
+  close_sessions(keep: number | null = null): void {
+    this.run("DELETE FROM account_sessions WHERE name = ? AND id IS NOT ?", owner_name, keep);
   }
 
   // ── Tokens ───────────────────────────────────────────────────────────────
 
-  // A token that acts as its owner, shown once; only its digest is kept. A scoped token is read-only plus its scope's calls.
+  // A token that acts as the owner, shown once; only its digest is kept. A scoped token is read-only plus its scope's calls.
   // A program's unless `kind` says the device sign-in made it, which is always a full token.
-  create_token(owner: string, fields: { name: unknown; read_only: unknown; scope?: unknown; days?: unknown; kind?: TokenKind }): { token: string; id: number; expires_epoch: number | null } {
+  create_token(fields: { name: unknown; read_only: unknown; scope?: unknown; days?: unknown; kind?: TokenKind }): { token: string; id: number; expires_epoch: number | null } {
     const label = String(fields.name ?? "").trim();
     if (!label || label.length > 64) throw new AccountError("Give the token a name of up to 64 characters, such as what will use it.");
-    if (this.user(owner) === null) throw new AccountError(`No user named '${owner}'.`, 404);
     const kind: TokenKind = fields.kind === "device" ? "device" : "program";
     const scope = fields.scope === undefined || fields.scope === null || fields.scope === "" ? null : String(fields.scope);
     if (kind === "device" && (scope !== null || fields.read_only !== false)) throw new AccountError("A device's token is a full token.");
@@ -577,7 +493,7 @@ export class AccountStore {
     const token = `${this.token_prefix}_${randomBytes(32).toString("base64url")}`;
     const id = this.run(
       "INSERT INTO account_tokens (name, hash, owner, read_only, scope, kind, created_epoch, expires_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      label, digest(token), owner, scope !== null || fields.read_only !== false ? 1 : 0, scope, kind, now, expires_epoch,
+      label, digest(token), owner_name, scope !== null || fields.read_only !== false ? 1 : 0, scope, kind, now, expires_epoch,
     );
     return { token, id, expires_epoch };
   }
@@ -602,26 +518,20 @@ export class AccountStore {
     return id === null ? null : this.token_scopes.find((scope) => scope.id === id) ?? null;
   }
 
-  // Every token, or only the owner's.
-  tokens(owner?: string): Token[] {
-    const rows = owner === undefined
-      ? this.all("SELECT * FROM account_tokens ORDER BY id")
-      : this.all("SELECT * FROM account_tokens WHERE owner = ? ORDER BY id", owner);
-    return rows.map(token_of);
+  tokens(): Token[] {
+    return this.all("SELECT * FROM account_tokens WHERE owner = ? ORDER BY id", owner_name).map(token_of);
   }
 
-  // Revokes a token, only among the owner's when one is named.
-  delete_token(id: number, owner?: string): void {
-    const changed = owner === undefined
-      ? this.run("DELETE FROM account_tokens WHERE id = ?", id)
-      : this.run("DELETE FROM account_tokens WHERE id = ? AND owner = ?", id, owner);
+  // Revokes a token.
+  delete_token(id: number): void {
+    const changed = this.run("DELETE FROM account_tokens WHERE id = ? AND owner = ?", id, owner_name);
     if (changed === 0) throw new AccountError("No such token.", 404);
   }
 
-  // The token when it is valid and its owner still exists, noting when it was last used.
+  // The token when it is valid, noting when it was last used.
   check_token(token: string): Token | null {
-    const row = this.get("SELECT * FROM account_tokens WHERE hash = ?", digest(token));
-    if (!row || this.user(String(row.owner)) === null) return null;
+    const row = this.get("SELECT * FROM account_tokens WHERE hash = ? AND owner = ?", digest(token), owner_name);
+    if (!row) return null;
     const now = now_seconds();
     if (row.expires_epoch !== null && row.expires_epoch !== undefined && Number(row.expires_epoch) <= now) return null;
     this.run("UPDATE account_tokens SET last_used_epoch = ? WHERE id = ?", now, Number(row.id));
@@ -644,28 +554,23 @@ export class AccountStore {
 
   // ── Preferences ──────────────────────────────────────────────────────────
 
-  // The user's preference under the key, or null when none is stored.
-  pref(name: string, key: string): StoredPref | null {
-    const row = this.get("SELECT key, value, changed_epoch FROM account_prefs WHERE name = ? AND key = ?", name, key);
+  // The owner's preference under the key, or null when none is stored.
+  pref(key: string): StoredPref | null {
+    const row = this.get("SELECT key, value, changed_epoch FROM account_prefs WHERE name = ? AND key = ?", owner_name, key);
     return row ? { key: String(row.key), value: String(row.value), changed_epoch: Number(row.changed_epoch) } : null;
   }
 
-  // Keeps the user's preference under the key as the JSON text given, replacing any before it.
-  set_pref(name: string, key: string, value: string): StoredPref {
+  // Keeps the owner's preference under the key as the JSON text given, replacing any before it.
+  set_pref(key: string, value: string): StoredPref {
     const changed_epoch = now_seconds();
     this.run(
       "INSERT INTO account_prefs (name, key, value, changed_epoch) VALUES (?, ?, ?, ?) ON CONFLICT (name, key) DO UPDATE SET value = excluded.value, changed_epoch = excluded.changed_epoch",
-      name, key, value, changed_epoch,
+      owner_name, key, value, changed_epoch,
     );
     return { key, value, changed_epoch };
   }
 
   // ── Checks ───────────────────────────────────────────────────────────────
-
-  private checked_role(value: unknown): string {
-    if (typeof value !== "string" || !this.roles.includes(value)) throw new AccountError(`The role must be ${this.roles.join(", ")}.`);
-    return value;
-  }
 
   private checked_password(value: unknown): string {
     if (typeof value !== "string" || value.length < this.shortest_password) {
@@ -674,22 +579,17 @@ export class AccountStore {
     return value;
   }
 
-  private password_hash(name: string): string | null {
-    const declared = this.declared.get(name);
-    if (declared !== undefined) return declared;
-    const row = this.get("SELECT password_hash FROM account_users WHERE name = ?", name);
+  // The accounts file's hash, or the one kept in the database, or null when there is none.
+  private password_hash(): string | null {
+    if (this.declared !== null) return this.declared.hash;
+    const row = this.get("SELECT password_hash FROM account_users WHERE name = ?", owner_name);
     return row?.password_hash ? String(row.password_hash) : null;
   }
 
-  private refuse_declared(name: string, why: string): void {
-    if (this.declared.has(name)) throw new AccountError(`'${name}' cannot be changed here: ${why}.`, 403);
-  }
-
-  // A declared user has no row until their second factor needs one.
-  private ensure_row(name: string): void {
-    if (this.get("SELECT name FROM account_users WHERE name = ?", name)) return;
-    if (!this.declared.has(name)) throw new AccountError(`No user named '${name}'.`, 404);
-    this.run("INSERT INTO account_users (name, role, created_epoch) VALUES (?, ?, ?)", name, this.top_role, now_seconds());
+  // The owner has no row until their second factor or a password set on the page needs one.
+  private ensure_row(): void {
+    if (this.get("SELECT name FROM account_users WHERE name = ?", owner_name)) return;
+    this.run("INSERT INTO account_users (name, role, created_epoch) VALUES (?, ?, ?)", owner_name, owner_name, now_seconds());
   }
 
   // ── Database ─────────────────────────────────────────────────────────────
@@ -711,30 +611,12 @@ export class AccountStore {
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
 
-// An unknown name is checked against this hash, so it takes as long to refuse as a wrong password.
+// With no password set this hash is checked, so it takes as long to refuse as a wrong password.
 const stand_in_hash = hash_password(randomBytes(16).toString("hex"));
-
-function only_everything(value: unknown): null {
-  if (value !== null) throw new AccountError("This app grants everything or nothing, so access must be null.");
-  return null;
-}
-
-function user_of(row: Row): User {
-  return {
-    name: String(row.name),
-    role: String(row.role),
-    access: row.access === null ? null : JSON.parse(String(row.access)),
-    totp_enabled: Boolean(row.totp_secret),
-    has_password: Boolean(row.password_hash),
-    source: "page",
-    created_epoch: Number(row.created_epoch),
-  };
-}
 
 function session_of(row: Row): SessionInfo {
   return {
     id: Number(row.id),
-    name: String(row.name),
     remember: Boolean(row.remember),
     label: String(row.label),
     created_epoch: Number(row.created_epoch),
@@ -747,7 +629,6 @@ function token_of(row: Row): Token {
   return {
     id: Number(row.id),
     name: String(row.name),
-    owner: String(row.owner),
     kind: row.kind === "device" ? "device" : "program",
     read_only: Boolean(row.read_only),
     scope: row.scope === null || row.scope === undefined ? null : String(row.scope),

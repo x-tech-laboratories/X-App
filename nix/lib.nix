@@ -358,9 +358,10 @@ in
         adminsFile = mkOption {
           type = types.nullOr types.str;
           description = ''
-            File of `name:hash` lines for the admins, made with `${app.name}-hash-password <name> <file>`. Everyone else
-            is added from the page by an admin. Null when the app's own module sets `<PREFIX>_PASSWORD_HASH_FILE`, such as
-            to a file it writes as the server starts.
+            File holding the owner's password hash, made with `${app.name}-hash-password <file>`, or
+            `${app.name}-hash-password <name> <file>` to name the owner as single sign-on or a reverse proxy names them.
+            An install has one owner: a file with several lines signs in with the first. Null when the app's own module
+            sets `<PREFIX>_PASSWORD_HASH_FILE`, such as to a file it writes as the server starts.
           '';
         };
 
@@ -429,7 +430,7 @@ in
           usernameClaim = mkOption {
             type = types.str;
             default = "preferred_username";
-            description = "ID token claim holding the name of the app's user to sign in as; that user must already exist.";
+            description = "ID token claim holding the name of whoever signed in; only the owner the admins file names (a bare hash: `admin`, or the config's `admin_name`) is let in.";
           };
         };
       };

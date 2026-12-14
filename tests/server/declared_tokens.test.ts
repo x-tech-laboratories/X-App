@@ -12,14 +12,14 @@ const secret = "a-long-enough-secret-token";
 
 function options(problems: string[] = []): DeclaredTokenOptions {
   return {
-    scopes: { read: { role: "viewer", read_only: true }, control: { role: "operator", read_only: false }, push: { role: null, read_only: false, limitable: true } },
+    scopes: { read: { signs_in: true, read_only: true }, control: { signs_in: true, read_only: false }, push: { signs_in: false, read_only: false, limitable: true } },
     limit_key: "monitors", new_token_command: "app token new",
     warn: (message) => problems.push(`warn: ${message}`), error: (message) => problems.push(`error: ${message}`),
   };
 }
 
 describe("declared tokens", () => {
-  it("reads each form of the secret and maps the scope onto a role", () => {
+  it("reads each form of the secret and takes what the scope allows", () => {
     const file = join(mkdtempSync(join(tmpdir(), "tokens-")), "token");
     writeFileSync(file, `${secret}-file\n`);
     const problems: string[] = [];
@@ -28,8 +28,8 @@ describe("declared tokens", () => {
       { name: "ci", scope: "control", token_file: file },
       { name: "cron", scope: "push", token: `${secret}-inline`, monitors: "backup" },
     ], options(problems));
-    expect(tokens.map((token) => [token.name, token.role, token.read_only, token.limited_to])).toEqual([
-      ["scraper", "viewer", true, null], ["ci", "operator", false, null], ["cron", null, false, ["backup"]],
+    expect(tokens.map((token) => [token.name, token.signs_in, token.read_only, token.limited_to])).toEqual([
+      ["scraper", true, true, null], ["ci", true, false, null], ["cron", false, false, ["backup"]],
     ]);
     expect(problems).toEqual(["warn: token \"cron\" is written in plaintext in the config; use token_hash (from 'app token new') or token_file instead."]);
   });

@@ -703,7 +703,7 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
     const remote_daemon = await start_daemon(sample_app_with_tables, { database_path: join(other, "sample.db"), socket_path: join(other, "daemon.sock"), on_stopped: () => undefined, default_peer_port: 0, web_folder: "/nonexistent", show_notice: () => undefined, withdraw_notice: () => undefined, services: (context) => ((notify = context.notify), (withdraw = context.withdraw), { stop: () => undefined }) });
     quitters.push(() => void remote_daemon?.shut_down().then(() => rmSync(other, { recursive: true, force: true })));
     const port = await free_port();
-    await call_daemon(join(other, "daemon.sock"), "/api/remote/set_remote_admin", ["root", "a long enough password"]);
+    await call_daemon(join(other, "daemon.sock"), "/api/remote/set_remote_password", ["a long enough password"]);
     await call_daemon(join(other, "daemon.sock"), "/api/remote/set_remote_access", [{ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" }]);
 
     const fake = fake_electron();

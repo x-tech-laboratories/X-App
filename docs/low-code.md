@@ -348,5 +348,5 @@ them, and capabilities the steps above do not reach are consolidated by themselv
 
 ## Not now
 
-Field-level and row-level permissions beyond the ordered roles, a formula language, a workflow engine, a page layout language beyond a list of views, and translating the apps (no app uses `i18n` today; the
+Field-level and row-level permissions (an install has one owner, with no users or roles), a formula language, a workflow engine, a page layout language beyond a list of views, and translating the apps (no app uses `i18n` today; the
 labels stay English until that is decided).

@@ -8,43 +8,43 @@ import { LoginNeeded } from "../src/web/states.ts";
 
 afterEach(cleanup);
 
-function fill(name: string, password: string) {
-  fireEvent.change(screen.getByLabelText("User name"), { target: { value: name } });
+function fill(password: string) {
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: password } });
   fireEvent.submit(screen.getByRole("button", { name: "Log in" }).closest("form")!);
 }
 
-test("the login form hands on the trimmed, lower-case name once signed in", async () => {
-  const tries: [string, string][] = [];
-  let signed_in = "";
-  render(<LoginForm title="X-Test" log_in={async (name, password) => void tries.push([name, password])} on_login={(name) => (signed_in = name)} />);
+test("the login form asks only for the owner's password and says when it signed in", async () => {
+  const tries: string[] = [];
+  let signed_in = false;
+  render(<LoginForm title="X-Test" log_in={async (password) => void tries.push(password)} on_login={() => (signed_in = true)} />);
 
-  fill(" Ada ", "right");
+  expect(screen.queryByLabelText("User name")).toBeNull();
+  fill("right");
 
-  await waitFor(() => expect(signed_in).toBe("ada"));
-  expect(tries).toEqual([[" Ada ", "right"]]);
+  await waitFor(() => expect(signed_in).toBe(true));
+  expect(tries).toEqual(["right"]);
   expect(document.title).toBe("Log in · X-Test");
 });
 
 test("the login form says why signing in failed", async () => {
-  render(<LoginForm title="X-Test" log_in={async () => { throw new Error("Wrong name or password."); }} on_login={() => {}} />);
+  render(<LoginForm title="X-Test" log_in={async () => { throw new Error("Wrong password."); }} on_login={() => {}} />);
 
-  fill("ada", "wrong");
+  fill("wrong");
 
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Wrong name or password."));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Wrong password."));
 });
 
-function SessionProbe({ check, seen }: { check: () => Promise<string>; seen: Session[] }) {
+function SessionProbe({ check, seen }: { check: () => Promise<unknown>; seen: Session[] }) {
   const [session] = use_session(check);
   seen.push(session);
   return <p>{session.state}</p>;
 }
 
-test("the session opens for the user the check names, and a LoginNeeded asks for a login", async () => {
+test("the session opens once the check answers, and a LoginNeeded asks for a login", async () => {
   const seen: Session[] = [];
-  render(<SessionProbe check={async () => "ada"} seen={seen} />);
+  render(<SessionProbe check={async () => ({ logged_in: true })} seen={seen} />);
 
-  await waitFor(() => expect(seen.at(-1)).toEqual({ state: "open", user: "ada" }));
+  await waitFor(() => expect(seen.at(-1)).toEqual({ state: "open" }));
   await act(async () => {
     window.dispatchEvent(Object.assign(new Event("unhandledrejection", { cancelable: true }), { reason: new LoginNeeded("Log in first.") }));
   });

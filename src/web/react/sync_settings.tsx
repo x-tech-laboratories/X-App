@@ -159,7 +159,7 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
           <button type="button" onClick={() => void device.cancel_server_sign_in().then(set_status)}>{status.server_sign_in.error ? "Close" : "Cancel"}</button>
         </SettingRow>
       ) : (
-        <SettingRow label="Server" hint={status.server ? `Signed in to ${status.server.address} as ${status.server.user}.` : `Sign in to your server to keep the ${data_name} alike with it and every device signed in to it.`}>
+        <SettingRow label="Server" hint={status.server ? `Signed in to ${status.server.address}${status.server.user ? ` as ${status.server.user}` : ""}.` : `Sign in to your server to keep the ${data_name} alike with it and every device signed in to it.`}>
           {status.server
             ? <button type="button" onClick={sign_out}>Sign out</button>
             : <button type="button" onClick={sign_in}>Sign in to a server</button>}

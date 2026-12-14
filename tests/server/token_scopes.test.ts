@@ -35,7 +35,7 @@ function store(scopes: Record<string, TokenScope> | null = token_scopes): Accoun
   return new AccountStore({
     database: new DatabaseSync(":memory:"),
     app_name: "X-Test",
-    declared: new Map([["root", hash_password(password)]]),
+    owner_password: { hash: hash_password(password), identity: "root" },
     ...(scopes === null ? {} : { token_scopes: scopes }),
   });
 }
@@ -81,11 +81,10 @@ async function tool(token: string, name: string, args: Record<string, unknown> =
 describe("token scopes in the store", () => {
   it("keep a scoped token read-only with its scope, and refuse a scope the app does not offer", () => {
     const accounts = store();
-    accounts.create_user({ name: "vera", role: "admin", access: null, password });
-    const { token } = accounts.create_token("vera", { name: "adder", read_only: false, scope: "add_items" });
+    const { token } = accounts.create_token({ name: "adder", read_only: false, scope: "add_items" });
 
     expect(accounts.check_token(token)).toMatchObject({ read_only: true, scope: "add_items" });
-    expect(() => accounts.create_token("vera", { name: "odd", read_only: true, scope: "everything" })).toThrow(AccountError);
+    expect(() => accounts.create_token({ name: "odd", read_only: true, scope: "everything" })).toThrow(AccountError);
     expect(accounts.token_scopes).toEqual([
       { id: "add_items", label: "Add items", hint: "Reads, and adds items.", calls: ["add_item"] },
       { id: "tidy", label: "Tidy", hint: "", calls: ["delete_item"] },
@@ -97,9 +96,8 @@ describe("token scopes in the store", () => {
 
   it("make full and read-only tokens as before when the app offers none", () => {
     const accounts = store(null);
-    accounts.create_user({ name: "vera", role: "admin", access: null, password });
-    const full = accounts.create_token("vera", { name: "full", read_only: false, scope: "" });
-    const reader = accounts.create_token("vera", { name: "reader", read_only: true });
+    const full = accounts.create_token({ name: "full", read_only: false, scope: "" });
+    const reader = accounts.create_token({ name: "reader", read_only: true });
 
     expect(accounts.check_token(full.token)).toMatchObject({ read_only: false, scope: null });
     expect(accounts.check_token(reader.token)).toMatchObject({ read_only: true, scope: null });
@@ -125,8 +123,7 @@ describe("calls_under", () => {
 describe("a scoped token", () => {
   it("reads and makes its scope's calls on the API, and is refused the rest", async () => {
     const accounts = await serve();
-    accounts.create_user({ name: "vera", role: "admin", access: null, password });
-    const { token } = accounts.create_token("vera", { name: "adder", read_only: false, scope: "add_items" });
+    const { token } = accounts.create_token({ name: "adder", read_only: false, scope: "add_items" });
 
     expect((await call(token, "list_items")).json()).toEqual(["milk"]);
     expect((await call(token, "add_item", ["eggs"])).statusCode).toBe(204);
@@ -139,8 +136,7 @@ describe("a scoped token", () => {
 
   it("does the same over MCP", async () => {
     const accounts = await serve();
-    accounts.create_user({ name: "vera", role: "admin", access: null, password });
-    const { token } = accounts.create_token("vera", { name: "adder", read_only: false, scope: "add_items" });
+    const { token } = accounts.create_token({ name: "adder", read_only: false, scope: "add_items" });
 
     expect((await tool(token, "list_items")).content[0]!.text).toBe('["milk"]');
     expect((await tool(token, "add_item", { title: "eggs" })).isError).toBeUndefined();
@@ -151,9 +147,8 @@ describe("a scoped token", () => {
 
   it("leaves a read-only token to the calls that read, and a full token to everything", async () => {
     const accounts = await serve();
-    accounts.create_user({ name: "vera", role: "admin", access: null, password });
-    const reader = accounts.create_token("vera", { name: "reader", read_only: true });
-    const full = accounts.create_token("vera", { name: "full", read_only: false });
+    const reader = accounts.create_token({ name: "reader", read_only: true });
+    const full = accounts.create_token({ name: "full", read_only: false });
 
     expect((await call(reader.token, "list_items")).statusCode).toBe(200);
     expect((await call(reader.token, "add_item", ["eggs"])).json()).toEqual({ error: "This token can only read." });
