@@ -137,6 +137,17 @@ export function server_address(typed: string): string {
 // ── Calls between devices ────────────────────────────────────────────────────
 
 // Under the address a device answers at.
+// Whether an address is a peer's multiaddr, such as "/ip4/192.168.1.5/tcp/3920/p2p/12D3KooW…", rather than an https one.
+export function is_peer_address(address: string): boolean {
+  return address.startsWith("/") && address.includes("/p2p/");
+}
+
+// The peer ID a multiaddr ends with, or null when it names none.
+export function peer_id_of(address: string): string | null {
+  const match = /\/p2p\/([^/]+)\/?$/.exec(address);
+  return match ? match[1]! : null;
+}
+
 export const sync_peer_path = "sync/peer";
 export const peer_device_header = "x-sync-device";
 // Sent only while pairing, when the other device does not know this one's key yet.
@@ -385,8 +396,8 @@ export interface PeerListening {
   on: boolean;
   port: number;
   addresses: string[];
-  // The SHA-256 fingerprint of the certificate it answers with, for the other device's user to check; empty before it first listened.
-  fingerprint: string;
+  // The libp2p peer ID other devices know this one by, for the other device's user to check; empty while the node is not running.
+  peer_id: string;
   // Why the port could not be opened, such as another program holding it; empty when it opened.
   error: string;
 }

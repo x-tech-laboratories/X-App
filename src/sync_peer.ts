@@ -39,6 +39,8 @@ import {
   type ServerSignIn,
   type ServerSummary,
   is_https_or_loopback,
+  is_peer_address,
+  peer_id_of,
   server_address,
   type SyncDeviceMethods,
   type SyncStatus,
@@ -67,6 +69,8 @@ export interface SyncPeerOptions {
   // Runs whenever the status changes, for a page that shows it.
   on_status?: (status: SyncStatus) => void;
   fetch?: typeof fetch;
+  // Carries calls to a device at a libp2p multiaddr, such as a daemon's node (peer_wire); such addresses are skipped unless set.
+  peer_fetch?: (address: string, path: string, init: RequestInit) => Promise<Response>;
   local_check_ms?: number;
   full_sync_ms?: number;
   retry_after_failure_ms?: number;
@@ -170,6 +174,8 @@ function describe_failure(error: unknown): string {
 
 // A trailing slash keeps a device's own folder when the call's path is resolved against its address.
 export function normalise_address(address: string): string {
+  // A libp2p multiaddr names the peer it reaches, so it is kept as it is.
+  if (is_peer_address(address.trim())) return address.trim();
   const url = new URL(address.trim());
   if (!is_https_or_loopback(url.href)) throw new Error("a device's address must start with https://");
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
@@ -193,6 +199,13 @@ export function create_sync_peer(options: SyncPeerOptions) {
   const pairing_code_ms = options.pairing_code_ms ?? 10 * 60_000;
   const clock_skew_ms = options.clock_skew_ms ?? 10 * 60_000;
   const do_fetch = (input: URL, init?: RequestInit) => (options.fetch ?? fetch)(input, init);
+  // A call to a device at an address, over https or, for a multiaddr, over the libp2p node.
+  const call_at = (address: string, path: string, init: RequestInit): Promise<Response> => {
+    const normalised = normalise_address(address);
+    if (!is_peer_address(normalised)) return do_fetch(new URL(path, normalised), init);
+    if (!options.peer_fetch) return Promise.reject(new Error("this device has no libp2p node to reach a multiaddr with"));
+    return options.peer_fetch(normalised, path, init);
+  };
   const addresses = () => (options.addresses?.() ?? []).map(normalise_address);
 
   const identity: PeerIdentity = storage.read_identity() ?? create_identity();
@@ -332,7 +345,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       let response: Response;
       try {
         const timeout = AbortSignal.timeout(extra.timeout_ms ?? call_timeout_ms);
-        response = await do_fetch(new URL(sync_peer_path, normalise_address(address)), {
+        response = await call_at(address, sync_peer_path, {
           method: "POST",
           headers,
           body: sealed.body as Uint8Array<ArrayBuffer>,
@@ -670,6 +683,15 @@ export function create_sync_peer(options: SyncPeerOptions) {
     sync_soon(device);
   }
 
+  // Remembers where a device found on the network by its libp2p peer ID is, when a device of the group has that ID;
+  // its first address is kept, as the node lists the most direct first.
+  function found_peer(addresses: string[]): void {
+    const id = addresses.map(peer_id_of).find((each) => each !== null);
+    if (!id || addresses.length === 0) return;
+    const known = roster.find((peer) => !peer.removed && peer.addresses.some((address) => peer_id_of(address) === id));
+    if (known) found_address(known.device, addresses[0]!);
+  }
+
   // ── Linking ──────────────────────────────────────────────────────────────
 
   // Requests to join the group, passed on with every exchange; each part is written once, by the device it belongs to.
@@ -807,7 +829,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   async function hello_at(address: string): Promise<PeerRecord> {
     let response: Response;
     try {
-      response = await do_fetch(new URL(sync_hello_path, normalise_address(address)), { method: "GET" });
+      response = await call_at(address, sync_hello_path, { method: "GET" });
     } catch (error) {
       throw new PeerOffline(`nothing answers at ${address}: ${describe_failure(error)}`);
     }
@@ -1146,7 +1168,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, hello, found_address, answer };
+  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, hello, found_address, found_peer, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.

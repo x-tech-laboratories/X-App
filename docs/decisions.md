@@ -148,20 +148,32 @@ it, so linking and syncing without a server would need a setting most people nev
 
 **Ruled out.** Off until the user turns it on, as before the mesh.
 
-## Every device answers over https, phones included
+## Daemons sync over js-libp2p; https is for web UIs
 
-Decided 2026-12-13 (the user's choice).
+Decided 2026-12-14 (the user's choice). Replaces "Every device answers over https, phones included" (2026-12-13), which
+read the user's "always use https" more widely than meant, and the https port, self-signed certificate and bonjour
+discovery a desktop daemon answered other devices with.
 
-Every listener between devices serves https, phones included: a phone makes a self-signed certificate once and keeps it,
-as desktops do, and a device's or server's address must be https. Plain http reaches only this computer's own loopback
-address, for tests and local development. Calls stay sealed between the two devices as well.
+Sync between daemons runs on js-libp2p, as Syncthing's runs on its own stack: every daemon is a libp2p node with a peer
+ID from a key made once, connections are encrypted end to end by Noise and multiplexed by yamux, daemons find each other
+on the local network by mDNS, any daemon that can be reached relays for those that cannot (Circuit Relay v2), and a
+relayed connection is upgraded to a direct one where a hole can be punched (DCUtR); UPnP opens a router port where
+allowed. Phones run libp2p in the app's page and reach daemons over WebRTC-Direct, whose address carries the daemon's
+certificate hash, since a page can neither listen nor trust a self-signed certificate on a WebSocket. X-App keeps its
+own sync protocol and storage on top: the same sealed calls, carried as frames on the app's own libp2p protocol.
 
-**Why.** One rule with no exceptions to reason about, and nothing on the network in plain text, not even sealed bytes
-and their headers.
+https is for web UIs: anything with a web UI is served over https, never plain http, and on Android the app can check a
+daemon's certificate and trust it on first connection and sign-in. How a UI reaches its daemon is a separate matter
+from how daemons sync, and the two share no addresses, ports or credentials.
 
-**Ruled out.** Plain http on the phone because every call is sealed anyway.
+**Why.** libp2p already does what Syncthing does for files, for any protocol: device IDs, local and global discovery,
+NAT traversal and encrypted relays, in a library that runs in Node and in a browser. Writing NAT traversal and relaying
+ourselves would take years to make reliable. Noise authenticates a peer by its ID, so the self-signed certificate
+prompts between devices go away.
 
-
+**Ruled out.** Hyperswarm (no relay for traffic when hole-punching fails, and no browser transport), Iroh (relays are a
+separate server rather than any reachable peer), rolling our own transport, and keeping https between devices with
+libp2p only for discovery.
 
 
 ## Sync only between devices on the same data layout

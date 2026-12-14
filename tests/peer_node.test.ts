@@ -1,0 +1,107 @@
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { read_or_make_node_key, start_daemon_node, type DaemonNode } from "../src/peer_node.ts";
+import { is_peer_address, peer_id_of } from "../src/peer_wire.ts";
+import type { SqlDatabase } from "../src/sql.ts";
+import { create_sync_engine } from "../src/sync_engine.ts";
+import { hash_bytes, put_file, type SyncFileStore } from "../src/sync_files.ts";
+import { create_sync_peer, type SyncPeer } from "../src/sync_peer.ts";
+import type { PeerIdentity, PeerRecord, PeerStorage } from "../src/sync_protocol.ts";
+
+const engine = create_sync_engine({ tables: [{ name: "covers", key_columns: ["id"] }] });
+
+function open_database(): SqlDatabase {
+  const database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE covers (id TEXT PRIMARY KEY, file TEXT NOT NULL)");
+  engine.install(database);
+  return database;
+}
+
+function memory_storage(): PeerStorage {
+  let identity: PeerIdentity | null = null;
+  let peers: PeerRecord[] = [];
+  return {
+    read_identity: () => identity,
+    write_identity: (written) => void (identity = written),
+    read_peers: () => peers,
+    write_peers: (written) => void (peers = written),
+    back_up_before_replace: () => {},
+  };
+}
+
+function memory_files(): SyncFileStore {
+  const files = new Map<string, Uint8Array>();
+  return { read: async (name) => files.get(name), write: async (name, bytes) => void files.set(name, bytes), has: async (name) => files.has(name) };
+}
+
+const folders: string[] = [];
+const nodes: DaemonNode[] = [];
+
+afterEach(async () => {
+  await Promise.all(nodes.splice(0).map((node) => node.stop()));
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+function folder(): string {
+  const made = mkdtempSync(join(tmpdir(), "peer-node-"));
+  folders.push(made);
+  return made;
+}
+
+// A device whose sync peer is reached through, and reaches out with, a libp2p node on loopback.
+async function device(name: string, listens: boolean) {
+  const database = open_database();
+  const files = memory_files();
+  let node: DaemonNode | null = null;
+  const referenced = (opened: SqlDatabase) => (opened.prepare("SELECT file FROM covers").all() as { file: string }[]).map((row) => row.file);
+  const peer: SyncPeer = create_sync_peer({
+    app: "x-test", engine, database: () => database, storage: memory_storage(), device_name: name,
+    addresses: () => node?.addresses() ?? [], files: { store: files, referenced },
+    peer_fetch: (address, path, init) => node!.fetch(address, path, init),
+  });
+  node = await start_daemon_node({
+    app: "x-test", key_file: join(folder(), "sync-peer-key"), port: listens ? 0 : null, host: "127.0.0.1",
+    answerer: peer, local_discovery: false, open_router_port: false,
+  });
+  nodes.push(node);
+  return { peer, node, database, files };
+}
+
+describe("a daemon's libp2p node", () => {
+  it("keeps one key, made once and readable only by its owner", async () => {
+    const file = join(folder(), "sync-peer-key");
+    const first = await read_or_make_node_key(file);
+    const again = await read_or_make_node_key(file);
+    expect(again.publicKey.toString()).toBe(first.publicKey.toString());
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it("pairs and syncs rows and files over libp2p, the phone-like side only reaching out", async () => {
+    const desktop = await device("Desktop", true);
+    const phone = await device("Phone", false);
+    expect(desktop.node.addresses().length).toBeGreaterThan(0);
+    expect(desktop.node.addresses().every((address) => is_peer_address(address) && peer_id_of(address) === desktop.node.peer_id)).toBe(true);
+    expect(phone.node.addresses()).toEqual([]);
+
+    const name = await put_file(phone.files, new TextEncoder().encode("phone photo"));
+    phone.database.prepare("INSERT INTO covers VALUES ('c1', ?)").run(name);
+
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    expect(desktop.database.prepare("SELECT file FROM covers").all()).toEqual([{ file: name }]);
+    expect(await hash_bytes((await desktop.files.read(name))!)).toBe(name);
+  }, 30_000);
+
+  it("answers a call it does not know in plain words", async () => {
+    const desktop = await device("Desktop", true);
+    const phone = await device("Phone", false);
+    const response = await phone.node.fetch(desktop.node.addresses()[0]!, "nowhere", { method: "GET" });
+    expect(response.status).toBe(404);
+    expect(await response.text()).toContain("nothing answers GET nowhere");
+  }, 30_000);
+});

@@ -396,7 +396,7 @@ export function PeerListeningSettings({ listening }: { listening: PeerListeningC
   if (!state) return null;
   const reached = state.on && state.addresses.length > 0 ? `Paired devices reach this one at ${state.addresses.join(", ")}.` : "Lets paired devices on your networks reach this one over https, so they sync without a server between them.";
   // The other device asks to trust this one's self-signed certificate once; its fingerprint there should match this one.
-  const hint = state.fingerprint ? `${reached} Its certificate's fingerprint is ${state.fingerprint}.` : reached;
+  const hint = state.peer_id ? `${reached} Its device ID is ${state.peer_id}.` : reached;
   return (
     <>
       <SettingRow label="Let other devices connect" hint={state.error ? `The port could not be opened: ${state.error}` : hint} as_label>

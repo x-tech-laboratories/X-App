@@ -88,7 +88,8 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // Server certificates the user trusted, such as a home server's self-signed one, handed to Node's own fetch.
   const certificates = create_certificate_trust({ file: join(profile, "trusted-certificates.json"), use_in_node: true });
 
-  // Off until "Let other devices connect" is turned on; then other devices reach this computer's sync on its port.
+  // This computer's libp2p node, which carries sync with other devices; it listens on the port unless the user turned
+  // "Let other devices connect" off.
   const listening = keep_listening_for_peers({ peer: () => sync, app: app.id, file: join(profile, "sync-listening.json"), default_port: options.default_peer_port ?? app.ports.peer });
 
   // The app's synced files, such as covers, kept beside the database.
@@ -109,6 +110,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} on ${hostname()}`,
     addresses: () => listening.addresses(),
+    peer_fetch: (address, path, init) => listening.fetch(address, path, init),
     on_remote_change: () => {
       changes.announce_change();
       services.after_remote_change?.();

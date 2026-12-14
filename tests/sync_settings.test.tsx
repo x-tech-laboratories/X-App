@@ -136,20 +136,20 @@ test("the sidebar button says sync is not set up while off and opens the setting
 });
 
 test("turns letting other devices connect on, shows where they reach it, moves the port, and says why a port would not open", async () => {
-  let state: PeerListening = { on: false, port: 3920, addresses: [], fingerprint: "", error: "" };
+  let state: PeerListening = { on: false, port: 3920, addresses: [], peer_id: "", error: "" };
   const calls: [boolean, number | undefined][] = [];
   const listening: PeerListeningClient = {
     get_peer_listening: async () => state,
     set_peer_listening: async (on, port) => {
       calls.push([on, port]);
-      state = port === 80 ? { on, port, addresses: [], fingerprint: "AB:CD", error: "permission denied" } : { on, port: port ?? 3920, addresses: on ? [`https://192.168.1.5:${port}/`] : [], fingerprint: "AB:CD", error: "" };
+      state = port === 80 ? { on, port, addresses: [], peer_id: "12D3KooWTest", error: "permission denied" } : { on, port: port ?? 3920, addresses: on ? [`/ip4/192.168.1.5/tcp/${port}/p2p/12D3KooWTest`] : [], peer_id: "12D3KooWTest", error: "" };
       return state;
     },
   };
   render(<><PeerListeningSettings listening={listening} /><Toasts /></>);
 
   fireEvent.click(await screen.findByRole("switch", { name: "Let other devices connect" }));
-  await waitFor(() => screen.getByText("Paired devices reach this one at https://192.168.1.5:3920/. Its certificate's fingerprint is AB:CD."));
+  await waitFor(() => screen.getByText("Paired devices reach this one at /ip4/192.168.1.5/tcp/3920/p2p/12D3KooWTest. Its device ID is 12D3KooWTest."));
   fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "80" } });
   fireEvent.blur(screen.getByRole("spinbutton"));
   await waitFor(() => screen.getByText("Other devices cannot connect: permission denied"));

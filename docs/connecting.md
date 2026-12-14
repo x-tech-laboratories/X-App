@@ -100,6 +100,28 @@ faking a match is about one in a trillion. Two phones link directly when they sh
 Signing in to a server (above) stays as the way to join a group whose devices are all out of reach, or with no other
 device at hand.
 
+## How daemons reach each other
+
+Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decision
+[Daemons sync over js-libp2p; https is for web UIs](decisions.md#daemons-sync-over-js-libp2p-https-is-for-web-uis).
+
+- **Identity.** Each daemon's libp2p peer ID comes from a key made once and kept beside its data (`sync-peer-key`). A
+  device's addresses are multiaddrs ending in that ID, such as `/ip4/192.168.1.5/tcp/3920/p2p/12D3KooW…`, and travel
+  with the group's device list.
+- **Transports.** A desktop or server daemon listens on TCP for other daemons and on WebRTC-Direct (UDP, same port) for
+  phones. A phone's page only dials out, over WebRTC-Direct; the daemon's certificate hash is part of its address, so
+  the page needs no certificate trusted.
+- **Finding each other.** By mDNS on the local network, on a service tag of the app's own, so a device that moved is
+  reached again with no one typing an address. Every address a device has is tried in turn.
+- **Hard networks.** Any daemon that can be reached relays for devices that cannot (Circuit Relay v2), such as a phone,
+  which keeps a reservation on a linked always-on daemon. A relayed connection is upgraded to a direct one where a hole
+  can be punched (DCUtR), and UPnP opens a router port where the router allows it. Every stream is Noise-encrypted end to
+  end and every call inside is sealed with the device keys, so a relay reads nothing.
+- **Protocol.** The same sealed calls as before (`GET sync/peer/hello`, `POST sync/peer`), each a stream on
+  `/x-app/<app>/sync/1.0.0` carrying a length-prefixed head and body each way.
+- **Web UIs are separate.** How a UI reaches its daemon (Electron's preload, the phone's bridge, or https to a headless
+  daemon's web UI) has nothing to do with this; the two share no ports or credentials.
+
 ## Work only one machine can do
 
 Running a backup, a build, an agent or a command on a host, and an X-Stream download, used to be a call from the window
