@@ -8,7 +8,7 @@ import { Fragment, useId, useMemo, useRef, useState, type FormEvent, type ReactN
 
 import type { TreeItem } from "../tree.ts";
 import { TagPicker } from "./chip_field.tsx";
-import { is_day } from "../../dates.ts";
+import { format_day, is_day } from "../../dates.ts";
 import { CommitInput, NumberField, Select, Switch, TreeSelect } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { DialogButtons, FormButtons } from "./forms.tsx";
@@ -448,6 +448,7 @@ function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): st
     const options = [...resolve(column.options, row, parent), ...groups.flatMap((group) => group.options)];
     return options.find(([option]) => option === value)?.[1] ?? String(value ?? "");
   }
+  if (column.kind === "date") return format_day(String(value ?? ""));
   if (column.kind === "number" && column.format) return column.format(Number(value ?? 0));
   if (column.kind === "number") {
     const shown = column.to_shown ? column.to_shown(Number(value ?? 0), row) : Number(value ?? 0);

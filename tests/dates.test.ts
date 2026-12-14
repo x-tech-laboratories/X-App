@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
-  add_days, add_months, days_between, format_local, format_month, has_time, is_day, is_month, is_overdue, month_of, months_from, parse_local, relative_day_label,
+  add_days, add_months, days_between, format_day, format_local, format_month, has_time, is_day, is_month, is_overdue, month_of, months_from, parse_local, relative_day_label,
   shift_day, shift_month, start_of_day, this_month, today,
 } from "../src/dates.ts";
 
@@ -118,6 +118,9 @@ describe("days and months", () => {
 
   test("names a month in words", () => {
     expect(format_month("2026-06", "en-US")).toBe("June 2026");
+    expect(format_day("2026-12-14", "en-GB")).toBe("14 Dec 2026");
+    expect(format_day("2026-12-14", "en-US")).toBe("Dec 14, 2026");
+    expect(format_day("soon", "en-US")).toBe("soon");
     expect(format_month("2026-06", "en-US", true)).toBe("Jun 2026");
   });
 });
