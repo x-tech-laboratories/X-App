@@ -24,6 +24,10 @@ export interface PollerLog {
 // How soon an item is polled after an action, so a started job's output shows without waiting a whole interval.
 const soon_in_seconds = 2;
 
+// The longest delay a Node timer holds; a longer one fires at once, which would cycle an item in a loop. A longer
+// interval waits this long, cycles, and waits again, so a cycle that finds nothing to do soon is all it costs.
+const longest_delay_in_seconds = Math.floor(2_147_483_647 / 1000);
+
 // ── Poller ───────────────────────────────────────────────────────────────────
 
 export class CyclePoller<Item extends Watched = Watched> {
@@ -71,6 +75,7 @@ export class CyclePoller<Item extends Watched = Watched> {
   private schedule(item: Item, delay_in_seconds: number): void {
     if (!this.running) return;
     clearTimeout(this.timers.get(item.id));
-    this.timers.set(item.id, setTimeout(() => void this.tick(item), delay_in_seconds * 1000));
+    const delay = Math.min(Math.max(delay_in_seconds, 0), longest_delay_in_seconds);
+    this.timers.set(item.id, setTimeout(() => void this.tick(item), delay * 1000));
   }
 }
