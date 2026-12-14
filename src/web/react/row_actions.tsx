@@ -33,8 +33,30 @@ export interface RowActionsOptions<Row> {
   hideable?: boolean;
 }
 
-// A table's last column with each row's buttons, in the same order and with the same labels in every list.
-export function row_actions_column<Row>({ name, edit, buttons, history, trailing, remove, remove_text = "Delete", width, hideable }: RowActionsOptions<Row>): TableColumn<Row> {
+// A row's buttons in the same order and with the same labels in every list: Edit, the app's own, History, then Delete;
+// handed to DataTable's row_actions, which draws them in the table's one Actions column.
+export function RowActionButtons<Row>({ row, name, edit, buttons, history, trailing, remove, remove_text = "Delete" }: Omit<RowActionsOptions<Row>, "width" | "hideable"> & { row: Row }) {
+  return (
+    <>
+      {edit && (
+        <button type="button" aria-label={`Edit ${name(row)}`} onClick={() => edit(row)}>
+          Edit
+        </button>
+      )}
+      {buttons?.(row)}
+      {history?.(row)}
+      {trailing?.(row)}
+      {remove && (
+        <button type="button" className="danger" aria-label={`${remove_text} ${name(row)}`} onClick={() => remove(row)}>
+          {remove_text}
+        </button>
+      )}
+    </>
+  );
+}
+
+// A table's last column with each row's buttons, for a table that builds its own columns; DataTable's row_actions draws the same column itself.
+export function row_actions_column<Row>({ width, hideable, ...options }: RowActionsOptions<Row>): TableColumn<Row> {
   return {
     label: "Actions",
     id: "actions",
@@ -44,19 +66,7 @@ export function row_actions_column<Row>({ name, edit, buttons, history, trailing
     ...(hideable !== undefined ? { hideable } : {}),
     cell: (row) => (
       <div className="row-actions">
-        {edit && (
-          <button type="button" aria-label={`Edit ${name(row)}`} onClick={() => edit(row)}>
-            Edit
-          </button>
-        )}
-        {buttons?.(row)}
-        {history?.(row)}
-        {trailing?.(row)}
-        {remove && (
-          <button type="button" className="danger" aria-label={`${remove_text} ${name(row)}`} onClick={() => remove(row)}>
-            {remove_text}
-          </button>
-        )}
+        <RowActionButtons row={row} {...options} />
       </div>
     ),
   };

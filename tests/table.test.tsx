@@ -509,12 +509,13 @@ function Reorderable({ initial, tree = false }: { initial: Task[]; tree?: boolea
 }
 
 describe("form tables", () => {
-  it("leaves out sorting, filters, grouping, the column menu, resizing and remembering", () => {
+  it("leaves out sorting, filters, grouping, the column menu and remembering, and keeps resizing", () => {
     render(<DataTable form caption="Other units" columns={columns} rows={tasks} />);
 
     expect(document.querySelector(".table-wrap")!.className).toContain("form-table");
     expect(screen.queryAllByRole("button")).toEqual([]);
-    expect(document.querySelector(".resize-handle, .table-tools")).toBeNull();
+    expect(document.querySelector(".table-tools")).toBeNull();
+    expect(screen.getAllByRole("separator", { name: /^Resize the / })).toHaveLength(columns.length);
     expect(screen.getAllByRole("columnheader").every((cell) => !cell.hasAttribute("aria-sort") && !cell.hasAttribute("draggable"))).toBe(true);
     expect(localStorage.getItem("x-app.table.Other units")).toBeNull();
   });
@@ -531,6 +532,20 @@ describe("form tables", () => {
     expect(on_remove.mock.calls).toEqual([["c"]]);
     expect(screen.getByRole("button", { name: "Add task" }).closest(".table-tools-inner")!.lastElementChild).toBe(screen.getByRole("button", { name: "Add task" }));
     expect(screen.getByRole("button", { name: "Remove Clean" }).closest("td")!.className).toBe("action-cell");
+  });
+
+  it("draws the app's row buttons and the × in the table's one Actions column", () => {
+    const edit = vi.fn();
+    const buttons = (task: Task) => <button type="button" onClick={() => edit(task.id)}>Edit {task.title}</button>;
+    render(<DataTable columns={columns} rows={flat} row_key={(task) => task.id} row_label={(task) => task.title} row_actions={buttons} actions_width={120} on_remove={() => {}} />);
+
+    const cell = screen.getByRole("button", { name: "Remove Clean" }).closest("td")!;
+    expect(cell.className).toBe("actions-cell");
+    expect(within(cell).getAllByRole("button").map((button) => button.textContent || button.getAttribute("aria-label"))).toEqual(["Edit Clean", "Remove Clean"]);
+    expect(document.querySelectorAll("th").length).toBe(columns.length + 1);
+    fireEvent.click(within(cell).getByRole("button", { name: "Edit Clean" }));
+    expect(edit.mock.calls).toEqual([["c"]]);
+    expect((screen.getAllByRole("columnheader").at(-1) as HTMLElement).style.width).toBe("120px");
   });
 
   it("drags a row only from its grip, so a drag from a field is the field's own", () => {
@@ -579,6 +594,15 @@ describe("form tables", () => {
     expect(row_of("Bake").className).toBe("");
     drag_row("Air", "drop", 130);
     expect(shown_titles().slice(4)).toEqual(["Clean", "Air", "Dust"]);
+  });
+
+  it("resizes columns on every table unless column_resizing is false, starting from the widths given", () => {
+    const { rerender } = render(<DataTable columns={columns} rows={flat} column_widths={{ size: 90 }} remember={false} />);
+    expect(screen.getAllByRole("separator", { name: /^Resize the / })).toHaveLength(columns.length);
+    expect(screen.getByRole("columnheader", { name: /Size/ }).style.width).toBe("90px");
+
+    rerender(<DataTable columns={columns} rows={flat} column_resizing={false} remember={false} />);
+    expect(screen.queryAllByRole("separator", { name: /^Resize the / })).toEqual([]);
   });
 
   it("hides the grips while the table is sorted", () => {

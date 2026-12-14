@@ -93,8 +93,13 @@ interface DataTableProps<Row> {
   // A + among the table's tools, beside Group rows and Columns, that adds a row; add_label names it, "Add row" when not given.
   on_add?: () => void;
   add_label?: string;
-  // A last Actions column with a × on each row that removes it, named by row_label; the app asks first where a removal needs it.
+  // The table's one Actions column, last and never hidden or moved, shown when the table has any row action: the app's own
+  // buttons from row_actions, such as row_actions' RowActionButtons, then a × from on_remove that removes the row, named by
+  // row_label; the app asks first where a removal needs it. Keep row_actions the same function between draws, as with columns.
+  row_actions?: (row: Row) => ReactNode;
   on_remove?: (row: Row) => void;
+  // The Actions column's width in pixels when it holds the app's buttons; one button's width when it holds only the ×.
+  actions_width?: number;
   // Rows the user moves by their grip, dragged or with the arrow keys, handed back as the new order of their parent's rows
   // (the top level's when parent is null); the grips show while the table is neither sorted nor grouped.
   on_reorder?: (rows: Row[], parent: Row | null) => void;
@@ -111,7 +116,8 @@ interface DataTableProps<Row> {
   // Column ids in the order shown; dragging a header, or Alt+arrow on it, moves a column.
   column_order?: string[];
   on_column_order_change?: (order: string[]) => void;
-  // Widths in pixels by column id; called as an edge is dragged, then with done once it is let go.
+  // Widths in pixels by column id; called as an edge is dragged, then with done once it is let go. Widths given without
+  // on_column_widths_change are where the table's own sizing starts.
   column_widths?: Record<string, number>;
   on_column_widths_change?: (widths: Record<string, number>, done: boolean) => void;
   // Column ids the user has hidden, chosen from a Columns button or by right-clicking the header; without on_hidden_columns_change it is where the table's own hiding starts.
@@ -119,6 +125,9 @@ interface DataTableProps<Row> {
   on_hidden_columns_change?: (hidden: string[]) => void;
   // Set false to leave out the Columns button and header menu.
   column_hiding?: boolean;
+  // Every table's columns resize by dragging their edges, form tables too; false keeps them at their widths, for a table
+  // that cannot take it, with a comment saying why.
+  column_resizing?: false;
 
   // Keeps only the rows that pass, and in a tree the rows above any that pass.
   row_passes?: (row: Row) => boolean;
@@ -235,22 +244,28 @@ interface RowEvents<Row> {
   grip_key: (row: Row, event: KeyboardEvent<HTMLButtonElement>) => void;
 }
 
-// A last column with a × on each row that removes it; the handlers are read when clicked.
-function remove_column<Row>(props: RefObject<DataTableProps<Row>>): TableColumn<Row> {
+// The table's one Actions column: the app's buttons, then a × that removes the row; on_remove and row_label are read when clicked.
+function actions_column<Row>(props: RefObject<DataTableProps<Row>>, buttons: ((row: Row) => ReactNode) | undefined, removes: boolean, width: number | undefined): TableColumn<Row> {
   return {
     label: "Actions",
-    id: "row-actions",
+    id: "actions",
     header: "",
-    class: "action-cell",
+    class: buttons ? "actions-cell" : "action-cell",
+    ...(buttons && width !== undefined ? { width } : {}),
     sortable: false,
     filterable: false,
     groupable: false,
     hideable: false,
     movable: false,
     cell: (row) => (
-      <button type="button" className="icon remove" aria-label={`Remove ${props.current.row_label?.(row) ?? "row"}`} title="Remove" onClick={(event) => { event.stopPropagation(); props.current.on_remove?.(row); }}>
-        <Icon icon={CloseIcon} />
-      </button>
+      <div className="row-actions">
+        {buttons?.(row)}
+        {removes && (
+          <button type="button" className="icon remove" aria-label={`Remove ${props.current.row_label?.(row) ?? "row"}`} title="Remove" onClick={(event) => { event.stopPropagation(); props.current.on_remove?.(row); }}>
+            <Icon icon={CloseIcon} />
+          </button>
+        )}
+      </div>
     ),
   };
 }
@@ -402,7 +417,11 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const adds = Boolean(props.on_add);
   const removes = Boolean(props.on_remove);
   const add_label = props.add_label ?? "Add row";
-  const columns = useMemo(() => removes ? [...given_columns, remove_column<Row>(latest_props)] : given_columns, [given_columns, removes]);
+  const row_actions = props.row_actions;
+  const columns = useMemo(
+    () => removes || row_actions ? [...given_columns, actions_column<Row>(latest_props, row_actions, removes, props.actions_width)] : given_columns,
+    [given_columns, removes, row_actions, props.actions_width],
+  );
   const rows = useMemo(() => groups ? groups.flatMap((group) => group.rows) : props.rows, [groups, props.rows]);
   const [own_expanded, set_own_expanded] = useState<string[] | true>(true);
   const [open_filter, set_open_filter] = useState<{ id: string; anchor: HTMLElement } | null>(null);
@@ -428,10 +447,10 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const [group_menu, set_group_menu] = useState<{ x: number; y: number } | null>(null);
   const group_by = groups ? null : props.on_group_by_change ? props.group_by ?? null : own_group_by;
   const [own_hidden, set_own_hidden] = useState<string[]>(() => remembered.saved.hidden_columns ?? props.hidden_columns ?? []);
-  const [own_widths, set_own_widths] = useState<Record<string, number>>(() => remembered.saved.column_widths ?? {});
+  const [own_widths, set_own_widths] = useState<Record<string, number>>(() => remembered.saved.column_widths ?? props.column_widths ?? {});
   const [own_order, set_own_order] = useState<string[] | undefined>(() => remembered.saved.column_order);
   // Widths and order the app leaves to the table, which then sizes and moves its columns itself.
-  const sizes_itself = !props.on_column_widths_change && props.column_widths === undefined;
+  const sizes_itself = !props.on_column_widths_change;
   const orders_itself = !props.on_column_order_change && props.column_order === undefined;
 
   const by_id = useMemo(() => new Map(columns.map((column) => [column_id(column), column])), [columns]);
@@ -459,7 +478,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const sorting = manual ? requested : requested.filter((key) => is_sortable(by_id.get(key.key)));
   const hidden = props.on_hidden_columns_change ? props.hidden_columns ?? [] : own_hidden;
   const can_hide = !form && props.column_hiding !== false && columns.length > 1;
-  const widths = props.column_widths ?? own_widths;
+  const widths = sizes_itself ? own_widths : props.column_widths ?? {};
   const expanded = props.expanded ?? own_expanded;
   const tree = get_children !== undefined;
 
@@ -543,7 +562,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const width_of = (column: TableColumn<Row>): number | undefined => widths[column_id(column)] ?? column.width;
 
   // A column never sized is measured, so the first drag of its edge starts from where it is.
-  const can_resize = !form && (Boolean(props.on_column_widths_change) || sizes_itself);
+  const can_resize = props.column_resizing !== false;
   useLayoutEffect(() => {
     if (!can_resize) return;
     const sizes = Object.fromEntries([...header_cells.current].map(([id, cell]) => [id, cell.offsetWidth]));
@@ -1025,6 +1044,12 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const head = useRef<HTMLTableSectionElement>(null);
   const tools_box = useRef<HTMLDivElement>(null);
   const [view, set_view] = useState({ top: 0, height: 0 });
+  // The tools' width, which the last heading keeps room for so they never cover another column's heading.
+  const [tools_width, set_tools_width] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const width = tools_box.current?.querySelector<HTMLElement>(".table-tools-inner")?.offsetWidth ?? null;
+    if (width !== tools_width) set_tools_width(width);
+  });
   const rows_focused = useRef(false);
   const measure = () => {
     const element = wrap.current;
@@ -1146,7 +1171,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       <div
         ref={wrap}
         className={cx("table-wrap", props.virtual && "virtual", props.single_line && "single-line", form && "form-table", props.wrap_class)}
-        style={props.virtual ? { overflowY: "auto" } : undefined}
+        style={{ ...(props.virtual ? { overflowY: "auto" } : {}), ...(tools_width ? { "--table-tools-width": `${tools_width}px` } : {}) } as CSSProperties}
         onScroll={line_height === undefined ? undefined : measure}
       >
         {/* The tools sit over the right end of the heading band, and on a phone, where it is hidden, on a line of their own above the first card. */}
