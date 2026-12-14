@@ -5,6 +5,7 @@ import { format_month, is_day, is_month, relative_day_label, shift_day, shift_mo
 import { unit_name } from "../../units.ts";
 import { in_tree_order, path_names, type TreeItem } from "../tree.ts";
 import { read_picked } from "../files.ts";
+import { Suggestions, type FieldProps } from "./suggestions.tsx";
 
 // ── Choices ──────────────────────────────────────────────────────────────────
 
@@ -86,14 +87,18 @@ interface SearchBoxProps {
   clear_on_submit?: boolean;
   // Takes focus when it first shows, such as on a page where searching comes first.
   auto_focus?: boolean;
+  // Searches to offer under the field for the text so far, such as past ones; taking one searches it at once.
+  suggestions?: (text: string) => string[] | Promise<string[]>;
 }
 
 // A search field that hands on what was typed once typing pauses and submits it on Enter; Escape clears it; the field keeps its own text, so a redraw never wipes typing, and shows a value changed from outside, such as one cleared.
-export function SearchBox({ label, value, on_input, on_submit, on_paste, submit_label, clear_on_submit = false, auto_focus = false }: SearchBoxProps) {
+export function SearchBox({ label, value, on_input, on_submit, on_paste, submit_label, clear_on_submit = false, auto_focus = false, suggestions }: SearchBoxProps) {
   const field = useRef<HTMLInputElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const handed_on = useRef(value);
   const submitted = useRef(value);
+  // The text as it stands, which the suggestions follow; only kept when there are suggestions.
+  const [text_now, set_text_now] = useState(value);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   useEffect(() => {
@@ -102,6 +107,7 @@ export function SearchBox({ label, value, on_input, on_submit, on_paste, submit_
     handed_on.current = value;
     submitted.current = value;
     field.current.value = value;
+    set_text_now(value);
   }, [value]);
 
   function hand_on(text: string): void {
@@ -119,12 +125,14 @@ export function SearchBox({ label, value, on_input, on_submit, on_paste, submit_
     if (clear_on_submit && field.current) {
       field.current.value = "";
       handed_on.current = "";
+      set_text_now("");
     }
   }
 
   function clear(): void {
     if (!field.current) return;
     field.current.value = "";
+    set_text_now("");
     hand_on("");
     if (submitted.current !== "") {
       submitted.current = "";
@@ -135,6 +143,7 @@ export function SearchBox({ label, value, on_input, on_submit, on_paste, submit_
   function typed(event: ChangeEvent<HTMLInputElement>): void {
     clearTimeout(timer.current);
     const text = event.currentTarget.value;
+    if (suggestions) set_text_now(text);
     // An emptied field goes straight back to everything, taking back what was submitted.
     if (text === "") return clear();
     if (!on_input) return;
@@ -155,7 +164,15 @@ export function SearchBox({ label, value, on_input, on_submit, on_paste, submit_
     if (on_paste?.(event.clipboardData.getData("text"))) event.preventDefault();
   }
 
-  const input = (
+  // A suggestion taken fills the field and searches it.
+  function take(text: string): void {
+    if (!field.current) return;
+    field.current.value = text;
+    set_text_now(text);
+    submit();
+  }
+
+  const draw = (tied?: FieldProps<HTMLInputElement>) => (
     <input
       ref={field}
       type="search"
@@ -164,11 +181,28 @@ export function SearchBox({ label, value, on_input, on_submit, on_paste, submit_
       aria-label={label}
       defaultValue={value}
       autoFocus={auto_focus}
+      {...tied}
       onChange={typed}
-      onKeyDown={keyed}
+      onKeyDown={tied?.onKeyDown ?? keyed}
       onPaste={on_paste && pasted}
     />
   );
+  const input = suggestions
+    ? (
+      <Suggestions<string, HTMLInputElement>
+        value={text_now}
+        source={suggestions}
+        key_of={(item) => item}
+        render={(item) => item}
+        on_take={take}
+        label={`${label} suggestions`}
+        on_key_down={keyed}
+        open_on_focus
+      >
+        {draw}
+      </Suggestions>
+    )
+    : draw();
   if (!submit_label) return input;
   return (
     <form className="search-box" role="search" onSubmit={(event) => { event.preventDefault(); submit(); }}>
