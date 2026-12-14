@@ -106,6 +106,11 @@ describe("entity views", () => {
     expect(await screen.findByRole("dialog", { name: "Add item" })).toBeTruthy();
   });
 
+  it("shows an empty value as a dash", () => {
+    render(<SpecRecords<Item> {...entity_records<Item>(item)} rows={[{ ...bread, title: "" }]} row_key={(row) => row.id} row_label={(row) => row.id} on_save={vi.fn()} />);
+    expect(within(screen.getAllByRole("row")[1]!).getAllByRole("cell")[1]!.textContent).toBe("—");
+  });
+
   it("opens the app's own dialog in place of the form, with the row or null for a new one", () => {
     const opened: (Item | null)[] = [];
     const dialog = (row: Item | null, close: () => void) => {
