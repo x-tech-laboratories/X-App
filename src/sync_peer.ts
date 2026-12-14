@@ -843,11 +843,12 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // revealing its key to the first answer, and joining once both sides accepted.
   async function start_linking(address: string): Promise<SyncStatus> {
     if (active_peers().length > 0) throw new Error("this device is in a group already; remove its devices first to join another");
-    // A desktop answers at its own root and a server under /api/, so both are tried, as typed first.
-    const typed = server_address(address);
+    // A daemon's libp2p address is reached as it is; over https a desktop answers at its own root and a server under
+    // /api/, so both are tried, as typed first.
+    const typed = is_peer_address(address.trim()) ? null : server_address(address);
     let contact: PeerRecord | null = null;
     let first_failure: unknown = null;
-    for (const candidate of [`${typed}/`, `${typed}/api/`]) {
+    for (const candidate of typed === null ? [address.trim()] : [`${typed}/`, `${typed}/api/`]) {
       try {
         contact = await hello_at(candidate);
         break;
