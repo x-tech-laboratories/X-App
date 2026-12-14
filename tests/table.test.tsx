@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
 
-import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -554,7 +554,7 @@ describe("form tables", () => {
 
     expect(on_add).toHaveBeenCalledTimes(1);
     expect(on_remove.mock.calls).toEqual([["c"]]);
-    expect(screen.getByRole("button", { name: "Add task" }).closest(".table-bar-end")!.lastElementChild).toBe(screen.getByRole("button", { name: "Add task" }));
+    expect(screen.getByRole("toolbar").firstElementChild).toBe(screen.getByRole("button", { name: "Add task" }));
     expect(screen.getByRole("button", { name: "Remove Clean" }).closest("td")!.className).toBe("action-cell");
   });
 
@@ -746,14 +746,22 @@ describe("table virtual rows", () => {
 });
 
 describe("the control row", () => {
-  it("holds the app's tools first and the table's own at the end, and leaves out with toolbar false", () => {
-    const { rerender } = render(<DataTable caption="Tasks" columns={columns} rows={tasks} tools={<button type="button">Clear done</button>} on_add={() => {}} add_label="Add task" />);
+  it("acts on the data at the left and changes how it shows at the right, and leaves out with toolbar false", () => {
+    const { rerender } = render(<DataTable caption="Tasks" columns={columns} rows={tasks} tools={<button type="button">Clear done</button>} view_tools={<button type="button">Grid</button>} on_add={() => {}} add_label="Add task" />);
     const bar = screen.getByRole("toolbar", { name: "Tasks tools" });
-    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Clear done", "Group", "Columns", "Add task"]);
+    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Add task", "Clear done", "Grid", "Group", "Columns"]);
+    expect(within(bar.querySelector<HTMLElement>(".table-bar-end")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["Grid", "Group", "Columns"]);
     expect(bar.nextElementSibling!.className).toContain("table-wrap");
 
     rerender(<DataTable caption="Tasks" columns={columns} rows={tasks} toolbar={false} />);
     expect(screen.queryByRole("toolbar")).toBeNull();
+  });
+
+  it("searches every column's words from its search box, a row passing when it holds each word somewhere", async () => {
+    render(<DataTable caption="Tasks" columns={columns} rows={tasks} row_key={(task) => task.id} search />);
+    const box = screen.getByRole("searchbox", { name: "Search tasks" });
+    fireEvent.change(box, { target: { value: "clean" } });
+    await waitFor(() => expect(shown_titles()).toEqual(["Clean"]));
   });
 });
 
