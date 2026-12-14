@@ -74,6 +74,8 @@ export interface NumberSpec<R> extends FieldBase<R> {
   to_stored?: (shown: number, record: R) => number;
   // What an emptied field stores; 0 unless set.
   blank?: number;
+  // The value as text where it is shown read-only, such as money in a record table; the number and its unit unless set.
+  format?: (stored: number) => string;
 }
 
 export interface ChoiceField<R> extends FieldBase<R> {
@@ -446,6 +448,7 @@ function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): st
     const options = [...resolve(column.options, row, parent), ...groups.flatMap((group) => group.options)];
     return options.find(([option]) => option === value)?.[1] ?? String(value ?? "");
   }
+  if (column.kind === "number" && column.format) return column.format(Number(value ?? 0));
   if (column.kind === "number") {
     const shown = column.to_shown ? column.to_shown(Number(value ?? 0), row) : Number(value ?? 0);
     const unit = column.unit && resolve(column.unit, row, parent);
