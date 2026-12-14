@@ -259,7 +259,12 @@ X-Fitness's Group by category. One row owned by the table, in X-Tasks' style, gi
 gives the apps a place for theirs as data. One placement only, not an option beside the header icons, so there is one
 look and one code path.
 
-**How.** `tools` puts the app's buttons in the row; `toolbar={false}` leaves the row out for a small table set in a page,
+**Which side.** The left side acts on the data: Add first, then the search box, the app's own actions and Clear
+filters. The right side changes how the table shows all of it, without picking out any rows: the app's view controls
+(`view_tools`, such as Table or Grid), then Group and Columns. Searching and adding are things the user does to the data;
+Table/Grid, Group and Columns only change its representation. The user's rule, 2026-12-14.
+
+**How.** `tools` puts the app's actions in the row and `view_tools` its view controls; `toolbar={false}` leaves the row out for a small table set in a page,
 with a comment saying why. A form table's row holds only its Add button. The Actions column keeps each row's own buttons.
 Halon draws the row with `.table-bar` and `.table-bar-end`.
 

@@ -96,15 +96,17 @@ export interface DataTableProps<Row> {
   // A table inside a form, such as a food's other units: no sorting, filters, grouping, column menu, moving, resizing or
   // remembered layout, Halon's form-table look, and rows that drag only by their grip so their fields keep their text selection.
   form?: boolean;
-  // The table's control row above it holds the app's own tools first, such as Clear checked, then the table's own:
-  // Clear filters, Group, Columns and an Add button. toolbar false leaves the row out, for a small table set in a page,
-  // with a comment saying why; a form table has only its Add button there.
+  // The table's control row above it. Its left side acts on the data: Add, the search box, the app's own actions from
+  // tools (such as Clear checked) and Clear filters. Its right side changes how the table shows it: the app's view
+  // controls from view_tools (such as Table or Grid), then Group and Columns. toolbar false leaves the row out, for a
+  // small table set in a page, with a comment saying why; a form table has only its Add button there.
   tools?: ReactNode;
+  view_tools?: ReactNode;
   toolbar?: false;
-  // A search box at the start of the control row that keeps the rows holding every typed word in any column's text;
-  // true names it from the caption ("Search exercises"), a string names it.
+  // A search box after Add that keeps the rows holding every typed word in any column's text; true names it from the
+  // caption ("Search exercises"), a string names it.
   search?: boolean | string;
-  // An Add button at the end of the control row that adds a row; add_label names it, "Add row" when not given.
+  // The Add button that starts the control row and adds a row; add_label names it, "Add row" when not given.
   on_add?: () => void;
   add_label?: string;
   // The table's one Actions column, last and never hidden or moved, shown when the table has any row action: the app's own
@@ -1204,24 +1206,25 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const own_tools = props.toolbar !== false;
   const group_label = group_choices.find((column) => column_id(column) === group_by)?.label;
   const search_label = typeof props.search === "string" ? props.search : `Search ${(caption ?? "rows").toLocaleLowerCase()}`;
-  const bar = own_tools && (props.search || props.tools || can_clear || group_choices.length > 0 || can_hide || adds);
+  const bar = own_tools && (props.search || props.tools || props.view_tools || can_clear || group_choices.length > 0 || can_hide || adds);
 
   return (
     <>
-      {/* The control row: the app's tools, then the table's own at the far end; it wraps on a phone. */}
+      {/* The control row: acting on the data at the left, how the table shows it at the right; it wraps on a phone. */}
       {bar && (
         <div className="table-bar" role="toolbar" aria-label={caption ? `${caption} tools` : "Table tools"}>
+          {adds && <button type="button" className="accent solid" onClick={() => props.on_add?.()}>{add_label}</button>}
           {props.search && !form && <SearchBox label={search_label} value={own_search} on_input={set_own_search} />}
           {props.tools}
+          {can_clear && <button type="button" onClick={clear_filters}>Clear filters</button>}
           <div className="table-bar-end">
-            {can_clear && <button type="button" onClick={clear_filters}>Clear filters</button>}
+            {props.view_tools}
             {group_choices.length > 0 && (
               <button type="button" className={group_by === null ? undefined : "active"} aria-haspopup="menu" title="Show the rows under headings by a column" onClick={open_group_menu}>
                 {group_label ? `Group: ${group_label}` : "Group"}
               </button>
             )}
             {can_hide && <button type="button" aria-haspopup="menu" title="Show or hide columns" onClick={open_columns_menu}>Columns</button>}
-            {adds && <button type="button" className="accent solid" onClick={() => props.on_add?.()}>{add_label}</button>}
           </div>
         </div>
       )}
