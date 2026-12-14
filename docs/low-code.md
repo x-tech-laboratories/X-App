@@ -113,6 +113,38 @@ code (see [decisions](decisions.md#app-definitions-are-code-first-metadata)):
 Computed fields and triggers are code, so a later visual builder edits the plain parts and leaves those to the app. The
 builder places no other constraint on today's design.
 
+## Apps declare their UI; X-App draws it
+
+When the work is done, no app builds its UI in JSX. An app hands X-App data: specs that say which components a page
+holds and the data matrices they show, the way a low-code framework's app is a set of definitions. X-App draws every
+form, list, dialog, dashboard and settings page from them, with one look (Halon) and one behaviour (X-App's widgets).
+What an app still writes in code is its domain: its calls, its rules, its services and the rare component that fits no
+spec, which it registers by name (see Escape hatches) rather than placing by hand.
+
+Settings already work this way: an app lists `SettingSpec`s and `SettingRows` draws them. The rest follow in this order,
+each one landing in X-App with an app moved onto it in the same pass:
+
+1. **Forms.** A `FormSpec` is a list of sections, each a heading and its fields. A field is a key into the record and a
+   kind, each kind drawn by the widget already settled for it: text, description (one line, a table column too) and
+   notes (rich text), number (with a unit, or a choice of units, and bounds), choice, combo with suggestions, switch,
+   date and time, tags (`TagPicker`), picture (`ImagePicker`), a search that fills the form in from a lookup, a computed
+   read-only line (such as a recipe's per-serving totals), and a table of sub-rows (a form table whose columns are field
+   kinds again, with +, ×, grips, and a dialog per row for a sub-row too rich for a line). A field may have a hint, be
+   hidden or disabled by a rule over the record, and check its value. `SpecForm` draws it on a page or in a dialog with
+   Save, Cancel and Delete, and hands the record to the app's call. X-Fitness's food, exercise, recipe and session forms
+   move first.
+2. **Lists.** A `ListSpec` is a page of records: its toolbar (add, search, category filter, group toggle), its table's
+   columns (field kinds again: text, quantity, date, state word, tags, picture), its row actions and the form a row
+   opens. It replaces each app's list page, the X-Fitness tabs first.
+3. **Records and pages.** A record's page (its form beside its child lists) and the app's pages and navigation in
+   `define_app`, each a list of views (table, board, tree, cards, calendar, dashboard; see Views).
+4. **Dialogs and confirmations**, the history dialog, rename and the like, as specs where they are not already widgets.
+5. **Entities.** Once the specs carry the apps, the entity layer below generates them from an entity's fields, so a
+   field declared once gives its column, its form row and its table column.
+
+Each spec kind is plain data, typed in TypeScript, with no JSX inside it; a callback is allowed where data cannot say
+it (saving, a rule, a lookup). Defaults come from the framework, and an app overrides one only with a comment saying why.
+
 ## The layers
 
 ### Settings
@@ -257,7 +289,8 @@ its child tables.
 
 Not every app fits forms and tables: X-Music's player, X-Tasks' Glass deck, X-Backups' map or X-Monitor's hosts. So:
 
-- a page or a view may be the app's own React component, given the entity's calls and store;
+- a page, a view or a field kind may be the app's own React component, registered by name and placed by a spec like
+  any other, given the entity's calls and store; it is the exception, kept for what no spec kind can draw;
 - a field type may be the app's own, with its control, cell and SQL;
 - an app keeps its own `define_feature` calls, services and host tables beside its entities.
 
@@ -298,6 +331,8 @@ X-App changes daily and the apps run many versions of it (0.127 to 0.145 today),
 2. **Wins that need no entities**, reaching every app: `SettingSpec` with labels and controls and the generic settings
    page; saved views with table layouts; the stateless widgets and helpers from the inventory, such as the column filter
    above.
+   The UI specs (see Apps declare their UI) start here too: `FormSpec` with X-Fitness's forms, then `ListSpec`, since
+   neither needs entities.
 3. **The smallest proof**: X-Budget's `budget_transactions` alone. The entity adopts the table with no migration;
    its calls, API spec, Table and Form are generated; X-Budget's tests pass unchanged; a two-device convergence test
    passes; one added field syncs through a generated migration. The lines removed and the change in the API are recorded.

@@ -143,6 +143,21 @@ and their headers.
 **Ruled out.** Plain http on the phone because every call is sealed anyway.
 
 
+
+## Apps declare their UI as data; X-App draws it
+
+Decided 2026-12-13 (the user's choice). No app builds its UI in JSX in the end: it pieces together X-App components
+and data matrices through specs, the way a low-code framework's app is a set of definitions. Forms come first, as a
+`FormSpec` drawn by `SpecForm`, with X-Fitness's four edit forms moving onto it; lists, record pages, navigation and
+dialogs follow, and the entity layer later generates the specs. See [Apps declare their UI](low-code.md#apps-declare-their-ui-x-app-draws-it).
+
+**Why.** The point of the work is to remove what is app-specific. Moving the look into X-App and Halon left each app
+still placing the pieces by hand in JSX; specs move the placing too, so every app's forms and lists are drawn the same
+way and a fix lands once.
+
+**Ruled out.** Building the entity layer first: larger and riskier (migrations under sync), with no form moving for many
+passes. Keeping app JSX for forms with X-App only supplying the widgets.
+
 ## X-App becomes our own low-code framework
 
 X-App grows from a shared base into a low-code framework: an app describes its entities, views and actions, and X-App
