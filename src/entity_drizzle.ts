@@ -15,8 +15,16 @@ const text_required = (name: string) => text(name).notNull();
 const text_nullable = (name: string) => text(name);
 const real_with_default = (name: string, value: number) => real(name).notNull().default(value);
 const integer_with_default = (name: string, value: number) => integer(name).notNull().default(value);
+const real_required = (name: string) => real(name).notNull();
+const integer_required = (name: string) => integer(name).notNull();
 
-type ColumnOf<Field extends EntityField> = Field["type"] extends "number" | "money"
+type ColumnOf<Field extends EntityField> = Field["required"] extends true
+  ? Field["type"] extends "number" | "money"
+    ? ReturnType<typeof real_required>
+    : Field["type"] extends "integer" | "boolean"
+      ? ReturnType<typeof integer_required>
+      : ReturnType<typeof text_required>
+  : Field["type"] extends "number" | "money"
   ? ReturnType<typeof real_with_default>
   : Field["type"] extends "integer" | "boolean"
     ? ReturnType<typeof integer_with_default>
@@ -41,6 +49,11 @@ function default_of(field: EntityField): string | number {
 
 function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
   const name = field.column ?? key;
+  if (field.required) {
+    if (field.type === "number" || field.type === "money") return real_required(name);
+    if (field.type === "integer" || field.type === "boolean") return integer_required(name);
+    return text_required(name);
+  }
   switch (field.type) {
     case "number":
     case "money":

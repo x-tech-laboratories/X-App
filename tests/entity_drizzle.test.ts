@@ -73,4 +73,24 @@ describe("drizzle_table", () => {
     drizzle_of(database).delete(lists).run();
     expect(drizzle_of(database).select().from(entries).all()).toEqual([]);
   });
+
+  it("stores a required field NOT NULL with no default, in its SQL and its Drizzle table", () => {
+    const entry = define_entity({
+      name: "entry",
+      plural: "entries",
+      label: "Entry",
+      table: "entries",
+      fields: { kind: { type: "choice", options: ["food", "recipe"], required: true, hint: "" }, amount: { type: "number", required: true, hint: "" }, logged_at: { type: "text", required: true, hint: "" } },
+      add_with: [],
+      order: "logged_at",
+      calls: [],
+    });
+    expect(entry.create_sql).toContain("kind TEXT NOT NULL,\n  amount REAL NOT NULL,\n  logged_at TEXT NOT NULL\n");
+    const columns = getTableConfig(drizzle_table(entry)).columns.map((column) => [column.name, column.getSQLType(), column.notNull, column.default ?? null]);
+    expect(columns.slice(1)).toEqual([
+      ["kind", "text", true, null],
+      ["amount", "real", true, null],
+      ["logged_at", "text", true, null],
+    ]);
+  });
 });
