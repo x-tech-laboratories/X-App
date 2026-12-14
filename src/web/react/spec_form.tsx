@@ -17,6 +17,7 @@ import { ImagePicker } from "./image_picker.tsx";
 import { FormRow, FormSection, SettingRow } from "./layout.tsx";
 import { LookupPanel } from "./lookup.tsx";
 import { RowActionButton } from "./row_actions.tsx";
+import { Empty } from "./states.tsx";
 import { ComboField } from "./suggestions.tsx";
 import { DataTable, type DataTableProps, type TableColumn } from "./table.tsx";
 
@@ -609,6 +610,8 @@ export interface SpecRecordsProps<Row> extends Omit<DataTableProps<Row>, "column
   add_label?: string;
   // The row's own buttons after Edit, such as History.
   row_actions?: (row: Row) => ReactNode;
+  // What the table says while it has no rows, under its control row, such as "No grocery items yet".
+  empty?: string;
 }
 
 // The width that holds a row's icon buttons on one line: Halon's row-height squares, the gap between them and the cell's
@@ -619,7 +622,7 @@ function actions_width_for(buttons: number): number {
 
 // A table of records shown as text, each opening its form in a dialog, so a row stays one line and fits on a phone.
 // Keep columns the same array between draws, as with DataTable.
-export function SpecRecords<Row extends object>({ columns, row_label, form, can_save, on_save, new_row, add_label = "Add row", row_actions, actions_width, ...rest }: SpecRecordsProps<Row>) {
+export function SpecRecords<Row extends object>({ columns, row_label, form, can_save, on_save, new_row, add_label = "Add row", row_actions, actions_width, empty, ...rest }: SpecRecordsProps<Row>) {
   const [editing, set_editing] = useState<{ row: Row; adding: boolean } | null>(null);
   const latest = useRef({ row_label, row_actions, on_save });
   latest.current = { row_label, row_actions, on_save };
@@ -679,6 +682,7 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
         on_add={new_row && (() => set_editing({ row: new_row(), adding: true }))}
         add_label={add_label}
       />
+      {empty && rest.rows.length === 0 && !rest.groups && <Empty title={empty} />}
       {editing && (
         <SpecDialog title={editing.adding ? add_label : `Edit ${row_label(editing.row)}`} spec={form} initial={editing.row} can_save={can_save} on_save={save} on_cancel={() => set_editing(null)} />
       )}

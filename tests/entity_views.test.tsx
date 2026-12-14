@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { define_entity } from "../src/entity.ts";
-import { entity_columns, entity_form_spec } from "../src/web/react/entity_views.tsx";
+import { entity_columns, entity_form_spec, entity_records } from "../src/web/react/entity_views.tsx";
 import { SpecForm, SpecRecords, SpecTable } from "../src/web/react/spec_form.tsx";
 
 afterEach(cleanup);
@@ -94,5 +94,15 @@ describe("entity views", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Bread done" }));
     expect(on_save).toHaveBeenCalledWith({ ...bread, done: true }, { done: true }, false);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("word a record table from the entity's names: its caption, Add button and empty state", async () => {
+    const records = entity_records<Item>(item);
+    expect([records.caption, records.add_label, records.empty]).toEqual(["Items", "Add item", "No items yet"]);
+    render(<SpecRecords<Item> {...records} rows={[]} row_key={(row) => row.id} row_label={(row) => row.title} on_save={vi.fn()} new_row={() => bread} />);
+    expect(screen.getByRole("toolbar", { name: "Items tools" })).toBeTruthy();
+    expect(screen.getByText("No items yet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
+    expect(await screen.findByRole("dialog", { name: "Add item" })).toBeTruthy();
   });
 });

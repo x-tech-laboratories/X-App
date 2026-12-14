@@ -19,6 +19,9 @@ export interface EntityShape {
   fields: Record<string, EntityField>;
   keys: readonly string[];
   label_of: (key: string) => string;
+  // The record's name on screen and its plural, such as "Grocery item" and "Grocery items".
+  label: string;
+  plural_label: string;
 }
 
 // What an app changes on a field's default: any of the column's or field's own settings, or false to leave it out.
@@ -92,4 +95,15 @@ export function entity_form_spec<Row>(entity: EntityShape, options: EntityViewOp
       ...notes.map((field) => ({ heading: (field as { label: string }).label, fields: [{ ...field, alone: true } as FieldSpec<Row>] })),
     ],
   };
+}
+
+// The words of an entity's record table, from its names: its caption, its Add button and dialog, and what an empty table
+// says. An app passes them to SpecRecords as they are, or overrides one with a comment saying why.
+export function entity_words(entity: Pick<EntityShape, "label" | "plural_label">): { caption: string; add_label: string; empty: string } {
+  return { caption: entity.plural_label, add_label: `Add ${entity.label.toLowerCase()}`, empty: `No ${entity.plural_label.toLowerCase()} yet` };
+}
+
+// An entity's record table in one call: its columns, its form and its words, ready to spread into SpecRecords.
+export function entity_records<Row>(entity: EntityShape, options: EntityViewOptions<Row> = {}) {
+  return { columns: entity_columns<Row>(entity, options), form: entity_form_spec<Row>(entity, options), ...entity_words(entity) };
 }

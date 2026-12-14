@@ -262,3 +262,18 @@ look and one code path.
 **How.** `tools` puts the app's buttons in the row; `toolbar={false}` leaves the row out for a small table set in a page,
 with a comment saying why. A form table's row holds only its Add button. The Actions column keeps each row's own buttons.
 Halon draws the row with `.table-bar` and `.table-bar-end`.
+
+## A record table's words come from its entity's names
+
+An entity has a name on screen and its plural, `label` and `plural_label` ("Grocery item", "Grocery items"), the plural
+following the usual English endings unless given. A record table built from the entity words itself from them: caption
+"Grocery items", "Add grocery item" on its Add button and dialog, "No grocery items yet" while empty. The user's choice,
+2026-12-14.
+
+**Why.** Every page wrote its own words for the same things ("Add to the list", "Grocery list"), which is app-specific
+UI the low-code plan removes. One rule gives every app the same wording.
+
+**How.** `entity_records(entity, options)` hands SpecRecords its columns, form, caption, add label and empty text. An
+app overrides one with a comment saying why. A changed caption moves the table's remembered layout once, as its layout
+is kept under its caption.
+
