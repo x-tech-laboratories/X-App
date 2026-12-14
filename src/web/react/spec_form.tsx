@@ -635,11 +635,12 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
       columns.map((column): TableColumn<Row> => {
         const text = (row: Row) => shown_text(column, row, undefined);
         const value = (row: Row) => (column.kind === "computed" ? text(row) : get(row, column.key));
-        // A switch saves the moment it is ticked, the one field changed, without opening the form.
+        // A switch saves the moment it is ticked, the one field changed, without opening the form. An empty value shows
+        // a dash, so it reads as empty rather than missing; its text stays empty for search, tiles and phone cards.
         const cell =
           column.kind === "switch"
             ? (row: Row) => control(column as Control<Row>, row, (patch) => void latest.current.on_save?.({ ...row, ...patch }, patch, false), undefined, undefined, { name: `${latest.current.row_label(row)} ${column.label.toLowerCase()}` })
-            : text;
+            : (row: Row) => text(row) || "—";
         return {
           label: column.label,
           id: column.id ?? (column.kind === "computed" ? column.label : column.key),

@@ -544,28 +544,33 @@ describe("form tables", () => {
     expect(localStorage.getItem("x-app.table.Other units")).toBeNull();
   });
 
-  it("adds a row from the Add button at the end of the control row and removes one by its ×, on any table", () => {
+  it("adds a row from the Add button at the end of the control row and deletes one by its red bin, or a form table's row by its ×", () => {
     const on_add = vi.fn();
     const on_remove = vi.fn();
     render(<DataTable columns={columns} rows={tasks} row_key={(task) => task.id} row_label={(task) => task.title} on_add={on_add} add_label="Add task" on_remove={(task) => on_remove(task.id)} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Add task" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove Clean" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Clean" }));
 
     expect(on_add).toHaveBeenCalledTimes(1);
     expect(on_remove.mock.calls).toEqual([["c"]]);
     expect(screen.getByRole("toolbar").firstElementChild).toBe(screen.getByRole("button", { name: "Add task" }));
-    expect(screen.getByRole("button", { name: "Remove Clean" }).closest("td")!.className).toBe("action-cell");
+    expect(screen.getByRole("button", { name: "Delete Clean" }).closest("td")!.className).toBe("action-cell");
+    expect(screen.getByRole("button", { name: "Delete Clean" }).className).toBe("icon danger");
+
+    cleanup();
+    render(<DataTable form columns={columns} rows={tasks} row_key={(task) => task.id} row_label={(task) => task.title} on_remove={(task) => on_remove(task.id)} />);
+    expect(screen.getByRole("button", { name: "Remove Clean" }).className).toBe("icon remove");
   });
 
-  it("draws the app's row buttons and the × in the table's one Actions column", () => {
+  it("draws the app's row buttons and the red bin in the table's one Actions column", () => {
     const edit = vi.fn();
     const buttons = (task: Task) => <button type="button" onClick={() => edit(task.id)}>Edit {task.title}</button>;
     render(<DataTable columns={columns} rows={flat} row_key={(task) => task.id} row_label={(task) => task.title} row_actions={buttons} actions_width={120} on_remove={() => {}} />);
 
-    const cell = screen.getByRole("button", { name: "Remove Clean" }).closest("td")!;
+    const cell = screen.getByRole("button", { name: "Delete Clean" }).closest("td")!;
     expect(cell.className).toBe("actions-cell");
-    expect(within(cell).getAllByRole("button").map((button) => button.textContent || button.getAttribute("aria-label"))).toEqual(["Edit Clean", "Remove Clean"]);
+    expect(within(cell).getAllByRole("button").map((button) => button.textContent || button.getAttribute("aria-label"))).toEqual(["Edit Clean", "Delete Clean"]);
     expect(document.querySelectorAll("th").length).toBe(columns.length + 1);
     fireEvent.click(within(cell).getByRole("button", { name: "Edit Clean" }));
     expect(edit.mock.calls).toEqual([["c"]]);
