@@ -31,6 +31,8 @@ export interface EntityField {
   // link: the table it points to; with must_exist the record must be there when the link is written.
   to?: string;
   must_exist?: boolean;
+  // link: what happens to the record when the one it points to is deleted; cascade deletes it with that one.
+  on_delete?: "cascade";
   // choice: the values it may take, the first being the default.
   options?: readonly string[];
   // money: the decimal places kept, fixed or read from the database, such as a setting.
@@ -61,6 +63,7 @@ export function column_sql(field: EntityField): string {
       return with_default("TEXT", field.options?.[0] ?? "");
     case "date":
     case "link":
+      if (field.default !== undefined) return with_default("TEXT", field.default);
       return field.nullable ? "TEXT" : "TEXT NOT NULL";
   }
 }
@@ -175,7 +178,8 @@ export function define_entity<
 
   // ── Schema ──
 
-  const create_sql = `CREATE TABLE ${table} (\n  id TEXT PRIMARY KEY,\n${keys.map((key) => `  ${column_of(key)} ${column_sql(fields[key]!)}`).join(",\n")}\n)`;
+  const reference = (field: EntityField) => (field.type === "link" && field.on_delete === "cascade" && field.to ? ` REFERENCES ${field.to}(id) ON DELETE CASCADE` : "");
+  const create_sql = `CREATE TABLE ${table} (\n  id TEXT PRIMARY KEY,\n${keys.map((key) => `  ${column_of(key)} ${column_sql(fields[key]!)}${reference(fields[key]!)}`).join(",\n")}\n)`;
 
   // What differs between the live table and the definition; none means the entity adopts the table as it is.
   function schema_problems(database: SqlDatabase): string[] {
