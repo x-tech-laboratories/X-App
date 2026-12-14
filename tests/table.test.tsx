@@ -508,6 +508,29 @@ function Reorderable({ initial, tree = false }: { initial: Task[]; tree?: boolea
   return <DataTable form columns={columns} rows={rows} row_key={(task) => task.id} row_label={(task) => task.title} get_children={tree ? (task) => task.children : undefined} on_reorder={on_reorder} />;
 }
 
+describe("column sides", () => {
+  it("puts a column whose cells read as quantities on the right, and any other, or one that says so, on the left", () => {
+    interface Line { name: string; weight: string; rest: string; share: string; day: string; mixed: string }
+    const lines: Line[] = [
+      { name: "Bench", weight: "60 kg", rest: "1:30", share: "80%", day: "2026-12-13", mixed: "3" },
+      { name: "Squat", weight: "100 kg", rest: "2:00", share: "75%", day: "2026-12-14", mixed: "Once" },
+    ];
+    const line_columns: TableColumn<Line>[] = [
+      { label: "Name", cell: (line) => line.name },
+      { label: "Weight", cell: (line) => line.weight },
+      { label: "Rest", cell: (line) => line.rest },
+      { label: "Share", cell: (line) => line.share, align: "left" },
+      { label: "Day", cell: (line) => line.day },
+      { label: "Mixed", cell: (line) => line.mixed },
+      { label: "Sets", cell: () => <b>3</b>, align: "right" },
+    ];
+    render(<DataTable columns={line_columns} rows={lines} remember={false} />);
+    const right = within(row_of("Bench")).getAllByRole("cell").map((cell) => cell.classList.contains("number"));
+    expect(right).toEqual([false, true, true, false, false, false, true]);
+    expect(screen.getAllByRole("columnheader").map((cell) => cell.classList.contains("number"))).toEqual(right);
+  });
+});
+
 describe("form tables", () => {
   it("leaves out sorting, filters, grouping, the column menu and remembering, and keeps resizing", () => {
     render(<DataTable form caption="Other units" columns={columns} rows={tasks} />);
