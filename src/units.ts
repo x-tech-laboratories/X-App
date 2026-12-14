@@ -95,3 +95,29 @@ export function format_change(change: number, label = "", decimals = 1): string 
   const sign = change > 0 && text !== "0" ? "+" : "";
   return `${sign}${text} ${label}`.trim();
 }
+
+// Each unit's name in full, for a control with the room to spell it out, such as a number field's unit.
+const unit_names: Record<string, string> = {
+  kg: "kilograms",
+  lb: "pounds",
+  cm: "centimetres",
+  in: "inches",
+  km: "kilometres",
+  mi: "miles",
+  kcal: "kilocalories",
+  kJ: "kilojoules",
+  g: "grams",
+  mg: "milligrams",
+  "µg": "micrograms",
+  ml: "millilitres",
+  l: "litres",
+  s: "seconds",
+  min: "minutes",
+  h: "hours",
+  "%": "percent",
+};
+
+// A unit's name in full, such as "kilograms" for "kg", or the unit as it is when it has none.
+export function unit_name(unit: string): string {
+  return unit_names[unit] ?? unit;
+}

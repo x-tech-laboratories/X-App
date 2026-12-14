@@ -259,6 +259,26 @@ describe("NumberField", () => {
     fireEvent.blur(screen.getByRole("textbox", { name: "Weight" }));
     expect(on_change).toHaveBeenLastCalledWith(null);
   });
+
+  test("spells its unit out after the stepper, or offers a choice of units there", () => {
+    const on_unit_change = vi.fn();
+    const { container, rerender } = render(<NumberField label="Rest" value={90} on_change={() => {}} unit="s" bare />);
+    const unit = container.querySelector(".number-unit > .unit")!;
+    expect(unit.textContent).toBe("seconds");
+    expect(unit.previousElementSibling!.className).toBe("number-field-inputs");
+
+    rerender(<NumberField label="Rest" value={90} on_change={() => {}} unit="beats" bare />);
+    expect(container.querySelector(".unit")!.textContent).toBe("beats");
+
+    rerender(<NumberField label="Increase" value={2.5} on_change={() => {}} unit="kg" units={["kg", "%"]} on_unit_change={on_unit_change} bare />);
+    const choice = screen.getByRole<HTMLSelectElement>("combobox", { name: "Increase in" });
+    expect([...choice.options].map((option) => option.textContent)).toEqual(["kilograms", "percent"]);
+    fireEvent.change(choice, { target: { value: "%" } });
+    expect(on_unit_change).toHaveBeenCalledWith("%");
+
+    rerender(<NumberField label="Sets" value={3} on_change={() => {}} bare />);
+    expect(container.querySelector(".number-unit")).toBeNull();
+  });
 });
 
 describe("DateTimeField", () => {

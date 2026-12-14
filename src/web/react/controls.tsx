@@ -2,6 +2,7 @@
 
 import { createElement, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { format_month, is_day, is_month, relative_day_label, shift_day, shift_month, this_month, today } from "../../dates.ts";
+import { unit_name } from "../../units.ts";
 import { in_tree_order, path_names, type TreeItem } from "../tree.ts";
 import { read_picked } from "../files.ts";
 
@@ -299,8 +300,11 @@ interface NumberFieldProps {
   max?: number;
   // How far the buttons and arrow keys move it; 1 unless set.
   step?: number;
-  // Text after the number, such as "kg".
+  // The number's unit, such as "kg", spelled out after the stepper ("kilograms") in a box as wide as the stepper where
+  // the field fills its column; with units and on_unit_change it is the one picked from a dropdown in the same place.
   unit?: string;
+  units?: readonly string[];
+  on_unit_change?: (unit: string) => void;
   // Only the field, named by label, such as inside a table row.
   bare?: boolean;
 }
@@ -311,7 +315,7 @@ function round_to_step(value: number, step: number): number {
 }
 
 // A number typed with a phone's number keys or moved by a step with the − and + buttons or the arrow keys; it saves once left or on Enter.
-export function NumberField({ label, value, on_change, min, max, step = 1, unit, bare = false }: NumberFieldProps) {
+export function NumberField({ label, value, on_change, min, max, step = 1, unit, units, on_unit_change, bare = false }: NumberFieldProps) {
   const clamp = (next: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, next));
 
   function commit(text: string): void {
@@ -333,7 +337,7 @@ export function NumberField({ label, value, on_change, min, max, step = 1, unit,
     }
   }
 
-  const inputs = (
+  const stepper = (
     <div className="number-field-inputs">
       <button type="button" aria-label={`Less ${label.toLowerCase()}`} disabled={value !== null && min !== undefined && value <= min} onClick={() => nudge(-1)}>−</button>
       <input
@@ -346,9 +350,15 @@ export function NumberField({ label, value, on_change, min, max, step = 1, unit,
         onKeyDown={keyed}
       />
       <button type="button" aria-label={`More ${label.toLowerCase()}`} disabled={value !== null && max !== undefined && value >= max} onClick={() => nudge(1)}>+</button>
-      {unit && <span className="unit">{unit}</span>}
     </div>
   );
+  const choosing = units !== undefined && units.length > 1 && on_unit_change !== undefined;
+  const unit_part = choosing ? (
+    <Select label={`${label} in`} bare options={units.map((each): [string, string] => [each, unit_name(each)])} value={unit ?? units[0]!} on_change={on_unit_change} />
+  ) : unit ? (
+    <span className="joined-text unit" title={unit}>{unit_name(unit)}</span>
+  ) : null;
+  const inputs = unit_part ? <div className="joined number-unit">{stepper}{unit_part}</div> : stepper;
   if (bare) return inputs;
   return (
     <div className="field number-field">

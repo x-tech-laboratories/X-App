@@ -18,6 +18,9 @@ interface UnitNumberProps {
   to_shown?: (value: number) => number;
   to_stored?: (shown: number) => number;
   unit?: string;
+  // A choice of units in a dropdown after the stepper, unit being the one picked.
+  units?: readonly string[];
+  on_unit_change?: (unit: string) => void;
   step?: number;
   min?: number;
   max?: number;
@@ -31,7 +34,7 @@ interface UnitNumberProps {
   bare?: boolean;
 }
 
-export function UnitNumber({ label, value, on_change, to_shown = (stored) => stored, to_stored = (shown) => shown, unit, step, min, max, show_zero = false, form_row, setting_row = false, hint, bare = false }: UnitNumberProps) {
+export function UnitNumber({ label, value, on_change, to_shown = (stored) => stored, to_stored = (shown) => shown, unit, units, on_unit_change, step, min, max, show_zero = false, form_row, setting_row = false, hint, bare = false }: UnitNumberProps) {
   const shown = value !== 0 || show_zero ? to_shown(value) : null;
   const field = (
     <NumberField
@@ -42,6 +45,8 @@ export function UnitNumber({ label, value, on_change, to_shown = (stored) => sto
       max={max}
       step={step}
       unit={unit}
+      units={units}
+      on_unit_change={on_unit_change}
       on_change={(next) => {
         if (next !== shown) on_change(next ? to_stored(next) : 0);
       }}

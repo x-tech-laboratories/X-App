@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { convert, format_change, format_grams, format_measure, format_number, from_grams, to_grams, to_shown, to_stored } from "../src/units.ts";
+import { convert, format_change, format_grams, format_measure, format_number, from_grams, to_grams, to_shown, to_stored, unit_name } from "../src/units.ts";
 
 describe("units", () => {
   it("converts within a quantity and refuses across quantities", () => {
@@ -53,5 +53,12 @@ describe("units", () => {
     expect(format_change(0.01, "kg")).toBe("0 kg");
     expect(format_change(2)).toBe("+2");
     expect(format_change(to_shown(1, "lb"), "lb")).toBe("+2.2 lb");
+  });
+});
+
+describe("unit names", () => {
+  it("spells a unit out, and leaves one it has no name for as it is", () => {
+    expect(["kg", "lb", "km", "s", "µg", "%"].map(unit_name)).toEqual(["kilograms", "pounds", "kilometres", "seconds", "micrograms", "percent"]);
+    expect(unit_name("reps")).toBe("reps");
   });
 });
