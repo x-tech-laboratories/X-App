@@ -240,9 +240,10 @@ Generated entities follow the sync engine's rules, which the plan states rather 
   positions and one tie-break, by id, everywhere.
 - **Data migrations.** Whether a migration's `UPDATE` is stamped as a fresh write in sync, which would let a device that
   upgrades later overwrite real edits, is checked before the first generated migration ships, and the rule written here.
-- **Layouts.** Today any difference in layout stops sync between two devices (`schema_problem`, `src/sync_peer.ts`).
-  Cheaper schema changes mean more stops, with phones updating last. Whether an added table or nullable column may sync
-  with a device that lacks it is decided before entities ship.
+- **Layouts.** Two devices whose data layouts differ never trade changes: each feature's migration count is its layout
+  version, and any difference stops sync with a plain "update it to sync" (`schema_problem`, `src/sync_peer.ts`). Each
+  device keeps its own edits and sync resumes once both run the same version. Syncing across an added column was ruled
+  out (see [decisions](decisions.md#sync-only-between-devices-on-the-same-data-layout)).
 
 ### Views
 

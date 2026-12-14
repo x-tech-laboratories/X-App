@@ -145,6 +145,14 @@ and their headers.
 
 
 
+## Sync only between devices on the same data layout
+
+Decided 2026-12-14 (the user's choice). Devices sync only when every feature's layout version (its migration count)
+matches; any difference stops sync until each device runs the same version, and each keeps its own edits meanwhile.
+This is the least chance of data loss and keeps the sync and storage layers simple. Ruled out: letting devices sync
+across an added column or table, which would need cells for unknown columns kept and replayed on upgrade, and rules for
+which changes are safe, all to maintain in sync.
+
 ## One UI design for every app, kept in ui-design.md
 
 Decided 2026-12-13 (the user's choices, made one widget family at a time). Forms and settings are one structure of
