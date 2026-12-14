@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { define_entity } from "../src/entity.ts";
 import { entity_columns, entity_form_spec } from "../src/web/react/entity_views.tsx";
-import { SpecForm, SpecTable } from "../src/web/react/spec_form.tsx";
+import { SpecForm, SpecRecords, SpecTable } from "../src/web/react/spec_form.tsx";
 
 afterEach(cleanup);
 
@@ -66,5 +66,24 @@ describe("entity views", () => {
     expect(screen.queryByRole("combobox", { name: "Shop" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(on_save).toHaveBeenCalledWith({ ...bread, done: true, notes: "Sliced." });
+  });
+
+  it("show records as text that open their form in a dialog, saving only what changed, and add one from +", async () => {
+    const on_save = vi.fn();
+    const columns = entity_columns<Item>(item);
+    render(<SpecRecords<Item> caption="Items" columns={columns} rows={[bread]} row_key={(row) => row.id} row_label={(row) => row.title} form={entity_form_spec<Item>(item)} on_save={on_save} new_row={() => ({ ...bread, id: "", title: "" })} add_label="Add item" />);
+
+    expect(screen.getByRole("cell", { name: "Bread" })).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit Bread" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit Bread" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Rye" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(on_save).toHaveBeenCalledWith({ ...bread, title: "Rye" }, { title: "Rye" }, false));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add item" }));
+    fireEvent.change(within(screen.getByRole("dialog", { name: "Add item" })).getByRole("textbox", { name: "Title" }), { target: { value: "Milk" } });
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Add item" })).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(on_save).toHaveBeenLastCalledWith({ ...bread, id: "", title: "Milk" }, { ...bread, id: "", title: "Milk" }, true));
   });
 });
