@@ -15,22 +15,26 @@ function setup(listen_fails = false) {
     if (listen_fails && port !== null) throw new Error(`listen EADDRINUSE: address already in use :::${port}`);
     return {
       peer_id: "12D3KooWTest",
-      addresses: () => (port === null ? [] : [`/ip4/192.168.1.5/tcp/${port}/p2p/12D3KooWTest`]),
+      addresses: () => (port === null ? [] : [`/ip4/192.168.1.5/tcp/${port}/p2p/12D3KooWTest`, `/ip4/192.168.1.5/udp/${port}/webrtc-direct/certhash/uEiAbc/p2p/12D3KooWTest`]),
       fetch: vi.fn(async () => new Response("ok")),
       stop: stopped,
     };
   });
   const found_peer = vi.fn();
   const peer = { device: "ME", found_peer } as unknown as SyncPeer;
-  const control = keep_listening_for_peers({ peer: () => peer, app: "x-test", file, default_port: 3920, start_node });
-  return { file, control, start_node, stopped, found_peer };
+  const published: unknown[] = [];
+  const bonjour = () => ({ publish: vi.fn((service: unknown) => (published.push(service), {}) as never), destroy: vi.fn() });
+  const control = keep_listening_for_peers({ peer: () => peer, app: "x-test", file, default_port: 3920, start_node, bonjour });
+  return { file, control, start_node, stopped, found_peer, published };
 }
 
 describe("keep_listening_for_peers", () => {
-  it("is on before anyone chose, since devices form a mesh, and listens on the port with a key beside the setting", async () => {
-    const { file, control, start_node } = setup();
+  it("is on before anyone chose, listens on the port with a key beside the setting, and tells phones its WebRTC-Direct address", async () => {
+    const { file, control, start_node, published } = setup();
     await control.start();
-    expect(control.methods.get_peer_listening()).toEqual({ on: true, port: 3920, addresses: ["/ip4/192.168.1.5/tcp/3920/p2p/12D3KooWTest"], peer_id: "12D3KooWTest", error: "" });
+    expect(control.methods.get_peer_listening()).toMatchObject({ on: true, port: 3920, peer_id: "12D3KooWTest", error: "" });
+    expect(control.addresses()[0]).toBe("/ip4/192.168.1.5/tcp/3920/p2p/12D3KooWTest");
+    expect(published).toEqual([{ name: "x-test-12D3KooWTest".replace("12D3KooWTest", "12D3KooWTest".slice(-12)), type: "x-test-sync", protocol: "udp", port: 3920, txt: { app: "x-test", webrtc: "/ip4/192.168.1.5/udp/3920/webrtc-direct/certhash/uEiAbc/p2p/12D3KooWTest" } }]);
     expect(start_node).toHaveBeenCalledWith(expect.objectContaining({ app: "x-test", port: 3920, key_file: join(dirname(file), "sync-peer-key") }));
     await control.stop();
   });

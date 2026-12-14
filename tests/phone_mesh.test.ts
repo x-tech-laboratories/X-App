@@ -1,89 +1,102 @@
-import { X509Certificate } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { generateKeyPair } from "@libp2p/crypto/keys";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { kept_phone_certificate, phone_mesh, type FoundServiceEvent, type PeerListenerPlugin, type PeerRequestEvent } from "../src/phone_mesh.ts";
+import { start_daemon_node, type DaemonNode } from "../src/peer_node.ts";
+import { kept_page_key, phone_mesh, type FoundServiceEvent, type LanDiscoveryPlugin, type PhoneMesh } from "../src/phone_mesh.ts";
+import type { PeerHello } from "../src/sync_protocol.ts";
 
 function fake_plugin() {
-  const listeners: Record<string, ((event: never) => void)[]> = {};
-  const replies: { id: number; status: number; body: string; base64: boolean; content_type: string }[] = [];
-  const plugin = {
-    start: vi.fn(async () => ({ port: 3921, addresses: ["https://192.168.1.20:3921/"] })),
-    network_addresses: vi.fn(async () => ({ addresses: ["192.168.1.20"] })),
-    stop: vi.fn(async () => {}),
-    addresses: vi.fn(async () => ({ addresses: ["https://10.0.0.7:3921/"] })),
-    reply: vi.fn(async (answer: (typeof replies)[number]) => void replies.push(answer)),
-    announce: vi.fn(async () => {}),
-    unannounce: vi.fn(async () => {}),
+  const listeners: Record<string, (event: FoundServiceEvent) => void> = {};
+  const plugin: LanDiscoveryPlugin = {
     discover: vi.fn(async () => {}),
     stop_discovering: vi.fn(async () => {}),
-    addListener: vi.fn(async (event: string, listener: (event: never) => void) => {
-      (listeners[event] ??= []).push(listener);
+    addListener: vi.fn(async (event: string, listener: (event: FoundServiceEvent) => void) => {
+      listeners[event] = listener;
       return { remove: async () => {} };
-    }),
+    }) as never,
   };
-  const emit = (event: string, value: PeerRequestEvent | FoundServiceEvent) => listeners[event]!.forEach((listener) => listener(value as never));
-  return { plugin: plugin as unknown as PeerListenerPlugin & typeof plugin, replies, emit };
+  return { plugin, emit: (event: string, service: FoundServiceEvent) => listeners[event]!(service) };
 }
 
-describe("a phone in the mesh", () => {
-  it("listens over https, announces itself as the desktops do, answers the hello and sealed calls, and finds devices and servers", async () => {
-    const { plugin, replies, emit } = fake_plugin();
-    const peer = {
-      device: "PHONE",
-      hello: () => ({ app: "x-tasks", device: "PHONE", public_key: "key", name: "X-Tasks on Android" }),
-      answer: vi.fn(async () => ({ status: 200, body: new Uint8Array([1, 2, 3]) })),
-      found_address: vi.fn(),
-    };
-    const certificate = vi.fn(async () => ({ cert: "CERT", key: "KEY", fingerprint: "AB:CD" }));
-    const mesh = phone_mesh({ app: "x-tasks", peer: () => peer, port: 3920, plugin, certificate });
-    expect(mesh.fingerprint()).toBe("");
-    await mesh.start();
+function answerer(name: string) {
+  const hello: PeerHello = { app: "x-test", device: name.toUpperCase(), public_key: "KEY", name };
+  return { hello: () => hello, answer: vi.fn(async () => ({ status: 200, body: new TextEncoder().encode(`${name} answered`) })), found_peer: vi.fn() };
+}
 
-    expect(certificate).toHaveBeenCalledWith(["192.168.1.20"]);
-    expect(plugin.start).toHaveBeenCalledWith({ port: 3920, cert: "CERT", key: "KEY" });
-    expect(mesh.fingerprint()).toBe("AB:CD");
-    expect(mesh.addresses()).toEqual(["https://192.168.1.20:3921/"]);
-    expect(plugin.announce).toHaveBeenCalledWith({ name: "x-tasks-PHONE", type: "_x-sync._tcp", port: 3921, txt: { app: "x-tasks", device: "PHONE" } });
-    expect(plugin.discover).toHaveBeenCalledWith({ types: ["_x-sync._tcp", "_x-app-server._tcp"] });
+const folders: string[] = [];
+const stops: (() => Promise<void>)[] = [];
 
-    emit("request", { id: 1, method: "GET", path: "/sync/peer/hello", headers: {}, body: "" });
-    emit("request", { id: 2, method: "POST", path: "/sync/peer", headers: { "x-sync-device": "LAPTOP", "x-sync-key": "k" }, body: "AQID" });
-    emit("request", { id: 3, method: "GET", path: "/elsewhere", headers: {}, body: "" });
-    await vi.waitFor(() => expect(replies).toHaveLength(3));
-    expect(replies.find((each) => each.id === 1)).toMatchObject({ status: 200, base64: false, content_type: "application/json", body: JSON.stringify(peer.hello()) });
-    expect(peer.answer).toHaveBeenCalledWith({ device: "LAPTOP", key: "k", body: new Uint8Array([1, 2, 3]) });
-    expect(replies.find((each) => each.id === 2)).toMatchObject({ status: 200, base64: true, body: "AQID", content_type: "application/octet-stream" });
-    expect(replies.find((each) => each.id === 3)).toMatchObject({ status: 404 });
+afterEach(async () => {
+  for (const stop of stops.splice(0).reverse()) await stop();
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
 
-    emit("found", { name: "x-tasks-LAPTOP", type: "._x-sync._tcp", host: "192.168.1.5", port: 3920, txt: { app: "x-tasks", device: "LAPTOP" } });
-    emit("found", { name: "x-tasks-PHONE", type: "._x-sync._tcp", host: "192.168.1.20", port: 3921, txt: { app: "x-tasks", device: "PHONE" } });
-    emit("found", { name: "fitness", type: "._x-sync._tcp", host: "192.168.1.9", port: 3930, txt: { app: "x-fitness", device: "OTHER" } });
-    emit("found", { name: "X-Tasks server on nas", type: "._x-app-server._tcp", host: "192.168.1.2", port: 3900, txt: { app: "x-tasks", address: "https://tasks.example.org" } });
-    expect(peer.found_address.mock.calls).toEqual([["LAPTOP", "https://192.168.1.5:3920/"]]);
-    expect(mesh.found_servers()).toEqual([{ name: "X-Tasks server on nas", address: "https://tasks.example.org" }]);
-    emit("lost", { name: "X-Tasks server on nas", type: "._x-app-server._tcp" });
-    expect(mesh.found_servers()).toEqual([]);
+async function daemon(name: string): Promise<DaemonNode> {
+  const folder = mkdtempSync(join(tmpdir(), "phone-mesh-"));
+  folders.push(folder);
+  const node = await start_daemon_node({ app: "x-test", key_file: join(folder, "key"), port: 0, host: "127.0.0.1", answerer: answerer(name), local_discovery: false, open_router_port: false });
+  stops.push(() => node.stop());
+  return node;
+}
 
-    await mesh.refresh();
-    expect(mesh.addresses()).toEqual(["https://10.0.0.7:3921/"]);
-    await mesh.stop();
-    expect(plugin.stop).toHaveBeenCalled();
-    expect(mesh.addresses()).toEqual([]);
+async function phone(peer = answerer("phone")): Promise<PhoneMesh> {
+  const mesh = phone_mesh({ app: "x-test", peer: () => peer, plugin: fake_plugin().plugin, key: () => generateKeyPair("Ed25519") });
+  await mesh.start();
+  stops.push(() => mesh.stop());
+  return mesh;
+}
+
+async function until(check: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 100 && !check(); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
+describe("the phone's mesh", () => {
+  it("keeps the page's key under the app's name and makes a new one when it is damaged", async () => {
+    const stored = new Map<string, string>();
+    const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) };
+    const first = await kept_page_key("x-test", storage);
+    expect((await kept_page_key("x-test", storage)).publicKey.toString()).toBe(first.publicKey.toString());
+    stored.set("x-test-peer-key", "not a key");
+    expect((await kept_page_key("x-test", storage)).publicKey.toString()).not.toBe(first.publicKey.toString());
   });
 
-  it("makes its certificate once and keeps it, making it again when the kept one is damaged", async () => {
-    const kept = new Map<string, string>();
-    const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
-    const certificate = kept_phone_certificate("x-tasks", storage);
-    const made = await certificate(["192.168.1.20"]);
-    expect(made.cert).toContain("BEGIN CERTIFICATE");
-    expect(made.key).toContain("BEGIN PRIVATE KEY");
-    expect(made.fingerprint).toMatch(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
-    expect(new X509Certificate(made.cert).fingerprint256).toBe(made.fingerprint);
-    expect(new X509Certificate(made.cert).subjectAltName).toContain("IP Address:192.168.1.20");
-    expect(await certificate([])).toEqual(made);
-    kept.set("x-tasks-peer-certificate", "not json");
-    expect((await certificate([])).fingerprint).not.toBe(made.fingerprint);
+  it("calls a daemon over WebRTC-Direct, then takes a call another daemon relays through it", async () => {
+    const desktop = await daemon("desktop");
+    const laptop = await daemon("laptop");
+    const phone_peer = answerer("phone");
+    const mesh = await phone(phone_peer);
+    const webrtc = desktop.addresses().find((address) => address.includes("/webrtc-direct/"))!;
+    expect(webrtc).toBeTruthy();
+
+    const reply = await mesh.fetch(webrtc, "sync/peer", { method: "POST", headers: { "x-sync-device": "PHONE" }, body: new Uint8Array([1]) });
+    expect(await reply.text()).toBe("desktop answered");
+
+    await until(() => mesh.addresses().length > 0);
+    const relayed = mesh.addresses()[0];
+    expect(relayed).toContain(`/p2p/${desktop.peer_id}/p2p-circuit/p2p/`);
+    expect(relayed).toBeTruthy();
+    const through = await laptop.fetch(relayed!, "sync/peer/hello", { method: "GET" });
+    expect(await through.json()).toMatchObject({ name: "phone" });
+  }, 60_000);
+
+  it("hands the WebRTC-Direct address of the app's daemons found on the network to the sync peer, and lists the app's servers", async () => {
+    const peer = answerer("phone");
+    const { plugin, emit } = fake_plugin();
+    const mesh = phone_mesh({ app: "x-test", peer: () => peer, plugin, key: () => generateKeyPair("Ed25519") });
+    await mesh.start();
+    stops.push(() => mesh.stop());
+    expect(plugin.discover).toHaveBeenCalledWith({ types: ["_x-test-sync._udp", "_x-app-server._tcp"] });
+
+    const direct = "/ip4/192.168.1.5/udp/3920/webrtc-direct/certhash/uEiAbc/p2p/12D3KooWDesktop";
+    emit("found", { name: "desktop", type: "_x-test-sync._udp", txt: { app: "x-test", webrtc: direct } });
+    emit("found", { name: "other", type: "_x-test-sync._udp", txt: { app: "x-other", webrtc: direct.replace("Desktop", "Other") } });
+    expect(peer.found_peer).toHaveBeenCalledWith([direct]);
+    emit("found", { name: "Home server", type: "_x-app-server._tcp", txt: { app: "x-test", address: "https://tasks.example.org/" } });
+    emit("found", { name: "Other app", type: "_x-app-server._tcp", txt: { app: "x-other", address: "https://other.example.org/" } });
+    expect(mesh.found_servers()).toEqual([{ name: "Home server", address: "https://tasks.example.org/" }]);
   });
 });

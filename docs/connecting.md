@@ -112,7 +112,9 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   phones. A phone's page only dials out, over WebRTC-Direct; the daemon's certificate hash is part of its address, so
   the page needs no certificate trusted.
 - **Finding each other.** By mDNS on the local network, on a service tag of the app's own, so a device that moved is
-  reached again with no one typing an address. Every address a device has is tried in turn.
+  reached again with no one typing an address. A phone, whose page cannot send mDNS, finds daemons through Android's
+  NsdManager, on the `_<app>-sync._udp` service each daemon also announces with its WebRTC-Direct address. Every address a
+  device has is tried in turn.
 - **Hard networks.** Any daemon that can be reached relays for devices that cannot (Circuit Relay v2), such as a phone,
   which keeps a reservation on a linked always-on daemon. A relayed connection is upgraded to a direct one where a hole
   can be punched (DCUtR), and UPnP opens a router port where the router allows it. Every stream is Noise-encrypted end to

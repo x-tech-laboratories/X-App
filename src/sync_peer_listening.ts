@@ -11,6 +11,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { Bonjour } from "bonjour-service";
+
 import { start_daemon_node, type DaemonNode } from "./peer_node.ts";
 import type { SyncPeer } from "./sync_peer.ts";
 import type { PeerListening, PeerListeningMethods } from "./sync_protocol.ts";
@@ -26,8 +28,9 @@ export interface PeerListeningOptions {
   default_port: number;
   // Where the node's key is kept, "sync-peer-key" beside the setting's file unless set.
   key_file?: string;
-  // A test hands in its own; the real one unless set.
+  // A test hands in its own; the real ones unless set.
   start_node?: typeof start_daemon_node;
+  bonjour?: () => Pick<Bonjour, "publish" | "destroy">;
 }
 
 interface SavedListening {
@@ -43,6 +46,7 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
   const start_node = options.start_node ?? start_daemon_node;
   const key_file = options.key_file ?? join(dirname(options.file), "sync-peer-key");
   let node: DaemonNode | null = null;
+  let announcer: Pick<Bonjour, "publish" | "destroy"> | null = null;
   let error = "";
 
   // A missing or damaged file reads as on, on the default port; only a saved "off" keeps the port closed.
@@ -57,6 +61,8 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
   }
 
   async function close(): Promise<void> {
+    announcer?.destroy();
+    announcer = null;
     const stopping = node;
     node = null;
     await stopping?.stop();
@@ -75,6 +81,17 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
       error = failure instanceof Error ? failure.message : String(failure);
       if (saved.on) node = await start_node({ ...base, port: null });
     }
+    announce_for_phones();
+  }
+
+  // A phone finds daemons through Android's NsdManager, which keeps one value per TXT key and so loses all but one of
+  // the addresses libp2p's own mDNS lists; this announces the one a phone can use, WebRTC-Direct on an IPv4 address.
+  function announce_for_phones(): void {
+    const webrtc = addresses().find((address) => address.startsWith("/ip4/") && address.includes("/webrtc-direct/"));
+    if (!node || !webrtc) return;
+    announcer = (options.bonjour ?? (() => new Bonjour()))();
+    const port = Number(/\/udp\/(\d+)\//.exec(webrtc)![1]);
+    announcer.publish({ name: `${options.app}-${node.peer_id.slice(-12)}`, type: `${options.app}-sync`, protocol: "udp", port, txt: { app: options.app, webrtc } });
   }
 
   function addresses(): string[] {
