@@ -1351,9 +1351,9 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     const filled = (column: TableColumn<Row>) => column.tile !== false && (column.text ? column.text(row) !== "" : true);
     const facts = rest.filter(filled).map((column, index) => (
       <span key={column_id(column)}>
-        {index > 0 && <span className="tile-dot" aria-hidden="true">{"\u00a0·  "}</span>}
-        <span className="tile-fact">
-          {labels && <span className="tile-label">{column.label} </span>}
+        {index > 0 && <span className="media-dot" aria-hidden="true">{"\u00a0·  "}</span>}
+        <span className="media-fact">
+          {labels && <span className="media-fact-label">{column.label} </span>}
           {column.cell(row)}
         </span>
       </span>
@@ -1365,7 +1365,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         href={grid?.href?.(row) ?? "#"}
         on_open={grid?.on_open ? () => grid.on_open!(row) : undefined}
         image={grid?.image?.(row)}
-        lines={facts.length ? [<span className="tile-facts">{facts}</span>] : []}
+        lines={facts.length ? [<span className="media-facts">{facts}</span>] : []}
         actions={grid?.actions ? grid.actions(row) : actions_cell?.cell(row)}
       />
     );
