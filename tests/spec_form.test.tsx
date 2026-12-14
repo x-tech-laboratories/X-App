@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SpecDialog, SpecForm, type FormSpec } from "../src/web/react/spec_form.tsx";
@@ -118,6 +118,77 @@ describe("SpecForm", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Save" }).at(-1)!);
 
     expect(on_save.mock.calls[0]![0].portions).toEqual([{ id: "p1", amount: 1, unit: "bowl" }, { id: "new", amount: 2, unit: "scoop" }]);
+  });
+});
+
+describe("SpecForm lookups, groups, footnotes and add forms", () => {
+  it("fills the form in from a looked-up result, now and later, and names the source in a footnote", async () => {
+    let later: ((patch: Partial<Food>) => void) | undefined;
+    const spec_with: FormSpec<Food> = {
+      sections: [{
+        heading: "Fill in",
+        fields: [
+          {
+            kind: "lookup",
+            label: "Search food databases",
+            search: async () => ({ results: [{ key: 1, name: "Peanut Butter", brand: "Nutty" }] }),
+            key_of: (result: { key: number }) => result.key,
+            title: (result: { name: string }) => result.name,
+            detail: (result: { brand: string }) => result.brand,
+            on_pick: (_record, result: { name: string; brand: string }, change) => {
+              later = change;
+              return { name: result.name, brand: result.brand };
+            },
+          },
+          { kind: "text", key: "name", label: "Name" },
+          { kind: "choice", key: "kind", label: "Kind", options: [], groups: [{ label: "Plants", options: [["grain", "Grain"], ["fruit", "Fruit"]] }] },
+        ],
+      }],
+      footnote: { text: "Food data from {link}, openly licensed.", link: { label: "Open Food Facts", href: "https://openfoodfacts.org" } },
+    };
+    render(<SpecForm spec={spec_with} initial={food} on_save={() => {}} on_cancel={() => {}} />);
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search food databases" }), { target: { value: "peanut" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use Peanut Butter" }));
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Peanut Butter");
+    act(() => later!({ name: "Peanut Butter, smooth" }));
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Peanut Butter, smooth");
+
+    expect(within(screen.getByRole("combobox", { name: "Kind" })).getByRole("group", { name: "Plants" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Food Facts" }).closest("p")!.textContent).toBe("Food data from Open Food Facts, openly licensed.");
+  });
+
+  it("opens the add form for + alone, and lets the rows edit in place, their columns reading the form's record", () => {
+    const on_save = vi.fn();
+    const spec_add: FormSpec<Food> = {
+      sections: [{
+        heading: "Units",
+        fields: [{
+          kind: "table",
+          key: "portions",
+          columns: [
+            { kind: "text", key: "unit", label: "Unit" },
+            { kind: "choice", key: "measured", label: "Measured in", options: (_row: Portion, parent: Food) => [[parent.unit, parent.unit], ["cup", "cup"]] },
+          ],
+          new_row: () => ({ id: "new", amount: 1, unit: "" }),
+          row_label: (row: Portion) => row.unit || "unit",
+          add_label: "Add unit",
+          add_form: { title: "Add unit", spec: { sections: [{ heading: null, fields: [{ kind: "text", key: "unit", label: "Unit" }] }] } },
+        }],
+      }],
+    };
+    render(<SpecForm spec={spec_add} initial={food} on_save={on_save} on_cancel={() => {}} />);
+
+    expect([...(screen.getAllByRole("combobox", { name: "Measured in" })[0] as HTMLSelectElement).options].map((option) => option.value)).toEqual(["g", "cup"]);
+    fireEvent.click(screen.getByRole("button", { name: "Add unit" }));
+    const dialog = screen.getByRole("dialog", { name: "Add unit" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Unit" }), { target: { value: "scoop" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.change(screen.getAllByRole("textbox", { name: "Unit" })[0]!, { target: { value: "mug" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(on_save.mock.calls[0]![0].portions.map((row: Portion) => row.unit)).toEqual(["mug", "scoop"]);
   });
 });
 

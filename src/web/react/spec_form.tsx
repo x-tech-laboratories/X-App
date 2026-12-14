@@ -21,8 +21,9 @@ import { DataTable, type TableColumn } from "./table.tsx";
 
 // ── Specs ────────────────────────────────────────────────────────────────────
 
-// A value that is fixed or worked out from the record as it stands.
-export type FromRecord<R, Value> = Value | ((record: R) => Value);
+// A value that is fixed or worked out from the record as it stands; a table row's also gets the record it belongs to.
+// oxlint-disable-next-line typescript/no-explicit-any -- the parent is the outer form's record, whatever its type
+export type FromRecord<R, Value> = Value | ((record: R, parent?: any) => Value);
 
 interface FieldBase<R> {
   // A line under the label, kept for what the label cannot say.
@@ -72,6 +73,12 @@ export interface ChoiceField<R> extends FieldBase<R> {
   key: string;
   label: string;
   options: FromRecord<R, readonly (readonly [value: string, text: string])[]>;
+  // Options under headings, after the plain ones, such as foods by category.
+  groups?: FromRecord<R, readonly { label: string; options: readonly (readonly [value: string, text: string])[] }[]>;
+  // What shows while nothing is picked.
+  placeholder?: string;
+  // A field that narrows a long list as it is typed into.
+  searchable?: boolean;
 }
 
 export interface SwitchSpec<R> extends FieldBase<R> {
@@ -107,26 +114,30 @@ export interface JoinedField<R> extends FieldBase<R> {
   parts: (TextField<R> | NumberSpec<R> | ChoiceField<R>)[];
 }
 
-// A read-only line worked out from the record, such as a recipe's totals per serving.
+// A read-only line worked out from the record, such as a recipe's totals per serving; a bad one is a warning.
 export interface ComputedField<R> extends FieldBase<R> {
   kind: "computed";
   label: string;
   text: (record: R) => string;
+  tone?: "bad";
 }
 
-// A search that fills the form in from what it finds, on a row of its own with no label.
+// A search that fills the form in from what it finds, on a row of its own with no label. Each result is a row of its
+// title and details; picking one hands back the fields it fills, and change for what arrives later, such as a picture.
 export interface LookupField<R, Result = unknown> extends FieldBase<R> {
   kind: "lookup";
   label: string;
   search: (query: string) => Promise<{ results: Result[]; errors?: string[] }>;
   key_of: (result: Result) => string | number;
-  row: (result: Result, pick: () => void) => ReactNode;
-  on_pick: (record: R, result: Result) => Partial<R>;
+  title: (result: Result) => string;
+  detail?: (result: Result) => string;
+  on_pick: (record: R, result: Result, change: (patch: Partial<R>) => void) => Partial<R> | void;
   failure_text?: (reason: string) => string;
   empty_text?: string;
 }
 
-// A column of a table field: a field kind drawn bare in each cell, or read-only text.
+// A column of a table field: a field kind drawn bare in each cell, or read-only text. Its functions also get the form's
+// record as their second argument, such as the units a food defines for a portion's Measured in.
 export type ColumnSpec<Row> =
   | ((Omit<TextField<Row>, "hint" | "hidden"> | Omit<NumberSpec<Row>, "hint" | "hidden"> | Omit<ChoiceField<Row>, "hint" | "hidden">) & { width?: number; card_label?: false })
   | { kind: "computed"; label: string; text: (row: Row) => string; width?: number; card_label?: false };
@@ -143,6 +154,8 @@ export interface TableField<R, Row = Record<string, unknown>> extends FieldBase<
   row_label: (row: Row) => string;
   add_label?: string;
   row_form?: { title: (row: Row, adding: boolean) => string; spec: FormSpec<Row>; can_save?: (row: Row) => boolean };
+  // A form for + alone, the rows still edited in place, such as picking a food before its amount.
+  add_form?: { title: string; spec: FormSpec<Row>; can_save?: (row: Row) => boolean };
   // Set false to keep the rows' order, with a comment saying why.
   reorder?: false;
   actions_width?: number;
@@ -181,12 +194,14 @@ export interface FormSection<R> {
 
 export interface FormSpec<R> {
   sections: FormSection<R>[];
+  // A small line under the sections, such as where looked-up data comes from; {link} in the text is the link.
+  footnote?: { text: string; link?: { label: string; href: string } };
 }
 
 // ── Values ───────────────────────────────────────────────────────────────────
 
-function resolve<R, Value>(value: FromRecord<R, Value>, record: R): Value {
-  return typeof value === "function" ? (value as (record: R) => Value)(record) : value;
+function resolve<R, Value>(value: FromRecord<R, Value>, record: R, parent?: unknown): Value {
+  return typeof value === "function" ? (value as (record: R, parent?: unknown) => Value)(record, parent) : value;
 }
 
 function get(record: unknown, key: string): unknown {
@@ -196,18 +211,18 @@ function get(record: unknown, key: string): unknown {
 // ── Controls ─────────────────────────────────────────────────────────────────
 
 // A field's control alone, named by its label for screen readers, such as inside a table cell or a joined row.
-function control<R>(field: TextField<R> | NumberSpec<R> | ChoiceField<R>, record: R, change: (patch: Partial<R>) => void, id?: string): ReactNode {
+function control<R>(field: TextField<R> | NumberSpec<R> | ChoiceField<R>, record: R, change: (patch: Partial<R>) => void, id?: string, parent?: unknown): ReactNode {
   const set = (value: unknown) => change({ [field.key]: value } as Partial<R>);
   if (field.kind === "text") {
     const value = String(get(record, field.key) ?? "");
-    const suggestions = field.suggestions && resolve(field.suggestions, record);
+    const suggestions = field.suggestions && resolve(field.suggestions, record, parent);
     if (suggestions) return <ComboField id={id} label={field.label} placeholder={field.placeholder} value={value} options={[...suggestions]} on_change={set} />;
     return <input id={id} type="text" aria-label={field.label} placeholder={field.placeholder} value={value} onChange={(event) => set(event.currentTarget.value)} />;
   }
   if (field.kind === "number") {
     const stored = Number(get(record, field.key) ?? 0);
     const shown = field.to_shown ? field.to_shown(stored, record) : stored;
-    const units = field.units && resolve(field.units, record);
+    const units = field.units && resolve(field.units, record, parent);
     const on_unit = field.on_unit;
     return (
       <NumberField
@@ -217,15 +232,16 @@ function control<R>(field: TextField<R> | NumberSpec<R> | ChoiceField<R>, record
         max={field.max}
         step={field.step}
         value={shown}
-        unit={field.unit && resolve(field.unit, record)}
+        unit={field.unit && resolve(field.unit, record, parent)}
         units={units}
         on_unit_change={units && on_unit ? (unit) => change(on_unit(record, unit)) : undefined}
         on_change={(next) => set(next === null ? field.blank ?? 0 : field.to_stored ? field.to_stored(next, record) : next)}
       />
     );
   }
-  const options = resolve(field.options, record).map(([value, text]): [string, string] => [value, text]);
-  return <Select<string> id={id} label={field.label} bare options={options} value={String(get(record, field.key) ?? "")} on_change={set} />;
+  const options = resolve(field.options, record, parent).map(([value, text]): [string, string] => [value, text]);
+  const groups = (field.groups ? resolve(field.groups, record, parent) : []).map((group) => ({ label: group.label, options: group.options.map(([value, text]): [string, string] => [value, text]) }));
+  return <Select<string> id={id} label={field.label} bare options={options} groups={groups} placeholder={field.placeholder} searchable={field.searchable} value={String(get(record, field.key) ?? "")} on_change={set} />;
 }
 
 interface RowProps<R> {
@@ -283,7 +299,7 @@ function FieldRow<R>({ field, record, change, id }: RowProps<R>) {
     case "computed":
       return (
         <SettingRow label={field.label} hint={field.hint}>
-          <span role="status" aria-label={field.label}>{field.text(record)}</span>
+          <span role="status" aria-label={field.label} className={field.tone === "bad" ? "tone-bad" : undefined}>{field.text(record)}</span>
         </SettingRow>
       );
     case "lookup":
@@ -296,8 +312,20 @@ function FieldRow<R>({ field, record, change, id }: RowProps<R>) {
             failure_text={field.failure_text}
             empty_text={field.empty_text ?? "No results."}
             key_of={field.key_of}
-            row={field.row}
-            on_pick={(result) => change(field.on_pick(record, result))}
+            row={(result, pick) => {
+              const title = field.title(result);
+              const detail = field.detail?.(result);
+              return (
+                <button type="button" className="result-row" aria-label={`Use ${title}`} onClick={pick}>
+                  <strong>{title}</strong>
+                  {detail && <span className="muted small">{detail}</span>}
+                </button>
+              );
+            }}
+            on_pick={(result) => {
+              const patch = field.on_pick(record, result, change);
+              if (patch) change(patch);
+            }}
           />
         </div>
       );
@@ -342,11 +370,12 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
     const common = { label: column.label, id: column.kind === "computed" ? column.label : column.key, width: column.width, card_label: column.card_label };
     if (column.kind === "computed") return { ...common, cell: column.text };
     // A dialog-edited row shows its values read-only; an inline row edits them in place.
-    if (field.row_form) return { ...common, cell: (row: Row) => shown_text(column, row) };
-    return { ...common, cell: (row: Row) => control(column as TextField<Row> | NumberSpec<Row> | ChoiceField<Row>, row, (patch) => set_row(row, patch)) };
+    if (field.row_form) return { ...common, cell: (row: Row) => shown_text(column, row, record) };
+    return { ...common, cell: (row: Row) => control(column as TextField<Row> | NumberSpec<Row> | ChoiceField<Row>, row, (patch) => set_row(row, patch), undefined, record) };
   });
 
   const form = field.row_form;
+  const adding_form = form ?? (field.add_form && { title: () => field.add_form!.title, spec: field.add_form.spec, can_save: field.add_form.can_save });
   function keep(row: Row): void {
     set_rows(editing?.adding ? [...rows, row] : rows.map((each) => (each === editing?.row ? row : each)));
     set_editing(null);
@@ -360,16 +389,17 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
         columns={columns as TableColumn<Row & object>[]}
         rows={rows as (Row & object)[]}
         row_label={field.row_label}
-        on_add={() => (form ? set_editing({ row: field.new_row(record), adding: true }) : set_rows([...rows, field.new_row(record)]))}
+        on_add={() => (adding_form ? set_editing({ row: field.new_row(record), adding: true }) : set_rows([...rows, field.new_row(record)]))}
         add_label={field.add_label}
         on_remove={(row) => set_rows(rows.filter((each) => each !== row))}
         on_reorder={field.reorder === false ? undefined : (next) => set_rows(next)}
         row_actions={form ? (row) => <RowActionButton icon={EditIcon} label={`Edit ${field.row_label(row)}`} title="Edit" on_click={() => set_editing({ row, adding: false })} /> : undefined}
         actions_width={form ? field.actions_width ?? 96 : field.actions_width}
       />
-      {form && editing && (
-        <SpecDialog title={form.title(editing.row, editing.adding)} spec={form.spec} initial={editing.row} can_save={form.can_save} on_save={(row) => keep(row)} on_cancel={() => set_editing(null)} />
-      )}
+      {editing && (editing.adding ? adding_form : form) && (() => {
+        const shown = (editing.adding ? adding_form : form)!;
+        return <SpecDialog title={shown.title(editing.row, editing.adding)} spec={shown.spec} initial={editing.row} can_save={shown.can_save} on_save={(row) => keep(row)} on_cancel={() => set_editing(null)} />;
+      })()}
     </div>
   );
   if (!field.label) return <div className="setting-row list" id={id}>{table}</div>;
@@ -377,13 +407,17 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
 }
 
 // A cell's value as text for a row edited in a dialog.
-function shown_text<Row>(column: ColumnSpec<Row>, row: Row): string {
+function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): string {
   if (column.kind === "computed") return column.text(row);
   const value = get(row, column.key);
-  if (column.kind === "choice") return resolve(column.options, row).find(([option]) => option === value)?.[1] ?? String(value ?? "");
+  if (column.kind === "choice") {
+    const groups = column.groups ? resolve(column.groups, row, parent) : [];
+    const options = [...resolve(column.options, row, parent), ...groups.flatMap((group) => group.options)];
+    return options.find(([option]) => option === value)?.[1] ?? String(value ?? "");
+  }
   if (column.kind === "number") {
     const shown = column.to_shown ? column.to_shown(Number(value ?? 0), row) : Number(value ?? 0);
-    const unit = column.unit && resolve(column.unit, row);
+    const unit = column.unit && resolve(column.unit, row, parent);
     return unit ? `${shown} ${unit}` : String(shown);
   }
   return String(value ?? "");
@@ -403,7 +437,19 @@ export function SpecFields<R>({ spec, record, change }: { spec: FormSpec<R>; rec
           ))}
         </FormSection>
       ))}
+      {spec.footnote && <Footnote {...spec.footnote} />}
     </div>
+  );
+}
+
+function Footnote({ text, link }: { text: string; link?: { label: string; href: string } }) {
+  const [before, after = ""] = text.split("{link}");
+  return (
+    <p className="muted small">
+      {before}
+      {link && <a href={link.href} target="_blank" rel="noreferrer">{link.label}</a>}
+      {after}
+    </p>
   );
 }
 
