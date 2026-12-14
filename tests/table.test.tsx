@@ -803,6 +803,10 @@ describe("the grid view", () => {
     expect(line()).toBe("2");
     rerender(<DataTable caption="Tasks" columns={with_note} rows={tasks.slice(0, 1)} remember={false} grid={{ view: "grid", labels: true }} />);
     expect(line()).toBe("Size 2");
+
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Show labels" }));
+    expect(line()).toBe("2");
   });
 
   it("puts the tiles under the Group headings", () => {

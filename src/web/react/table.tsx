@@ -75,8 +75,9 @@ export interface TableGrid<Row> {
   // The buttons in a tile's corner, such as a menu; the actions column's buttons when not given.
   actions?: (row: Row) => ReactNode;
   size?: MediaGridSize;
-  // Each value under the tile's title named by its column, "Equipment Barbell", or the values alone; either way they run
-  // on one after another, parted by a dot, over two lines at most.
+  // Whether each value under the tile's title starts with its column's name, "Equipment Barbell", or shows alone, until
+  // the user ticks Show labels in the Columns menu; either way they run on one after another, parted by a dot, over two
+  // lines at most.
   labels?: boolean;
   // The view shown and its change; the table keeps the user's choice itself, starting as the table, when not given.
   view?: TableView;
@@ -522,6 +523,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const [own_widths, set_own_widths] = useState<Record<string, number>>(() => remembered.saved.column_widths ?? props.column_widths ?? {});
   const [own_order, set_own_order] = useState<string[] | undefined>(() => remembered.saved.column_order);
   const [own_view, set_own_view] = useState<TableView>(() => remembered.saved.view ?? "table");
+  const [own_labels, set_own_labels] = useState<boolean | undefined>(() => remembered.saved.labels);
+  const labels = own_labels ?? props.grid?.labels ?? false;
   const shown_view: TableView = props.grid && !form ? props.grid.view ?? own_view : "table";
   // Widths and order the app leaves to the table, which then sizes and moves its columns itself.
   const sizes_itself = !props.on_column_widths_change;
@@ -821,6 +824,13 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     const fixed = column.hideable === false || (visible && shown.length === 1);
     return { label: column.label, checked: visible, disabled: fixed, keep_open: true, run: () => change_hidden(visible ? [...hidden, id] : hidden.filter((each) => each !== id)) };
   });
+  // In the grid the same menu also names the tiles' values or leaves them bare.
+  if (shown_view === "grid") {
+    column_choices.push({ label: "Show labels", checked: labels, disabled: false, keep_open: true, separator_before: true, run: () => {
+      set_own_labels(!labels);
+      remembered.keep({ labels: !labels });
+    } } as (typeof column_choices)[number]);
+  }
 
   // ── Dragging rows ──
 
@@ -1341,9 +1351,9 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     const filled = (column: TableColumn<Row>) => column.tile !== false && (column.text ? column.text(row) !== "" : true);
     const facts = rest.filter(filled).map((column, index) => (
       <span key={column_id(column)}>
-        {index > 0 && <span aria-hidden="true" style={{ fontWeight: 700 }}>{"\u00a0\u00a0·  "}</span>}
-        <span style={{ whiteSpace: "nowrap" }}>
-          {grid?.labels && <span style={{ color: "var(--text-tertiary)" }}>{column.label} </span>}
+        {index > 0 && <span className="tile-dot" aria-hidden="true">{"\u00a0·  "}</span>}
+        <span className="tile-fact">
+          {labels && <span className="tile-label">{column.label} </span>}
           {column.cell(row)}
         </span>
       </span>
@@ -1355,7 +1365,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         href={grid?.href?.(row) ?? "#"}
         on_open={grid?.on_open ? () => grid.on_open!(row) : undefined}
         image={grid?.image?.(row)}
-        lines={facts.length ? [<span style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", whiteSpace: "normal", overflow: "hidden" }}>{facts}</span>] : []}
+        lines={facts.length ? [<span className="tile-facts">{facts}</span>] : []}
         actions={grid?.actions ? grid.actions(row) : actions_cell?.cell(row)}
       />
     );
@@ -1407,6 +1417,7 @@ export interface RememberedLayout {
   hidden_columns?: string[];
   group_by?: string | null;
   view?: TableView;
+  labels?: boolean;
 }
 
 const is_strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((each) => typeof each === "string");
@@ -1420,7 +1431,8 @@ export function is_remembered_layout(value: unknown): value is RememberedLayout 
     && (layout.column_order === undefined || is_strings(layout.column_order))
     && (layout.hidden_columns === undefined || is_strings(layout.hidden_columns))
     && (layout.group_by === undefined || layout.group_by === null || typeof layout.group_by === "string")
-    && (layout.view === undefined || layout.view === "table" || layout.view === "grid");
+    && (layout.view === undefined || layout.view === "table" || layout.view === "grid")
+    && (layout.labels === undefined || typeof layout.labels === "boolean");
 }
 
 // What was kept under the name when the table first drew, and a keep that adds a change to it; nothing is kept without a name.

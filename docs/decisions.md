@@ -272,6 +272,20 @@ Halon draws the row with `.table-bar` and `.table-bar-end`.
 `.table-block` holds the row and the table with `--space-6` between them, and a page head keeps `--space-6` above what
 follows. The user's choice, 2026-12-14, after the title looked scrunched against the row.
 
+## A table's grid is a second view of the same rows
+
+A table given a `grid` shows Table and Grid at the start of its control row's right side. The grid draws each row as a
+tile and keeps every control the table has: search, filters, Group (tiles under headings) and Columns (which values a
+tile shows), with Sort standing in for the headings. The user's choice, 2026-12-14.
+
+**The tile.** The first shown column is the title; the other shown columns' values run on under it, parted by a bold
+dot, over two lines at most. Show labels in the Columns menu names each value by its column ("Equipment Barbell"); the
+app sets the default with `grid.labels` and the user's choice is remembered. An app keeps a column off the tiles with
+`tile: false`. The user's choice, 2026-12-14, after mockups of badges, facts and one labelled run.
+
+**Why.** Exercises drew its own grid with its own toolbar, so search, filters and grouping vanished in grid mode. One
+table with two views keeps the controls the same and leaves the app only data: the picture, the link and the menu.
+
 ## A record table's words come from its entity's names
 
 An entity has a name on screen and its plural, `label` and `plural_label` ("Grocery item", "Grocery items"), the plural
