@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+import "../src/web/react/test_stubs.ts";
+
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { define_entity } from "../src/entity.ts";
+import { entity_columns, entity_form_spec } from "../src/web/react/entity_views.tsx";
+import { SpecForm, SpecTable } from "../src/web/react/spec_form.tsx";
+
+afterEach(cleanup);
+
+const item = define_entity({
+  name: "item",
+  plural: "items",
+  label: "Item",
+  table: "items",
+  fields: {
+    list_id: { type: "link", to: "lists", writable: false, hint: "" },
+    day: { type: "date", hint: "" },
+    title: { type: "text", title: true, hint: "" },
+    cost: { type: "money", hint: "" },
+    shop_id: { type: "link", to: "shops", nullable: true, hint: "" },
+    done: { type: "boolean", hint: "" },
+    notes: { type: "markdown", hint: "" },
+  },
+  add_with: ["list_id", "day"],
+  order: "day",
+});
+
+interface Item {
+  id: string;
+  day: string;
+  title: string;
+  cost: number;
+  shop_id: string | null;
+  done: number;
+  notes: string;
+}
+
+const bread: Item = { id: "i1", day: "2026-08-01", title: "Bread", cost: 3, shop_id: null, done: 0, notes: "" };
+
+describe("entity views", () => {
+  it("make a live table from the fields, a link once given its choices, with a column worked out after a field", () => {
+    const columns = entity_columns<Item>(item, { fields: { shop_id: { options: [["s1", "Corner shop"]], placeholder: "Anywhere" } }, after: { cost: [{ kind: "computed", label: "With tax", text: (row) => (row.cost * 1.1).toFixed(2) }] } });
+    expect(columns.map((column) => column.label)).toEqual(["Day", "Title", "Cost", "With tax", "Shop"]);
+
+    const on_change = vi.fn();
+    render(<SpecTable<Item> caption="Items" columns={columns} rows={[bread]} row_key={(row) => row.id} row_label={(row) => row.title} on_change={on_change} />);
+    const title = screen.getByRole("textbox", { name: "Bread title" });
+    fireEvent.change(title, { target: { value: "Rye" } });
+    expect(on_change).not.toHaveBeenCalled();
+    fireEvent.blur(title);
+    fireEvent.change(screen.getByLabelText("Bread day"), { target: { value: "" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Bread shop" }), { target: { value: "s1" } });
+    expect(on_change.mock.calls.map(([, patch]) => patch)).toEqual([{ title: "Rye" }, { shop_id: "s1" }]);
+    expect(screen.getByRole("cell", { name: "3.30" })).toBeTruthy();
+  });
+
+  it("make a form with the long text under its own heading at the end", () => {
+    const on_save = vi.fn();
+    render(<SpecForm spec={entity_form_spec<Item>(item, { fields: { shop_id: false } })} initial={bread} on_save={on_save} on_cancel={() => {}} />);
+    fireEvent.click(screen.getByRole("switch", { name: "Done" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "Sliced." } });
+    expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["Notes"]);
+    expect(screen.queryByRole("combobox", { name: "Shop" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(on_save).toHaveBeenCalledWith({ ...bread, done: true, notes: "Sliced." });
+  });
+});

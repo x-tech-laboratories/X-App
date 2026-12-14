@@ -74,7 +74,7 @@ export interface TableVirtual {
   card_height?: number;
 }
 
-interface DataTableProps<Row> {
+export interface DataTableProps<Row> {
   columns: TableColumn<Row>[];
   rows: Row[];
   // Rows under headings, each group sorted on its own; used in place of `rows`; a heading hides while the filter empties its group.

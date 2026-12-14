@@ -4,11 +4,12 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { Fragment, useId, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { TreeItem } from "../tree.ts";
 import { TagPicker } from "./chip_field.tsx";
-import { NumberField, Select, Switch } from "./controls.tsx";
+import { is_day } from "../../dates.ts";
+import { CommitInput, NumberField, Select, Switch, TreeSelect } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { DialogButtons, FormButtons } from "./forms.tsx";
 import { EditIcon } from "./icons.tsx";
@@ -17,7 +18,7 @@ import { FormRow, FormSection, SettingRow } from "./layout.tsx";
 import { LookupPanel } from "./lookup.tsx";
 import { RowActionButton } from "./row_actions.tsx";
 import { ComboField } from "./suggestions.tsx";
-import { DataTable, type TableColumn } from "./table.tsx";
+import { DataTable, type DataTableProps, type TableColumn } from "./table.tsx";
 
 // ── Specs ────────────────────────────────────────────────────────────────────
 
@@ -39,6 +40,13 @@ export interface TextField<R> extends FieldBase<R> {
   placeholder?: string;
   // Offered as the user types, and still free to type past.
   suggestions?: FromRecord<R, readonly string[]>;
+}
+
+// A day, picked from a calendar; a cleared field is not taken, so the record always has a day.
+export interface DateField<R> extends FieldBase<R> {
+  kind: "date";
+  key: string;
+  label: string;
 }
 
 // Longer text on a row of its own under its label.
@@ -79,6 +87,8 @@ export interface ChoiceField<R> extends FieldBase<R> {
   placeholder?: string;
   // A field that narrows a long list as it is typed into.
   searchable?: boolean;
+  // Choices that nest, such as a budget's lines, in place of options; a value no longer among them shows as none.
+  tree?: FromRecord<R, readonly (TreeItem & { name: string })[]>;
   // What picking a value changes, when more follows from it than the value, such as a progression's defaults.
   on_pick?: (record: R, value: string) => Partial<R>;
 }
@@ -141,8 +151,8 @@ export interface LookupField<R, Result = unknown> extends FieldBase<R> {
 // A column of a table field: a field kind drawn bare in each cell, or read-only text. Its functions also get the form's
 // record as their second argument, such as the units a food defines for a portion's Measured in.
 export type ColumnSpec<Row> =
-  | ((Omit<TextField<Row>, "hint" | "hidden"> | Omit<NumberSpec<Row>, "hint" | "hidden"> | Omit<ChoiceField<Row>, "hint" | "hidden">) & { width?: number; card_label?: false })
-  | { kind: "computed"; label: string; text: (row: Row) => string; width?: number; card_label?: false };
+  | ((Omit<TextField<Row>, "hint" | "hidden"> | Omit<DateField<Row>, "hint" | "hidden"> | Omit<NumberSpec<Row>, "hint" | "hidden"> | Omit<ChoiceField<Row>, "hint" | "hidden">) & { id?: string; width?: number; card_label?: false; align?: "left" | "right" })
+  | { kind: "computed"; id?: string; label: string; text: (row: Row) => string; width?: number; card_label?: false; align?: "left" | "right" };
 
 // The record's list of sub-rows as a form table: + adds one, × removes one, grips move them. A row too rich for a line
 // opens row_form in a dialog from its Edit button, and + opens it for a new one.
@@ -175,6 +185,7 @@ export interface CustomField<R> extends FieldBase<R> {
 
 export type FieldSpec<R> =
   | TextField<R>
+  | DateField<R>
   | NotesField<R>
   | NumberSpec<R>
   | ChoiceField<R>
@@ -214,10 +225,18 @@ function get(record: unknown, key: string): unknown {
 // ── Controls ─────────────────────────────────────────────────────────────────
 
 // A field's control alone, named by its label for screen readers, such as inside a table cell or a joined row.
-function control<R>(field: TextField<R> | NumberSpec<R> | ChoiceField<R>, record: R, change: (patch: Partial<R>) => void, id?: string, parent?: unknown): ReactNode {
+// In a live table, name is the cell's own name, such as "Lunch description", and text is kept once the field is left.
+type Control<R> = TextField<R> | DateField<R> | NumberSpec<R> | ChoiceField<R>;
+
+function control<R>(given: Control<R>, record: R, change: (patch: Partial<R>) => void, id?: string, parent?: unknown, live?: { name: string }): ReactNode {
+  const field = live ? { ...given, label: live.name } : given;
   const set = (value: unknown) => change({ [field.key]: value } as Partial<R>);
+  if (field.kind === "date") {
+    return <input id={id} type="date" aria-label={field.label} value={String(get(record, field.key) ?? "")} onChange={(event) => is_day(event.currentTarget.value) && set(event.currentTarget.value)} />;
+  }
   if (field.kind === "text") {
     const value = String(get(record, field.key) ?? "");
+    if (live) return <CommitInput type="text" aria-label={field.label} placeholder={field.placeholder ?? given.label} value={value} on_commit={(event) => event.currentTarget.value !== value && set(event.currentTarget.value)} />;
     const suggestions = field.suggestions && resolve(field.suggestions, record, parent);
     if (suggestions) return <ComboField id={id} label={field.label} placeholder={field.placeholder} value={value} options={[...suggestions]} on_change={set} />;
     return <input id={id} type="text" aria-label={field.label} placeholder={field.placeholder} value={value} onChange={(event) => set(event.currentTarget.value)} />;
@@ -242,6 +261,11 @@ function control<R>(field: TextField<R> | NumberSpec<R> | ChoiceField<R>, record
       />
     );
   }
+  if (field.tree) {
+    const items = [...resolve(field.tree, record, parent)];
+    const value = String(get(record, field.key) ?? "");
+    return <TreeSelect label={field.label} items={items} name_of={(item) => item.name} value={items.some((item) => item.id === value) ? value : ""} blank_label={field.placeholder ?? "None"} on_change={set} />;
+  }
   const options = resolve(field.options, record, parent).map(([value, text]): [string, string] => [value, text]);
   const groups = (field.groups ? resolve(field.groups, record, parent) : []).map((group) => ({ label: group.label, options: group.options.map(([value, text]): [string, string] => [value, text]) }));
   const on_pick = field.on_pick;
@@ -260,6 +284,7 @@ function FieldRow<R>({ field, record, change, id }: RowProps<R>) {
   if (field.hidden?.(record)) return null;
   switch (field.kind) {
     case "text":
+    case "date":
     case "choice":
       return <FormRow label={field.label} id={id} hint={field.hint}>{control(field, record, change, id)}</FormRow>;
     case "number":
@@ -375,7 +400,7 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
     if (column.kind === "computed") return { ...common, cell: column.text };
     // A dialog-edited row shows its values read-only; an inline row edits them in place.
     if (field.row_form) return { ...common, cell: (row: Row) => shown_text(column, row, record) };
-    return { ...common, cell: (row: Row) => control(column as TextField<Row> | NumberSpec<Row> | ChoiceField<Row>, row, (patch) => set_row(row, patch), undefined, record) };
+    return { ...common, cell: (row: Row) => control(column as Control<Row>, row, (patch) => set_row(row, patch), undefined, record) };
   });
 
   const form = field.row_form;
@@ -415,6 +440,7 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
 function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): string {
   if (column.kind === "computed") return column.text(row);
   const value = get(row, column.key);
+  if (column.kind === "choice" && column.tree) return resolve(column.tree, row, parent).find((item) => item.id === value)?.name ?? column.placeholder ?? "";
   if (column.kind === "choice") {
     const groups = column.groups ? resolve(column.groups, row, parent) : [];
     const options = [...resolve(column.options, row, parent), ...groups.flatMap((group) => group.options)];
@@ -426,6 +452,42 @@ function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): st
     return unit ? `${shown} ${unit}` : String(shown);
   }
   return String(value ?? "");
+}
+
+// ── Live tables ──────────────────────────────────────────────────────────────
+
+export interface SpecTableProps<Row> extends Omit<DataTableProps<Row>, "columns" | "row_label"> {
+  columns: ColumnSpec<Row>[];
+  // Names the row in each cell's name, such as "Lunch" in "Lunch expense", and in its row actions.
+  row_label: (row: Row) => string;
+  // Each change as it is made, such as to save the one field.
+  on_change: (row: Row, patch: Partial<Row>) => void;
+}
+
+// A table of records edited in place, each column a field kind drawn bare in its cells; sorting, filters, grouping and
+// the rest stay on. Keep columns the same array between draws, as with DataTable.
+export function SpecTable<Row extends object>({ columns, row_label, on_change, ...rest }: SpecTableProps<Row>) {
+  const latest = useRef({ row_label, on_change });
+  latest.current = { row_label, on_change };
+  const drawn = useMemo(
+    () =>
+      columns.map((column): TableColumn<Row> => {
+        const common = { label: column.label, id: column.id ?? (column.kind === "computed" ? column.label : column.key), width: column.width, card_label: column.card_label, align: column.align };
+        if (column.kind === "computed") return { ...common, cell: column.text, text: column.text, sort: column.text };
+        const value = (row: Row) => get(row, column.key);
+        return {
+          ...common,
+          text: (row) => shown_text(column, row, undefined),
+          sort: (row) => {
+            const each = value(row);
+            return typeof each === "number" ? each : String(each ?? "").toLocaleLowerCase();
+          },
+          cell: (row) => control(column as Control<Row>, row, (patch) => latest.current.on_change(row, patch), undefined, undefined, { name: `${latest.current.row_label(row)} ${column.label.toLowerCase()}` }),
+        };
+      }),
+    [columns],
+  );
+  return <DataTable<Row> {...rest} columns={drawn} row_label={(row) => latest.current.row_label(row)} />;
 }
 
 // ── Forms ────────────────────────────────────────────────────────────────────
