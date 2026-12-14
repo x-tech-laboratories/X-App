@@ -105,4 +105,20 @@ describe("entity views", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     expect(await screen.findByRole("dialog", { name: "Add item" })).toBeTruthy();
   });
+
+  it("opens the app's own dialog in place of the form, with the row or null for a new one", () => {
+    const opened: (Item | null)[] = [];
+    const dialog = (row: Item | null, close: () => void) => {
+      opened.push(row);
+      return <div role="dialog" aria-label="Own"><button type="button" onClick={close}>Close</button></div>;
+    };
+    render(<SpecRecords<Item> {...entity_records<Item>(item)} rows={[bread]} row_key={(row) => row.id} row_label={(row) => row.title} dialog={dialog} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Bread" }));
+    expect(opened.at(-1)).toBe(bread);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
+    expect(opened.at(-1)).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Own" })).toBeTruthy();
+  });
 });
