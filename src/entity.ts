@@ -41,12 +41,15 @@ export interface EntityField {
   title?: boolean;
   // The column's default in place of its type's own (empty text, 0, the first choice, [] for json).
   default?: string | number;
+  // A field every record is given a value for when it is added, stored NOT NULL with no default.
+  required?: boolean;
 }
 
 // The SQL each type is stored as; a test freezes it, so a new X-App cannot quietly change an app's schema.
 export function column_sql(field: EntityField): string {
   const quoted = (value: string | number) => (typeof value === "number" ? String(value) : `'${value.replaceAll("'", "''")}'`);
   const with_default = (sql: string, own: string | number) => `${sql} NOT NULL DEFAULT ${quoted(field.default ?? own)}`;
+  if (field.required) return `${{ number: "REAL", money: "REAL", integer: "INTEGER", boolean: "INTEGER" }[field.type as string] ?? "TEXT"} NOT NULL`;
   switch (field.type) {
     case "text":
     case "markdown":
@@ -292,6 +295,8 @@ export function define_entity<
   const methods: Record<string, Method> = {};
   const api: Record<string, MethodSpec> = {};
   const offered: readonly EntityCall[] = options.calls ?? (Object.keys(by_call) as EntityCall[]);
+  const unfilled = Object.keys(fields).filter((key) => fields[key]!.required && !(options.add_with as readonly string[]).includes(key));
+  if (offered.includes("add") && unfilled.length > 0) throw new Error(`add_${name} must take ${unfilled.join(", ")}, which every ${label.toLowerCase()} needs`);
   for (const call of offered) {
     methods[call_names[call]] = by_call[call] as Method;
     api[call_names[call]] = specs[call];
@@ -362,7 +367,7 @@ export function entity_migration(before: Pick<Entity, "table" | "fields">, after
   }
   for (const [key, field] of Object.entries(after.fields)) {
     if (key in before.fields) continue;
-    if (column_sql(field) === "TEXT NOT NULL") throw new Error(`${key} needs a value for the records already there: make it nullable or write that migration by hand`);
+    if (column_sql(field).endsWith(" NOT NULL")) throw new Error(`${key} needs a value for the records already there: make it nullable or write that migration by hand`);
     steps.push(`ALTER TABLE ${after.table} ADD COLUMN ${column(field, key)} ${column_sql(field)};`);
   }
   return steps.join("\n");

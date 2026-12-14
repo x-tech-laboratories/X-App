@@ -78,6 +78,13 @@ describe("define_entity", () => {
     expect(() => call("get_item")(database, late)).toThrow(`No item ${late}`);
   });
 
+  it("adds a record with a value for every required field", () => {
+    const required = { ...fields, amount: { type: "number", required: true, hint: "" } } satisfies Record<string, EntityField>;
+    expect(column_sql(required.amount)).toBe("REAL NOT NULL");
+    expect(() => define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields: required, add_with: ["list_id", "day"], order: "day" })).toThrow("add_item must take amount, which every item needs");
+    expect(() => define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields: required, add_with: ["list_id", "day"], order: "day", calls: ["get"] })).not.toThrow();
+  });
+
   it("describes its calls for programs, aliases included", () => {
     expect(Object.keys(item.api)).toEqual(["list_items", "get_item", "add_item", "update_item", "remove_item", "delete_item"]);
     expect(item.api.add_item!.params.map((param) => param.name)).toEqual(["list_id", "day"]);
@@ -151,6 +158,7 @@ describe("two devices", () => {
     expect(step).toBe("ALTER TABLE items ADD COLUMN notes TEXT NOT NULL DEFAULT '';");
     expect(() => entity_migration(later, item)).toThrow("notes was removed");
     expect(() => entity_migration(item, { ...later, fields: { ...later.fields, due: { type: "date", hint: "" } } })).toThrow("due needs a value");
+    expect(() => entity_migration(item, { ...later, fields: { ...later.fields, weight: { type: "number", required: true, hint: "" } } })).toThrow("weight needs a value");
 
     const phone = open_device();
     const desktop = open_device();
