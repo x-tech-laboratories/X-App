@@ -1208,10 +1208,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const search_label = typeof props.search === "string" ? props.search : `Search ${(caption ?? "rows").toLocaleLowerCase()}`;
   const bar = own_tools && (props.search || props.tools || props.view_tools || can_clear || group_choices.length > 0 || can_hide || adds);
 
-  return (
-    <>
-      {/* The control row: acting on the data at the left, how the table shows it at the right; it wraps on a phone. */}
-      {bar && (
+  // The control row and its table make one block, so the row sits as far above the table as the page's title above it.
+  const control_row = bar ? (
         <div className="table-bar" role="toolbar" aria-label={caption ? `${caption} tools` : "Table tools"}>
           {adds && <button type="button" className="accent solid" onClick={() => props.on_add?.()}>{add_label}</button>}
           {props.search && !form && <SearchBox label={search_label} value={own_search} on_input={set_own_search} />}
@@ -1227,7 +1225,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
             {can_hide && <button type="button" aria-haspopup="menu" title="Show or hide columns" onClick={open_columns_menu}>Columns</button>}
           </div>
         </div>
-      )}
+  ) : null;
+  const table_wrap = (
       <div
         ref={wrap}
         className={cx("table-wrap", props.virtual && "virtual", props.single_line && "single-line", form && "form-table", props.wrap_class)}
@@ -1262,6 +1261,11 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
           </tbody>
         </table>
       </div>
+  );
+
+  return (
+    <>
+      {control_row ? <div className="table-block">{control_row}{table_wrap}</div> : table_wrap}
       {open_filter && filtered_column && filter_body !== undefined && (
         <Popover anchor={open_filter.anchor} label={`Filter by ${filtered_column.label}`} on_close={close_filter}>
           {typeof filter_body === "function" ? filter_body(close_filter) : filter_body}
