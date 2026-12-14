@@ -43,7 +43,7 @@ const bread: Item = { id: "i1", day: "2026-08-01", title: "Bread", cost: 3, shop
 describe("entity views", () => {
   it("make a live table from the fields, a link once given its choices, with a column worked out after a field", () => {
     const columns = entity_columns<Item>(item, { fields: { shop_id: { options: [["s1", "Corner shop"]], placeholder: "Anywhere" } }, after: { cost: [{ kind: "computed", label: "With tax", text: (row) => (row.cost * 1.1).toFixed(2) }] } });
-    expect(columns.map((column) => column.label)).toEqual(["Day", "Title", "Cost", "With tax", "Shop"]);
+    expect(columns.map((column) => column.label)).toEqual(["Day", "Title", "Cost", "With tax", "Shop", "Done"]);
 
     const on_change = vi.fn();
     render(<SpecTable<Item> caption="Items" columns={columns} rows={[bread]} row_key={(row) => row.id} row_label={(row) => row.title} on_change={on_change} />);
@@ -86,5 +86,13 @@ describe("entity views", () => {
     fireEvent.change(within(screen.getByRole("dialog", { name: "Add item" })).getByRole("textbox", { name: "Title" }), { target: { value: "Milk" } });
     fireEvent.click(within(screen.getByRole("dialog", { name: "Add item" })).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(on_save).toHaveBeenLastCalledWith({ ...bread, id: "", title: "Milk" }, { ...bread, id: "", title: "Milk" }, true));
+  });
+
+  it("tick a switch in a record table without opening the form, saving just that field", () => {
+    const on_save = vi.fn();
+    render(<SpecRecords<Item> caption="Items" columns={entity_columns<Item>(item)} rows={[bread]} row_key={(row) => row.id} row_label={(row) => row.title} form={entity_form_spec<Item>(item)} on_save={on_save} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Bread done" }));
+    expect(on_save).toHaveBeenCalledWith({ ...bread, done: true }, { done: true }, false);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
