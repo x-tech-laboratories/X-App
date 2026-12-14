@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
 
-import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -754,6 +754,13 @@ describe("the control row", () => {
 
     rerender(<DataTable caption="Tasks" columns={columns} rows={tasks} toolbar={false} />);
     expect(screen.queryByRole("toolbar")).toBeNull();
+  });
+
+  it("searches every column's words from its search box, a row passing when it holds each word somewhere", async () => {
+    render(<DataTable caption="Tasks" columns={columns} rows={tasks} row_key={(task) => task.id} search />);
+    const box = screen.getByRole("searchbox", { name: "Search tasks" });
+    fireEvent.change(box, { target: { value: "clean" } });
+    await waitFor(() => expect(shown_titles()).toEqual(["Clean"]));
   });
 });
 

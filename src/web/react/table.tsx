@@ -101,6 +101,9 @@ export interface DataTableProps<Row> {
   // with a comment saying why; a form table has only its Add button there.
   tools?: ReactNode;
   toolbar?: false;
+  // A search box at the start of the control row that keeps the rows holding every typed word in any column's text;
+  // true names it from the caption ("Search exercises"), a string names it.
+  search?: boolean | string;
   // An Add button at the end of the control row that adds a row; add_label names it, "Add row" when not given.
   on_add?: () => void;
   add_label?: string;
@@ -480,6 +483,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const remembered = use_remembered_layout(props.remember === false || form ? null : props.remember ?? caption ?? null);
   const [own_sorting, set_own_sorting] = useState<Sorting[]>(() => remembered.saved.sorting ?? sorting_list(props.sorting));
   const [own_filters, set_own_filters] = useState<Record<string, string>>({});
+  const [own_search, set_own_search] = useState("");
   const [own_group_by, set_own_group_by] = useState<string | null>(() => remembered.saved.group_by !== undefined ? remembered.saved.group_by : props.group_by ?? null);
   const [group_menu, set_group_menu] = useState<{ x: number; y: number } | null>(null);
   const group_by = groups ? null : props.on_group_by_change ? props.group_by ?? null : own_group_by;
@@ -527,9 +531,12 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       const text = text_values.get(id);
       return words.trim() && text ? [{ text, words }] : [];
     });
+    // The search box's words may each sit in a different column, so a row is searched as all its columns' text.
+    const texts = [...text_values.values()].filter((text): text is (row: Row) => string => text !== undefined);
+    if (own_search.trim()) typed.push({ text: (row: Row) => texts.map((text) => text(row)).join("\n"), words: own_search });
     if (typed.length === 0) return row_passes;
     return (row: Row) => (!row_passes || row_passes(row)) && typed.every(({ text, words }) => holds_words(text(row), words));
-  }, [own_filters, text_values, row_passes]);
+  }, [own_filters, own_search, text_values, row_passes]);
 
   const { data, children_of } = useMemo(() => {
     if (!passes) return { data: rows, children_of: get_children };
@@ -681,6 +688,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   function clear_filters(): void {
     set_own_filters({});
+    set_own_search("");
     if (app_filtered) props.on_clear_filters?.();
   }
 
@@ -1195,13 +1203,15 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const filter_body = filtered_column && filter_of(filtered_column);
   const own_tools = props.toolbar !== false;
   const group_label = group_choices.find((column) => column_id(column) === group_by)?.label;
-  const bar = own_tools && (props.tools || can_clear || group_choices.length > 0 || can_hide || adds);
+  const search_label = typeof props.search === "string" ? props.search : `Search ${(caption ?? "rows").toLocaleLowerCase()}`;
+  const bar = own_tools && (props.search || props.tools || can_clear || group_choices.length > 0 || can_hide || adds);
 
   return (
     <>
       {/* The control row: the app's tools, then the table's own at the far end; it wraps on a phone. */}
       {bar && (
         <div className="table-bar" role="toolbar" aria-label={caption ? `${caption} tools` : "Table tools"}>
+          {props.search && !form && <SearchBox label={search_label} value={own_search} on_input={set_own_search} />}
           {props.tools}
           <div className="table-bar-end">
             {can_clear && <button type="button" onClick={clear_filters}>Clear filters</button>}
