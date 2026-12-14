@@ -11,6 +11,7 @@ import { clamp_width, column_id, compare_values, move_column, ordered_columns, s
 import { placement_at, type DropPlacement } from "../tree.ts";
 import { virtual_window } from "../virtual.ts";
 import { SearchBox } from "./controls.tsx";
+import { CloseIcon, DragIcon, Icon } from "./icons.tsx";
 import { ContextMenu, Popover } from "./menus.tsx";
 import { use_phone } from "./phone.ts";
 import { ResizeHandle } from "./split.tsx";
@@ -86,6 +87,22 @@ interface DataTableProps<Row> {
   wrap_class?: string;
   // Keeps every row one line high, cutting long text off with an ellipsis, as a virtual table's fixed row height needs; pair it with Halon's fit or set widths.
   single_line?: boolean;
+  // A table inside a form, such as a food's other units: no sorting, filters, grouping, column menu, moving, resizing or
+  // remembered layout, Halon's form-table look, and rows that drag only by their grip so their fields keep their text selection.
+  form?: boolean;
+  // A + among the table's tools, beside Group rows and Columns, that adds a row; add_label names it, "Add row" when not given.
+  on_add?: () => void;
+  add_label?: string;
+  // The table's one Actions column, last and never hidden or moved, shown when the table has any row action: the app's own
+  // buttons from row_actions, such as row_actions' RowActionButtons, then a × from on_remove that removes the row, named by
+  // row_label; the app asks first where a removal needs it. Keep row_actions the same function between draws, as with columns.
+  row_actions?: (row: Row) => ReactNode;
+  on_remove?: (row: Row) => void;
+  // The Actions column's width in pixels when it holds the app's buttons; one button's width when it holds only the ×.
+  actions_width?: number;
+  // Rows the user moves by their grip, dragged or with the arrow keys, handed back as the new order of their parent's rows
+  // (the top level's when parent is null); the grips show while the table is neither sorted nor grouped.
+  on_reorder?: (rows: Row[], parent: Row | null) => void;
 
   // One sorting or several, the first deciding first; without on_sort or on_sorting_change it is where the table's own sorting starts.
   sorting?: Sorting | Sorting[];
@@ -99,7 +116,8 @@ interface DataTableProps<Row> {
   // Column ids in the order shown; dragging a header, or Alt+arrow on it, moves a column.
   column_order?: string[];
   on_column_order_change?: (order: string[]) => void;
-  // Widths in pixels by column id; called as an edge is dragged, then with done once it is let go.
+  // Widths in pixels by column id; called as an edge is dragged, then with done once it is let go. Widths given without
+  // on_column_widths_change are where the table's own sizing starts.
   column_widths?: Record<string, number>;
   on_column_widths_change?: (widths: Record<string, number>, done: boolean) => void;
   // Column ids the user has hidden, chosen from a Columns button or by right-clicking the header; without on_hidden_columns_change it is where the table's own hiding starts.
@@ -107,6 +125,9 @@ interface DataTableProps<Row> {
   on_hidden_columns_change?: (hidden: string[]) => void;
   // Set false to leave out the Columns button and header menu.
   column_hiding?: boolean;
+  // Every table's columns resize by dragging their edges, form tables too; false keeps them at their widths, for a table
+  // that cannot take it, with a comment saying why.
+  column_resizing?: false;
 
   // Keeps only the rows that pass, and in a tree the rows above any that pass.
   row_passes?: (row: Row) => boolean;
@@ -220,6 +241,40 @@ interface RowEvents<Row> {
   drag_over: (row: Row, id: string, event: DragEvent<HTMLTableRowElement>) => void;
   drag_leave: (id: string) => void;
   drop: (row: Row, id: string, event: DragEvent<HTMLTableRowElement>) => void;
+  grip_key: (row: Row, event: KeyboardEvent<HTMLButtonElement>) => void;
+}
+
+// The table's one Actions column: the app's buttons, then a × that removes the row; on_remove and row_label are read when clicked.
+function actions_column<Row>(props: RefObject<DataTableProps<Row>>, buttons: ((row: Row) => ReactNode) | undefined, removes: boolean, width: number | undefined): TableColumn<Row> {
+  return {
+    label: "Actions",
+    id: "actions",
+    header: "",
+    class: buttons ? "actions-cell" : "action-cell",
+    ...(buttons && width !== undefined ? { width } : {}),
+    sortable: false,
+    filterable: false,
+    groupable: false,
+    hideable: false,
+    movable: false,
+    cell: (row) => (
+      <div className="row-actions">
+        {buttons?.(row)}
+        {removes && (
+          <button type="button" className="icon remove" aria-label={`Remove ${props.current.row_label?.(row) ?? "row"}`} title="Remove" onClick={(event) => { event.stopPropagation(); props.current.on_remove?.(row); }}>
+            <Icon icon={CloseIcon} />
+          </button>
+        )}
+      </div>
+    ),
+  };
+}
+
+// A row starts to drag only once its grip is pressed, and stops being draggable when the press ends.
+function arm_row(row: HTMLTableRowElement | null): void {
+  if (!row) return;
+  row.draggable = true;
+  window.addEventListener("pointerup", () => { row.draggable = false; }, { once: true });
 }
 
 interface TableRowProps<Row> {
@@ -240,6 +295,8 @@ interface TableRowProps<Row> {
   tab_index: number | undefined;
   keyed: boolean;
   draggable: boolean;
+  // The grip's label, such as "Move tortilla", for a row moved only by its grip.
+  grip: string | undefined;
   after: ReactNode;
   events: RefObject<RowEvents<Row>>;
 }
@@ -248,18 +305,34 @@ function TableRowView<Row>(props: TableRowProps<Row>) {
   const { original, id, columns, events } = props;
   const after = props.after;
   const total_cols = columns.length + (props.selectable ? 1 : 0);
+  const grip = props.grip;
+  const drags = props.draggable || grip !== undefined;
+  const grip_button = grip !== undefined && (
+    <button
+      type="button"
+      className="row-grip"
+      aria-label={grip}
+      aria-keyshortcuts="ArrowUp ArrowDown"
+      title="Drag to move, or use the arrow keys"
+      onPointerDown={(event) => arm_row(event.currentTarget.closest("tr"))}
+      onKeyDown={(event) => events.current.grip_key(original, event)}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <Icon icon={DragIcon} />
+    </button>
+  );
   return (
     <>
       <tr
         className={props.class_name}
         title={props.title}
         style={props.style}
-        data-row-key={props.keyed ? props.row_key : undefined}
+        data-row-key={props.keyed || grip !== undefined ? props.row_key : undefined}
         tabIndex={props.tab_index}
         aria-selected={props.selected}
         draggable={props.draggable || undefined}
-        onDragStart={props.draggable ? (event) => events.current.drag_start(original, id, event) : undefined}
-        onDragEnd={props.draggable ? () => events.current.drag_end() : undefined}
+        onDragStart={drags ? (event) => events.current.drag_start(original, id, event) : undefined}
+        onDragEnd={drags ? (event) => { if (grip !== undefined) event.currentTarget.draggable = false; events.current.drag_end(); } : undefined}
         onDragOver={(event) => events.current.drag_over(original, id, event)}
         onDragLeave={() => events.current.drag_leave(id)}
         onDrop={(event) => events.current.drop(original, id, event)}
@@ -280,10 +353,11 @@ function TableRowView<Row>(props: TableRowProps<Row>) {
         )}
         {columns.map((column, index) => {
           const label = column.label;
-          if (!props.tree || index > 0) return <td key={column_id(column)} className={column.class} data-label={label}>{column.cell(original)}</td>;
+          if (!props.tree || index > 0) return <td key={column_id(column)} className={column.class} data-label={label}>{index === 0 && grip_button}{column.cell(original)}</td>;
           const count = props.child_count;
           return (
             <td key={column_id(column)} className={[column.class, "tree-cell"].filter(Boolean).join(" ")} data-label={label} style={{ "--tree-depth": props.depth } as CSSProperties}>
+              {grip_button}
               {count > 0 ? (
                 <button type="button" className="icon tree-toggle" aria-expanded={props.open} aria-label={props.open ? "Collapse" : "Expand"} onClick={(event) => { event.stopPropagation(); events.current.toggle(id, props.open); }}>
                   {props.open ? "▾" : "▸"}
@@ -336,7 +410,18 @@ const FIRST_ROW_HEIGHT = 32;
 const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 
 export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
-  const { columns, row_key, caption, get_children, row_passes, groups, allow_inside_drop = true, fill_last_column: fill_last = false } = props;
+  const { columns: given_columns, row_key, caption, get_children, row_passes, groups, allow_inside_drop = true, fill_last_column: fill_last = false } = props;
+  const form = props.form === true;
+  const latest_props = useRef(props);
+  latest_props.current = props;
+  const adds = Boolean(props.on_add);
+  const removes = Boolean(props.on_remove);
+  const add_label = props.add_label ?? "Add row";
+  const row_actions = props.row_actions;
+  const columns = useMemo(
+    () => removes || row_actions ? [...given_columns, actions_column<Row>(latest_props, row_actions, removes, props.actions_width)] : given_columns,
+    [given_columns, removes, row_actions, props.actions_width],
+  );
   const rows = useMemo(() => groups ? groups.flatMap((group) => group.rows) : props.rows, [groups, props.rows]);
   const [own_expanded, set_own_expanded] = useState<string[] | true>(true);
   const [open_filter, set_open_filter] = useState<{ id: string; anchor: HTMLElement } | null>(null);
@@ -355,17 +440,17 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   // The sorting, filters, grouping and hidden columns the table keeps itself while the app leaves them to it.
   const sorts_itself = !manual && !props.on_sort && !props.on_sorting_change;
-  const remembered = use_remembered_layout(props.remember === false ? null : props.remember ?? caption ?? null);
+  const remembered = use_remembered_layout(props.remember === false || form ? null : props.remember ?? caption ?? null);
   const [own_sorting, set_own_sorting] = useState<Sorting[]>(() => remembered.saved.sorting ?? sorting_list(props.sorting));
   const [own_filters, set_own_filters] = useState<Record<string, string>>({});
   const [own_group_by, set_own_group_by] = useState<string | null>(() => remembered.saved.group_by !== undefined ? remembered.saved.group_by : props.group_by ?? null);
   const [group_menu, set_group_menu] = useState<{ x: number; y: number } | null>(null);
   const group_by = groups ? null : props.on_group_by_change ? props.group_by ?? null : own_group_by;
   const [own_hidden, set_own_hidden] = useState<string[]>(() => remembered.saved.hidden_columns ?? props.hidden_columns ?? []);
-  const [own_widths, set_own_widths] = useState<Record<string, number>>(() => remembered.saved.column_widths ?? {});
+  const [own_widths, set_own_widths] = useState<Record<string, number>>(() => remembered.saved.column_widths ?? props.column_widths ?? {});
   const [own_order, set_own_order] = useState<string[] | undefined>(() => remembered.saved.column_order);
   // Widths and order the app leaves to the table, which then sizes and moves its columns itself.
-  const sizes_itself = !props.on_column_widths_change && props.column_widths === undefined;
+  const sizes_itself = !props.on_column_widths_change;
   const orders_itself = !props.on_column_order_change && props.column_order === undefined;
 
   const by_id = useMemo(() => new Map(columns.map((column) => [column_id(column), column])), [columns]);
@@ -387,13 +472,13 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     return [column_id(column), has_text ? (row: Row) => text_in(column, row) ?? "" : undefined];
   })), [columns, sample]);
 
-  const is_sortable = (column: TableColumn<Row> | undefined): boolean => Boolean(column) && (manual ? column!.sortable !== false : Boolean(sort_values.get(column_id(column!))));
+  const is_sortable = (column: TableColumn<Row> | undefined): boolean => !form && Boolean(column) && (manual ? column!.sortable !== false : Boolean(sort_values.get(column_id(column!))));
   // Rows that come sorted keep every key, even one naming no column, so a click never drops it.
   const requested = sorts_itself ? own_sorting : sorting_list(props.sorting);
   const sorting = manual ? requested : requested.filter((key) => is_sortable(by_id.get(key.key)));
   const hidden = props.on_hidden_columns_change ? props.hidden_columns ?? [] : own_hidden;
-  const can_hide = props.column_hiding !== false && columns.length > 1;
-  const widths = props.column_widths ?? own_widths;
+  const can_hide = !form && props.column_hiding !== false && columns.length > 1;
+  const widths = sizes_itself ? own_widths : props.column_widths ?? {};
   const expanded = props.expanded ?? own_expanded;
   const tree = get_children !== undefined;
 
@@ -477,7 +562,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const width_of = (column: TableColumn<Row>): number | undefined => widths[column_id(column)] ?? column.width;
 
   // A column never sized is measured, so the first drag of its edge starts from where it is.
-  const can_resize = Boolean(props.on_column_widths_change) || sizes_itself;
+  const can_resize = props.column_resizing !== false;
   useLayoutEffect(() => {
     if (!can_resize) return;
     const sizes = Object.fromEntries([...header_cells.current].map(([id, cell]) => [id, cell.offsetWidth]));
@@ -493,7 +578,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   // ── Moving ──
 
-  const can_move = (column: TableColumn<Row>): boolean => (Boolean(props.on_column_order_change) || orders_itself) && column.movable !== false;
+  const can_move = (column: TableColumn<Row>): boolean => !form && (Boolean(props.on_column_order_change) || orders_itself) && column.movable !== false;
   const order = (): string[] => table.store.state.columnOrder;
 
   function move(id: string, target: string, after: boolean): void {
@@ -551,7 +636,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     );
   }
 
-  const filter_of = (column: TableColumn<Row>) => column.filter ?? own_filter(column);
+  const filter_of = (column: TableColumn<Row>) => form ? undefined : column.filter ?? own_filter(column);
   const is_filtered = (column: TableColumn<Row>): boolean => column.filter !== undefined ? Boolean(column.filter_active) : Boolean(own_filter(column) && own_filters[column_id(column)]?.trim());
   const app_filtered = columns.some((column) => column.filter !== undefined && column.filter_active);
   const own_filtered = columns.some((column) => column.filter === undefined && is_filtered(column));
@@ -564,7 +649,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   // ── Grouping ──
 
-  const group_choices = groups ? [] : columns.filter((column) => column.groupable !== false && text_values.get(column_id(column)));
+  const group_choices = groups || form ? [] : columns.filter((column) => column.groupable !== false && text_values.get(column_id(column)));
 
   function choose_group(id: string | null): void {
     set_own_group_by(id);
@@ -629,20 +714,78 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   // ── Dragging rows ──
 
+  // Rows the user moves among their siblings, while the table shows them in the app's own order.
+  const reorders = Boolean(props.on_reorder) && !groups && group_by === null && sorting.length === 0;
+  // A row moved by its grip only: one the table reorders, or any dragged row of a form table.
+  const grips = reorders || (form && Boolean(props.on_row_drag_start));
+  const drops = Boolean(props.on_row_drop) || reorders;
+  const dragged_row = useRef<{ row: Row } | null>(null);
+  const moved_row = useRef<{ row: Row } | null>(null);
+
+  // Each row's parent, null at the top level, so a row moves only among its siblings.
+  const parent_of = useMemo(() => {
+    const parents = new Map<Row, Row | null>();
+    if (!reorders) return parents;
+    const walk = (list: Row[], parent: Row | null): void => {
+      for (const row of list) {
+        parents.set(row, parent);
+        const children = get_children?.(row);
+        if (children) walk(children, row);
+      }
+    };
+    walk(rows, null);
+    return parents;
+  }, [reorders, rows, get_children]);
+  const siblings_of = (parent: Row | null): Row[] => parent === null ? rows : get_children?.(parent) ?? [];
+  const same_parent = (row: Row, other: Row): boolean => parent_of.has(row) && parent_of.get(row) === parent_of.get(other);
+
   // A drag started in this table lands anywhere, and any drag lands where the app's rule allows it.
   function row_placement(row: Row, event: DragEvent<HTMLTableRowElement>): DropPlacement | null {
-    if (!props.on_row_drop) return null;
+    if (!drops) return null;
     const box = event.currentTarget.getBoundingClientRect();
-    const placement = placement_at(box.height > 0 ? (event.clientY - box.top) / box.height : 0.5, allow_inside_drop);
-    const allowed = props.can_drop_on_row ? props.can_drop_on_row(row, placement) : row_dragging;
+    const own = reorders && !props.on_row_drop;
+    const placement = placement_at(box.height > 0 ? (event.clientY - box.top) / box.height : 0.5, allow_inside_drop && !own);
+    const dragging = dragged_row.current;
+    const allowed = props.can_drop_on_row ? props.can_drop_on_row(row, placement) : own ? row_dragging && dragging !== null && same_parent(row, dragging.row) : row_dragging;
     return allowed ? placement : null;
   }
 
   function row_drag_start(row: Row, id: string, event: DragEvent<HTMLTableRowElement>): void {
+    // A grip row's drag is its own only once the grip arms it; text dragged out of one of its fields stays the field's.
+    if (grips && !event.currentTarget.draggable) return;
     set_row_dragging(true);
-    props.on_row_drag_start!(row, event);
+    dragged_row.current = { row };
+    props.on_row_drag_start?.(row, event);
     // Some browsers start a drag only once it carries data.
     if (event.dataTransfer && event.dataTransfer.types.length === 0) event.dataTransfer.setData("text/plain", id);
+  }
+
+  // A row's siblings with the row taken out and put back at the index given, handed to the app.
+  function place(moving: Row, index: number): void {
+    const parent = parent_of.get(moving) ?? null;
+    const rest = siblings_of(parent).filter((row) => row !== moving);
+    rest.splice(Math.max(0, Math.min(index, rest.length)), 0, moving);
+    props.on_reorder?.(rest, parent);
+  }
+
+  // The dragged row put back before or after the sibling it was dropped on.
+  function reorder(target: Row, placement: DropPlacement): void {
+    const moving = dragged_row.current?.row;
+    if (moving === undefined || moving === target || !same_parent(moving, target)) return;
+    const others = siblings_of(parent_of.get(moving) ?? null).filter((row) => row !== moving);
+    const at = others.indexOf(target);
+    place(moving, placement === "after" ? at + 1 : at);
+  }
+
+  // Up and Down on a grip move its row one place among its siblings, the grip keeping the focus.
+  function grip_key(row: Row, event: KeyboardEvent<HTMLButtonElement>): void {
+    if (!reorders || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+    event.preventDefault();
+    const siblings = siblings_of(parent_of.get(row) ?? null);
+    const index = siblings.indexOf(row) + (event.key === "ArrowUp" ? -1 : 1);
+    if (index < 0 || index >= siblings.length) return;
+    moved_row.current = { row };
+    place(row, index);
   }
 
   function row_drag_over(row: Row, id: string, event: DragEvent<HTMLTableRowElement>): void {
@@ -660,11 +803,13 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     set_row_drop(null);
     if (!placement) return;
     event.preventDefault();
-    props.on_row_drop!(row, placement, event);
+    if (props.on_row_drop) return props.on_row_drop(row, placement, event);
+    reorder(row, placement);
   }
 
   function row_drag_end(): void {
     set_row_dragging(false);
+    dragged_row.current = null;
     set_row_drop(null);
     set_group_drop(null);
     props.on_row_drag_end?.();
@@ -784,7 +929,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         selected={is_selected}
         tab_index={keyed ? (props.active_row !== undefined && String(props.active_row) === key ? 0 : -1) : undefined}
         keyed={keyed}
-        draggable={Boolean(props.on_row_drag_start)}
+        draggable={Boolean(props.on_row_drag_start) && !grips}
+        grip={grips ? `Move ${props.row_label ? props.row_label(original) : "row"}` : undefined}
         after={props.render_after_row?.(original)}
         events={events}
       />
@@ -862,9 +1008,10 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     toggle_select: toggle_select_one,
     drag_start: row_drag_start,
     drag_end: row_drag_end,
-    drag_over: (row, id, event) => { if (props.on_row_drop) row_drag_over(row, id, event); },
-    drag_leave: (id) => { if (props.on_row_drop && row_drop?.id === id) set_row_drop(null); },
-    drop: (row, _id, event) => { if (props.on_row_drop) row_drag_drop(row, event); },
+    drag_over: (row, id, event) => { if (drops) row_drag_over(row, id, event); },
+    drag_leave: (id) => { if (drops && row_drop?.id === id) set_row_drop(null); },
+    drop: (row, _id, event) => { if (drops) row_drag_drop(row, event); },
+    grip_key,
   };
 
   // ── Virtual rows ──
@@ -876,6 +1023,17 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const line_height = props.virtual ? given_height ?? (measures ? measured_height : undefined) : undefined;
   const wrap = useRef<HTMLDivElement>(null);
 
+  // A row moved by key gets its grip's focus back once it is drawn in its new place.
+  useLayoutEffect(() => {
+    const moved = moved_row.current;
+    if (!moved) return;
+    const line = lines.find((each) => each.kind === "row" && each.row.original === moved.row);
+    if (!line || line.kind !== "row") return;
+    moved_row.current = null;
+    const row = [...wrap.current!.querySelectorAll<HTMLElement>("tr[data-row-key]")].find((each) => each.dataset.rowKey === line.key);
+    row?.querySelector<HTMLElement>(".row-grip")?.focus();
+  });
+
   // Rows the app gives no height are spaced by a drawn one's, which the density, font and width decide.
   useLayoutEffect(() => {
     if (!measures || given_height !== undefined) return;
@@ -886,6 +1044,12 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const head = useRef<HTMLTableSectionElement>(null);
   const tools_box = useRef<HTMLDivElement>(null);
   const [view, set_view] = useState({ top: 0, height: 0 });
+  // The tools' width, which the last heading keeps room for so they never cover another column's heading.
+  const [tools_width, set_tools_width] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const width = tools_box.current?.querySelector<HTMLElement>(".table-tools-inner")?.offsetWidth ?? null;
+    if (width !== tools_width) set_tools_width(width);
+  });
   const rows_focused = useRef(false);
   const measure = () => {
     const element = wrap.current;
@@ -1000,14 +1164,14 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   const filtered_column = open_filter ? by_id.get(open_filter.id) : undefined;
   const filter_body = filtered_column && filter_of(filtered_column);
-  const tools = can_clear || group_choices.length > 0 || can_hide;
+  const tools = can_clear || group_choices.length > 0 || can_hide || adds;
 
   return (
     <>
       <div
         ref={wrap}
-        className={cx("table-wrap", props.virtual && "virtual", props.single_line && "single-line", props.wrap_class)}
-        style={props.virtual ? { overflowY: "auto" } : undefined}
+        className={cx("table-wrap", props.virtual && "virtual", props.single_line && "single-line", form && "form-table", props.wrap_class)}
+        style={{ ...(props.virtual ? { overflowY: "auto" } : {}), ...(tools_width ? { "--table-tools-width": `${tools_width}px` } : {}) } as CSSProperties}
         onScroll={line_height === undefined ? undefined : measure}
       >
         {/* The tools sit over the right end of the heading band, and on a phone, where it is hidden, on a line of their own above the first card. */}
@@ -1023,6 +1187,11 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
               {can_hide && (
                 <button type="button" className="icon columns-button" aria-label="Show or hide columns" title="Show or hide columns" aria-haspopup="menu" onClick={open_columns_menu}>
                   <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 2h3v12H2zm4.5 0h3v12h-3zM11 2h3v12h-3z" /></svg>
+                </button>
+              )}
+              {adds && (
+                <button type="button" className="icon add-button" aria-label={add_label} title={add_label} onClick={() => props.on_add?.()}>
+                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M7 2h2v5h5v2H9v5H7V9H2V7h5z" /></svg>
                 </button>
               )}
             </span>

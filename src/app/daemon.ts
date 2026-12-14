@@ -241,6 +241,8 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 
   let stopping: Promise<void> | null = null;
   let unused_timer: ReturnType<typeof setInterval> | undefined;
+  // Set once the daemon watches the database, so a stop that comes while it is still starting has nothing to undo yet.
+  let stop_watching = (): void => undefined;
   const sides = side_databases(database_path);
 
   function shut_down(): Promise<void> {
@@ -276,7 +278,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   await listening.start();
   sync.start();
   await local_mcp?.start();
-  const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
+  stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
 
   if (options.services) {
     services = await options.services({

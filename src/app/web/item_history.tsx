@@ -10,6 +10,7 @@ import { StateBadge, type Tone } from "../../web/react/badges.tsx";
 import { Select } from "../../web/react/controls.tsx";
 import { confirm_dialog, Dialog, open_dialog } from "../../web/react/dialog.tsx";
 import { PageHeading, Toolbar } from "../../web/react/layout.tsx";
+import { HistoryIcon, Icon } from "../../web/react/icons.tsx";
 import { Empty, Loaded } from "../../web/react/states.tsx";
 import { DataTable, type TableColumn } from "../../web/react/table.tsx";
 import { succeeds } from "../../web/react/toasts.tsx";
@@ -89,8 +90,8 @@ export function open_item_history(kind: string, item_id: string, name: string): 
 
 export function HistoryButton({ kind, item_id, name }: { kind: string; item_id: string; name: string }) {
   return (
-    <button type="button" aria-label={`History of ${name}`} title="History" onClick={() => open_item_history(kind, item_id, name)}>
-      History
+    <button type="button" className="icon" aria-label={`History of ${name}`} title="History" onClick={() => open_item_history(kind, item_id, name)}>
+      <Icon icon={HistoryIcon} />
     </button>
   );
 }

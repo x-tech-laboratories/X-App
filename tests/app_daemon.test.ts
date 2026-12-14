@@ -182,7 +182,7 @@ describe("app daemon", { timeout: 30_000 }, () => {
   });
 
   it("runs as a program of its own from the environment, as the window starts it", async () => {
-    const program = spawn(process.execPath, ["tests/app/daemon_main.ts"], { env: { ...process.env, X_SAMPLE_DB: join(folder, "sample.db"), X_SAMPLE_SOCKET: socket_path }, stdio: "ignore" });
+    const program = spawn(process.execPath, ["tests/app/daemon_main.ts"], { env: { ...process.env, X_SAMPLE_DB: join(folder, "sample.db"), X_SAMPLE_SOCKET: socket_path }, stdio: ["ignore", "ignore", "inherit"] });
     await until(() => is_answering(socket_path));
 
     await call_daemon(socket_path, "/api/daemon/stop_daemon", []);

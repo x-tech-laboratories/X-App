@@ -130,6 +130,8 @@ export const HistoryIcon = material("history");
 
 export const CalendarIcon = material("calendar_today");
 export const FolderIcon = material("folder");
+export const FolderOpenIcon = material("folder_open");
+export const AddPhotoIcon = material("add_photo_alternate");
 export const FileIcon = material("draft");
 export const NotesIcon = material("description");
 export const TagIcon = material("sell");

@@ -275,21 +275,25 @@ export function Stepper({ label, previous, position, next }: { label: string; pr
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
-// A group of setting rows under a heading; a group placed inside a settings section that already names it leaves the
-// heading out with null.
-export function SettingsGroup({ heading, hint, children }: { heading: ReactNode | null; hint?: ReactNode; children: ReactNode }) {
+// A section of a form or of settings: its heading over a card whose rows are parted by lines; a section placed inside
+// one that already names it leaves the heading out with null.
+export function FormSection({ heading, hint, children }: { heading: ReactNode | null; hint?: ReactNode; children: ReactNode }) {
   return (
-    <section className="settings-group">
+    <section className="form-section">
       {heading !== null && <h3 className="settings-heading">{heading}</h3>}
       {hint && <p className="setting-hint">{hint}</p>}
-      {children}
+      <div className="form-section-card">{children}</div>
     </section>
   );
 }
 
-// A setting's name and hint on one side and its control on the other; as a label, clicking anywhere works its one control.
-export function SettingRow({ label, hint, as_label = false, class_name, children }: { label: ReactNode; hint?: ReactNode; as_label?: boolean; class_name?: string; children: ReactNode }) {
-  const row_class = class_name ? `setting-row ${class_name}` : "setting-row";
+// Settings pages group their rows the same way as forms.
+export const SettingsGroup = FormSection;
+
+// One row of a form or of settings: its name and hint at one side and its control at the other; as a label, clicking
+// anywhere works its one control. A wide row, such as a table or a long text, takes the whole width under its name.
+export function SettingRow({ label, hint, as_label = false, wide = false, class_name, children }: { label: ReactNode; hint?: ReactNode; as_label?: boolean; wide?: boolean; class_name?: string; children: ReactNode }) {
+  const row_class = ["setting-row", wide && "list", class_name].filter(Boolean).join(" ");
   const text = (
     <span className="setting-text">
       <span className="setting-label">{label}</span>
@@ -301,12 +305,16 @@ export function SettingRow({ label, hint, as_label = false, class_name, children
 
 // ── Forms ────────────────────────────────────────────────────────────────────
 
-// One field of a form in Halon's .form-rows: its label beside the control, and a hint under it; the label names the control by id.
-export function FormRow({ label, id, hint, hidden = false, children }: { label: ReactNode; id: string; hint?: ReactNode; hidden?: boolean; children: ReactNode }) {
+// One field of a form, drawn as a setting row: its label, which names the control by id, and its hint at one side and
+// the control at the other; wide gives a table or a long text the row's whole width.
+export function FormRow({ label, id, hint, hidden = false, wide = false, children }: { label: ReactNode; id: string; hint?: ReactNode; hidden?: boolean; wide?: boolean; children: ReactNode }) {
   return (
-    <div className="form-row" hidden={hidden}>
-      <label htmlFor={id}>{label}</label>
-      <div>{children}{hint && <p className="muted small">{hint}</p>}</div>
+    <div className={wide ? "setting-row list" : "setting-row"} hidden={hidden}>
+      <span className="setting-text">
+        <label className="setting-label" htmlFor={id}>{label}</label>
+        {hint && <span className="setting-hint">{hint}</span>}
+      </span>
+      {children}
     </div>
   );
 }
