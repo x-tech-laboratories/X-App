@@ -79,6 +79,8 @@ export interface ChoiceField<R> extends FieldBase<R> {
   placeholder?: string;
   // A field that narrows a long list as it is typed into.
   searchable?: boolean;
+  // What picking a value changes, when more follows from it than the value, such as a progression's defaults.
+  on_pick?: (record: R, value: string) => Partial<R>;
 }
 
 export interface SwitchSpec<R> extends FieldBase<R> {
@@ -242,7 +244,8 @@ function control<R>(field: TextField<R> | NumberSpec<R> | ChoiceField<R>, record
   }
   const options = resolve(field.options, record, parent).map(([value, text]): [string, string] => [value, text]);
   const groups = (field.groups ? resolve(field.groups, record, parent) : []).map((group) => ({ label: group.label, options: group.options.map(([value, text]): [string, string] => [value, text]) }));
-  return <Select<string> id={id} label={field.label} bare options={options} groups={groups} placeholder={field.placeholder} searchable={field.searchable} value={String(get(record, field.key) ?? "")} on_change={set} />;
+  const on_pick = field.on_pick;
+  return <Select<string> id={id} label={field.label} bare options={options} groups={groups} placeholder={field.placeholder} searchable={field.searchable} value={String(get(record, field.key) ?? "")} on_change={on_pick ? (value) => change({ [field.key]: value, ...on_pick(record, value) } as Partial<R>) : set} />;
 }
 
 interface RowProps<R> {

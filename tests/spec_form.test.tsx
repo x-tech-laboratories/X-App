@@ -34,7 +34,7 @@ const spec: FormSpec<Food> = {
       fields: [
         { kind: "text", key: "name", label: "Name" },
         { kind: "text", key: "brand", label: "Brand", suggestions: ["Quaker"] },
-        { kind: "choice", key: "kind", label: "Kind", options: [["grain", "Grain"], ["fruit", "Fruit"]] },
+        { kind: "choice", key: "kind", label: "Kind", options: [["grain", "Grain"], ["fruit", "Fruit"]], on_pick: (_record, kind) => (kind === "fruit" ? { unit: "piece" } : {}) },
         { kind: "switch", key: "favourite", label: "Favourite" },
         { kind: "notes", key: "notes", label: "Notes" },
       ],
@@ -69,13 +69,13 @@ describe("SpecForm", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Favourite" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "Soak overnight." } });
     fireEvent.click(screen.getByRole("button", { name: "More serving size" }));
-    expect(screen.getByRole("status", { name: "Per portion" }).textContent).toBe("41 g");
+    expect(screen.getByRole("status", { name: "Per portion" }).textContent).toBe("41 piece");
 
     fireEvent.click(screen.getByRole("button", { name: "Add unit" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove cup" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(on_save).toHaveBeenCalledWith({ ...food, name: "Rolled oats", kind: "fruit", favourite: true, notes: "Soak overnight.", size: 41, portions: [{ id: "new", amount: 1, unit: "" }] });
+    expect(on_save).toHaveBeenCalledWith({ ...food, name: "Rolled oats", kind: "fruit", unit: "piece", favourite: true, notes: "Soak overnight.", size: 41, portions: [{ id: "new", amount: 1, unit: "" }] });
   });
 
   it("offers Save only while the record may be saved, and leaves out a field whose rule hides it", () => {
