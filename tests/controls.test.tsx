@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { ColorPicker, CommitInput, DateTimeField, FileButton, NumberField, PathInput, PeriodStepper, SearchBox, Select, Switch, TreePicker, TreeSelect } from "../src/web/react/controls.tsx";
@@ -109,6 +109,39 @@ describe("SearchBox", () => {
 
     fireEvent.change(field, { target: { value: "" } });
     expect(on_submit).toHaveBeenCalledTimes(1);
+  });
+
+  test("offers suggestions for the text so far, and searches one taken with the arrow keys and Enter", async () => {
+    const on_submit = vi.fn();
+    const suggestions = vi.fn((text: string) => ["cats", "cat videos", "dogs"].filter((each) => each.startsWith(text)));
+    render(<SearchBox label="Search" value="" on_submit={on_submit} suggestions={suggestions} clear_on_submit />);
+    const field = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search" });
+
+    fireEvent.focus(field);
+    expect(await screen.findAllByRole("option")).toHaveLength(3);
+    fireEvent.change(field, { target: { value: "cat" } });
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    expect(on_submit).toHaveBeenCalledWith("cat videos");
+    expect(field.value).toBe("");
+  });
+
+  test("still searches what was typed on Enter with nothing lit, and takes a suggestion clicked", async () => {
+    const on_submit = vi.fn();
+    render(<SearchBox label="Search" value="" on_submit={on_submit} suggestions={() => ["cats"]} />);
+    const field = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search" });
+
+    fireEvent.change(field, { target: { value: "ca" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(on_submit).toHaveBeenLastCalledWith("ca");
+
+    fireEvent.focus(field);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: "cats" }));
+    expect(on_submit).toHaveBeenLastCalledWith("cats");
+    expect(field.value).toBe("cats");
   });
 });
 
