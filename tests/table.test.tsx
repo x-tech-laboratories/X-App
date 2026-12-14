@@ -766,6 +766,56 @@ describe("the control row", () => {
   });
 });
 
+describe("the grid view", () => {
+  const tile_titles = () => screen.getAllByRole("listitem").map((tile) => tile.querySelector(".media-title")!.textContent);
+
+  it("shows the rows as tiles with the same control row, Sort standing in for the headings", async () => {
+    const opened: string[] = [];
+    render(<DataTable caption="Tasks" columns={columns} rows={tasks} row_key={(task) => task.id} remember={false} search grid={{ on_open: (task) => opened.push(task.id) }} />);
+    const bar = screen.getByRole("toolbar", { name: "Tasks tools" });
+    expect(within(bar).queryByRole("button", { name: /^Sort/ })).toBeNull();
+
+    fireEvent.click(within(bar).getByRole("radio", { name: "Grid" }));
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(tile_titles()).toEqual(["Bake", "Answer", "Clean"]);
+    expect(within(screen.getAllByRole("listitem")[0]!).getAllByText("2")).toHaveLength(1);
+
+    fireEvent.click(within(bar).getByRole("button", { name: "Sort" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Title" }));
+    expect(tile_titles()).toEqual(["Answer", "Bake", "Clean"]);
+    fireEvent.click(within(bar).getByRole("button", { name: "Sort: Title" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Descending" }));
+    expect(tile_titles()).toEqual(["Clean", "Bake", "Answer"]);
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tasks" }), { target: { value: "ans" } });
+    await waitFor(() => expect(tile_titles()).toEqual(["Answer"]));
+    fireEvent.click(screen.getByText("Answer"));
+    expect(opened).toEqual(["a"]);
+
+    fireEvent.click(within(bar).getByRole("radio", { name: "Table" }));
+    expect(screen.getByRole("table")).toBeTruthy();
+  });
+
+  it("runs a tile's values on under its title, named by their columns with labels, leaving out a column marked tile false", () => {
+    const with_note: TableColumn<Task>[] = [...columns.slice(0, 2), { label: "Note", cell: () => "secret", tile: false }];
+    const { rerender } = render(<DataTable caption="Tasks" columns={with_note} rows={tasks.slice(0, 1)} remember={false} grid={{ view: "grid" }} />);
+    const line = () => screen.getByRole("listitem").querySelector(".media-line")!.textContent;
+    expect(line()).toBe("2");
+    rerender(<DataTable caption="Tasks" columns={with_note} rows={tasks.slice(0, 1)} remember={false} grid={{ view: "grid", labels: true }} />);
+    expect(line()).toBe("Size 2");
+
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Show labels" }));
+    expect(line()).toBe("2");
+  });
+
+  it("puts the tiles under the Group headings", () => {
+    render(<DataTable caption="Tasks" columns={columns} rows={tasks} remember={false} group_by="size" grid={{ view: "grid" }} />);
+    expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["22", "None1"]);
+    expect(screen.getAllByRole("list")).toHaveLength(2);
+  });
+});
+
 describe("wrap class", () => {
   it("adds the app's classes to the table's wrapper, such as Halon's scroll", () => {
     const { container } = render(<DataTable columns={columns} rows={[]} wrap_class="scroll sticky-head" />);
