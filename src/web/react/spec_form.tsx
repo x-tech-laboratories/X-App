@@ -154,8 +154,9 @@ export interface TableField<R, Row = Record<string, unknown>> extends FieldBase<
   row_label: (row: Row) => string;
   add_label?: string;
   row_form?: { title: (row: Row, adding: boolean) => string; spec: FormSpec<Row>; can_save?: (row: Row) => boolean };
-  // A form for + alone, the rows still edited in place, such as picking a food before its amount.
-  add_form?: { title: string; spec: FormSpec<Row>; can_save?: (row: Row) => boolean };
+  // A form for + alone, the rows still edited in place, such as picking a food before its amount; complete fills in
+  // what follows from the answers, such as the food's own serving as the amount.
+  add_form?: { title: string; spec: FormSpec<Row>; can_save?: (row: Row) => boolean; complete?: (row: Row, record: R) => Row };
   // Set false to keep the rows' order, with a comment saying why.
   reorder?: false;
   actions_width?: number;
@@ -376,7 +377,8 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
 
   const form = field.row_form;
   const adding_form = form ?? (field.add_form && { title: () => field.add_form!.title, spec: field.add_form.spec, can_save: field.add_form.can_save });
-  function keep(row: Row): void {
+  function keep(given: Row): void {
+    const row = editing?.adding && !form && field.add_form?.complete ? field.add_form.complete(given, record) : given;
     set_rows(editing?.adding ? [...rows, row] : rows.map((each) => (each === editing?.row ? row : each)));
     set_editing(null);
   }

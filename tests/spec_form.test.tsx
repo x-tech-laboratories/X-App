@@ -176,7 +176,7 @@ describe("SpecForm lookups, groups, footnotes and add forms", () => {
           new_row: () => ({ id: "new", amount: 1, unit: "" }),
           row_label: (row: Portion) => row.unit || "unit",
           add_label: "Add unit",
-          add_form: { title: "Add unit", spec: { sections: [{ heading: null, fields: [{ kind: "text", key: "unit", label: "Unit" }] }] } },
+          add_form: { title: "Add unit", spec: { sections: [{ heading: null, fields: [{ kind: "text", key: "unit", label: "Unit" }] }] }, complete: (row: Portion, record: Food) => ({ ...row, amount: record.size }) },
         }],
       }],
     };
@@ -190,7 +190,7 @@ describe("SpecForm lookups, groups, footnotes and add forms", () => {
     fireEvent.change(screen.getAllByRole("textbox", { name: "Unit" })[0]!, { target: { value: "mug" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(on_save.mock.calls[0]![0].portions.map((row: Portion) => row.unit)).toEqual(["mug", "scoop"]);
+    expect(on_save.mock.calls[0]![0].portions.map((row: Portion) => [row.unit, row.amount])).toEqual([["mug", 1], ["scoop", 40]]);
   });
 });
 
