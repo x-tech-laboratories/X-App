@@ -492,6 +492,73 @@ describe("table rows", () => {
 });
 
 // ============================================================================
+// Form tables
+// ============================================================================
+
+// A press on a row's first cell, 24px of padding before its content, at the given x.
+function press_row(title: string, client_x: number): void {
+  const row = row_of(title);
+  row.cells[0]!.getBoundingClientRect = () => ({ top: 100, height: 40, bottom: 140, left: 0, right: 200, width: 200, x: 0, y: 100, toJSON: () => ({}) });
+  const event = createEvent.pointerDown(row);
+  Object.defineProperty(event, "clientX", { value: client_x });
+  fireEvent(row, event);
+}
+
+describe("form tables", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("leaves out sorting, filters, grouping, the column menu, resizing and remembering", () => {
+    render(<DataTable form caption="Other units" columns={columns} rows={tasks} />);
+
+    expect(document.querySelector(".table-wrap")!.className).toContain("form-table");
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(document.querySelector(".resize-handle, .table-tools")).toBeNull();
+    expect(screen.getAllByRole("columnheader").every((cell) => !cell.hasAttribute("aria-sort") && !cell.hasAttribute("draggable"))).toBe(true);
+    expect(localStorage.getItem("x-app.table.Other units")).toBeNull();
+  });
+
+  it("adds a row from the + in the action heading and removes one by its ×", () => {
+    const on_add = vi.fn();
+    const on_remove = vi.fn();
+    render(<DataTable form columns={columns} rows={tasks} row_key={(task) => task.id} row_label={(task) => task.title} on_add={on_add} add_label="Add unit" on_remove={(task) => on_remove(task.id)} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add unit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Clean" }));
+
+    expect(on_add).toHaveBeenCalledTimes(1);
+    expect(on_remove.mock.calls).toEqual([["c"]]);
+    expect(screen.getByRole("button", { name: "Add unit" }).closest("th")!.className).toBe("action-cell");
+  });
+
+  it("reorders rows dragged by their grip, and leaves a drag from a field to the field", () => {
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+      const style = real(element);
+      if (element.tagName !== "TD") return style;
+      return new Proxy(style, { get: (target, key) => key === "paddingInlineStart" ? "24px" : key === "direction" ? "ltr" : (target as unknown as Record<PropertyKey, unknown>)[key] as never });
+    });
+    const flat = tasks.map(({ children: _children, ...task }) => task);
+    const on_reorder = vi.fn();
+    render(<DataTable form columns={columns} rows={flat} row_key={(task) => task.id} on_reorder={(rows) => on_reorder(rows.map((task) => task.id))} />);
+
+    expect(row_of("Answer").getAttribute("draggable")).toBe("true");
+    press_row("Answer", 60);
+    drag_row("Answer", "dragStart");
+    drag_row("Clean", "drop", 130);
+    expect(on_reorder).not.toHaveBeenCalled();
+
+    press_row("Bake", 10);
+    drag_row("Bake", "dragStart");
+    drag_row("Clean", "dragOver", 125);
+    expect(row_of("Clean").className).toBe("drop-after");
+    drag_row("Clean", "drop", 125);
+    drag_row("Bake", "dragEnd");
+
+    expect(on_reorder.mock.calls).toEqual([[["a", "c", "b"]]]);
+  });
+});
+
+// ============================================================================
 // Drawing
 // ============================================================================
 
