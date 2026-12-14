@@ -268,6 +268,10 @@ Table/Grid, Group and Columns only change its representation. The user's rule, 2
 with a comment saying why. A form table's row holds only its Add button. The Actions column keeps each row's own buttons.
 Halon draws the row with `.table-bar` and `.table-bar-end`.
 
+**Spacing.** A page's title sits the same gap above the control row as the control row sits above its table: Halon's
+`.table-block` holds the row and the table with `--space-6` between them, and a page head keeps `--space-6` above what
+follows. The user's choice, 2026-12-14, after the title looked scrunched against the row.
+
 ## A record table's words come from its entity's names
 
 An entity has a name on screen and its plural, `label` and `plural_label` ("Grocery item", "Grocery items"), the plural

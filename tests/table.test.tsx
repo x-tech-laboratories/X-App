@@ -752,6 +752,7 @@ describe("the control row", () => {
     expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Add task", "Clear done", "Grid", "Group", "Columns"]);
     expect(within(bar.querySelector<HTMLElement>(".table-bar-end")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["Grid", "Group", "Columns"]);
     expect(bar.nextElementSibling!.className).toContain("table-wrap");
+    expect(bar.parentElement!.className).toBe("table-block");
 
     rerender(<DataTable caption="Tasks" columns={columns} rows={tasks} toolbar={false} />);
     expect(screen.queryByRole("toolbar")).toBeNull();
