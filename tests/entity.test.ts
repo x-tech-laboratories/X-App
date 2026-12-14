@@ -1,0 +1,146 @@
+import { DatabaseSync } from "node:sqlite";
+
+import { describe, expect, it } from "vitest";
+
+import { column_sql, define_entity, entity_migration, type EntityField } from "../src/entity.ts";
+import { migrate, type SqlDatabase } from "../src/sql.ts";
+import { create_sync_engine } from "../src/sync_engine.ts";
+
+const fields = {
+  list_id: { type: "link", to: "lists", must_exist: true, writable: false, hint: "The list it is on." },
+  day: { type: "date", hint: "When it is due." },
+  title: { type: "text", title: true, hint: "What to do." },
+  cost: { type: "money", places: 2, hint: "What it costs." },
+  size: { type: "choice", options: ["small", "large"], hint: "How big it is." },
+  done: { type: "boolean", hint: "Whether it is done." },
+  parent_id: { type: "link", to: "items", nullable: true, hint: "The item it sits under." },
+} satisfies Record<string, EntityField>;
+
+const item = define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields, add_with: ["list_id", "day"], order: "day, rowid", history: true, aliases: { delete_item: "remove" } });
+
+const engine = create_sync_engine({ tables: [{ name: "lists", key_columns: ["id"] }, item.synced_table] });
+
+function open_device(): SqlDatabase {
+  const database = new DatabaseSync(":memory:");
+  migrate(database, [`CREATE TABLE lists (id TEXT PRIMARY KEY); INSERT INTO lists VALUES ('l1'); ${item.create_sql}`]);
+  engine.install(database);
+  return database;
+}
+
+function push(from: SqlDatabase, to: SqlDatabase): void {
+  const receiver = engine.read_state(to).site;
+  const outgoing = engine.collect_changes_since(from, engine.read_peer(from, receiver).sent_seq, receiver);
+  engine.write_peer(from, receiver, { site: receiver, sent_seq: outgoing.up_to_seq });
+  engine.apply_changes(to, outgoing.changes);
+}
+
+type Call = (database: SqlDatabase, ...args: unknown[]) => unknown;
+const call = (name: string) => (item.methods as unknown as Record<string, Call>)[name]!;
+
+describe("define_entity", () => {
+  it("stores each type as frozen SQL", () => {
+    const sql = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, column_sql(field)]));
+    expect(sql).toEqual({
+      list_id: "TEXT NOT NULL",
+      day: "TEXT NOT NULL",
+      title: "TEXT NOT NULL DEFAULT ''",
+      cost: "REAL NOT NULL DEFAULT 0",
+      size: "TEXT NOT NULL DEFAULT 'small'",
+      done: "INTEGER NOT NULL DEFAULT 0",
+      parent_id: "TEXT",
+    });
+    expect(column_sql({ type: "markdown", hint: "" })).toBe("TEXT NOT NULL DEFAULT ''");
+    expect(column_sql({ type: "number", hint: "" })).toBe("REAL NOT NULL DEFAULT 0");
+  });
+
+  it("adopts a table that matches it and names what differs in one that does not", () => {
+    expect(item.schema_problems(open_device())).toEqual([]);
+    const other = new DatabaseSync(":memory:");
+    other.exec("CREATE TABLE items (id TEXT PRIMARY KEY, list_id TEXT NOT NULL, day TEXT NOT NULL, title TEXT, cost REAL NOT NULL DEFAULT 0, size TEXT NOT NULL DEFAULT 'small', done INTEGER NOT NULL DEFAULT 0)");
+    expect(item.schema_problems(other)).toEqual(["items.title is TEXT, not TEXT NOT NULL DEFAULT ''", "items has no column parent_id"]);
+  });
+
+  it("adds, changes, lists, reads and removes records, taking only values each field takes", () => {
+    const database = open_device();
+    const late = call("add_item")(database, "l1", "2026-08-31") as string;
+    const early = call("add_item")(database, "l1", "2026-08-01") as string;
+    call("update_item")(database, late, { day: "", title: "Groceries", cost: 54.321, size: "huge", done: true, parent_id: "" });
+    call("update_item")(database, early, { parent_id: late, size: "large" });
+
+    expect((call("list_items")(database) as { id: string }[]).map((row) => row.id)).toEqual([early, late]);
+    expect(call("get_item")(database, late)).toEqual({ id: late, list_id: "l1", day: "2026-08-31", title: "Groceries", cost: 54.32, size: "small", done: 1, parent_id: null });
+    expect(call("list_items")(database, { parent_id: late })).toHaveLength(1);
+    expect(() => call("add_item")(database, "l1", "2026-02-30")).toThrow("Not a day: 2026-02-30");
+    expect(() => call("add_item")(database, "nowhere", "2026-02-03")).toThrow("No list nowhere");
+    expect(() => call("update_item")(database, late, { list_id: "l2" })).toThrow("List id is not changed this way");
+
+    call("delete_item")(database, late);
+    expect(() => call("get_item")(database, late)).toThrow(`No item ${late}`);
+  });
+
+  it("describes its calls for programs, aliases included", () => {
+    expect(Object.keys(item.api)).toEqual(["list_items", "get_item", "add_item", "update_item", "remove_item", "delete_item"]);
+    expect(item.api.add_item!.params.map((param) => param.name)).toEqual(["list_id", "day"]);
+    const changes = item.api.update_item!.params[1]!.schema as { properties: Record<string, unknown> };
+    expect(Object.keys(changes.properties)).not.toContain("list_id");
+    expect(changes.properties.parent_id).toEqual({ type: ["string", "null"], description: "The item it sits under." });
+    expect(item.api.remove_item!.destructive).toBe(true);
+    expect(item.api.delete_item!.description).toContain("The older name of remove_item.");
+  });
+
+  it("keeps versions of each record and restores one", () => {
+    const database = open_device();
+    item.history!.install(database);
+    const id = call("add_item")(database, "l1", "2026-08-01") as string;
+    item.history!.record(database);
+    call("update_item")(database, id, { title: "Bread" });
+    item.history!.record(database);
+    const versions = item.history!.read_versions(database, id);
+    item.history!.restore(database, versions.at(-1)!.id);
+    expect((call("get_item")(database, id) as { title: string }).title).toBe("");
+  });
+});
+
+describe("two devices", () => {
+  it("converge: different fields both kept, one value for the same field, a removal against an edit removed", () => {
+    const phone = open_device();
+    const desktop = open_device();
+    const id = call("add_item")(phone, "l1", "2026-08-01") as string;
+    push(phone, desktop);
+
+    call("update_item")(phone, id, { title: "Bread" });
+    call("update_item")(desktop, id, { cost: 3 });
+    call("update_item")(desktop, id, { size: "large" });
+    call("update_item")(phone, id, { size: "small" });
+    push(phone, desktop);
+    push(desktop, phone);
+    expect(call("get_item")(phone, id)).toEqual(call("get_item")(desktop, id));
+    expect(call("get_item")(phone, id)).toMatchObject({ title: "Bread", cost: 3 });
+
+    call("remove_item")(phone, id);
+    call("update_item")(desktop, id, { title: "Rye" });
+    push(phone, desktop);
+    push(desktop, phone);
+    expect(call("list_items")(phone)).toEqual(call("list_items")(desktop));
+  });
+
+  it("carry a field added by a generated migration", () => {
+    const later = define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields: { ...fields, notes: { type: "markdown", hint: "More about it." } }, add_with: ["list_id", "day"], order: "day, rowid" });
+    const step = entity_migration(item, later);
+    expect(step).toBe("ALTER TABLE items ADD COLUMN notes TEXT NOT NULL DEFAULT '';");
+    expect(() => entity_migration(later, item)).toThrow("notes was removed");
+    expect(() => entity_migration(item, { ...later, fields: { ...later.fields, due: { type: "date", hint: "" } } })).toThrow("due needs a value");
+
+    const phone = open_device();
+    const desktop = open_device();
+    for (const database of [phone, desktop]) {
+      database.exec(step);
+      engine.install(database);
+      expect(later.schema_problems(database)).toEqual([]);
+    }
+    const id = later.methods.add_item(phone, "l1", "2026-08-01");
+    (later.methods.update_item as unknown as Call)(phone, id, { notes: "Rye, sliced." });
+    push(phone, desktop);
+    expect((later.methods.get_item as unknown as Call)(desktop, id)).toMatchObject({ notes: "Rye, sliced." });
+  });
+});
