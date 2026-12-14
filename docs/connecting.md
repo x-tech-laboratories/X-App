@@ -57,7 +57,8 @@ After choosing, the first start asks for this device's name, filled in from the 
    manually** below them.
 2. The server's own sign-in page opens, in the browser on the desktop or in an in-app browser on a phone. That way
    two-factor sign-in and the server's own rules apply, and this device never sees the password. As a fallback, the
-   user can type a name and password into the app.
+   owner can type the password into the app. A server has one owner and no user names (see
+   [One owner per install](decisions.md#one-owner-per-install-no-users)).
 3. The server gives this device a token of its own, as `connections` does today, and adds the device to the sync group
    at the same time. Signing in is the pairing: there is no second step.
 4. Whatever this device already holds merges with the server's copy, the newest write winning. The first sign-in says
@@ -136,7 +137,7 @@ One section in Settings, named Sync, replaces Connections and Sync:
 - **Devices**: this device first, then the server, then the other devices, each with when it was last reached and how
   (on the local network or through the server), Sync now, and Remove. This is laid out like Signal's Linked devices and
   Tailscale's list of machines.
-- **Server**: "Signed in to stream.example.org as alice" with Sign out, or Sign in to a server.
+- **Server**: "Signed in to stream.example.org" with Sign out, or Sign in to a server.
 - **Link a device**: the button from the previous section.
 - **Advanced**, folded: "Sync with your devices, no server", "Let other devices connect", the port, and trusted
   certificates.
@@ -152,10 +153,9 @@ host's copy from then on. It keeps no data of its own and never shows a list of 
 
 ## Users and shared spaces
 
-On a server with several users, each user's devices are a sync group of their own. Signing in as a user links the
-device to that user's group. Synced rows carry their owner, a user or a shared space with a list of members, and
-`sync_peer` sends a device only its user's rows and the rows of spaces that user belongs to. This is built when a
-multi-user app needs it first.
+There are none. Every install belongs to one person, and every device that signs in to its server joins the owner's one
+sync group; synced rows carry no owner. Someone else runs their own install. See
+[One owner per install](decisions.md#one-owner-per-install-no-users).
 
 ## Moving existing installs
 
@@ -171,7 +171,7 @@ multi-user app needs it first.
 - **Secrets.** X-Control's and X-Nix's host keys and tokens live with their daemon today. Do they sync, or are they kept
   on their own device and left out of sync?
 - **Who vouches for a device.** Today the group's device list travels with sync, and any linked device can approve a
-  new one. Alternatively, a key per user could sign each device's key, so that any two devices of the same user trust
+  new one. Alternatively, an owner key could sign each device's key, so that any two of the owner's devices trust
   each other with no list, and removing one device revokes just its signature.
 - **The Application Standard** describes the connection manager and portal apps
   (`src/content/docs/standards/application.mdx`). It needs the same change before apps follow this design.
@@ -184,9 +184,9 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
 1. **Signing in to a server links the device.** The server gets a route behind its sign-in, `sync/link`. A device
    that signed in with its own device token sends its sync identity (device id, public key, name), and the server adds
    the device as a peer and answers with its own identity and `sync_address`. On the device, `sign_in_to_server`
-   (address, name, password) joins the device methods, and the server is kept as a peer marked as a server. Servers
+   (address, password) joins the device methods, and the server is kept as a peer marked as a server. Servers
    announce themselves over mDNS like desktops do. Sign-in through the server's page in a browser comes later in this
-   phase, once the name and password route works.
+   phase, once the password route works.
 2. **Linking a device with matching codes.** This replaces `create_pairing_code` and `pair_device` with
    `start_linking(address)` on the new device and `list_link_requests`, `answer_link` and `accept_link` on a linked one,
    with `sync/link` calls on every device and a peer call that passes waiting requests on through the group. A phone
@@ -204,4 +204,5 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
 6. **Moving the portal apps.** X-Backups, X-Nix, X-Monitor, and the X-Dev, X-Chat and X-Control phone apps keep
    their own copies, and their actions become requests. This needs an answer first to the open question of data too
    big for a phone.
-7. **Users and shared spaces**, when a multi-user app needs them first.
+7. **One owner per server.** The users table, user names at sign-in and roles leave X-App; X-Backups, X-Monitor and
+   X-Nix drop their roles and grants. Tokens for devices, agents and MCP callers stay.

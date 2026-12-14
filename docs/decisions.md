@@ -81,6 +81,25 @@ X-Budget.
 
 **Ruled out.** A server whose sync copy belongs to one person only. Leaving the question undecided.
 
+## One owner per install; no users
+
+Decided 2026-12-14 (the user's choice). Replaces "Each user's devices form their own sync group" (2026-12-13) and the
+server's accounts and roles: the users table, a user name at sign-in, roles such as X-Backups' viewer, operator and
+admin, and per-job grants.
+
+Every install of an X-app belongs to one person. A server has one owner and one password, and every device that signs
+in to it is that owner's device, in one sync group. Synced rows carry no owner, and nothing is shared between people
+through an app's own server. Someone else who wants an X-app runs their own install. Tokens for programs stay: a device's
+own token, an agent's token, a read-only token and MCP callers each limit what a program may do, not who is using it.
+
+**Why.** Every X-app is a personal tool, and every device keeps its own copy. Per-user sync groups would put an owner on
+every synced row, filter sync by it and keep member lists for shared spaces, and were never built. The app named as
+needing them, X-Chat, is a Matrix client whose homeserver already deals with other people. Nobody but the owner signs
+in to X-Backups, X-Monitor or X-Nix, so their roles protect nothing.
+
+**Ruled out.** Keeping roles as an option for X-Backups, X-Monitor and X-Nix. Keeping accounts and roles, with per-user
+sync groups built when an app first needs them.
+
 ## Linking a device works like verifying a session in Element
 
 Decided 2026-12-13 (the user's choice). Replaces typing a short code shown on the new device, which the entry
