@@ -140,7 +140,7 @@ describe("table headers", () => {
     expect(heading.querySelector(".column-header")!.getAttribute("title")).toBe("Size");
     expect(heading.querySelector(".visually-hidden")!.textContent).toBe("Size");
     expect(screen.getAllByRole("cell")[1]!.dataset.label).toBe("Size");
-    fireEvent.click(screen.getByRole("button", { name: "Show or hide columns" }));
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
     expect(screen.getByRole("menuitemcheckbox", { name: "Size" })).toBeTruthy();
   });
 
@@ -148,7 +148,7 @@ describe("table headers", () => {
     const on_hidden_columns_change = vi.fn();
     render(<DataTable columns={columns} rows={tasks} hidden_columns={["Note"]} on_hidden_columns_change={on_hidden_columns_change} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Show or hide columns" }));
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Note" }));
 
     expect(header_labels()).toEqual(["Title", "Size"]);
@@ -159,7 +159,7 @@ describe("table headers", () => {
   it("hides columns on its own while the app leaves hiding to it", () => {
     render(<DataTable columns={columns} rows={tasks} hidden_columns={["Note"]} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Show or hide columns" }));
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Size" }));
 
     expect(header_labels()).toEqual(["Title"]);
@@ -169,7 +169,7 @@ describe("table headers", () => {
   it("leaves out the Columns button when column_hiding is false", () => {
     render(<DataTable columns={columns} rows={tasks} column_hiding={false} />);
 
-    expect(screen.queryByRole("button", { name: "Show or hide columns" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();
   });
 
   it("opens a column's filter from its funnel and keeps only the rows that pass", () => {
@@ -388,11 +388,11 @@ describe("table on its own", () => {
     expect(screen.queryByRole("button", { name: "Filter by Size" })).toBeNull();
   });
 
-  it("groups the rows by a column's words from the Group rows menu, in the column's order", () => {
+  it("groups the rows by a column's words from the Group menu, in the column's order", () => {
     const on_group_by_change = vi.fn();
     render(<DataTable columns={plain} rows={tasks} sorting={{ key: "Place", descending: true }} on_group_by_change={on_group_by_change} group_by={null} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Group rows" }));
+    fireEvent.click(screen.getByRole("button", { name: "Group" }));
     expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["None", "Title", "Place"]);
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Place" }));
     expect(on_group_by_change).toHaveBeenCalledWith("Place");
@@ -402,9 +402,10 @@ describe("table on its own", () => {
     const { rerender } = render(<DataTable columns={plain} rows={tasks} group_by="Place" sorting={{ key: "Title", descending: false }} />);
 
     expect(body_rows()).toEqual(["# Desk1", "Answer", "# Kitchen2", "Bake", "Clean"]);
+    expect(screen.getByRole("button", { name: "Group: Place" }).className).toBe("active");
 
     rerender(<DataTable columns={plain} rows={[]} groups={[{ key: "all", label: "All", rows: tasks }]} />);
-    expect(screen.queryByRole("button", { name: "Group rows" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Group/ })).toBeNull();
   });
 
   it("groups 60,000 rows in a moment", () => {
@@ -537,13 +538,13 @@ describe("form tables", () => {
 
     expect(document.querySelector(".table-wrap")!.className).toContain("form-table");
     expect(screen.queryAllByRole("button")).toEqual([]);
-    expect(document.querySelector(".table-tools")).toBeNull();
+    expect(screen.queryByRole("toolbar")).toBeNull();
     expect(screen.getAllByRole("separator", { name: /^Resize the / })).toHaveLength(columns.length);
     expect(screen.getAllByRole("columnheader").every((cell) => !cell.hasAttribute("aria-sort") && !cell.hasAttribute("draggable"))).toBe(true);
     expect(localStorage.getItem("x-app.table.Other units")).toBeNull();
   });
 
-  it("adds a row from the + among the tools and removes one by its ×, on any table", () => {
+  it("adds a row from the Add button at the end of the control row and removes one by its ×, on any table", () => {
     const on_add = vi.fn();
     const on_remove = vi.fn();
     render(<DataTable columns={columns} rows={tasks} row_key={(task) => task.id} row_label={(task) => task.title} on_add={on_add} add_label="Add task" on_remove={(task) => on_remove(task.id)} />);
@@ -553,7 +554,7 @@ describe("form tables", () => {
 
     expect(on_add).toHaveBeenCalledTimes(1);
     expect(on_remove.mock.calls).toEqual([["c"]]);
-    expect(screen.getByRole("button", { name: "Add task" }).closest(".table-tools-inner")!.lastElementChild).toBe(screen.getByRole("button", { name: "Add task" }));
+    expect(screen.getByRole("button", { name: "Add task" }).closest(".table-bar-end")!.lastElementChild).toBe(screen.getByRole("button", { name: "Add task" }));
     expect(screen.getByRole("button", { name: "Remove Clean" }).closest("td")!.className).toBe("action-cell");
   });
 
@@ -744,21 +745,15 @@ describe("table virtual rows", () => {
   });
 });
 
-describe("table tools on phones", () => {
-  it("gives the tools a line of their own above the cards, where on a wide page they sit over the heading band", () => {
-    const tools = () => document.querySelector<HTMLElement>(".table-tools")!;
-    render(<DataTable columns={columns} rows={tasks} />);
-    expect(tools().style.height).toBe("");
-    cleanup();
+describe("the control row", () => {
+  it("holds the app's tools first and the table's own at the end, and leaves out with toolbar false", () => {
+    const { rerender } = render(<DataTable caption="Tasks" columns={columns} rows={tasks} tools={<button type="button">Clear done</button>} on_add={() => {}} add_label="Add task" />);
+    const bar = screen.getByRole("toolbar", { name: "Tasks tools" });
+    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Clear done", "Group", "Columns", "Add task"]);
+    expect(bar.nextElementSibling!.className).toContain("table-wrap");
 
-    const before = window.matchMedia;
-    window.matchMedia = ((query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
-    try {
-      render(<DataTable columns={columns} rows={tasks} />);
-      expect(tools().style.height).toBe("auto");
-    } finally {
-      window.matchMedia = before;
-    }
+    rerender(<DataTable caption="Tasks" columns={columns} rows={tasks} toolbar={false} />);
+    expect(screen.queryByRole("toolbar")).toBeNull();
   });
 });
 
@@ -965,7 +960,7 @@ describe("remembered layout", () => {
 
   it("keeps hidden columns, moved columns and widths where the app leaves them to it", () => {
     const { unmount } = render(<DataTable columns={columns} rows={tasks} remember="chores" />);
-    fireEvent.click(screen.getByRole("button", { name: "Show or hide columns" }));
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Note" }));
     fireEvent.keyDown(screen.getByRole("button", { name: /^Size/ }), { key: "ArrowLeft", altKey: true });
     fireEvent.keyDown(screen.getByRole("separator", { name: "Resize the Size column" }), { key: "ArrowRight" });
