@@ -49,6 +49,9 @@ export interface TableColumn<Row> {
   filter?: ReactNode | ((close: () => void) => ReactNode);
   // Lights the funnel up while the column's filter holds back rows.
   filter_active?: boolean;
+  // Set false to leave the column's name off its cells in a phone's cards, for cells that say what they are, such as a
+  // nutrient's name and its unit.
+  card_label?: false;
 }
 
 export interface RowGroup<Row> {
@@ -352,7 +355,8 @@ function TableRowView<Row>(props: TableRowProps<Row>) {
           </td>
         )}
         {columns.map((column, index) => {
-          const label = column.label;
+          // A phone card names each cell by its column unless the column says what it is without one.
+          const label = column.card_label === false ? "" : column.label;
           if (!props.tree || index > 0) return <td key={column_id(column)} className={column.class} data-label={label}>{index === 0 && grip_button}{column.cell(original)}</td>;
           const count = props.child_count;
           return (

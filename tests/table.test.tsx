@@ -605,6 +605,12 @@ describe("form tables", () => {
     expect(screen.queryAllByRole("separator", { name: /^Resize the / })).toEqual([]);
   });
 
+  it("leaves a column's name off its cells in phone cards when card_label is false", () => {
+    render(<DataTable columns={[{ ...columns[0]!, card_label: false }, columns[1]!]} rows={flat} />);
+    const cells = within(row_of("Bake")).getAllByRole("cell");
+    expect(cells.map((cell) => cell.getAttribute("data-label"))).toEqual(["", "Size"]);
+  });
+
   it("hides the grips while the table is sorted", () => {
     render(<DataTable columns={columns} rows={flat} sorting={{ key: "Title", descending: false }} on_reorder={() => {}} />);
     expect(document.querySelector(".row-grip")).toBeNull();
