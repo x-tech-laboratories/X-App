@@ -611,6 +611,12 @@ export interface SpecRecordsProps<Row> extends Omit<DataTableProps<Row>, "column
   row_actions?: (row: Row) => ReactNode;
 }
 
+// The width that holds a row's icon buttons on one line: Halon's row-height squares, the gap between them and the cell's
+// padding, for a fitted table that cannot size the column by its buttons.
+function actions_width_for(buttons: number): number {
+  return 24 + 28 * buttons + 12 * (buttons - 1);
+}
+
 // A table of records shown as text, each opening its form in a dialog, so a row stays one line and fits on a phone.
 // Keep columns the same array between draws, as with DataTable.
 export function SpecRecords<Row extends object>({ columns, row_label, form, can_save, on_save, new_row, add_label = "Add row", row_actions, actions_width, ...rest }: SpecRecordsProps<Row>) {
@@ -668,7 +674,7 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
         columns={drawn}
         row_label={(row) => latest.current.row_label(row)}
         row_actions={buttons}
-        actions_width={actions_width ?? (row_actions ? 72 : 40) + (rest.on_remove ? 32 : 0)}
+        actions_width={actions_width ?? actions_width_for(1 + (row_actions ? 1 : 0) + (rest.on_remove ? 1 : 0))}
         on_row_click={(row, event) => !(event.target as Element).closest("button, a, input, select") && set_editing({ row, adding: false })}
         on_add={new_row && (() => set_editing({ row: new_row(), adding: true }))}
         add_label={add_label}
