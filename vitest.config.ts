@@ -9,6 +9,8 @@ export default defineConfig({
   },
   test: {
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx", "packages/agent/tests/**/*.test.ts"],
+    // Each test file makes its temporary folders in one of its own, removed when its tests end.
+    setupFiles: ["tests/helpers/temporary_folders.ts"],
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,tsx}", "packages/agent/src/**/*.ts"],
