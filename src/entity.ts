@@ -117,12 +117,21 @@ function sentence_case(key: string): string {
 
 export type EntityCall = "list" | "get" | "add" | "update" | "remove";
 
+// A name's plural by the usual English endings: Exercise, Exercises; Category, Categories; Box, Boxes.
+export function plural_of(label: string): string {
+  if (/[^aeiou]y$/i.test(label)) return `${label.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/i.test(label)) return `${label}es`;
+  return `${label}s`;
+}
+
 export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall> {
   // The record's name in calls, such as "budget_transaction", and in their plural, such as "budget_transactions".
   name: Name;
   plural: Plural;
-  // The record's name on screen, such as "Transaction".
+  // The record's name on screen, such as "Transaction", and its plural, such as "Transactions"; the plural follows the
+  // usual English endings unless given, for a word they get wrong, such as "People".
   label: string;
+  plural_label?: string;
   // The table it adopts as it is; its key column is id, a text id every device makes on its own.
   table: string;
   fields: Fields;
@@ -330,6 +339,7 @@ export function define_entity<
     name,
     plural,
     label,
+    plural_label: options.plural_label ?? plural_of(label),
     table,
     fields,
     keys,

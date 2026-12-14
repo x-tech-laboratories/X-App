@@ -246,3 +246,34 @@ every app, X-Tasks included. The user's choice, 2026-12-13.
 
 **Why.** Seven apps use it already, it works better on a phone, and X-App has it. X-Tasks' small plain number box, the
 one place where X-Tasks' look gives way, would have dropped the buttons from the others.
+
+## A table's controls sit in a row above it
+
+Every DataTable draws its controls in a control row above the table: the app's own tools first, such as Clear checked,
+then the table's own at the far end (Clear filters, Group, Columns, Add). The icons in the actions column's header are
+gone. The user's choice, 2026-12-14.
+
+**Why.** The header icons were hard to find, could not show what is on (a grouped list looked like any other), and on a
+phone floated above the first card. Pages also put their own controls above their tables in their own JSX, such as
+X-Fitness's Group by category. One row owned by the table, in X-Tasks' style, gives every table the same controls and
+gives the apps a place for theirs as data. One placement only, not an option beside the header icons, so there is one
+look and one code path.
+
+**How.** `tools` puts the app's buttons in the row; `toolbar={false}` leaves the row out for a small table set in a page,
+with a comment saying why. A form table's row holds only its Add button. The Actions column keeps each row's own buttons.
+Halon draws the row with `.table-bar` and `.table-bar-end`.
+
+## A record table's words come from its entity's names
+
+An entity has a name on screen and its plural, `label` and `plural_label` ("Grocery item", "Grocery items"), the plural
+following the usual English endings unless given. A record table built from the entity words itself from them: caption
+"Grocery items", "Add grocery item" on its Add button and dialog, "No grocery items yet" while empty. The user's choice,
+2026-12-14.
+
+**Why.** Every page wrote its own words for the same things ("Add to the list", "Grocery list"), which is app-specific
+UI the low-code plan removes. One rule gives every app the same wording.
+
+**How.** `entity_records(entity, options)` hands SpecRecords its columns, form, caption, add label and empty text. An
+app overrides one with a comment saying why. A changed caption moves the table's remembered layout once, as its layout
+is kept under its caption.
+

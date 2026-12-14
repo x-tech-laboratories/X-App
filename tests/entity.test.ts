@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
-import { column_sql, define_entity, entity_migration, type EntityField } from "../src/entity.ts";
+import { column_sql, define_entity, entity_migration, plural_of, type EntityField } from "../src/entity.ts";
 import { migrate, type SqlDatabase } from "../src/sql.ts";
 import { create_sync_engine } from "../src/sync_engine.ts";
 
@@ -83,6 +83,12 @@ describe("define_entity", () => {
     expect(column_sql(required.amount)).toBe("REAL NOT NULL");
     expect(() => define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields: required, add_with: ["list_id", "day"], order: "day" })).toThrow("add_item must take amount, which every item needs");
     expect(() => define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields: required, add_with: ["list_id", "day"], order: "day", calls: ["get"] })).not.toThrow();
+  });
+
+  it("names its records in the plural by the usual endings, unless given one", () => {
+    expect(["Exercise", "Grocery item", "Category", "Box", "Day", "Match"].map(plural_of)).toEqual(["Exercises", "Grocery items", "Categories", "Boxes", "Days", "Matches"]);
+    expect(item.plural_label).toBe("Items");
+    expect(define_entity({ name: "person", plural: "people", label: "Person", plural_label: "People", table: "people", fields: {}, add_with: [], order: "rowid" }).plural_label).toBe("People");
   });
 
   it("describes its calls for programs, aliases included", () => {

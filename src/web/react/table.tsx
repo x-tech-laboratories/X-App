@@ -96,7 +96,12 @@ export interface DataTableProps<Row> {
   // A table inside a form, such as a food's other units: no sorting, filters, grouping, column menu, moving, resizing or
   // remembered layout, Halon's form-table look, and rows that drag only by their grip so their fields keep their text selection.
   form?: boolean;
-  // A + among the table's tools, beside Group rows and Columns, that adds a row; add_label names it, "Add row" when not given.
+  // The table's control row above it holds the app's own tools first, such as Clear checked, then the table's own:
+  // Clear filters, Group, Columns and an Add button. toolbar false leaves the row out, for a small table set in a page,
+  // with a comment saying why; a form table has only its Add button there.
+  tools?: ReactNode;
+  toolbar?: false;
+  // An Add button at the end of the control row that adds a row; add_label names it, "Add row" when not given.
   on_add?: () => void;
   add_label?: string;
   // The table's one Actions column, last and never hidden or moved, shown when the table has any row action: the app's own
@@ -1074,14 +1079,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     if (height > 0 && Math.abs(height - measured_height) > 0.25) set_measured_height(height);
   });
   const head = useRef<HTMLTableSectionElement>(null);
-  const tools_box = useRef<HTMLDivElement>(null);
   const [view, set_view] = useState({ top: 0, height: 0 });
-  // The tools' width, which the last heading keeps room for so they never cover another column's heading.
-  const [tools_width, set_tools_width] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const width = tools_box.current?.querySelector<HTMLElement>(".table-tools-inner")?.offsetWidth ?? null;
-    if (width !== tools_width) set_tools_width(width);
-  });
   const rows_focused = useRef(false);
   const measure = () => {
     const element = wrap.current;
@@ -1095,8 +1093,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     return () => observer.disconnect();
   }, [line_height === undefined]);
 
-  // Phones hide the heading band, so there the tools' own line sits above the rows instead.
-  const head_height = (head.current?.offsetHeight ?? 0) + (phone ? tools_box.current?.offsetHeight ?? 0 : 0);
+  const head_height = head.current?.offsetHeight ?? 0;
   const viewport = view.height || window.innerHeight;
   const windowed = line_height === undefined ? undefined : virtual_window(lines.length, line_height, view.top - head_height, Math.max(line_height, viewport - head_height), props.virtual!.overscan);
   const active_index = props.active_row === undefined ? -1 : lines.findIndex((line) => line.kind === "row" && line.key === String(props.active_row));
@@ -1196,39 +1193,34 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   const filtered_column = open_filter ? by_id.get(open_filter.id) : undefined;
   const filter_body = filtered_column && filter_of(filtered_column);
-  const tools = can_clear || group_choices.length > 0 || can_hide || adds;
+  const own_tools = props.toolbar !== false;
+  const group_label = group_choices.find((column) => column_id(column) === group_by)?.label;
+  const bar = own_tools && (props.tools || can_clear || group_choices.length > 0 || can_hide || adds);
 
   return (
     <>
+      {/* The control row: the app's tools, then the table's own at the far end; it wraps on a phone. */}
+      {bar && (
+        <div className="table-bar" role="toolbar" aria-label={caption ? `${caption} tools` : "Table tools"}>
+          {props.tools}
+          <div className="table-bar-end">
+            {can_clear && <button type="button" onClick={clear_filters}>Clear filters</button>}
+            {group_choices.length > 0 && (
+              <button type="button" className={group_by === null ? undefined : "active"} aria-haspopup="menu" title="Show the rows under headings by a column" onClick={open_group_menu}>
+                {group_label ? `Group: ${group_label}` : "Group"}
+              </button>
+            )}
+            {can_hide && <button type="button" aria-haspopup="menu" title="Show or hide columns" onClick={open_columns_menu}>Columns</button>}
+            {adds && <button type="button" className="accent solid" onClick={() => props.on_add?.()}>{add_label}</button>}
+          </div>
+        </div>
+      )}
       <div
         ref={wrap}
         className={cx("table-wrap", props.virtual && "virtual", props.single_line && "single-line", form && "form-table", props.wrap_class)}
-        style={{ ...(props.virtual ? { overflowY: "auto" } : {}), ...(tools_width ? { "--table-tools-width": `${tools_width}px` } : {}) } as CSSProperties}
+        style={props.virtual ? { overflowY: "auto" } : undefined}
         onScroll={line_height === undefined ? undefined : measure}
       >
-        {/* The tools sit over the right end of the heading band, and on a phone, where it is hidden, on a line of their own above the first card. */}
-        {tools && (
-          <div ref={tools_box} className="table-tools" style={phone ? { height: "auto" } : undefined}>
-            <span className="table-tools-inner">
-              {can_clear && <button type="button" aria-label="Clear filters" title="Clear filters" onClick={clear_filters}>Clear</button>}
-              {group_choices.length > 0 && (
-                <button type="button" className={group_by === null ? "icon group-button" : "icon group-button active"} aria-label="Group rows" title="Group rows" aria-haspopup="menu" onClick={open_group_menu}>
-                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M1 2h9v2.5H1zm4 4h10v2H5zm0 3.5h10v2H5zM1 13h9v2H1z" /></svg>
-                </button>
-              )}
-              {can_hide && (
-                <button type="button" className="icon columns-button" aria-label="Show or hide columns" title="Show or hide columns" aria-haspopup="menu" onClick={open_columns_menu}>
-                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 2h3v12H2zm4.5 0h3v12h-3zM11 2h3v12h-3z" /></svg>
-                </button>
-              )}
-              {adds && (
-                <button type="button" className="icon add-button" aria-label={add_label} title={add_label} onClick={() => props.on_add?.()}>
-                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M7 2h2v5h5v2H9v5H7V9H2V7h5z" /></svg>
-                </button>
-              )}
-            </span>
-          </div>
-        )}
         <table className={fill_last ? "responsive fill-last-column" : "responsive"} style={fills_by_fixed ? { tableLayout: "fixed" } : undefined}>
           {caption && <caption className="visually-hidden">{caption}</caption>}
           <thead ref={head} onContextMenu={can_hide ? open_columns_menu : undefined}>
