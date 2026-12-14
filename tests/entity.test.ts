@@ -88,6 +88,12 @@ describe("define_entity", () => {
     expect(item.api.delete_item!.description).toContain("The older name of remove_item.");
   });
 
+  it("offers only the calls named, with their aliases", () => {
+    const narrow = define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields, add_with: [], order: "day", calls: ["get", "remove"], aliases: { delete_item: "remove" } });
+    expect(Object.keys(narrow.methods)).toEqual(["get_item", "remove_item", "delete_item"]);
+    expect(Object.keys(narrow.api)).toEqual(["get_item", "remove_item", "delete_item"]);
+  });
+
   it("keeps versions of each record and restores one", () => {
     const database = open_device();
     item.history!.install(database);

@@ -9,7 +9,7 @@ import type { ColumnSpec, FieldSpec, FormSpec } from "./spec_form.tsx";
 
 // The parts of an entity's field the views read (see EntityField in entity.ts, which the page's build does not reach).
 export interface EntityField {
-  type: "text" | "markdown" | "number" | "money" | "boolean" | "date" | "link" | "choice";
+  type: "text" | "markdown" | "number" | "integer" | "money" | "boolean" | "date" | "link" | "choice" | "json";
   writable?: boolean;
   options?: readonly string[];
 }
@@ -47,7 +47,10 @@ function default_of(key: string, field: EntityField, label: string, in_table: bo
     case "date":
       return { kind: "date", key, label };
     case "number":
-      return { kind: "number", key, label, ...(in_table ? { align: "right" } : {}) };
+    case "integer":
+      return { kind: "number", key, label, ...(field.type === "integer" ? { step: 1 } : {}), ...(in_table ? { align: "right" } : {}) };
+    case "json":
+      return null;
     case "money":
       return { kind: "number", key, label, step: 0.01, ...(in_table ? { align: "right" } : {}) };
     case "choice":

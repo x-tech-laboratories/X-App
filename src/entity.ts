@@ -13,7 +13,8 @@ import type { SyncedTable } from "./sync_engine.ts";
 
 // ── Fields ───────────────────────────────────────────────────────────────────
 
-export type FieldType = "text" | "markdown" | "number" | "money" | "boolean" | "date" | "link" | "choice";
+// integer is a whole number such as a count; json is text holding JSON, such as a list kept in one value.
+export type FieldType = "text" | "markdown" | "number" | "integer" | "money" | "boolean" | "date" | "link" | "choice" | "json";
 
 export interface EntityField {
   type: FieldType;
@@ -36,21 +37,28 @@ export interface EntityField {
   places?: number | ((database: SqlDatabase) => number);
   // The field that names a record, such as its title.
   title?: boolean;
+  // The column's default in place of its type's own (empty text, 0, the first choice, [] for json).
+  default?: string | number;
 }
 
 // The SQL each type is stored as; a test freezes it, so a new X-App cannot quietly change an app's schema.
 export function column_sql(field: EntityField): string {
+  const quoted = (value: string | number) => (typeof value === "number" ? String(value) : `'${value.replaceAll("'", "''")}'`);
+  const with_default = (sql: string, own: string | number) => `${sql} NOT NULL DEFAULT ${quoted(field.default ?? own)}`;
   switch (field.type) {
     case "text":
     case "markdown":
-      return "TEXT NOT NULL DEFAULT ''";
+      return with_default("TEXT", "");
+    case "json":
+      return with_default("TEXT", "[]");
     case "number":
     case "money":
-      return "REAL NOT NULL DEFAULT 0";
+      return with_default("REAL", 0);
+    case "integer":
     case "boolean":
-      return "INTEGER NOT NULL DEFAULT 0";
+      return with_default("INTEGER", 0);
     case "choice":
-      return `TEXT NOT NULL DEFAULT '${(field.options?.[0] ?? "").replaceAll("'", "''")}'`;
+      return with_default("TEXT", field.options?.[0] ?? "");
     case "date":
     case "link":
       return field.nullable ? "TEXT" : "TEXT NOT NULL";
@@ -65,6 +73,10 @@ function accepted(database: SqlDatabase, field: EntityField, value: unknown): Sq
       return typeof value === "string" ? value : undefined;
     case "number":
       return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value) ? value : undefined;
+    case "json":
+      return typeof value === "string" ? value : value === undefined ? undefined : JSON.stringify(value);
     case "money":
       return round_money(value, typeof field.places === "function" ? field.places(database) : (field.places ?? 2));
     case "boolean":
@@ -81,7 +93,7 @@ function accepted(database: SqlDatabase, field: EntityField, value: unknown): Sq
 }
 
 function field_schema(field: EntityField): JsonSchema {
-  const type = { text: "string", markdown: "string", number: "number", money: "number", boolean: "boolean", choice: "string", date: "string", link: "string" }[field.type];
+  const type = { text: "string", markdown: "string", number: "number", integer: "integer", money: "number", boolean: "boolean", choice: "string", date: "string", link: "string", json: "string" }[field.type];
   return {
     type: field.nullable ? [type, "null"] : type,
     description: field.hint,
@@ -99,7 +111,7 @@ function sentence_case(key: string): string {
 
 export type EntityCall = "list" | "get" | "add" | "update" | "remove";
 
-export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>> {
+export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall> {
   // The record's name in calls, such as "budget_transaction", and in their plural, such as "budget_transactions".
   name: Name;
   plural: Plural;
@@ -116,9 +128,12 @@ export interface EntityOptions<Name extends string, Plural extends string, Field
   history?: boolean;
   // Older names of the calls, kept working for programs that use them, such as { delete_budget_transaction: "remove" }.
   aliases?: Aliases;
+  // The generated calls the app offers, all unless set, such as only get and remove where a command of the app's own
+  // adds and changes records under rules of its own.
+  calls?: readonly Only[];
 }
 
-type ValueOf<Field extends EntityField> = Field["type"] extends "number" | "money" | "boolean" ? number : Field["nullable"] extends true ? string | null : string;
+type ValueOf<Field extends EntityField> = Field["type"] extends "number" | "integer" | "money" | "boolean" ? number : Field["nullable"] extends true ? string | null : string;
 
 export type EntityRecord<Fields extends Record<string, EntityField>> = { id: string } & { [Key in keyof Fields]: ValueOf<Fields[Key]> };
 
@@ -133,11 +148,13 @@ type Calls<Fields extends Record<string, EntityField>, AddWith extends readonly 
   remove: (database: SqlDatabase, id: string) => void;
 };
 
-export type EntityMethods<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>> = {
-  [Key in `list_${Plural}`]: Calls<Fields, AddWith>["list"];
-} & { [Key in `get_${Name}`]: Calls<Fields, AddWith>["get"] } & { [Key in `add_${Name}`]: Calls<Fields, AddWith>["add"] } & { [Key in `update_${Name}`]: Calls<Fields, AddWith>["update"] } & {
-  [Key in `remove_${Name}`]: Calls<Fields, AddWith>["remove"];
-} & { [Alias in keyof Aliases]: Calls<Fields, AddWith>[Aliases[Alias]] };
+type Offered<Call extends EntityCall, Only extends EntityCall, Key extends string> = Call extends Only ? Key : never;
+
+export type EntityMethods<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall> = {
+  [Key in Offered<"list", Only, `list_${Plural}`>]: Calls<Fields, AddWith>["list"];
+} & { [Key in Offered<"get", Only, `get_${Name}`>]: Calls<Fields, AddWith>["get"] } & { [Key in Offered<"add", Only, `add_${Name}`>]: Calls<Fields, AddWith>["add"] } & {
+  [Key in Offered<"update", Only, `update_${Name}`>]: Calls<Fields, AddWith>["update"];
+} & { [Key in Offered<"remove", Only, `remove_${Name}`>]: Calls<Fields, AddWith>["remove"] } & { [Alias in keyof Aliases]: Calls<Fields, AddWith>[Aliases[Alias]] };
 
 type Method = (database: SqlDatabase, ...args: never[]) => unknown;
 
@@ -147,7 +164,8 @@ export function define_entity<
   const Fields extends Record<string, EntityField>,
   const AddWith extends readonly (keyof Fields & string)[],
   const Aliases extends Record<string, EntityCall> = Record<never, EntityCall>,
->(options: EntityOptions<Name, Plural, Fields, AddWith, Aliases>) {
+  const Only extends EntityCall = EntityCall,
+>(options: EntityOptions<Name, Plural, Fields, AddWith, Aliases, Only>) {
   type Row = EntityRecord<Fields>;
   const { name, plural, label, table, fields } = options;
   const keys = Object.keys(fields) as (keyof Fields & string)[];
@@ -176,7 +194,7 @@ export function define_entity<
         continue;
       }
       const sql = `${column.type}${column.notnull ? " NOT NULL" : ""}${column.dflt_value === null ? "" : ` DEFAULT ${column.dflt_value}`}`;
-      if (sql !== column_sql(fields[key]!)) problems.push(`${table}.${column.name} is ${sql}, not ${column_sql(fields[key]!)}`);
+      if (sql.toUpperCase() !== column_sql(fields[key]!).toUpperCase()) problems.push(`${table}.${column.name} is ${sql}, not ${column_sql(fields[key]!)}`);
     }
     return problems;
   }
@@ -247,6 +265,7 @@ export function define_entity<
 
   // ── API ──
 
+  const a_label = `${/^[aeiou]/i.test(label) ? "an" : "a"} ${label.toLowerCase()}`;
   const id_param = { name: "id", schema: { type: "string", description: `The ${label.toLowerCase()}'s id.` } };
   const writable = keys.filter((key) => fields[key]!.writable !== false);
   const specs: Record<EntityCall, MethodSpec> = {
@@ -256,19 +275,20 @@ export function define_entity<
     },
     get: { description: `Gives one ${label.toLowerCase()}.`, params: [id_param] },
     add: {
-      description: `Adds a ${label.toLowerCase()}; set its other fields with ${call_names.update}. Gives back its id.`,
+      description: `Adds ${a_label}; set its other fields with ${call_names.update}. Gives back its id.`,
       params: options.add_with.map((key) => ({ name: key, schema: field_schema(fields[key]!) })),
     },
     update: {
-      description: `Changes a ${label.toLowerCase()}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.`,
+      description: `Changes ${a_label}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.`,
       params: [id_param, { name: "changes", schema: { type: "object", description: "Only the fields given change; a value the field does not take is ignored.", properties: Object.fromEntries(writable.map((key) => [key, field_schema(fields[key]!)])) } }],
     },
-    remove: { description: `Deletes a ${label.toLowerCase()}.`, params: [id_param], destructive: true },
+    remove: { description: `Deletes ${a_label}.`, params: [id_param], destructive: true },
   };
 
   const methods: Record<string, Method> = {};
   const api: Record<string, MethodSpec> = {};
-  for (const call of Object.keys(by_call) as EntityCall[]) {
+  const offered: readonly EntityCall[] = options.calls ?? (Object.keys(by_call) as EntityCall[]);
+  for (const call of offered) {
     methods[call_names[call]] = by_call[call] as Method;
     api[call_names[call]] = specs[call];
   }
@@ -308,8 +328,8 @@ export function define_entity<
     create_sql,
     schema_problems,
     call_names,
-    methods: methods as unknown as EntityMethods<Name, Plural, Fields, AddWith, Aliases>,
-    api: api as Record<keyof EntityMethods<Name, Plural, Fields, AddWith, Aliases> & string, MethodSpec>,
+    methods: methods as unknown as EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only>,
+    api: api as Record<keyof EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only> & string, MethodSpec>,
     synced_table,
     history,
     // The record's name on screen, from its title field.
