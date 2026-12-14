@@ -300,3 +300,22 @@ UI the low-code plan removes. One rule gives every app the same wording.
 app overrides one with a comment saying why. A changed caption moves the table's remembered layout once, as its layout
 is kept under its caption.
 
+
+## X-Media-Tracker's shared layer moves on the low-code path
+
+Decided 2026-12-14 (the user's choice). Replaces the order in `tracker-plan.md`, which put the layer into X-App as
+`tracker/*` modules before X-Media-Tracker split.
+
+X-Media-Tracker splits into X-Movies, X-Books and X-Games first, each keeping its own copy of the tracked-item layer.
+The layer then moves into X-App through [the inventory](low-code-inventory.md), part by part, as field types, views and
+actions, each pull request moving all three apps. The catalogue clients stay bundled plugins of the one app each
+serves; X-App keeps the contract and the machinery around them.
+
+**Why.** The low-code plan, decided the same week, brings capabilities in by kind, from the best variant across all the
+apps and without stored data first. `tracker/*` modules would have been shaped around one app family and replaced by
+the entity layer. The split needs nothing from X-App, since the three features share no code, so it no longer waits on
+the entity layer.
+
+**Ruled out.** Building the `tracker/*` modules as planned. Consolidating first on the low-code path, which would hold
+the split back until the entity layer reaches stored tags, images and merging. Catalogue clients as packages of their
+own, since each serves only one app.
