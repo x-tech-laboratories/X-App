@@ -124,6 +124,21 @@ describe("two devices", () => {
     expect(call("list_items")(phone)).toEqual(call("list_items")(desktop));
   });
 
+  it("restore a version saved before a field was added, the field taking its default", () => {
+    const database = open_device();
+    item.history!.install(database);
+    const id = call("add_item")(database, "l1", "2026-08-01") as string;
+    item.history!.record(database);
+    call("update_item")(database, id, { title: "Bread" });
+    item.history!.record(database);
+
+    const later = define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields: { ...fields, notes: { type: "markdown", hint: "" } }, add_with: ["list_id", "day"], order: "day", history: true });
+    database.exec(entity_migration(item, later));
+    later.history!.install(database);
+    later.history!.restore(database, later.history!.read_versions(database, id).at(-1)!.id);
+    expect(later.methods.get_item(database, id)).toMatchObject({ title: "", notes: "" });
+  });
+
   it("carry a field added by a generated migration", () => {
     const later = define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields: { ...fields, notes: { type: "markdown", hint: "More about it." } }, add_with: ["list_id", "day"], order: "day, rowid" });
     const step = entity_migration(item, later);
