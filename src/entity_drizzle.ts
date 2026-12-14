@@ -3,6 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import type { $Type } from "drizzle-orm";
 import { integer, real, sqliteTable, text, type AnySQLiteColumn, type SQLiteColumnBuilder, type SQLiteTableExtraConfigValue } from "drizzle-orm/sqlite-core";
 
 import { column_sql, type EntityField } from "./entity.ts";
@@ -18,7 +19,7 @@ const integer_with_default = (name: string, value: number) => integer(name).notN
 const real_required = (name: string) => real(name).notNull();
 const integer_required = (name: string) => integer(name).notNull();
 
-type ColumnOf<Field extends EntityField> = Field["required"] extends true
+type UntypedColumnOf<Field extends EntityField> = Field["required"] extends true
   ? Field["type"] extends "number" | "money"
     ? ReturnType<typeof real_required>
     : Field["type"] extends "integer" | "boolean"
@@ -35,6 +36,9 @@ type ColumnOf<Field extends EntityField> = Field["required"] extends true
         ? ReturnType<typeof text_nullable>
         : ReturnType<typeof text_required>
       : ReturnType<typeof text_with_default>;
+
+// A choice's column holds one of its options, so rows read from it are typed as those options.
+type ColumnOf<Field extends EntityField> = Field extends { type: "choice"; options: readonly (infer Option extends string)[] } ? $Type<UntypedColumnOf<Field>, Option> : UntypedColumnOf<Field>;
 
 export type EntityColumns<Fields extends Record<string, EntityField>> = { id: ReturnType<typeof id_column> } & { [Key in keyof Fields]: ColumnOf<Fields[Key]> };
 
