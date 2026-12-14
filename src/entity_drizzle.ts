@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { integer, real, sqliteTable, text, type SQLiteColumnBuilder, type SQLiteTableExtraConfigValue } from "drizzle-orm/sqlite-core";
+import { integer, real, sqliteTable, text, type AnySQLiteColumn, type SQLiteColumnBuilder, type SQLiteTableExtraConfigValue } from "drizzle-orm/sqlite-core";
 
 import { column_sql, type EntityField } from "./entity.ts";
 
@@ -21,7 +21,9 @@ type ColumnOf<Field extends EntityField> = Field["type"] extends "number" | "mon
   : Field["type"] extends "integer" | "boolean"
     ? ReturnType<typeof integer_with_default>
     : Field["type"] extends "date" | "link"
-      ? Field["nullable"] extends true
+      ? Field["default"] extends string
+        ? ReturnType<typeof text_with_default>
+        : Field["nullable"] extends true
         ? ReturnType<typeof text_nullable>
         : ReturnType<typeof text_required>
       : ReturnType<typeof text_with_default>;
@@ -48,6 +50,7 @@ function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
       return integer_with_default(name, default_of(field) as number);
     case "date":
     case "link":
+      if (field.default !== undefined) return text_with_default(name, default_of(field) as string);
       return field.nullable ? text_nullable(name) : text_required(name);
     default:
       return text_with_default(name, default_of(field) as string);
@@ -56,12 +59,25 @@ function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
 
 // ── Tables ───────────────────────────────────────────────────────────────────
 
-// The entity's table for Drizzle's queries and drizzle-kit's migrations; extra adds its indexes and constraints.
-export function drizzle_table<const Table extends string, const Fields extends Record<string, EntityField>>(
-  entity: { table: Table; fields: Fields },
+export interface DrizzleTableOptions {
+  // Each link's target column, such as { program_id: () => programs.id }, for the links that cascade on delete.
+  references?: Record<string, () => AnySQLiteColumn>;
+  // The table's indexes and constraints.
   // oxlint-disable-next-line typescript/no-explicit-any -- Drizzle's own type for the table handed to extra
-  extra?: (table: any) => SQLiteTableExtraConfigValue[],
-) {
-  const columns = { id: id_column(), ...Object.fromEntries(Object.entries(entity.fields).map(([key, field]) => [key, column_of(key, field)])) } as EntityColumns<Fields>;
-  return sqliteTable(entity.table, columns, extra);
+  extra?: (table: any) => SQLiteTableExtraConfigValue[];
+}
+
+// The entity's table for Drizzle's queries and drizzle-kit's migrations.
+export function drizzle_table<const Table extends string, const Fields extends Record<string, EntityField>>(entity: { table: Table; fields: Fields }, options: DrizzleTableOptions = {}) {
+  const built = Object.entries(entity.fields).map(([key, field]) => {
+    const column = column_of(key, field);
+    const target = options.references?.[key];
+    if (field.type === "link" && field.on_delete === "cascade") {
+      if (!target) throw new Error(`${entity.table}.${key} cascades on delete; give its target column in references`);
+      return [key, column.references(target, { onDelete: "cascade" })];
+    }
+    return [key, column];
+  });
+  const columns = { id: id_column(), ...Object.fromEntries(built) } as EntityColumns<Fields>;
+  return sqliteTable(entity.table, columns, options.extra);
 }

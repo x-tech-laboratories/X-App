@@ -47,4 +47,30 @@ describe("drizzle_table", () => {
     const row: typeof exercises.$inferSelect = drizzle_of(database).select().from(exercises).where(eq(exercises.id, "e1")).get()!;
     expect(row).toEqual({ id: "e1", name: "Squat", measurement: "weight", muscles: "[]", sets: 3, position: 0, done_on: null });
   });
+
+  it("cascades a link on delete in both its SQL and its Drizzle table, and keeps a link's default", () => {
+    const list = define_entity({ name: "list", plural: "lists", label: "List", table: "lists", fields: { name: { type: "text", hint: "" } }, add_with: [], order: "name" });
+    const entry = define_entity({
+      name: "entry",
+      plural: "entries",
+      label: "Entry",
+      table: "entries",
+      fields: { list_id: { type: "link", to: "lists", on_delete: "cascade", hint: "" }, exercise_id: { type: "link", to: "exercises", default: "", hint: "" } },
+      add_with: [],
+      order: "rowid",
+    });
+    const lists = drizzle_table(list);
+    const entries = drizzle_table(entry, { references: { list_id: () => lists.id } });
+    expect(getTableConfig(entries).foreignKeys.map((key) => key.onDelete)).toEqual(["cascade"]);
+    expect(() => drizzle_table(entry)).toThrow("list_id cascades on delete");
+
+    const database = new DatabaseSync(":memory:");
+    database.exec(`PRAGMA foreign_keys = ON; ${list.create_sql}; ${entry.create_sql}`);
+    expect(entry.schema_problems(database)).toEqual([]);
+    drizzle_of(database).insert(lists).values({ id: "l1" }).run();
+    drizzle_of(database).insert(entries).values({ id: "e1", list_id: "l1" }).run();
+    expect(drizzle_of(database).select().from(entries).get()).toEqual({ id: "e1", list_id: "l1", exercise_id: "" });
+    drizzle_of(database).delete(lists).run();
+    expect(drizzle_of(database).select().from(entries).all()).toEqual([]);
+  });
 });
