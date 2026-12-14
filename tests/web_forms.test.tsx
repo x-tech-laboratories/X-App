@@ -139,7 +139,9 @@ describe("row actions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit Oats" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove Oats" }));
 
-    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Edit", "Move", "History", "Up", "Remove"]);
+    expect(screen.getAllByRole("button").map((button) => button.getAttribute("title") ?? button.textContent)).toEqual(["Edit", "Move", "History", "Up", "Remove"]);
+    expect(screen.getByRole("button", { name: "Edit Oats" }).className).toBe("icon");
+    expect(screen.getByRole("button", { name: "Remove Oats" }).className).toBe("icon danger");
     expect(edit).toHaveBeenCalledOnce();
     expect(remove).toHaveBeenCalledOnce();
     expect(column.width).toBe(120);

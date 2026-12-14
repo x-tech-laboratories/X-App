@@ -4,7 +4,9 @@
 
 import type { ReactNode } from "react";
 
+import { cx } from "../dom.ts";
 import { confirm_dialog } from "./dialog.tsx";
+import { DeleteIcon, EditIcon, Icon, type IconGlyph } from "./icons.tsx";
 import type { TableColumn } from "./table.tsx";
 
 // ── Deleting ─────────────────────────────────────────────────────────────────
@@ -33,24 +35,25 @@ export interface RowActionsOptions<Row> {
   hideable?: boolean;
 }
 
-// A row's buttons in the same order and with the same labels in every list: Edit, the app's own, History, then Delete;
-// handed to DataTable's row_actions, which draws them in the table's one Actions column.
+// One of a row's actions as an icon, its word shown on hover and its label, naming the row, read by screen readers.
+export function RowActionButton({ icon, label, title, danger = false, on_click }: { icon: IconGlyph; label: string; title: string; danger?: boolean; on_click: () => void }) {
+  return (
+    <button type="button" className={cx("icon", danger && "danger")} aria-label={label} title={title} onClick={on_click}>
+      <Icon icon={icon} />
+    </button>
+  );
+}
+
+// A row's buttons in the same order and with the same labels in every list, as icons: Edit, the app's own, History, then
+// Delete; handed to DataTable's row_actions, which draws them in the table's one Actions column.
 export function RowActionButtons<Row>({ row, name, edit, buttons, history, trailing, remove, remove_text = "Delete" }: Omit<RowActionsOptions<Row>, "width" | "hideable"> & { row: Row }) {
   return (
     <>
-      {edit && (
-        <button type="button" aria-label={`Edit ${name(row)}`} onClick={() => edit(row)}>
-          Edit
-        </button>
-      )}
+      {edit && <RowActionButton icon={EditIcon} label={`Edit ${name(row)}`} title="Edit" on_click={() => edit(row)} />}
       {buttons?.(row)}
       {history?.(row)}
       {trailing?.(row)}
-      {remove && (
-        <button type="button" className="danger" aria-label={`${remove_text} ${name(row)}`} onClick={() => remove(row)}>
-          {remove_text}
-        </button>
-      )}
+      {remove && <RowActionButton icon={DeleteIcon} label={`${remove_text} ${name(row)}`} title={remove_text} danger on_click={() => remove(row)} />}
     </>
   );
 }
