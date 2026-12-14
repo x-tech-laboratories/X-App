@@ -14,6 +14,20 @@ afterEach(() => {
 });
 
 describe("the poller", () => {
+  it("waits at most the longest delay a Node timer holds, rather than cycling at once for an interval past it", async () => {
+    vi.useFakeTimers();
+    const year = { ...watched("year"), idle_interval: () => 365 * 86_400 };
+    const poller = new CyclePoller(() => [year]);
+
+    poller.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(year.cycles.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(2_147_483_647);
+    poller.stop();
+
+    expect(year.cycles.length).toBe(2);
+  });
+
   it("cycles each item at start and again every interval, or every job_poll while it is busy", async () => {
     vi.useFakeTimers();
     const idle = watched("idle");
