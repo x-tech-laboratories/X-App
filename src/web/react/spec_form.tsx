@@ -74,6 +74,8 @@ export interface NumberSpec<R> extends FieldBase<R> {
   to_stored?: (shown: number, record: R) => number;
   // What an emptied field stores; 0 unless set.
   blank?: number;
+  // The value as text where it is shown read-only, such as money in a record table; the number and its unit unless set.
+  format?: (stored: number) => string;
 }
 
 export interface ChoiceField<R> extends FieldBase<R> {
@@ -446,6 +448,7 @@ function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): st
     const options = [...resolve(column.options, row, parent), ...groups.flatMap((group) => group.options)];
     return options.find(([option]) => option === value)?.[1] ?? String(value ?? "");
   }
+  if (column.kind === "number" && column.format) return column.format(Number(value ?? 0));
   if (column.kind === "number") {
     const shown = column.to_shown ? column.to_shown(Number(value ?? 0), row) : Number(value ?? 0);
     const unit = column.unit && resolve(column.unit, row, parent);
@@ -575,5 +578,88 @@ export function SpecDialog<R>({ title, subtitle, spec, initial, on_save, on_canc
     <Dialog title={title} subtitle={subtitle} wide={wide} on_close={on_cancel} buttons={<DialogButtons can_save={!saving && (can_save ? can_save(record) : true)} on_save={() => void save()} on_cancel={on_cancel} />}>
       <SpecFields spec={spec} record={record} change={change} />
     </Dialog>
+  );
+}
+
+// ── Record tables ────────────────────────────────────────────────────────────
+
+export interface SpecRecordsProps<Row> extends Omit<DataTableProps<Row>, "columns" | "row_label" | "row_actions" | "on_row_click" | "on_add" | "form" | "add_label"> {
+  columns: ColumnSpec<Row>[];
+  // Names the row in its buttons and its dialog's title, such as "Edit Lunch".
+  row_label: (row: Row) => string;
+  // The form a row opens in, from its Edit button or a click on it, and that + opens for a new one.
+  form: FormSpec<Row>;
+  can_save?: (row: Row) => boolean;
+  // The fields the user changed, on Save; for a new record, adding is true and changes are every field the form set.
+  on_save: (row: Row, changes: Partial<Row>, adding: boolean) => Promise<unknown> | void;
+  // The record + starts from, such as one dated in the month on screen; without it the table has no +.
+  new_row?: () => Row;
+  // The add dialog's title and the + button's name, such as "Add transaction".
+  add_label?: string;
+  // The row's own buttons after Edit, such as History.
+  row_actions?: (row: Row) => ReactNode;
+}
+
+// A table of records shown as text, each opening its form in a dialog, so a row stays one line and fits on a phone.
+// Keep columns the same array between draws, as with DataTable.
+export function SpecRecords<Row extends object>({ columns, row_label, form, can_save, on_save, new_row, add_label = "Add row", row_actions, actions_width, ...rest }: SpecRecordsProps<Row>) {
+  const [editing, set_editing] = useState<{ row: Row; adding: boolean } | null>(null);
+  const latest = useRef({ row_label, row_actions });
+  latest.current = { row_label, row_actions };
+  const drawn = useMemo(
+    () =>
+      columns.map((column): TableColumn<Row> => {
+        const text = (row: Row) => shown_text(column, row, undefined);
+        const value = (row: Row) => (column.kind === "computed" ? text(row) : get(row, column.key));
+        return {
+          label: column.label,
+          id: column.id ?? (column.kind === "computed" ? column.label : column.key),
+          width: column.width,
+          card_label: column.card_label,
+          align: column.align,
+          cell: text,
+          text,
+          sort: (row) => {
+            const each = value(row);
+            return typeof each === "number" ? each : String(each ?? "").toLocaleLowerCase();
+          },
+        };
+      }),
+    [columns],
+  );
+  const buttons = useMemo(
+    () => (row: Row) => (
+      <>
+        <RowActionButton icon={EditIcon} label={`Edit ${latest.current.row_label(row)}`} title="Edit" on_click={() => set_editing({ row, adding: false })} />
+        {latest.current.row_actions?.(row)}
+      </>
+    ),
+    [],
+  );
+
+  async function save(saved: Row): Promise<void> {
+    if (!editing) return;
+    const before = editing.row as Record<string, unknown>;
+    const changes = Object.fromEntries(Object.entries(saved).filter(([key, value]) => editing.adding || before[key] !== value)) as Partial<Row>;
+    await on_save(saved, changes, editing.adding);
+    set_editing(null);
+  }
+
+  return (
+    <>
+      <DataTable<Row>
+        {...rest}
+        columns={drawn}
+        row_label={(row) => latest.current.row_label(row)}
+        row_actions={buttons}
+        actions_width={actions_width ?? (row_actions ? 72 : 40) + (rest.on_remove ? 32 : 0)}
+        on_row_click={(row, event) => !(event.target as Element).closest("button, a, input, select") && set_editing({ row, adding: false })}
+        on_add={new_row && (() => set_editing({ row: new_row(), adding: true }))}
+        add_label={add_label}
+      />
+      {editing && (
+        <SpecDialog title={editing.adding ? add_label : `Edit ${row_label(editing.row)}`} spec={form} initial={editing.row} can_save={can_save} on_save={save} on_cancel={() => set_editing(null)} />
+      )}
+    </>
   );
 }
