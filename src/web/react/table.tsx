@@ -54,6 +54,8 @@ export interface TableColumn<Row> {
   // Which side the cells sit on. A column whose cells read as quantities, such as "60 kg", "1:30" or "80%", sits on the
   // right so their digits line up, and any other on the left; set it only to override that, with a comment saying why.
   align?: "left" | "right";
+  // Set false to leave the column off a grid's tiles while the table still shows it, such as long notes.
+  tile?: false;
   // Set false to leave the column's name off its cells in a phone's cards, for cells that say what they are, such as a
   // nutrient's name and its unit.
   card_label?: false;
@@ -73,6 +75,9 @@ export interface TableGrid<Row> {
   // The buttons in a tile's corner, such as a menu; the actions column's buttons when not given.
   actions?: (row: Row) => ReactNode;
   size?: MediaGridSize;
+  // Each value under the tile's title named by its column, "Equipment Barbell", or the values alone; either way they run
+  // on one after another, parted by a dot, over two lines at most.
+  labels?: boolean;
   // The view shown and its change; the table keeps the user's choice itself, starting as the table, when not given.
   view?: TableView;
   on_view_change?: (view: TableView) => void;
@@ -1333,7 +1338,16 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   function tile(row: Row, key: string): ReactNode {
     const [first, ...rest] = shown.filter((column) => column_id(column) !== "actions");
     const actions_cell = shown.find((column) => column_id(column) === "actions");
-    const filled = (column: TableColumn<Row>) => (column.text ? column.text(row) !== "" : true);
+    const filled = (column: TableColumn<Row>) => column.tile !== false && (column.text ? column.text(row) !== "" : true);
+    const facts = rest.filter(filled).map((column, index) => (
+      <span key={column_id(column)}>
+        {index > 0 && <span aria-hidden="true" style={{ fontWeight: 700 }}>{"\u00a0\u00a0·  "}</span>}
+        <span style={{ whiteSpace: "nowrap" }}>
+          {grid?.labels && <span style={{ color: "var(--text-tertiary)" }}>{column.label} </span>}
+          {column.cell(row)}
+        </span>
+      </span>
+    ));
     return (
       <MediaTile
         key={key}
@@ -1341,7 +1355,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         href={grid?.href?.(row) ?? "#"}
         on_open={grid?.on_open ? () => grid.on_open!(row) : undefined}
         image={grid?.image?.(row)}
-        lines={rest.filter(filled).map((column) => column.cell(row))}
+        lines={facts.length ? [<span style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", whiteSpace: "normal", overflow: "hidden" }}>{facts}</span>] : []}
         actions={grid?.actions ? grid.actions(row) : actions_cell?.cell(row)}
       />
     );

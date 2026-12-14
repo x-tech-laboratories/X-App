@@ -796,6 +796,15 @@ describe("the grid view", () => {
     expect(screen.getByRole("table")).toBeTruthy();
   });
 
+  it("runs a tile's values on under its title, named by their columns with labels, leaving out a column marked tile false", () => {
+    const with_note: TableColumn<Task>[] = [...columns.slice(0, 2), { label: "Note", cell: () => "secret", tile: false }];
+    const { rerender } = render(<DataTable caption="Tasks" columns={with_note} rows={tasks.slice(0, 1)} remember={false} grid={{ view: "grid" }} />);
+    const line = () => screen.getByRole("listitem").querySelector(".media-line")!.textContent;
+    expect(line()).toBe("2");
+    rerender(<DataTable caption="Tasks" columns={with_note} rows={tasks.slice(0, 1)} remember={false} grid={{ view: "grid", labels: true }} />);
+    expect(line()).toBe("Size 2");
+  });
+
   it("puts the tiles under the Group headings", () => {
     render(<DataTable caption="Tasks" columns={columns} rows={tasks} remember={false} group_by="size" grid={{ view: "grid" }} />);
     expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["22", "None1"]);
