@@ -144,6 +144,17 @@ and their headers.
 
 
 
+
+## One UI design for every app, kept in ui-design.md
+
+Decided 2026-12-13 (the user's choices, made one widget family at a time). Forms and settings are one structure of
+setting rows in card sections; numbers carry spelled-out units; tables align quantities right, draw one Actions column
+with icon buttons, move rows by a grip and resize everywhere; tags and pictures have their own pickers; badges use one
+vocabulary of state words. Each rule and what it replaced is in [UI design](ui-design.md).
+
+**Why.** The apps had grown their own versions of each widget; one version of each, carried by X-App and Halon, makes
+them look and behave alike and puts a fix in one place.
+
 ## Apps declare their UI as data; X-App draws it
 
 Decided 2026-12-13 (the user's choice). No app builds its UI in JSX in the end: it pieces together X-App components
