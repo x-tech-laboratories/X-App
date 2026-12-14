@@ -8,7 +8,7 @@ import { Fragment, useId, useMemo, useRef, useState, type FormEvent, type ReactN
 
 import type { TreeItem } from "../tree.ts";
 import { TagPicker } from "./chip_field.tsx";
-import { is_day } from "../../dates.ts";
+import { format_day, is_day } from "../../dates.ts";
 import { CommitInput, NumberField, Select, Switch, TreeSelect } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { DialogButtons, FormButtons } from "./forms.tsx";
@@ -56,6 +56,8 @@ export interface NotesField<R> extends FieldBase<R> {
   label: string;
   placeholder?: string;
   rows?: number;
+  // The field is all its section holds, so the section's heading names it and the row shows no label of its own.
+  alone?: boolean;
 }
 
 export interface NumberSpec<R> extends FieldBase<R> {
@@ -291,12 +293,15 @@ function FieldRow<R>({ field, record, change, id }: RowProps<R>) {
       return <FormRow label={field.label} id={id} hint={field.hint}>{control(field, record, change, id)}</FormRow>;
     case "number":
       return <SettingRow label={field.label} hint={field.hint}>{control(field, record, change)}</SettingRow>;
-    case "notes":
+    case "notes": {
+      const box = (named: boolean) => <textarea id={id} aria-label={named ? field.label : undefined} rows={field.rows ?? 3} placeholder={field.placeholder} value={String(get(record, field.key) ?? "")} onChange={(event) => change({ [field.key]: event.currentTarget.value } as Partial<R>)} />;
+      if (field.alone) return <div className="setting-row list">{box(true)}</div>;
       return (
         <FormRow label={field.label} id={id} hint={field.hint} wide>
-          <textarea id={id} rows={field.rows ?? 3} placeholder={field.placeholder} value={String(get(record, field.key) ?? "")} onChange={(event) => change({ [field.key]: event.currentTarget.value } as Partial<R>)} />
+          {box(false)}
         </FormRow>
       );
+    }
     case "switch":
       return (
         <SettingRow label={field.label} hint={field.hint} as_label>
@@ -448,6 +453,7 @@ function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): st
     const options = [...resolve(column.options, row, parent), ...groups.flatMap((group) => group.options)];
     return options.find(([option]) => option === value)?.[1] ?? String(value ?? "");
   }
+  if (column.kind === "date") return format_day(String(value ?? ""));
   if (column.kind === "number" && column.format) return column.format(Number(value ?? 0));
   if (column.kind === "number") {
     const shown = column.to_shown ? column.to_shown(Number(value ?? 0), row) : Number(value ?? 0);

@@ -280,7 +280,6 @@ export function define_entity<
   // ── Sync and history ──
 
   const synced_table: SyncedTable = { name: table, key_columns: ["id"] };
-  const all_columns = ["id", ...keys.map(column_of)];
 
   const history = options.history
     ? create_history<Row>({
@@ -288,9 +287,12 @@ export function define_entity<
         item_table: table,
         watches: [{ table, item_columns: ["id"] }],
         read: find,
+        // A version saved before a field was added leaves that field out, so it takes the column's default.
         apply: (database, _id, row) => {
-          const values = ["id", ...keys].map((key) => ((row as Record<string, unknown>)[key] ?? null) as SqlValue);
-          database.prepare(`INSERT OR REPLACE INTO ${table} (${all_columns.join(", ")}) VALUES (${all_columns.map(() => "?").join(", ")})`).run(...values);
+          const saved = row as Record<string, unknown>;
+          const present = ["id", ...keys].filter((key) => key in saved);
+          const columns = present.map((key) => (key === "id" ? "id" : column_of(key)));
+          database.prepare(`INSERT OR REPLACE INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...present.map((key) => (saved[key] ?? null) as SqlValue));
         },
       })
     : null;

@@ -74,6 +74,7 @@ describe("entity views", () => {
     render(<SpecRecords<Item> caption="Items" columns={columns} rows={[bread]} row_key={(row) => row.id} row_label={(row) => row.title} form={entity_form_spec<Item>(item)} on_save={on_save} new_row={() => ({ ...bread, id: "", title: "" })} add_label="Add item" />);
 
     expect(screen.getByRole("cell", { name: "Bread" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: new Date(2026, 7, 1).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) })).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit Bread" }));
     const dialog = screen.getByRole("dialog", { name: "Edit Bread" });

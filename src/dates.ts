@@ -90,6 +90,11 @@ export function months_from(first: string, last: string): string[] {
   return months;
 }
 
+// A day in the reader's language, such as "14 Dec 2026" or "Dec 14, 2026"; text that is not a day stays as it is.
+export function format_day(day: string, locale?: string): string {
+  return is_day(day) ? parse_local(day).toLocaleDateString(locale || undefined, { day: "numeric", month: "short", year: "numeric" }) : day;
+}
+
 // A month in the reader's language, such as "June 2026", or "Jun 2026" when short.
 export function format_month(month: string, locale?: string, short = false): string {
   return parse_local(`${month}-01`).toLocaleDateString(locale || undefined, { month: short ? "short" : "long", year: "numeric" });
