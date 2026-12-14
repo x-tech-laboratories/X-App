@@ -600,10 +600,14 @@ export interface SpecRecordsProps<Row> extends Omit<DataTableProps<Row>, "column
   // Names the row in its buttons and its dialog's title, such as "Edit Lunch".
   row_label: (row: Row) => string;
   // The form a row opens in, from its Edit button or a click on it, and that + opens for a new one.
-  form: FormSpec<Row>;
+  form?: FormSpec<Row>;
   can_save?: (row: Row) => boolean;
   // The fields the user changed, on Save; for a new record, adding is true and changes are every field the form set.
-  on_save: (row: Row, changes: Partial<Row>, adding: boolean) => Promise<unknown> | void;
+  // A switch column saves through it too.
+  on_save?: (row: Row, changes: Partial<Row>, adding: boolean) => Promise<unknown> | void;
+  // The app's own dialog in place of the form, for a record a form spec cannot hold, such as one looked up online:
+  // handed the row, or null for a new one, and the close that ends it; it saves by itself.
+  dialog?: (row: Row | null, close: () => void) => ReactNode;
   // The record + starts from, such as one dated in the month on screen; without it the table has no +.
   new_row?: () => Row;
   // The add dialog's title and the + button's name, such as "Add transaction".
@@ -622,8 +626,8 @@ function actions_width_for(buttons: number): number {
 
 // A table of records shown as text, each opening its form in a dialog, so a row stays one line and fits on a phone.
 // Keep columns the same array between draws, as with DataTable.
-export function SpecRecords<Row extends object>({ columns, row_label, form, can_save, on_save, new_row, add_label = "Add row", row_actions, actions_width, empty, ...rest }: SpecRecordsProps<Row>) {
-  const [editing, set_editing] = useState<{ row: Row; adding: boolean } | null>(null);
+export function SpecRecords<Row extends object>({ columns, row_label, form, can_save, on_save, dialog, new_row, add_label = "Add row", row_actions, actions_width, empty, ...rest }: SpecRecordsProps<Row>) {
+  const [editing, set_editing] = useState<{ row: Row | null; adding: boolean } | null>(null);
   const latest = useRef({ row_label, row_actions, on_save });
   latest.current = { row_label, row_actions, on_save };
   const drawn = useMemo(
@@ -634,7 +638,7 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
         // A switch saves the moment it is ticked, the one field changed, without opening the form.
         const cell =
           column.kind === "switch"
-            ? (row: Row) => control(column as Control<Row>, row, (patch) => void latest.current.on_save({ ...row, ...patch }, patch, false), undefined, undefined, { name: `${latest.current.row_label(row)} ${column.label.toLowerCase()}` })
+            ? (row: Row) => control(column as Control<Row>, row, (patch) => void latest.current.on_save?.({ ...row, ...patch }, patch, false), undefined, undefined, { name: `${latest.current.row_label(row)} ${column.label.toLowerCase()}` })
             : text;
         return {
           label: column.label,
@@ -664,9 +668,9 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
 
   async function save(saved: Row): Promise<void> {
     if (!editing) return;
-    const before = editing.row as Record<string, unknown>;
+    const before = (editing.row ?? {}) as Record<string, unknown>;
     const changes = Object.fromEntries(Object.entries(saved).filter(([key, value]) => editing.adding || before[key] !== value)) as Partial<Row>;
-    await on_save(saved, changes, editing.adding);
+    await on_save?.(saved, changes, editing.adding);
     set_editing(null);
   }
 
@@ -679,11 +683,12 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
         row_actions={buttons}
         actions_width={actions_width ?? actions_width_for(1 + (row_actions ? 1 : 0) + (rest.on_remove ? 1 : 0))}
         on_row_click={(row, event) => !(event.target as Element).closest("button, a, input, select") && set_editing({ row, adding: false })}
-        on_add={new_row && (() => set_editing({ row: new_row(), adding: true }))}
+        on_add={dialog ? () => set_editing({ row: null, adding: true }) : new_row && (() => set_editing({ row: new_row(), adding: true }))}
         add_label={add_label}
       />
       {empty && rest.rows.length === 0 && !rest.groups && <Empty title={empty} />}
-      {editing && (
+      {editing && dialog && dialog(editing.row, () => set_editing(null))}
+      {editing && !dialog && form && editing.row && (
         <SpecDialog title={editing.adding ? add_label : `Edit ${row_label(editing.row)}`} spec={form} initial={editing.row} can_save={can_save} on_save={save} on_cancel={() => set_editing(null)} />
       )}
     </>
