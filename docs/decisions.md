@@ -272,6 +272,15 @@ Halon draws the row with `.table-bar` and `.table-bar-end`.
 `.table-block` holds the row and the table with `--space-6` between them, and a page head keeps `--space-6` above what
 follows. The user's choice, 2026-12-14, after the title looked scrunched against the row.
 
+## A record table shows an empty value as a dash, and deletes with the red bin
+
+A record table's empty cell shows "—", and its row's delete button is the red bin, named Delete, as in every menu. Only a
+form table keeps the ×, named Remove, because it takes a row out of the list being edited (an ingredient from a recipe)
+rather than deleting a record. The user's choices, 2026-12-14, when Exercises moved onto its entity.
+
+**Why.** A blank cell reads as missing or not loaded; a dash reads as empty. One delete look across the apps, matching
+the danger Delete in menus; × also reads as close or clear.
+
 ## A table's grid is a second view of the same rows
 
 A table given a `grid` shows Table and Grid at the start of its control row's right side. The grid draws each row as a

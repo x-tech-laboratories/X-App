@@ -11,7 +11,7 @@ import { clamp_width, column_id, compare_values, move_column, ordered_columns, s
 import { placement_at, type DropPlacement } from "../tree.ts";
 import { virtual_window } from "../virtual.ts";
 import { SearchBox, Segmented } from "./controls.tsx";
-import { CloseIcon, DragIcon, Icon } from "./icons.tsx";
+import { CloseIcon, DeleteIcon, DragIcon, Icon } from "./icons.tsx";
 import { Section } from "./layout.tsx";
 import { MediaGrid, MediaTile, type MediaGridSize } from "./media.tsx";
 import { ContextMenu, Popover } from "./menus.tsx";
@@ -324,11 +324,19 @@ function actions_column<Row>(props: RefObject<DataTableProps<Row>>, buttons: ((r
     cell: (row) => (
       <div className="row-actions">
         {buttons?.(row)}
-        {removes && (
-          <button type="button" className="icon remove" aria-label={`Remove ${props.current.row_label?.(row) ?? "row"}`} title="Remove" onClick={(event) => { event.stopPropagation(); props.current.on_remove?.(row); }}>
-            <Icon icon={CloseIcon} />
-          </button>
-        )}
+        {/* A record table deletes the record, with the red bin used for Delete everywhere; a form table's × only takes the
+            row out of the list being edited, such as an ingredient from a recipe. */}
+        {removes && (props.current.form
+          ? (
+            <button type="button" className="icon remove" aria-label={`Remove ${props.current.row_label?.(row) ?? "row"}`} title="Remove" onClick={(event) => { event.stopPropagation(); props.current.on_remove?.(row); }}>
+              <Icon icon={CloseIcon} />
+            </button>
+          )
+          : (
+            <button type="button" className="icon danger" aria-label={`Delete ${props.current.row_label?.(row) ?? "row"}`} title="Delete" onClick={(event) => { event.stopPropagation(); props.current.on_remove?.(row); }}>
+              <Icon icon={DeleteIcon} />
+            </button>
+          ))}
       </div>
     ),
   };
