@@ -553,6 +553,9 @@ interface TreePickerProps<Item extends TreeItem> {
   placeholder: string;
   // Shown greyed and passed over, keeping their children in place.
   disabled_ids?: readonly string[];
+  // Ticked in the list, for a picker that keeps several, such as the tag picker; picking one hands it over again to take
+  // it off, and the list stays open to pick more.
+  checked_ids?: readonly string[];
   auto_focus?: boolean;
   on_change: (id: string) => void;
   // Offers the typed text as a new item when no name matches it exactly, such as a new category.
@@ -605,6 +608,7 @@ export function TreePicker<Item extends TreeItem>({
   value,
   placeholder,
   disabled_ids = [],
+  checked_ids,
   auto_focus,
   on_change,
   on_create,
@@ -654,6 +658,12 @@ export function TreePicker<Item extends TreeItem>({
   }
 
   function pick(picked: string): void {
+    if (checked_ids && picked !== create_id) {
+      set_search("");
+      set_active_id(picked);
+      on_change(picked);
+      return;
+    }
     set_search(null);
     if (picked === create_id) on_create?.(typed);
     else on_change(picked === blank_id ? "" : picked);
@@ -711,7 +721,7 @@ export function TreePicker<Item extends TreeItem>({
         onKeyDown={key_down}
       />
       {is_open && (
-        <ul ref={list} id={list_id} popover="manual" role="listbox" aria-label={label} className="menu tree-picker-list">
+        <ul ref={list} id={list_id} popover="manual" role="listbox" aria-label={label} aria-multiselectable={checked_ids ? true : undefined} className={checked_ids ? "menu tree-picker-list checkable" : "menu tree-picker-list"}>
           {shows_blank && (
             <li
               id={option_id(blank_id)}
@@ -738,6 +748,7 @@ export function TreePicker<Item extends TreeItem>({
               role="option"
               className={row.item.id === value ? "menu-item chosen" : "menu-item"}
               aria-selected={row.item.id === active}
+              aria-checked={checked_ids ? checked_ids.includes(row.item.id) : undefined}
               aria-disabled={can_pick(row) ? undefined : true}
               title={path_of(row.item)}
               style={{ "--depth": row.depth } as CSSProperties}

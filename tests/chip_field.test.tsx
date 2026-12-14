@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
 
-import { ChipField, TreeChipField, with_draft } from "../src/web/react/chip_field.tsx";
+import { ChipField, TagPicker, TreeChipField, with_draft } from "../src/web/react/chip_field.tsx";
 import type { TreeItem } from "../src/web/tree.ts";
 
 afterEach(cleanup);
@@ -97,9 +97,15 @@ test("shows each chosen item's path, picks more from the tree and takes new text
 
   expect(chips()).toEqual(["Protein › Meat", "Drinks/Tea"]);
   fireEvent.focus(field);
-  expect(screen.getByRole("option", { name: "Meat" }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("option", { name: "Meat" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("option", { name: "Snack" }).getAttribute("aria-checked")).toBe("false");
   fireEvent.mouseDown(screen.getByRole("option", { name: "Snack" }));
   expect(screen.getByRole("status").textContent).toBe("m,Drinks/Tea,s");
+  // The list stays open to pick more, and a ticked one taken off by a second pick.
+  fireEvent.mouseDown(screen.getByRole("option", { name: "Snack" }));
+  expect(screen.getByRole("status").textContent).toBe("m,Drinks/Tea");
+  fireEvent.mouseDown(screen.getByRole("option", { name: "Snack" }));
+  fireEvent.blur(field);
 
   fireEvent.focus(field);
   fireEvent.change(field, { target: { value: "Fruit" } });
@@ -108,4 +114,17 @@ test("shows each chosen item's path, picks more from the tree and takes new text
 
   fireEvent.click(screen.getByRole("button", { name: "Remove Protein › Meat" }));
   expect(screen.getByRole("status").textContent).toBe("Drinks/Tea,s,Fruit");
+});
+
+test("a tag picker draws chips in the tags' own colours inside its field, and shows its placeholder only while empty", () => {
+  const colors: Record<string, string> = { m: "#e07a7a" };
+  const { rerender } = render(<TagPicker label="Tags" items={categories} name_of={(category) => category.name} color_of={(category) => colors[category.id]} values={[]} on_change={() => {}} placeholder="Add a tag…" />);
+  const field = screen.getByRole("combobox", { name: "Tags" });
+  expect(field.getAttribute("placeholder")).toBe("Add a tag…");
+
+  rerender(<TagPicker label="Tags" items={categories} name_of={(category) => category.name} color_of={(category) => colors[category.id]} values={["m"]} on_change={() => {}} placeholder="Add a tag…" />);
+  const chip = document.querySelector(".tag-picker-box .chip") as HTMLElement;
+  expect(chip.style.getPropertyValue("--item-color")).toBe("#e07a7a");
+  expect(chip.querySelector(".tag-parent")?.textContent).toBe("Protein");
+  expect(field.getAttribute("placeholder")).toBe("");
 });

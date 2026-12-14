@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
-import { FormRow } from "../src/web/react/layout.tsx";
+import { FormRow, FormSection } from "../src/web/react/layout.tsx";
 import { LoginForm, use_session, type Session } from "../src/web/react/login.tsx";
 import { LoginNeeded } from "../src/web/states.ts";
 
@@ -63,5 +63,13 @@ test("a form row's label names its control and shows its hint", () => {
   render(<div className="form-rows"><FormRow label="SSH port" id="port" hint="22 unless set."><input id="port" /></FormRow></div>);
 
   expect(screen.getByLabelText("SSH port").id).toBe("port");
-  expect(screen.getByText("22 unless set.")).toBeTruthy();
+  expect(screen.getByText("22 unless set.").className).toBe("setting-hint");
+  expect(document.querySelector(".setting-row > .setting-text > label.setting-label")).toBeTruthy();
+});
+
+test("a form section puts its heading over a card of rows, and a wide row takes the whole width", () => {
+  render(<FormSection heading="Serving"><FormRow label="Other units" id="units" wide><table id="units" /></FormRow></FormSection>);
+
+  expect(screen.getByRole("heading", { name: "Serving" }).className).toBe("settings-heading");
+  expect(document.querySelector(".form-section > .form-section-card > .setting-row.list")).toBeTruthy();
 });
