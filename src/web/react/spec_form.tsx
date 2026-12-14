@@ -471,6 +471,8 @@ export function SpecForm<R>({ spec, initial, on_save, on_cancel, can_save }: Spe
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    // A search box inside, such as a lookup's, is a form of its own whose submit bubbles up; only this form's saves.
+    if (event.target !== event.currentTarget) return;
     set_saving(true);
     try {
       await on_save(record);

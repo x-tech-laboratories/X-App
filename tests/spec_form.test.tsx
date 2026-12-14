@@ -146,11 +146,13 @@ describe("SpecForm lookups, groups, footnotes and add forms", () => {
       }],
       footnote: { text: "Food data from {link}, openly licensed.", link: { label: "Open Food Facts", href: "https://openfoodfacts.org" } },
     };
-    render(<SpecForm spec={spec_with} initial={food} on_save={() => {}} on_cancel={() => {}} />);
+    const on_save = vi.fn();
+    render(<SpecForm spec={spec_with} initial={food} on_save={on_save} on_cancel={() => {}} />);
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search food databases" }), { target: { value: "peanut" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByRole("button", { name: "Use Peanut Butter" }));
+    expect(on_save).not.toHaveBeenCalled();
     expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Peanut Butter");
     act(() => later!({ name: "Peanut Butter, smooth" }));
     expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Peanut Butter, smooth");
