@@ -49,6 +49,9 @@ export interface TableColumn<Row> {
   filter?: ReactNode | ((close: () => void) => ReactNode);
   // Lights the funnel up while the column's filter holds back rows.
   filter_active?: boolean;
+  // Which side the cells sit on. A column whose cells read as quantities, such as "60 kg", "1:30" or "80%", sits on the
+  // right so their digits line up, and any other on the left; set it only to override that, with a comment saying why.
+  align?: "left" | "right";
   // Set false to leave the column's name off its cells in a phone's cards, for cells that say what they are, such as a
   // nutrient's name and its unit.
   card_label?: false;
@@ -212,6 +215,25 @@ function text_in<Row>(column: TableColumn<Row>, row: Row): string | null {
   if (cell !== null) return String(cell);
   const value = column.sort?.(row);
   return typeof value === "string" ? value : null;
+}
+
+// A cell that reads as a quantity: a number, maybe signed, with its unit or a time such as 1:30, but not a date.
+const QUANTITY = /^[−+-]?\d[\d.,:]*(?:\s?(?:%|[^\d\s-][^]{0,30}))?$/;
+const DATE = /^\d{4}-\d{2}/;
+
+// The columns whose cells all read as quantities sit on the right, unless the column sets its own side.
+function right_aligned<Row>(columns: TableColumn<Row>[], sample: Row[]): Set<string> {
+  const right = new Set<string>();
+  for (const column of columns) {
+    if (column.align === "left" || column.class?.split(" ").includes("number")) continue;
+    if (column.align === "right") {
+      right.add(column_id(column));
+      continue;
+    }
+    const texts = sample.map((row) => (column.text ? column.text(row) : plain_cell(column, row))).filter((text) => text !== null && text !== "");
+    if (texts.length > 0 && texts.every((text) => typeof text === "number" || (QUANTITY.test(text!.trim()) && !DATE.test(text!.trim())))) right.add(column_id(column));
+  }
+  return right;
 }
 
 // Whether the text holds every word typed, ignoring case.
@@ -422,11 +444,17 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const removes = Boolean(props.on_remove);
   const add_label = props.add_label ?? "Add row";
   const row_actions = props.row_actions;
-  const columns = useMemo(
+  const with_actions = useMemo(
     () => removes || row_actions ? [...given_columns, actions_column<Row>(latest_props, row_actions, removes, props.actions_width)] : given_columns,
     [given_columns, removes, row_actions, props.actions_width],
   );
   const rows = useMemo(() => groups ? groups.flatMap((group) => group.rows) : props.rows, [groups, props.rows]);
+  // Quantity columns take Halon's number look; worked out from the first rows, and kept while the answer stays the same.
+  const right_ids = useMemo(() => [...right_aligned(with_actions, rows.slice(0, 100))].join("\n"), [with_actions, rows]);
+  const columns = useMemo(() => {
+    const right = new Set(right_ids.split("\n").filter(Boolean));
+    return with_actions.map((column) => (right.has(column_id(column)) ? { ...column, class: [column.class, "number"].filter(Boolean).join(" ") } : column));
+  }, [with_actions, right_ids]);
   const [own_expanded, set_own_expanded] = useState<string[] | true>(true);
   const [open_filter, set_open_filter] = useState<{ id: string; anchor: HTMLElement } | null>(null);
   const filter_closed = useRef({ id: "", at: 0 });
