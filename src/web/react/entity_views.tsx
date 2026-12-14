@@ -38,7 +38,7 @@ function sentence(value: string): string {
 }
 
 // The field kind a type draws as; a link draws only once the app gives its choices, a field only its command writes
-// stays off the form, and markdown and switches are form-only.
+// stays off the form, markdown is form-only, and a switch stays a live checkbox in a table.
 function default_of(key: string, field: EntityField, label: string, in_table: boolean): Record<string, unknown> | null {
   if (field.writable === false) return null;
   switch (field.type) {
@@ -58,7 +58,7 @@ function default_of(key: string, field: EntityField, label: string, in_table: bo
     case "link":
       return { kind: "choice", key, label: label.replace(/ id$/i, ""), options: [] };
     case "boolean":
-      return in_table ? null : { kind: "switch", key, label };
+      return { kind: "switch", key, label };
     case "markdown":
       return in_table ? null : { kind: "notes", key, label };
   }

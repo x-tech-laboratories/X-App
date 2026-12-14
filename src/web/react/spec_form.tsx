@@ -152,10 +152,11 @@ export interface LookupField<R, Result = unknown> extends FieldBase<R> {
   empty_text?: string;
 }
 
-// A column of a table field: a field kind drawn bare in each cell, or read-only text. Its functions also get the form's
+// A column of a table field: a field kind drawn bare in each cell, or read-only text; a switch stays a live checkbox
+// even in a table of records shown as text, such as ticking off what was bought. Its functions also get the form's
 // record as their second argument, such as the units a food defines for a portion's Measured in.
 export type ColumnSpec<Row> =
-  | ((Omit<TextField<Row>, "hint" | "hidden"> | Omit<DateField<Row>, "hint" | "hidden"> | Omit<NumberSpec<Row>, "hint" | "hidden"> | Omit<ChoiceField<Row>, "hint" | "hidden">) & { id?: string; width?: number; card_label?: false; align?: "left" | "right" })
+  | ((Omit<TextField<Row>, "hint" | "hidden"> | Omit<DateField<Row>, "hint" | "hidden"> | Omit<NumberSpec<Row>, "hint" | "hidden"> | Omit<ChoiceField<Row>, "hint" | "hidden"> | Omit<SwitchSpec<Row>, "hint" | "hidden">) & { id?: string; width?: number; card_label?: false; align?: "left" | "right" })
   | { kind: "computed"; id?: string; label: string; text: (row: Row) => string; width?: number; card_label?: false; align?: "left" | "right" };
 
 // The record's list of sub-rows as a form table: + adds one, × removes one, grips move them. A row too rich for a line
@@ -230,11 +231,14 @@ function get(record: unknown, key: string): unknown {
 
 // A field's control alone, named by its label for screen readers, such as inside a table cell or a joined row.
 // In a live table, name is the cell's own name, such as "Lunch description", and text is kept once the field is left.
-type Control<R> = TextField<R> | DateField<R> | NumberSpec<R> | ChoiceField<R>;
+type Control<R> = TextField<R> | DateField<R> | NumberSpec<R> | ChoiceField<R> | SwitchSpec<R>;
 
 function control<R>(given: Control<R>, record: R, change: (patch: Partial<R>) => void, id?: string, parent?: unknown, live?: { name: string }): ReactNode {
   const field = live ? { ...given, label: live.name } : given;
   const set = (value: unknown) => change({ [field.key]: value } as Partial<R>);
+  if (field.kind === "switch") {
+    return <input id={id} type="checkbox" aria-label={field.label} checked={Boolean(get(record, field.key))} onChange={(event) => set(event.currentTarget.checked)} />;
+  }
   if (field.kind === "date") {
     return <input id={id} type="date" aria-label={field.label} value={String(get(record, field.key) ?? "")} onChange={(event) => is_day(event.currentTarget.value) && set(event.currentTarget.value)} />;
   }
@@ -453,6 +457,7 @@ function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): st
     const options = [...resolve(column.options, row, parent), ...groups.flatMap((group) => group.options)];
     return options.find(([option]) => option === value)?.[1] ?? String(value ?? "");
   }
+  if (column.kind === "switch") return value ? "Yes" : "No";
   if (column.kind === "date") return format_day(String(value ?? ""));
   if (column.kind === "number" && column.format) return column.format(Number(value ?? 0));
   if (column.kind === "number") {
@@ -610,20 +615,25 @@ export interface SpecRecordsProps<Row> extends Omit<DataTableProps<Row>, "column
 // Keep columns the same array between draws, as with DataTable.
 export function SpecRecords<Row extends object>({ columns, row_label, form, can_save, on_save, new_row, add_label = "Add row", row_actions, actions_width, ...rest }: SpecRecordsProps<Row>) {
   const [editing, set_editing] = useState<{ row: Row; adding: boolean } | null>(null);
-  const latest = useRef({ row_label, row_actions });
-  latest.current = { row_label, row_actions };
+  const latest = useRef({ row_label, row_actions, on_save });
+  latest.current = { row_label, row_actions, on_save };
   const drawn = useMemo(
     () =>
       columns.map((column): TableColumn<Row> => {
         const text = (row: Row) => shown_text(column, row, undefined);
         const value = (row: Row) => (column.kind === "computed" ? text(row) : get(row, column.key));
+        // A switch saves the moment it is ticked, the one field changed, without opening the form.
+        const cell =
+          column.kind === "switch"
+            ? (row: Row) => control(column as Control<Row>, row, (patch) => void latest.current.on_save({ ...row, ...patch }, patch, false), undefined, undefined, { name: `${latest.current.row_label(row)} ${column.label.toLowerCase()}` })
+            : text;
         return {
           label: column.label,
           id: column.id ?? (column.kind === "computed" ? column.label : column.key),
           width: column.width,
           card_label: column.card_label,
           align: column.align,
-          cell: text,
+          cell,
           text,
           sort: (row) => {
             const each = value(row);
