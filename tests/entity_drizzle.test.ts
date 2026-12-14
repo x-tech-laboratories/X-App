@@ -46,6 +46,10 @@ describe("drizzle_table", () => {
     drizzle_of(database).insert(exercises).values({ id: "e1", name: "Squat" }).run();
     const row: typeof exercises.$inferSelect = drizzle_of(database).select().from(exercises).where(eq(exercises.id, "e1")).get()!;
     expect(row).toEqual({ id: "e1", name: "Squat", measurement: "weight", muscles: "[]", sets: 3, position: 0, done_on: null });
+    const measurement: "weight" | "time" = row.measurement;
+    // @ts-expect-error a choice's column takes only its options
+    drizzle_of(database).insert(exercises).values({ id: "e2", name: "Plank", measurement: "distance" }).run();
+    expect(measurement).toBe("weight");
   });
 
   it("cascades a link on delete in both its SQL and its Drizzle table, and keeps a link's default", () => {
