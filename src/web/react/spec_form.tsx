@@ -4,7 +4,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import type { TreeItem } from "../tree.ts";
 import { TagPicker } from "./chip_field.tsx";
@@ -297,7 +297,7 @@ function FieldRow<R>({ field, record, change, id }: RowProps<R>) {
     case "joined":
       return (
         <SettingRow label={field.label} hint={field.hint}>
-          <div className="joined">{field.parts.filter((part) => !part.hidden?.(record)).map((part) => <span key={part.key} style={{ display: "contents" }}>{control(part, record, change)}</span>)}</div>
+          <div className="joined">{field.parts.filter((part) => !part.hidden?.(record)).map((part) => <Fragment key={part.key}>{control(part, record, change)}</Fragment>)}</div>
         </SettingRow>
       );
     case "computed":
