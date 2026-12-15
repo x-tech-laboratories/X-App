@@ -1,11 +1,13 @@
-// Signing in to an app with accounts: a name and password (with a second factor when the user has one), a single sign-on
-// provider or a trusted proxy's header opens a session kept in the database, a device or script sends a token instead,
-// and every API call is checked against the role it needs, judged by the path as the router reads it and the route it
-// matched. Given `prefs`, each user also keeps their own preferences.
+// Signing in to an app's one owner: the owner's password (with a second factor when they have one), a single sign-on
+// provider or a trusted proxy's header naming the owner opens a session kept in the database, a device or program sends
+// a token instead, and every API call is checked against what it needs, judged by the path as the router reads it and
+// the route it matched. Whoever is signed in is the owner and may do everything; a read-only or scoped token, and a
+// token at all for what only the owner at the page may do, are kept to less. Given `prefs`, the owner also keeps
+// preferences on the server.
 //
 // "Keep me signed in" unticked gives a cookie that ends with the browser; ticked, one that lasts until the session is
-// revoked. Both lifetimes can be bounded. An app can require a second factor from its higher roles, which then only read
-// until they set one up.
+// revoked. Both lifetimes can be bounded. An app can require a second factor, and until the owner sets one up they only
+// read.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -15,7 +17,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 import type { PageOnlyCalls } from "../api_spec.ts";
 import { register_account_pref_routes, type AccountPrefsOptions } from "./account_prefs.ts";
-import { AccountError, type AccountStore, type TokenKind, type TokenScopeInfo, type User } from "./account_store.ts";
+import { AccountError, type AccountStore, type TokenKind, type TokenScopeInfo } from "./account_store.ts";
 import { AttemptLimit, default_address_tries_allowed, default_address_try_window_seconds, too_many_tries_text } from "./attempt_limit.ts";
 import type { DeclaredToken } from "./declared_tokens.ts";
 import type { MediaLinks } from "./media_links.ts";
@@ -27,23 +29,20 @@ export { is_user_or_device } from "./viewers.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
+// Who a request came from: the owner at the page, through the proxy, or a token of theirs or the config's.
 export interface Viewer {
-  name: string;
-  role: string;
-  // The app's own rules for what the viewer reaches, or null for everything.
-  access: unknown;
   via: "session" | "token" | "proxy";
   // A read-only token can only make GET requests.
   read_only: boolean;
   // The session or token the request came with, or null through the proxy or a declared token.
   credential_id: number | null;
-  // The config's token the request came with, whose name is the viewer's.
+  // The config's token the request came with, with its name and the items it is limited to.
   declared?: DeclaredToken;
   // The scope of the token the request came with: read-only, plus the scope's calls.
   scope?: TokenScopeInfo;
   // What made the token the request came with: the device sign-in, or the account page or config for a program.
   token_kind?: TokenKind;
-  // Whether the user's role needs a second factor they have not set up, so they may only read and set one up.
+  // Whether the app requires a second factor the owner has not set up, so they may only read and set one up.
   second_factor_missing?: boolean;
 }
 
@@ -53,11 +52,11 @@ declare module "fastify" {
   }
 }
 
-// What a request needs: nothing, anyone signed in, or at least a role.
-export type Need = "open" | "any" | { role: string };
+// What a request needs: nothing, or signing in.
+export type Need = "open" | "any";
 
 export interface ProxySignIn {
-  // The header a trusted reverse proxy sets to the signed-in user's name.
+  // The header a trusted reverse proxy sets to the name of whoever it signed in, which must be the owner's.
   header: string;
   // The addresses that proxy connects from; the header is ignored from anywhere else.
   trusted: Set<string>;
@@ -85,26 +84,26 @@ export interface AccountSignInOptions {
   call_of?: (method: string, path: string) => string | null;
   // Whether a named call only reads; none unless set.
   is_read_only?: (call: string) => boolean;
-  // The calls only the user at the page may make, from `api_spec`'s `page_only_calls`: with `call_of`, any token,
+  // The calls only the owner at the page may make, from `api_spec`'s `page_only_calls`: with `call_of`, any token,
   // a device's included, is refused them, by their marks before the body is read and by the app's rule once it is.
   page_only?: PageOnlyCalls | null;
   oidc?: OidcClient | null;
-  // Whether a name and password sign in; false leaves single sign-on and the trusted proxy as the only ways in.
+  // Whether the owner's password signs in; false leaves single sign-on and the trusted proxy as the only ways in.
   password_sign_in?: boolean;
   proxy?: ProxySignIn | null;
   // How long a session lasts with "Keep me signed in" unticked; null, the default, ends it when the browser closes.
   session_seconds?: number | null;
   // How long it lasts with the box ticked; null, the default, keeps it until it is revoked or the cookie is cleared.
   remembered_seconds?: number | null;
-  // How many tries one name gets from one address in the window before it waits; 5 in "5 minutes" unless set.
+  // How many password tries one address gets in the window before it waits; 5 in "5 minutes" unless set.
   tries_allowed?: number;
   try_window?: string;
-  // How many sign-ins and bearer tokens one address may have failing or running in the window, whatever names they give; 20 in 300 seconds unless set.
+  // How many sign-ins and bearer tokens one address may have failing or running in the window; 20 in 300 seconds unless set.
   address_tries_allowed?: number;
   address_try_window_seconds?: number;
-  // The lowest role that must sign in with a second factor; null, the default, leaves it to each user.
-  second_factor_from?: string | null;
-  // The preferences each signed-in user may keep for themself at <api>/account/prefs/<key>; none unless set.
+  // Whether the owner must set up a second factor before making changes; false, the default, leaves it to them.
+  second_factor_required?: boolean;
+  // The preferences the owner may keep at <api>/account/prefs/<key>; none unless set.
   prefs?: AccountPrefsOptions | null;
   // Links to media paths that carry their own sign-in, made at POST <api>/media_link for anyone signed in and let in
   // read-only on a GET of their path (server/media_links); none unless set.
@@ -140,7 +139,7 @@ export function token_refusal(viewer: Pick<Viewer, "scope">, call: string | null
 export async function register_accounts(app: FastifyInstance, options: AccountSignInOptions): Promise<void> {
   const {
     accounts, cookie_name, oidc = null, password_sign_in = true, proxy = null, needed = () => "any" as const, call_of = () => null, is_read_only = () => false,
-    session_seconds = null, remembered_seconds = null, tries_allowed = 5, try_window = "5 minutes", second_factor_from = null, page_only = null, prefs = null,
+    session_seconds = null, remembered_seconds = null, tries_allowed = 5, try_window = "5 minutes", second_factor_required = false, page_only = null, prefs = null,
     address_tries_allowed = default_address_tries_allowed, address_try_window_seconds = default_address_try_window_seconds,
   } = options;
   const address_tries = new AttemptLimit({ tries_allowed: address_tries_allowed, window_seconds: address_try_window_seconds });
@@ -150,17 +149,15 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     info: `${prefix}/auth/info`, login: `${prefix}/login`, logout: `${prefix}/logout`, me: `${prefix}/me`,
     device_start: `${prefix}/login/device/start`, device_poll: `${prefix}/login/device/poll`, device_pending: `${prefix}/login/device/pending`, device_approve: `${prefix}/login/device/approve`,
     oidc_start: `${prefix}/auth/oidc/start`, oidc_callback: `${prefix}/auth/oidc/callback`,
-    account: `${prefix}/account`, users: `${prefix}/users`, tokens: `${prefix}/tokens`, prefs: `${prefix}/account/prefs`,
+    account: `${prefix}/account`, prefs: `${prefix}/account/prefs`,
   };
   const open_prefixes = [...(options.open_prefixes ?? [])];
   const guarded_paths = new Set(options.guarded_paths ?? []);
   const read_only_paths = new Set(options.read_only_paths ?? []);
   const open_paths = new Set([routes.info, routes.login, routes.oidc_start, routes.oidc_callback, routes.device_start, routes.device_poll, ...(options.open_paths ?? [])]);
-  const admin: Need = { role: accounts.top_role };
-  if (second_factor_from !== null && !accounts.roles.includes(second_factor_from)) throw new Error(`No role named '${second_factor_from}' to require a second factor from.`);
-  // Whether a user's role needs a second factor they have not set up.
-  const lacks_second_factor = (user: User) => second_factor_from !== null && !user.totp_enabled && accounts.has_role(user.role, second_factor_from);
-  // What such a user may still do besides reading: sign out, and set up the second factor or a new password.
+  // Whether the app requires a second factor the owner has not set up.
+  const lacks_second_factor = () => second_factor_required && !accounts.owner().totp_enabled;
+  // What the owner may still do then besides reading: sign out, and set up the second factor or a new password.
   const setup_paths = new Set([routes.logout, `${routes.account}/totp/start`, `${routes.account}/totp/confirm`, `${routes.account}/password`]);
 
   await app.register(fastify_cookie);
@@ -178,7 +175,7 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     ...(remember ? { maxAge: remembered_seconds ?? longest_cookie_seconds } : {}),
   });
 
-  // A GET of a media path with a link made for it, as the user it was made for, reading only.
+  // A GET of a media path with a link made for it, as the owner, reading only.
   const media_links = options.media_links ?? null;
   // Making a link only lets its path be read, so a token that only reads may make one.
   if (media_links !== null) read_only_paths.add(`${prefix}/media_link`);
@@ -186,51 +183,42 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     if (media_links === null || (request.method !== "GET" && request.method !== "HEAD")) return null;
     const query = request.url.indexOf("?");
     const link = query < 0 ? null : new URLSearchParams(request.url.slice(query + 1)).get("link");
-    const name = link === null ? null : media_links.check(path_of(request), link);
-    const user = name === null ? null : accounts.user(name);
-    return user === null ? null : as_viewer(user, "token", true, null);
+    return link !== null && media_links.check(path_of(request), link) ? { via: "token", read_only: true, credential_id: null } : null;
   };
+
+  // Whether single sign-on or the proxy named the owner, as the accounts file names them.
+  const is_owner = (identity: string) => accounts.identity !== null && identity.trim().toLowerCase() === accounts.identity;
 
   const identify = (request: FastifyRequest): Viewer | null => {
     const secret = request.cookies[cookie_name];
     if (secret) {
       const session = accounts.session(secret);
-      const user = session === null ? null : accounts.user(session.name);
-      if (session !== null && user !== null) return { ...as_viewer(user, "session", false, session.id), ...(lacks_second_factor(user) ? { second_factor_missing: true } : {}) };
+      if (session !== null) return { via: "session", read_only: false, credential_id: session.id, ...(lacks_second_factor() ? { second_factor_missing: true } : {}) };
     }
     const bearer = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]?.trim();
     if (bearer !== undefined) {
       const token = accounts.check_token(bearer);
-      const user = token === null ? null : accounts.user(token.owner);
-      if (token !== null && user !== null) {
+      if (token !== null) {
         const scope = accounts.token_scope(token.scope);
-        return { ...as_viewer(user, "token", token.read_only, token.id), token_kind: token.kind, ...(scope === null ? {} : { scope }) };
+        return { via: "token", read_only: token.read_only, credential_id: token.id, token_kind: token.kind, ...(scope === null ? {} : { scope }) };
       }
       const declared = accounts.check_declared_token(bearer);
-      if (declared !== null && declared.role !== null) {
-        return { name: declared.name, role: declared.role, access: declared.limited_to, via: "token", read_only: declared.read_only, credential_id: null, declared, token_kind: "program" };
-      }
+      if (declared !== null && declared.signs_in) return { via: "token", read_only: declared.read_only, credential_id: null, declared, token_kind: "program" };
     }
     const media = media_viewer(request);
     if (media !== null) return media;
     if (proxy !== null && proxy.trusted.has(request.ip)) {
       const header = request.headers[proxy.header.toLowerCase()];
-      const user = typeof header === "string" ? accounts.user(header.trim().toLowerCase()) : null;
-      if (user !== null) return as_viewer(user, "proxy", false, null);
+      if (typeof header === "string" && is_owner(header)) return { via: "proxy", read_only: false, credential_id: null };
     }
     return null;
   };
-
-  // Whether the path, or the matched route's pattern, is the account route given or lies below it.
-  const is_within = (request: FastifyRequest, path: string, route_path: string) =>
-    path === route_path || route_of(request) === route_path || is_under(request, path, `${route_path}/`);
 
   // What a request needs, with the account routes' own needs first.
   const need_of = (request: FastifyRequest, path: string): Need => {
     const route = route_of(request);
     if (open_paths.has(path) || open_prefixes.some((open_prefix) => path.startsWith(open_prefix))) return "open";
     if (!is_under(request, path, `${prefix}/`)) return guarded_paths.has(path) ? needed(request.method, path, route) : "open";
-    if (is_within(request, path, routes.users) || is_within(request, path, routes.tokens)) return admin;
     if (path === routes.me || path === routes.logout || is_under(request, path, `${routes.account}/`)) return "any";
     return needed(request.method, path, route);
   };
@@ -252,11 +240,10 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     if (need === "open") return;
     // The guard answers for the API; a guarded path outside it is turned away here.
     if (viewer === null) return is_under(request, path, `${prefix}/`) ? undefined : reply.code(401).send({ error: sign_in_first });
-    // A token cannot manage the account that owns it, so a lost device cannot lock its owner out, though it may reach the preferences.
+    // A token cannot manage the owner's account or tokens, so a lost device cannot lock its owner out, though it may reach the preferences.
     const is_pref = prefs !== null && route_of(request) === `${routes.prefs}/:key` && path.startsWith(`${routes.prefs}/`);
-    const manages_accounts = (is_under(request, path, `${routes.account}/`) && !is_pref) || is_within(request, path, routes.users) || is_within(request, path, routes.tokens);
-    if (viewer.via === "token" && manages_accounts) {
-      return reply.code(403).send({ error: "A token cannot manage accounts; sign in on the page." });
+    if (viewer.via === "token" && is_under(request, path, `${routes.account}/`) && !is_pref) {
+      return reply.code(403).send({ error: "A token cannot manage the account; sign in on the page." });
     }
     if (page_only !== null && viewer.via === "token") {
       const call = call_of(request.method, path);
@@ -269,9 +256,6 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       const call = call_of(request.method, path);
       const allowed = call !== null && (is_read_only(call) || viewer.scope?.calls.includes(call) === true);
       if (!allowed) return reply.code(403).send({ error: token_refusal(viewer, call) });
-    }
-    if (typeof need === "object" && !accounts.has_role(viewer.role, need.role)) {
-      return reply.code(403).send({ error: `This needs the ${need.role} role; ${viewer.name} is ${article(viewer.role)} ${viewer.role}.` });
     }
   });
 
@@ -298,24 +282,19 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
 
     // ── Signing in ───────────────────────────────────────────────────────────
 
-    const start_session = (request: FastifyRequest, reply: FastifyReply, user: User, remember: boolean) => {
+    const start_session = (request: FastifyRequest, reply: FastifyReply, remember: boolean) => {
       const lifetime = remember ? remembered_seconds : session_seconds;
-      const { secret } = accounts.open_session(user.name, { remember, label: device_label(request.headers["user-agent"]), lifetime_in_seconds: lifetime });
+      const { secret } = accounts.open_session({ remember, label: device_label(request.headers["user-agent"]), lifetime_in_seconds: lifetime });
       reply.setCookie(cookie_name, secret, session_cookie(request, remember));
-    };
-
-    const login_name = (request: FastifyRequest) => {
-      const body = request.body as { name?: unknown } | undefined;
-      return typeof body?.name === "string" ? body.name.trim().toLowerCase() : "";
     };
 
     scope.get(routes.info, async () => ({
       app_name: accounts.app_name, password: password_sign_in, oidc: oidc === null ? null : { label: oidc.settings.label, start: routes.oidc_start },
     }));
 
-    // Tries count per name and address once the body is read, and per address whatever the name while they run or once they fail.
-    scope.post<{ Body: { name?: unknown; password?: unknown; code?: unknown; remember?: unknown; device?: unknown } }>(routes.login, {
-      config: { rateLimit: { max: tries_allowed, timeWindow: try_window, hook: "preHandler", keyGenerator: (request) => `${request.ip}\n${login_name(request)}` } },
+    // Tries count per address, both here and while they run or once they fail in the limit shared with bearer tokens.
+    scope.post<{ Body: { password?: unknown; code?: unknown; remember?: unknown; device?: unknown } }>(routes.login, {
+      config: { rateLimit: { max: tries_allowed, timeWindow: try_window, hook: "preHandler", keyGenerator: (request) => request.ip } },
     }, async (request, reply) => {
       if (!password_sign_in) {
         return reply.code(403).send({ error: oidc === null ? "Signing in with a password is off." : `Signing in with a password is off; sign in with ${oidc.settings.label}.` });
@@ -324,22 +303,22 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       if (address_wait > 0) return reply.code(429).header("retry-after", String(address_wait)).send({ error: too_many_tries_text });
       const body = request.body ?? {};
       const code = typeof body.code === "string" ? body.code : undefined;
-      const { user, needs_code, retry_after_seconds } = typeof body.password === "string"
-        ? await accounts.authenticate_async(login_name(request), body.password, code)
-        : { user: null, needs_code: false, retry_after_seconds: undefined };
-      if (user === null && !needs_code) return reply.code(401).send({ error: "Wrong name or password." });
-      // The password was right, so this try does not count against the address, and the user's own limit counts the codes.
+      const { owner, needs_code, retry_after_seconds } = typeof body.password === "string"
+        ? await accounts.authenticate_async(body.password, code)
+        : { owner: null, needs_code: false, retry_after_seconds: undefined };
+      if (owner === null && !needs_code) return reply.code(401).send({ error: "Wrong password." });
+      // The password was right, so this try does not count against the address, and the store's own limit counts the codes.
       address_tries.give_back(request.ip);
       if (retry_after_seconds !== undefined) {
         return reply.code(429).header("retry-after", String(retry_after_seconds)).send({ error: too_many_tries_text, code_needed: true });
       }
-      if (user === null) return reply.code(401).send({ error: code ? "That code does not match." : "Enter the code from your authenticator app.", code_needed: true });
+      if (owner === null) return reply.code(401).send({ error: code ? "That code does not match." : "Enter the code from your authenticator app.", code_needed: true });
       // A device, such as the phone app connecting to this daemon, gets a token of its own in place of a cookie.
       if (typeof body.device === "string" && body.device.trim() !== "") {
-        if (lacks_second_factor(user)) return reply.code(403).send({ error: "Set up a second factor on the page before signing in a device." });
-        return reply.code(201).send(accounts.create_token(user.name, { name: body.device, read_only: false, kind: "device" }));
+        if (lacks_second_factor()) return reply.code(403).send({ error: "Set up a second factor on the page before signing in a device." });
+        return reply.code(201).send(accounts.create_token({ name: body.device, read_only: false, kind: "device" }));
       }
-      start_session(request, reply, user, body.remember === true);
+      start_session(request, reply, body.remember === true);
       return reply.code(204).send();
     });
 
@@ -347,8 +326,8 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     scope.post(routes.logout, async (request, reply) => {
       const viewer = request.viewer!;
       if (viewer.declared) throw new AccountError("A token from the config cannot be revoked here; remove it from the config.", 403);
-      if (viewer.via === "session") accounts.close_session(viewer.name, viewer.credential_id!);
-      if (viewer.via === "token") accounts.delete_token(viewer.credential_id!, viewer.name);
+      if (viewer.via === "session") accounts.close_session(viewer.credential_id!);
+      if (viewer.via === "token" && viewer.credential_id !== null) accounts.delete_token(viewer.credential_id);
       reply.clearCookie(cookie_name, { path: "/" });
       return reply.code(204).send();
     });
@@ -359,33 +338,27 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
         const body: unknown = request.body;
         const path = Array.isArray(body) ? body[0] : (body as { path?: unknown } | null)?.path;
         if (typeof path !== "string" || !media_links.allows(path)) return reply.code(400).send({ error: `A media link is made for a path under ${media_links.prefixes.join(" or ")}.` });
-        return { link: `${path}?link=${media_links.sign(path, request.viewer!.name)}` };
+        return { link: `${path}?link=${media_links.sign(path)}` };
       });
     }
 
-    // Who is signed in; the page asks when it starts, which also renews a remembered cookie.
+    // How the owner is signed in; the page asks when it starts, which also renews a remembered cookie.
     scope.get(routes.me, async (request, reply) => {
       const viewer = request.viewer!;
-      if (viewer.declared) {
-        return {
-          name: viewer.name, role: viewer.role, access: viewer.access, via: viewer.via, read_only: viewer.read_only,
-          roles: accounts.roles, totp_enabled: false, source: "config", has_password: false,
-        };
-      }
-      const user = accounts.user(viewer.name)!;
+      if (viewer.declared) return { via: viewer.via, read_only: viewer.read_only, totp_enabled: false, source: "config", has_password: false };
+      const owner = accounts.owner();
       const secret = request.cookies[cookie_name];
       const session = viewer.via === "session" && secret ? accounts.session(secret) : null;
       if (session?.remember && secret) reply.setCookie(cookie_name, secret, session_cookie(request, true));
       return {
-        name: viewer.name, role: viewer.role, access: viewer.access, via: viewer.via, read_only: viewer.read_only,
-        roles: accounts.roles, totp_enabled: user.totp_enabled, source: user.source, has_password: user.has_password,
+        via: viewer.via, read_only: viewer.read_only, totp_enabled: owner.totp_enabled, source: owner.source, has_password: owner.has_password,
         scope: viewer.scope?.id ?? null, second_factor_needed: viewer.second_factor_missing === true, longest_token_days: accounts.longest_token_days,
       };
     });
 
     // ── Signing a device in from the browser ─────────────────────────────────
 
-    // A device asks to be signed in and shows a code; the user signs in on this server's page in a browser, sees the same
+    // A device asks to be signed in and shows a code; the owner signs in on this server's page in a browser, sees the same
     // code with the device's name, and approves it there, so the device never sees the password and single sign-on and
     // the second factor apply. The device then collects a token of its own, once, by the secret only it holds.
     const pending_devices = new Map<string, PendingDevice>();
@@ -405,7 +378,7 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       if (device === "") return reply.code(400).send({ error: "Name the device that is signing in." });
       forget_expired();
       if (pending_devices.size >= most_pending_devices) return reply.code(429).send({ error: too_many_tries_text });
-      const pending: PendingDevice = { poll: random_text(32), code: make_device_code(), device, expires_at: Date.now() + device_sign_in_ms, token: null, user: null };
+      const pending: PendingDevice = { poll: random_text(32), code: make_device_code(), device, expires_at: Date.now() + device_sign_in_ms, token: null };
       pending_devices.set(pending.poll, pending);
       return reply.code(201).send({ poll: pending.poll, code: pending.code, link: `/#/link-device?code=${pending.code}`, expires_at: new Date(pending.expires_at).toISOString() });
     });
@@ -416,17 +389,14 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       if (!pending) return reply.code(404).send({ error: "That sign-in ran out or was finished already; start again." });
       if (pending.token === null) return reply.code(202).send({ waiting: true });
       pending_devices.delete(pending.poll);
-      return reply.code(200).send({ token: pending.token, user: pending.user });
+      return reply.code(200).send({ token: pending.token });
     });
 
-    // Only the person at the page approves, never a token, so a token cannot sign further devices in.
-    const approver = (request: FastifyRequest): User => {
+    // Only the owner at the page approves, never a token, so a token cannot sign further devices in.
+    const approver = (request: FastifyRequest): void => {
       const viewer = request.viewer!;
       if (viewer.via !== "session" && viewer.via !== "proxy") throw new AccountError("Approve a device on the page, signed in.", 403);
-      const user = accounts.user(viewer.name);
-      if (user === null) throw new AccountError("Sign in first.", 401);
-      if (lacks_second_factor(user)) throw new AccountError("Set up a second factor on the page before signing in a device.", 403);
-      return user;
+      if (lacks_second_factor()) throw new AccountError("Set up a second factor on the page before signing in a device.", 403);
     };
 
     scope.get<{ Querystring: { code?: string } }>(routes.device_pending, async (request, reply) => {
@@ -437,11 +407,10 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     });
 
     scope.post<{ Body: { code?: unknown } }>(routes.device_approve, async (request, reply) => {
-      const user = approver(request);
+      approver(request);
       const pending = pending_by_code(request.body?.code);
       if (!pending || pending.token !== null) return reply.code(404).send({ error: "No device is waiting with that code; it may have run out." });
-      pending.token = accounts.create_token(user.name, { name: pending.device, read_only: false, kind: "device" }).token;
-      pending.user = user.name;
+      pending.token = accounts.create_token({ name: pending.device, read_only: false, kind: "device" }).token;
       return { device: pending.device };
     });
 
@@ -466,10 +435,9 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
         if (!state || state !== started_state) return fail("That sign-in was started in another browser; start again.");
         try {
           const name = (await oidc.finish(state, code)).toLowerCase();
-          const user = accounts.user(name);
-          if (user === null) return fail(`There is no ${accounts.app_name} user named '${name}'; an admin adds one first.`);
+          if (!is_owner(name)) return fail(`'${name}' is not the owner of this ${accounts.app_name}; the accounts file names who is.`);
           reply.clearCookie(oidc_cookie_name, oidc_cookie);
-          start_session(request, reply, user, remember === "1");
+          start_session(request, reply, remember === "1");
           return reply.redirect("/");
         } catch (problem) {
           return fail((problem as Error).message);
@@ -477,105 +445,57 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       });
     }
 
-    // ── Own account ──────────────────────────────────────────────────────────
+    // ── The owner's account ──────────────────────────────────────────────────
 
     scope.put<{ Body: { current?: unknown; next?: unknown } }>(`${routes.account}/password`, async (request) => {
       const viewer = request.viewer!;
-      await accounts.change_password_async(viewer.name, request.body?.current, request.body?.next);
-      accounts.close_sessions(viewer.name, viewer.via === "session" ? viewer.credential_id : null);
+      await accounts.change_password_async(request.body?.current, request.body?.next);
+      accounts.close_sessions(viewer.via === "session" ? viewer.credential_id : null);
       return { ok: true };
     });
 
-    scope.post(`${routes.account}/totp/start`, async (request) => accounts.start_totp(request.viewer!.name));
+    scope.post(`${routes.account}/totp/start`, async () => accounts.start_totp());
 
     scope.post<{ Body: { code?: unknown } }>(`${routes.account}/totp/confirm`, async (request) =>
-      ({ recovery_codes: accounts.confirm_totp(request.viewer!.name, request.body?.code) }));
+      ({ recovery_codes: accounts.confirm_totp(request.body?.code) }));
 
     scope.post<{ Body: { code?: unknown } }>(`${routes.account}/totp/disable`, async (request) => {
-      accounts.disable_totp(request.viewer!.name, request.body?.code);
+      accounts.disable_totp(request.body?.code);
       return { ok: true };
     });
 
     scope.get(`${routes.account}/sessions`, async (request) => {
       const viewer = request.viewer!;
-      return accounts.sessions(viewer.name).map((session) => ({ ...session, current: viewer.via === "session" && session.id === viewer.credential_id }));
+      return accounts.sessions().map((session) => ({ ...session, current: viewer.via === "session" && session.id === viewer.credential_id }));
     });
 
     scope.delete<{ Params: { id: string } }>(`${routes.account}/sessions/:id`, async (request, reply) => {
-      accounts.close_session(request.viewer!.name, Number(request.params.id));
+      accounts.close_session(Number(request.params.id));
       return reply.code(204).send();
     });
 
     // Signs out everywhere else.
     scope.delete(`${routes.account}/sessions`, async (request, reply) => {
       const viewer = request.viewer!;
-      accounts.close_sessions(viewer.name, viewer.via === "session" ? viewer.credential_id : null);
+      accounts.close_sessions(viewer.via === "session" ? viewer.credential_id : null);
       return reply.code(204).send();
     });
 
-    scope.get(`${routes.account}/tokens`, async (request) => accounts.tokens(request.viewer!.name));
+    scope.get(`${routes.account}/tokens`, async () => accounts.tokens());
 
     scope.get(`${routes.account}/token_scopes`, async () => accounts.token_scopes);
 
     scope.post<{ Body: { name?: unknown; read_only?: unknown; scope?: unknown; days?: unknown } }>(`${routes.account}/tokens`, async (request, reply) => {
       const body = request.body;
-      return reply.code(201).send(accounts.create_token(request.viewer!.name, { name: body?.name, read_only: body?.read_only, scope: body?.scope, days: body?.days }));
+      return reply.code(201).send(accounts.create_token({ name: body?.name, read_only: body?.read_only, scope: body?.scope, days: body?.days }));
     });
 
     scope.delete<{ Params: { id: string } }>(`${routes.account}/tokens/:id`, async (request, reply) => {
-      accounts.delete_token(Number(request.params.id), request.viewer!.name);
+      accounts.delete_token(Number(request.params.id));
       return reply.code(204).send();
     });
 
     if (prefs !== null) register_account_pref_routes(scope, accounts, prefs, routes.prefs);
-
-    // ── Users and tokens ─────────────────────────────────────────────────────
-
-    scope.get(routes.users, async () => accounts.users());
-
-    scope.post<{ Body: Record<string, unknown> }>(routes.users, async (request, reply) => {
-      const body = request.body ?? {};
-      const user = await accounts.create_user_async({ name: body.name, role: body.role, access: body.access, password: body.password });
-      request.log.info(`${request.viewer!.name} added the user ${user.name} as ${user.role}`);
-      return reply.code(201).send(user);
-    });
-
-    // A change to someone's role, access or password signs them out everywhere.
-    scope.put<{ Params: { name: string }; Body: Record<string, unknown> }>(`${routes.users}/:name`, async (request) => {
-      const body = request.body ?? {};
-      const user = await accounts.update_user_async(request.params.name, { role: body.role, access: body.access, password: body.password });
-      accounts.close_sessions(user.name);
-      request.log.info(`${request.viewer!.name} changed the user ${user.name}`);
-      return user;
-    });
-
-    scope.delete<{ Params: { name: string } }>(`${routes.users}/:name`, async (request, reply) => {
-      if (request.params.name === request.viewer!.name) throw new AccountError("You cannot remove yourself.", 403);
-      accounts.delete_user(request.params.name);
-      request.log.info(`${request.viewer!.name} removed the user ${request.params.name}`);
-      return reply.code(204).send();
-    });
-
-    scope.post<{ Params: { name: string } }>(`${routes.users}/:name/totp/reset`, async (request) => {
-      if (accounts.user(request.params.name) === null) throw new AccountError(`No user named '${request.params.name}'.`, 404);
-      accounts.reset_totp(request.params.name);
-      request.log.info(`${request.viewer!.name} reset the second factor of ${request.params.name}`);
-      return { ok: true };
-    });
-
-    scope.delete<{ Params: { name: string } }>(`${routes.users}/:name/sessions`, async (request, reply) => {
-      if (accounts.user(request.params.name) === null) throw new AccountError(`No user named '${request.params.name}'.`, 404);
-      accounts.close_sessions(request.params.name);
-      request.log.info(`${request.viewer!.name} signed ${request.params.name} out everywhere`);
-      return reply.code(204).send();
-    });
-
-    scope.get(routes.tokens, async () => accounts.tokens());
-
-    scope.delete<{ Params: { id: string } }>(`${routes.tokens}/:id`, async (request, reply) => {
-      accounts.delete_token(Number(request.params.id));
-      return reply.code(204).send();
-    });
   });
 }
 
@@ -591,7 +511,6 @@ interface PendingDevice {
   device: string;
   expires_at: number;
   token: string | null;
-  user: string | null;
 }
 
 const device_sign_in_ms = 10 * 60_000;
@@ -614,17 +533,9 @@ export function normalise_device_code(typed: string): string {
   return letters.length === 8 ? `${letters.slice(0, 4)}-${letters.slice(4)}` : "";
 }
 
-function as_viewer(user: User, via: Viewer["via"], read_only: boolean, credential_id: number | null): Viewer {
-  return { name: user.name, role: user.role, access: user.access, via, read_only, credential_id };
-}
-
 // A proxy that ends TLS says so in a header, and the cookie is then kept to secure connections.
 function is_secure(request: FastifyRequest): boolean {
   return request.headers["x-forwarded-proto"] === "https" || "encrypted" in request.raw.socket;
-}
-
-function article(word: string): string {
-  return /^[aeiou]/i.test(word) ? "an" : "a";
 }
 
 // The browser and system a user agent names, such as "Firefox on Linux", for the list of sessions.

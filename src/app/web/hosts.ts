@@ -125,6 +125,8 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     calls: bridges.calls.web_rpc((method, args) => post_call(call_path, method, args)) as PageApi["calls"],
     // The server's own sync peer and backups, which only an admin reaches; an app whose server is the only copy has no peer.
     device: app.sync === false ? null : bridges.device.web_rpc((method, args) => post_call(device_path, method, args)),
+    // The headless daemon's "Let other devices connect" and its port.
+    ...(app.sync === false ? {} : { peer_listening: bridges.peer_listening.web_rpc((method, args) => post_call("api/peer_listening/", method, args)) as PeerListeningClient }),
     backups: bridges.backups.web_rpc((method, args) => post_call(backups_path, method, args)),
     ...(app.synced_files ? { file_src: async (name: string) => `api/files/${encodeURIComponent(name)}` } : {}),
     // The browser's own sign-in goes with the element's request, so the path plays as it is, from the page's base.

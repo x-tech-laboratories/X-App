@@ -1,14 +1,14 @@
-// The `hash-password` command: adds a user to the accounts file, or changes their password. Asks for the password at a
+// The `hash-password` command: sets the owner's password in the accounts file, replacing what it held. Asks for the password at a
 // terminal, or reads it from stdin, so it never lands in argv or shell history.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { text } from "node:stream/consumers";
 
 import password from "@inquirer/password";
 
-import { account_name_pattern, hash_password, set_account } from "./passwords.ts";
+import { account_name_pattern, hash_password, owner_password_text } from "./passwords.ts";
 
 // ── Asking ───────────────────────────────────────────────────────────────────
 
@@ -32,12 +32,13 @@ async function read_password(): Promise<string> {
 
 // ── Command ──────────────────────────────────────────────────────────────────
 
-// Runs the command with `<name> [file]` from argv; `variable` is the environment variable the app reads the file from.
+// Runs the command with `[file]`, or `<name> <file>` to name the owner as single sign-on or a trusted proxy names them,
+// from argv; `variable` is the environment variable the app reads the file from.
 export async function hash_password_command(variable: string, argv: string[] = process.argv.slice(2)): Promise<void> {
-  const name = argv[0] ?? "";
-  const file_path = argv[1] ?? "password.hash";
-  if (!account_name_pattern.test(name)) {
-    console.error("Usage: npm run hash-password -- <name> [file], the name of lowercase letters, digits, '.', '_' and '-'.");
+  const name = argv.length >= 2 ? argv[0]! : null;
+  const file_path = (argv.length >= 2 ? argv[1] : argv[0]) ?? "password.hash";
+  if (name !== null && !account_name_pattern.test(name)) {
+    console.error("Usage: npm run hash-password -- [name] [file], the name of lowercase letters, digits, '.', '_' and '-'.");
     process.exit(1);
   }
 
@@ -47,7 +48,6 @@ export async function hash_password_command(variable: string, argv: string[] = p
     process.exit(1);
   }
 
-  const existing = existsSync(file_path) ? readFileSync(file_path, "utf8") : "";
-  writeFileSync(file_path, set_account(existing, name, hash_password(password)), { mode: 0o600 });
-  console.error(`Set ${name}'s password in ${file_path}; point ${variable} at it.`);
+  writeFileSync(file_path, owner_password_text(hash_password(password), name), { mode: 0o600 });
+  console.error(`Set the owner's password in ${file_path}; point ${variable} at it.`);
 }

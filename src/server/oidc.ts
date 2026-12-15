@@ -17,7 +17,7 @@ export interface OidcSettings {
   redirect_url: string;
   // What the sign-in button says, such as the provider's name.
   label: string;
-  // The claim holding the app's user name.
+  // The claim holding the name of whoever signed in, which must be the owner's as the accounts file names them.
   username_claim: string;
 }
 

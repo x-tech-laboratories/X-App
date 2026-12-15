@@ -1,6 +1,7 @@
 // Tokens declared in an app's config rather than made on its account page, so a scraper's or a script's token can live
 // in a NixOS config. Each entry names its client, gives the token's sha256 (or a file holding the token), and takes a
-// scope the app maps onto a role, read-only or not; a scope may also be limited, such as to a few of the app's items.
+// scope the app defines: whether it signs in as the owner's program, read-only or not, or is only checked by the app's
+// own routes; a scope may also be limited, such as to a few of the app's items.
 // Only the digest is kept, and a presented token is checked against every one in constant time.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
@@ -15,15 +16,16 @@ export interface DeclaredToken {
   // The sha256 of the token, in hex.
   digest: string;
   scope: string;
-  // The role it acts with, or null when it signs nothing in and only the app's own checks use it, such as a push route's.
-  role: string | null;
+  // Whether it signs in as one of the owner's programs; false when only the app's own checks use it, such as a push route's.
+  signs_in: boolean;
   read_only: boolean;
-  // The items it is limited to, or null for all of them.
+  // The items it is limited to, or null for all of them, which the app's own routes check through `viewer.declared`.
   limited_to: string[] | null;
 }
 
 export interface ScopeSpec {
-  role: string | null;
+  // Whether a token of this scope signs in; false for one only the app's own routes check.
+  signs_in: boolean;
   read_only: boolean;
   // Whether entries of this scope may list items they are limited to.
   limitable?: boolean;
@@ -136,7 +138,7 @@ function read_entry(entry: unknown, names: Set<string>, digests: Set<string>, op
   }
   names.add(name);
   digests.add(digest);
-  return { name, digest, scope, role: spec.role, read_only: spec.read_only, limited_to: limits_of(fields, name, spec, options) };
+  return { name, digest, scope, signs_in: spec.signs_in, read_only: spec.read_only, limited_to: limits_of(fields, name, spec, options) };
 }
 
 // The digest from whichever of `token_hash`, `token_file` or `token` the entry sets.

@@ -6,7 +6,7 @@ import { migrate, type SqlDatabase } from "../src/sql.ts";
 import { create_sync_engine } from "../src/sync_engine.ts";
 import { put_file, type SyncFileStore } from "../src/sync_files.ts";
 import { create_sync_peer, normalise_address, schema_problem, sync_device_methods, type SyncPeer, type SyncPeerOptions } from "../src/sync_peer.ts";
-import { peer_device_header, peer_key_header, server_address, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
+import { peer_device_header, peer_key_header, server_address, addresses_for_entry, known_from, read_typed_address, type DeviceAddresses, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
 import { encode_pairing_offer, open_sealed, seal } from "../src/sync_seal.ts";
 
 // ── Devices ──────────────────────────────────────────────────────────────────
@@ -24,7 +24,13 @@ function memory_storage(back_up = vi.fn()): PeerStorage & Required<Pick<PeerStor
   let identity: PeerIdentity | null = null;
   let peers: PeerRecord[] = [];
   let server: SavedServer | null = null;
+  let name: string | null = null;
+  let book: Record<string, DeviceAddresses> = {};
   return {
+    read_device_addresses: () => book,
+    write_device_addresses: (written) => void (book = written),
+    read_name: () => name,
+    write_name: (written) => void (name = written),
     read_server: () => server,
     write_server: (written) => void (server = written),
     read_identity: () => identity,
@@ -584,5 +590,303 @@ describe("linking a device with matching codes", () => {
     await expect(phone.peer.start_linking("https://other.lan:3920")).rejects.toThrow("not this app");
     await expect(phone.peer.start_linking("https://nowhere.lan:3920")).rejects.toThrow("nothing answers");
     void other;
+  });
+});
+
+describe("a device's name and kind", () => {
+  it("keeps the name the user gave it, says it at the hello path, and passes it on to the group with its kind", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { device_kind: "computer" });
+    const laptop = device(network, "Laptop", null, { device_kind: "phone" });
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    expect(desktop.peer.get_status().peers).toMatchObject([{ name: "Laptop", kind: "phone" }]);
+    expect(laptop.peer.get_status()).toMatchObject({ kind: "phone", peers: [{ name: "Desktop", kind: "computer" }] });
+
+    expect(() => laptop.peer.rename_device("   ")).toThrow("Enter a name");
+    expect(laptop.peer.rename_device("  Kitchen tablet ").name).toBe("Kitchen tablet");
+    expect(laptop.storage.read_name!()).toBe("Kitchen tablet");
+    expect(laptop.peer.hello()).toMatchObject({ name: "Kitchen tablet", kind: "phone" });
+    await laptop.peer.sync_now();
+    expect(desktop.peer.get_status().peers).toMatchObject([{ name: "Kitchen tablet", kind: "phone" }]);
+
+    // The name outlives the app: a peer started again on the same storage keeps it.
+    const again = create_sync_peer({ app: "x-test", engine, database: () => laptop.database, storage: laptop.storage, device_name: "Laptop", fetch: network.fetch });
+    expect(again.get_status().name).toBe("Kitchen tablet");
+  });
+
+  it("drops a kind it does not know from another device's entry", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { device_kind: "toaster" as never });
+    const laptop = device(network, "Laptop", null);
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    expect(laptop.peer.get_status().peers[0]).not.toHaveProperty("kind");
+  });
+});
+
+describe("devices found on the network", () => {
+  // Answers hello calls to each device's libp2p address, as the node would; a device is reached by its peer ID.
+  function peer_network(devices: Map<string, SyncPeer>, asked: string[]): SyncPeerOptions["peer_fetch"] {
+    return async (address, path) => {
+      asked.push(address);
+      const target = devices.get(address.split("/p2p/").at(-1)!);
+      if (!target) throw new Error("dial failed");
+      if (path !== "sync/peer/hello") throw new Error(`unexpected ${path}`);
+      return new Response(JSON.stringify(target.hello()), { status: 200 });
+    };
+  }
+
+  it("lists the app's devices found outside the group by the name they give, and not the group's own", async () => {
+    const network = new Network();
+    const by_id = new Map<string, SyncPeer>();
+    const asked: string[] = [];
+    const extra = { peer_fetch: peer_network(by_id, asked), found_name_ms: 60_000 };
+    const laptop = device(network, "Laptop", "https://laptop.lan:3920/", extra);
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { ...extra, device_kind: "computer" });
+    const server = device(network, "Home server", null, { ...extra, device_kind: "always_on" });
+    const other = device(network, "Other app", null, { ...extra, app: "x-other" });
+    by_id.set("12D3KooWDesk", desktop.peer);
+    by_id.set("12D3KooWServ", server.peer);
+    by_id.set("12D3KooWOther", other.peer);
+    const desk_address = "/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk";
+
+    laptop.peer.found_peer([desk_address, "/ip4/192.168.1.5/udp/23928/webrtc-direct/p2p/12D3KooWDesk"]);
+    laptop.peer.found_peer(["/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ"]);
+    laptop.peer.found_peer(["/ip4/192.168.1.11/tcp/23928/p2p/12D3KooWOther"]);
+    laptop.peer.found_peer(["/ip4/192.168.1.12/tcp/23928/p2p/12D3KooWGone"]);
+    await vi.waitFor(() => expect(sync_device_methods(laptop.peer).list_found_devices()).toHaveLength(2));
+    expect(laptop.peer.list_found_devices()).toEqual([
+      { device: desktop.peer.device, name: "Desktop", kind: "computer", address: desk_address },
+      { device: server.peer.device, name: "Home server", kind: "always_on", address: "/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ" },
+    ]);
+
+    // Found again soon after, a device's name is not asked for again.
+    laptop.peer.found_peer([desk_address]);
+    expect(asked.filter((address) => address === desk_address)).toHaveLength(1);
+
+    // Once in the group, it is no longer offered.
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    expect(laptop.peer.list_found_devices().map((found) => found.name)).toEqual(["Home server"]);
+  });
+
+  it("finds a member linked over https again once it only answers over libp2p, as after the upgrade", async () => {
+    const network = new Network();
+    const by_id = new Map<string, SyncPeer>();
+    const peer_fetch = async (address: string, path: string, init: RequestInit) => {
+      const target = by_id.get(address.split("/p2p/").at(-1)!);
+      if (!target) throw new Error("dial failed");
+      if (path === "sync/peer/hello") return new Response(JSON.stringify(target.hello()), { status: 200 });
+      const headers = init.headers as Record<string, string>;
+      const reply = await target.answer({ device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init.body as Uint8Array) });
+      return new Response(reply.body as BodyInit, { status: reply.status });
+    };
+    const laptop = device(network, "Laptop", "https://laptop.lan:3920/", { peer_fetch });
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { peer_fetch });
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    // The desktop now answers only on its libp2p address, which the laptop's saved record doesn't hold.
+    network.down.add("https://desktop.lan:3920");
+    by_id.set("12D3KooWDesk", desktop.peer);
+    desktop.database.prepare("INSERT INTO covers VALUES ('c9', 'after-upgrade')").run();
+    laptop.peer.found_peer(["/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk"]);
+    await vi.waitFor(async () => {
+      await laptop.peer.sync_now();
+      expect(laptop.database.prepare("SELECT file FROM covers WHERE id = 'c9'").all()).toEqual([{ file: "after-upgrade" }]);
+    }, { interval: 20 });
+    expect(laptop.peer.list_found_devices()).toEqual([]);
+  });
+
+  it("stops offering a device not found again for a while", async () => {
+    const network = new Network();
+    const by_id = new Map<string, SyncPeer>();
+    const laptop = device(network, "Laptop", null, { peer_fetch: peer_network(by_id, []), found_device_ms: 300 });
+    const desktop = device(network, "Desktop", null);
+    by_id.set("12D3KooWDesk", desktop.peer);
+    laptop.peer.found_peer(["/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk"]);
+    await vi.waitFor(() => expect(laptop.peer.list_found_devices()).toHaveLength(1), { interval: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(laptop.peer.list_found_devices()).toEqual([]);
+  });
+});
+
+describe("inviting a device to link", () => {
+  async function settle(...devices: Device[]): Promise<void> {
+    for (let round = 0; round < 3; round++) {
+      for (const each of devices) await each.peer.sync_now();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  }
+
+  async function group_of_two(network: Network, extra: Partial<SyncPeerOptions> = {}) {
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { link_poll_ms: 5, ...extra });
+    const laptop = device(network, "Laptop", null, { link_poll_ms: 5 });
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    return { desktop, laptop };
+  }
+
+  it("lets a device of a group invite one outside it, which links back and joins the group once both accept", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await group_of_two(network);
+    const phone = device(network, "Phone", "https://phone.lan:3920/", { link_poll_ms: 5, device_kind: "phone" });
+
+    const sent = await sync_device_methods(desktop.peer).invite_device("https://phone.lan:3920");
+    expect(sent.invites).toMatchObject([{ role: "sent", name: "Phone", kind: "phone" }]);
+    const [received] = phone.peer.get_status().invites!;
+    expect(received).toMatchObject({ role: "received", name: "Desktop" });
+    // The invite grants nothing: the phone is in no group, and the desktop's group has not changed.
+    expect(phone.peer.get_status().peers).toEqual([]);
+    expect(desktop.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Laptop"]);
+
+    const asking = await phone.peer.answer_invite(received!.id, true);
+    expect(asking.invites).toEqual([]);
+    expect(asking.links).toMatchObject([{ role: "new", name: "Desktop", state: "waiting" }]);
+    // The request came back, so the desktop shows it as any other, and no longer waits on the invite.
+    const request = desktop.peer.get_status().links![0]!;
+    expect(request).toMatchObject({ role: "linked", name: "Phone", state: "waiting" });
+    expect(desktop.peer.get_status().invites).toEqual([]);
+
+    desktop.peer.answer_link(request.id);
+    await vi.waitFor(() => expect(phone.peer.get_status().links![0]!.code).not.toBeNull());
+    expect(phone.peer.get_status().links![0]!.code).toEqual(desktop.peer.get_status().links![0]!.code);
+    phone.peer.accept_link(request.id);
+    desktop.peer.accept_link(request.id);
+    await vi.waitFor(async () => {
+      await settle(laptop, desktop);
+      expect(phone.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Laptop"]);
+      expect(laptop.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Phone"]);
+    });
+  });
+
+  it("is refused by a device in a group of its own, in plain words on the side inviting", async () => {
+    const network = new Network();
+    const { desktop } = await group_of_two(network);
+    const phone = device(network, "Phone", "https://phone.lan:3920/");
+    const tablet = device(network, "Tablet", null);
+    await tablet.peer.pair_device(phone.peer.create_pairing_code().code);
+
+    await expect(desktop.peer.invite_device("https://phone.lan:3920")).rejects.toThrow("Phone is linked with other devices of its own. Remove its devices on it first, then invite it again.");
+    expect(phone.peer.get_status().invites).toEqual([]);
+    expect(desktop.peer.get_status().invites).toEqual([]);
+  });
+
+  it("lets an invite run out, and either side take it back", async () => {
+    const network = new Network();
+    const { desktop } = await group_of_two(network, { link_ms: 300, invite_gap_ms: 0 });
+    const phone = device(network, "Phone", "https://phone.lan:3920/", { link_ms: 300, invite_gap_ms: 0 });
+
+    await desktop.peer.invite_device("https://phone.lan:3920");
+    expect(phone.peer.get_status().invites).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(phone.peer.get_status().invites).toEqual([]);
+    expect(desktop.peer.get_status().invites).toEqual([]);
+    await expect(phone.peer.answer_invite("gone", true)).rejects.toThrow("ran out");
+
+    const { invites } = await desktop.peer.invite_device("https://phone.lan:3920");
+    await phone.peer.answer_invite(phone.peer.get_status().invites![0]!.id, false);
+    await vi.waitFor(() => expect(desktop.peer.get_status().invites).toEqual([]));
+    void invites;
+
+    const again = await desktop.peer.invite_device("https://phone.lan:3920");
+    await desktop.peer.answer_invite(again.invites![0]!.id, false);
+    await vi.waitFor(() => expect(phone.peer.get_status().invites).toEqual([]));
+  });
+
+  it("takes one invite at a time from the same device, refusing more until a minute has passed", async () => {
+    const network = new Network();
+    const { desktop } = await group_of_two(network);
+    const phone = device(network, "Phone", "https://phone.lan:3920/");
+
+    await desktop.peer.invite_device("https://phone.lan:3920");
+    await expect(desktop.peer.invite_device("https://phone.lan:3920")).rejects.toThrow("invited by this device a moment ago");
+    expect(phone.peer.get_status().invites).toHaveLength(1);
+    expect(desktop.peer.get_status().invites).toHaveLength(1);
+  });
+});
+
+describe("a device's addresses, tried in order", () => {
+  // Carries calls to a libp2p address to the device answering at its host, as a node would; every address dialled is
+  // noted, and a host not in the map does not answer.
+  function wire(hosts: Map<string, SyncPeer>, dialled: string[]): SyncPeerOptions["peer_fetch"] {
+    return async (address, path, init) => {
+      dialled.push(address);
+      const device = hosts.get(address.split("/")[2]!);
+      if (!device) throw new Error("dial failed");
+      if (path.endsWith("sync/peer/hello")) return new Response(JSON.stringify(device.hello()), { status: 200 });
+      const headers = init.headers as Record<string, string>;
+      const reply = await device.answer({ device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init.body as Uint8Array) });
+      return new Response(reply.body as BodyInit, { status: reply.status });
+    };
+  }
+
+  const desk_id = "12D3KooWDesk";
+
+  async function pair_over_wire() {
+    const network = new Network();
+    const hosts = new Map<string, SyncPeer>();
+    const dialled: string[] = [];
+    const peer_fetch = wire(hosts, dialled);
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { addresses: () => [`/ip4/10.0.0.5/tcp/23928/p2p/${desk_id}`], peer_fetch });
+    const laptop = device(network, "Laptop", null, { peer_fetch, sync_port: 23928 });
+    hosts.set("10.0.0.5", desktop.peer);
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    dialled.length = 0;
+    return { network, hosts, dialled, desktop, laptop };
+  }
+
+  it("tries the user's addresses first, in order, then the ones found, and says which one answered", async () => {
+    const { hosts, dialled, desktop, laptop } = await pair_over_wire();
+    hosts.set("192.168.1.10", desktop.peer);
+    const status = sync_device_methods(laptop.peer).set_device_addresses(desktop.peer.device, ["192.168.1.9", "192.168.1.10:24000", "home.example.org"], true);
+    expect(status.peers[0]).toMatchObject({ address_list: ["192.168.1.9", "192.168.1.10:24000", "home.example.org"], find_automatically: true, reached: null });
+
+    await laptop.peer.sync_now();
+    expect(dialled.slice(0, 2)).toEqual([`/ip4/192.168.1.9/tcp/23928/p2p/${desk_id}`, `/ip4/192.168.1.10/tcp/24000/p2p/${desk_id}`]);
+    expect(laptop.peer.get_status().peers[0]).toMatchObject({ state: "idle", reached: { address: `/ip4/192.168.1.10/tcp/24000/p2p/${desk_id}`, rank: 1 } });
+
+    // When none of them answers, it is found automatically, after them.
+    hosts.delete("192.168.1.10");
+    dialled.length = 0;
+    await laptop.peer.sync_now();
+    expect(dialled.slice(0, 4)).toEqual([
+      `/ip4/192.168.1.9/tcp/23928/p2p/${desk_id}`, `/ip4/192.168.1.10/tcp/24000/p2p/${desk_id}`, `/dns/home.example.org/tcp/23928/p2p/${desk_id}`, `/ip4/10.0.0.5/tcp/23928/p2p/${desk_id}`,
+    ]);
+    expect(laptop.peer.get_status().peers[0]).toMatchObject({ state: "idle", reached: { address: `/ip4/10.0.0.5/tcp/23928/p2p/${desk_id}`, rank: null } });
+  });
+
+  it("tries only the user's addresses once finding it automatically is off, and keeps them on this device", async () => {
+    const { dialled, desktop, laptop } = await pair_over_wire();
+    laptop.peer.set_device_addresses(desktop.peer.device, ["192.168.1.9"], false);
+    await laptop.peer.sync_now();
+    expect(dialled).toEqual([`/ip4/192.168.1.9/tcp/23928/p2p/${desk_id}`]);
+    expect(laptop.peer.get_status().peers[0]!.state).toBe("offline");
+    expect(() => laptop.peer.set_device_addresses(desktop.peer.device, [], false)).toThrow("Add an address, or let it be found automatically.");
+
+    // The list outlives the app, and never travels to the other device.
+    expect(laptop.storage.read_device_addresses!()).toEqual({ [desktop.peer.device]: { addresses: ["192.168.1.9"], find_automatically: false } });
+    const again = create_sync_peer({ app: "x-test", engine, database: () => laptop.database, storage: laptop.storage, device_name: "Laptop" });
+    expect(again.get_status().peers[0]).toMatchObject({ address_list: ["192.168.1.9"], find_automatically: false });
+    expect(JSON.stringify(desktop.storage.read_peers())).not.toContain("192.168.1.9");
+  });
+
+  it("refuses an entry that is not an address, in plain words", async () => {
+    const { desktop, laptop } = await pair_over_wire();
+    expect(() => laptop.peer.set_device_addresses(desktop.peer.device, ["192.168.1.300"], true)).toThrow("192.168.1.300 isn't an IP address: each of its four numbers goes up to 255.");
+    expect(() => read_typed_address("192.168.1")).toThrow("it has four numbers parted by dots");
+    expect(() => read_typed_address("home.example.org:99999")).toThrow("a port is a number from 1 to 65535");
+    expect(() => read_typed_address("https://home.example.org")).toThrow("without https://");
+    expect(() => read_typed_address("home_server")).toThrow("isn't a name a device can have");
+    expect(() => read_typed_address("/ip4/1.2.3.4")).toThrow("isn't a libp2p address");
+    expect(() => laptop.peer.set_device_addresses(desktop.peer.device, ["/ip4/1.2.3.4/tcp/1/p2p/12D3KooWOther"], true)).toThrow("another device's network ID");
+    expect(() => laptop.peer.set_device_addresses("NOPE", ["1.2.3.4"], true)).toThrow("isn't one of your devices");
+  });
+
+  it("reads every kind of entry, adding the peer ID, and a WebRTC-Direct address where a phone needs one", () => {
+    const known = known_from([`/ip4/10.0.0.5/udp/23928/webrtc-direct/certhash/uEiHash/p2p/${desk_id}`]);
+    expect(known).toEqual({ peer_id: desk_id, port: 23928, certhash: "uEiHash" });
+    expect(addresses_for_entry("192.168.1.10", known, 23928)).toEqual([`/ip4/192.168.1.10/tcp/23928/p2p/${desk_id}`, `/ip4/192.168.1.10/udp/23928/webrtc-direct/certhash/uEiHash/p2p/${desk_id}`]);
+    expect(addresses_for_entry("[fd00::5]:24000", known, 23928)[0]).toBe(`/ip6/fd00::5/tcp/24000/p2p/${desk_id}`);
+    expect(addresses_for_entry("Home.Example.org:24000", known, 23928)).toEqual([`/dns/home.example.org/tcp/24000/p2p/${desk_id}`]);
+    expect(addresses_for_entry("/ip4/192.168.1.11/tcp/23928", known, 23928)).toEqual([`/ip4/192.168.1.11/tcp/23928/p2p/${desk_id}`]);
+    expect(read_typed_address("192.168.1.10").kind).toBe("ip");
+    expect(() => addresses_for_entry("192.168.1.10", known_from(["https://desktop.lan/"]), 23928)).toThrow("network ID isn't known yet");
   });
 });

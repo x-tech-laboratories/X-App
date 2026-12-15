@@ -23,7 +23,7 @@ import { create_settings_store, read_setting, settings_of, write_setting, type S
 import { in_transaction, migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { create_sync_engine, type SyncedTable } from "../sync_engine.ts";
 import { backup_method_names } from "../backups.ts";
-import { peer_listening_method_names, sync_device_method_names, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
+import { is_sync_port, peer_listening_method_names, sync_device_method_names, sync_port_range, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
 import { remote_access_method_names, type RemoteAccessMethods } from "../remote_access_protocol.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { OutsideSites } from "./outside_fetch.ts";
@@ -79,12 +79,10 @@ export interface HostTable<Methods = Record<string, (...args: never[]) => unknow
   api: ApiSpec<Methods>;
   // The hosts that answer it.
   hosts: readonly HostKind[];
-  // Who reaches it from the network or MCP: the top role alone ("admin", the default), anyone signed in ("any"), or
-  // nobody, so only this computer's own window reaches it over the daemon's socket ("none").
+  // Who reaches it from the network or MCP: the owner, which anyone signed in is ("admin", the default, or "any", the
+  // same since an install has one owner), or nobody, so only this computer's own window reaches it over the daemon's
+  // socket ("none").
   network?: "admin" | "any" | "none";
-  // The role a call needs from the network or MCP beyond the table's own reach, such as an operator's for the calls that
-  // change something; any role the table's reach allows unless it names one.
-  needs?: (method: string) => string | null | undefined;
   // Answered by the app's own REST routes rather than by its services: each call's spec names its route, such as
   // "GET /api/hosts/:name", which runs as the caller with their own sign-in, a GET only reading.
   routes?: boolean;
@@ -191,7 +189,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // Tables of calls the hosts answer themselves, by name, such as "stages" for /api/stages/<call>.
   host_tables?: Readonly<Record<string, HostTable>>;
   // The desktop daemon's "Let other devices connect": its calls, and its host tables but those kept to this computer,
-  // served on its own address behind a sign-in for the admins this computer adds.
+  // served on its own address behind the owner's password, which this computer sets.
   remote_access?: boolean;
   // "portal" makes the desktop app a window onto a server chosen under Connections, running no daemon and keeping no
   // data, such as for an app whose one server holds everything; it keeps its own copy in a daemon unless set.
@@ -199,12 +197,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // "portal" makes the phone a window onto a daemon or server chosen under Connections, keeping no data of its own,
   // such as for an app whose work needs a computer; a phone keeps its own synced copy unless set.
   phone?: "device" | "portal";
-  // The accounts' roles from least to most able, the last managing users; ["user", "admin"] unless set.
-  roles?: readonly string[];
-  // Checks what a user's access holds when an admin sets it, such as a list of the jobs they may see, answering it as
-  // kept or throwing an Error, which the server refuses as an account error; only null, for everything, unless set.
-  check_access?: (value: unknown) => unknown;
-  // The preferences each signed-in user keeps on the server, such as their dashboards, each key with its check, as
+  // The preferences the owner keeps on the server, such as their dashboards, each key with its check, as
   // server/account_prefs reads them; none unless set.
   account_prefs?: AccountPrefsOptions;
   // False for an app whose one server is the only copy of its data, such as one watching other machines: the server
@@ -273,7 +266,7 @@ export interface AppBridges<Methods extends Record<keyof Methods, (...args: neve
   connections: Bridge<ConnectionMethods>;
   local_mcp: Bridge<LocalMcpMethods>;
   events: EventsBridge<AppEvents>;
-  // What the host the page works on lets it reach: whether it is an admin there, and which host tables it answers.
+  // What the host the page works on lets it reach: whether it is the owner there, and which host tables it answers.
   host: Bridge<HostAbilityMethods>;
   remote_access: Bridge<RemoteAccessMethods>;
   // The page's requests to its own server's routes, sent on by the main process with this device's token.
@@ -286,6 +279,11 @@ export interface AppBridges<Methods extends Record<keyof Methods, (...args: neve
 
 export function define_app<const Features extends readonly Feature[]>(options: AppOptions<Features>) {
   type Methods = AppMethods<Features>;
+
+  // A daemon's sync listens on the app's peer port unless its user picks another, so the default sits in the range.
+  if (!is_sync_port(options.ports.peer)) {
+    throw new Error(`${options.name}'s sync port ${options.ports.peer} must be from ${sync_port_range.lowest} to ${sync_port_range.highest}.`);
+  }
 
   // ── Settings ─────────────────────────────────────────────────────────
 
@@ -485,11 +483,11 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   const prefix = options.id.replaceAll("-", "_");
   const bridges: AppBridges<Methods> = {
     calls: define_bridge<Methods>(prefix, method_names as never),
-    // Sync with the paired devices: this device's own, or in a browser the server's, which only an admin reaches.
+    // Sync with the paired devices: this device's own, or in a browser the server's, which the owner signed in there reaches.
     device: define_bridge<SyncDeviceMethods>(`${prefix}_device`, sync_device_method_names),
     // Whether other devices may reach this computer's sync, and on which port.
     peer_listening: define_bridge<PeerListeningMethods>(`${prefix}_peer_listening`, peer_listening_method_names),
-    // Backups of this device's data, or in a browser, of the server's, which only an admin reaches.
+    // Backups of this device's data, or in a browser, of the server's, which the owner signed in there reaches.
     backups: define_bridge<BackupMethods>(`${prefix}_backups`, backup_method_names),
     // Server certificates the user chose to trust, such as a home sync server's self-signed one.
     certificates: define_bridge<CertificateMethods>(`${prefix}_certificates`, certificate_method_names),

@@ -5,6 +5,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { execFileSync } from "node:child_process";
+import { request } from "node:https";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -49,4 +50,24 @@ export function self_signed_certificate(): { certificate_file: string; key_file:
   const key_file = join(folder, "server.key");
   execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", key_file, "-out", certificate_file, "-days", "30", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], { stdio: "ignore" });
   return { certificate_file, key_file };
+}
+
+// ── Daemons' own certificates ────────────────────────────────────────────────
+
+// A fetch for a daemon on this machine that serves its web UI with a certificate it made itself, as a browser does once
+// the user trusted it; only for tests, as it checks no certificate at all.
+export function fetch_own_daemon(url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const sent = request(url, { method: init.method ?? "GET", headers: init.headers ?? {}, rejectUnauthorized: false }, (reply) => {
+      const chunks: Buffer[] = [];
+      reply.on("data", (chunk: Buffer) => chunks.push(chunk));
+      reply.on("end", () => {
+        const body = Buffer.concat(chunks);
+        resolve(new Response(reply.statusCode === 204 ? null : body, { status: reply.statusCode ?? 0, headers: Object.entries(reply.headers).flatMap(([name, value]) => (value === undefined ? [] : [[name, Array.isArray(value) ? value.join(", ") : value] as [string, string]])) }));
+      });
+    });
+    sent.on("error", reject);
+    if (init.body !== undefined) sent.write(init.body);
+    sent.end();
+  });
 }

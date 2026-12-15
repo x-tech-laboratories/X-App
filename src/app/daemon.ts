@@ -88,7 +88,8 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // Server certificates the user trusted, such as a home server's self-signed one, handed to Node's own fetch.
   const certificates = create_certificate_trust({ file: join(profile, "trusted-certificates.json"), use_in_node: true });
 
-  // Off until "Let other devices connect" is turned on; then other devices reach this computer's sync on its port.
+  // This computer's libp2p node, which carries sync with other devices; it listens on the port unless the user turned
+  // "Let other devices connect" off.
   const listening = keep_listening_for_peers({ peer: () => sync, app: app.id, file: join(profile, "sync-listening.json"), default_port: options.default_peer_port ?? app.ports.peer });
 
   // The app's synced files, such as covers, kept beside the database.
@@ -108,7 +109,10 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     storage: file_sync_storage({ file: join(profile, "sync-peers.json"), back_up_before_replace: opened.back_up }),
     ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} on ${hostname()}`,
+    device_kind: "computer",
+    sync_port: app.ports.peer,
     addresses: () => listening.addresses(),
+    peer_fetch: (address, path, init) => listening.fetch(address, path, init),
     on_remote_change: () => {
       changes.announce_change();
       services.after_remote_change?.();
@@ -139,7 +143,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 
   // This computer's own AI clients reach the host tables too, as callers from elsewhere do, so what only this
   // computer's user may change stays refused.
-  const local_tools = mcp_tools(app, { kind: "desktop", from_network: true, is_admin: () => true, has_role: () => true }, services_now, opened.database, () => changes.announce_change());
+  const local_tools = mcp_tools(app, { kind: "desktop", from_network: true, is_admin: () => true }, services_now, opened.database, () => changes.announce_change());
 
   // Off until turned on in Settings; a change made through it reaches the open windows and syncs like any other.
   const local_mcp: LocalMcp | null = app.local_mcp
@@ -188,16 +192,17 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // The daemon runs as out/main/daemon.js, beside the desktop app's built page.
   const web_folder = options.web_folder ?? join(dirname(process.argv[1] ?? "."), "../renderer");
 
-  // Off until turned on; then other devices sign in as an admin this computer added and reach the same calls and the
-  // host tables but those kept to this computer.
+  // Off until turned on; then other devices sign in with the owner's password this computer set and reach the same calls
+  // and the host tables but those kept to this computer.
   const remote: RemoteAccess | null = accounts_database
     ? create_remote_access({
         profile,
         default_port: app.ports.server,
-        build: (admins, https) =>
+        certificate_name: `${app.name} on ${hostname()}`,
+        build: (password, https) =>
           build_server(app, {
             database: opened.database,
-            accounts: new AccountStore({ database: accounts_database, app_name: app.name, declared: admins, ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}), ...(app.check_access ? { check_access: app.check_access } : {}) }),
+            accounts: new AccountStore({ database: accounts_database, app_name: app.name, owner_password: password, ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}) }),
             web_folder,
             changes,
             backup_methods: opened.backup_methods,
@@ -205,7 +210,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
             services: services_now,
             files,
             ...(options.routes ? { routes: options.routes } : {}),
-            ...(https ? { https } : {}),
+            https,
           }),
       })
     : null;
@@ -230,7 +235,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       register_call_table(api, "/daemon", daemon_methods, { is_read_only, on_change: tell_others });
       if (remote) register_call_table(api, "/remote", remote.methods, { is_read_only });
       // This computer's own window reaches every host table, those kept to it included.
-      const reach: HostReach = { kind: "desktop", from_network: false, is_admin: () => true, has_role: () => true };
+      const reach: HostReach = { kind: "desktop", from_network: false, is_admin: () => true };
       register_host_tables(api, app, reach, services_now, changes);
       if (files) register_synced_files(api, files);
     },
@@ -336,9 +341,16 @@ export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env,
   }
   // A run on another database has a socket of its own.
   const socket_path = env[`${app.env_prefix}_SOCKET`] || daemon_socket_path({ app: app.id, data_file: database_path });
+  // The sync port until the user picks another in Settings, such as one a NixOS module opened in the firewall.
+  const peer_port_text = env[`${app.env_prefix}_PEER_PORT`];
+  const peer_port = peer_port_text ? Number(peer_port_text) : undefined;
+  if (peer_port !== undefined && !(Number.isInteger(peer_port) && peer_port > 0 && peer_port < 65536)) {
+    console.error(`${app.id} daemon: ${app.env_prefix}_PEER_PORT must be a port number`);
+    process.exit(2);
+  }
 
   try {
-    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
+    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(peer_port !== undefined ? { default_peer_port: peer_port } : {}), ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
     // Another daemon on this database got there first, which is all that was asked for.
     if (!daemon) process.exit(0);
     console.log(`${app.id} daemon on ${socket_path}, using ${database_path}`);

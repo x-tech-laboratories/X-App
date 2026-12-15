@@ -120,6 +120,24 @@ also leaves the user nothing to type, and a hash commitment keeps the relay from
 - Keeping today's direction, where the reachable device shows a code.
 - Code linking through a server only.
 
+## Either device can start a link; an invite grants nothing
+
+Decided 2026-12-14 (the user's choice). Adds to [Linking a device works like verifying a session in Element](#linking-a-device-works-like-verifying-a-session-in-element).
+
+A device already in a group can start linking a device it found outside the group: Link a device sends that device an
+invite, which says who is inviting and where to reach it. The invite grants nothing. The device invited shows it with
+Link and Ignore, and Link sends the ordinary link request back, so both still show the same code and the user still
+accepts on both. A device in a group of its own refuses an invite: two groups that both have devices do not merge, and
+one side removes its devices first. Invites run out after ten minutes, and a device takes one at a time from the same
+device, refusing another within a minute, so no device can fill another's settings with them. See
+[Connecting devices](connecting.md#linking-a-device).
+
+**Why.** Only the new device could start before, so the user had to walk to it even when the device at hand was the one
+in the group. With an invite either side starts, and the codes and the commitment stay exactly as they were.
+
+**Ruled out.** Letting the device in the group add the other one directly, which would grant access without the other
+side's codes; and merging two groups that both have devices.
+
 ## Devices form a mesh, phones included
 
 Decided 2026-12-13 (the user's choice).
@@ -148,21 +166,51 @@ it, so linking and syncing without a server would need a setting most people nev
 
 **Ruled out.** Off until the user turns it on, as before the mesh.
 
-## Every device answers over https, phones included
+## Daemons sync over js-libp2p; https is for web UIs
 
-Decided 2026-12-13 (the user's choice).
+Decided 2026-12-14 (the user's choice). Replaces "Every device answers over https, phones included" (2026-12-13), which
+read the user's "always use https" more widely than meant, and the https port, self-signed certificate and bonjour
+discovery a desktop daemon answered other devices with.
 
-Every listener between devices serves https, phones included: a phone makes a self-signed certificate once and keeps it,
-as desktops do, and a device's or server's address must be https. Plain http reaches only this computer's own loopback
-address, for tests and local development. Calls stay sealed between the two devices as well.
+Sync between daemons runs on js-libp2p, as Syncthing's runs on its own stack: every daemon is a libp2p node with a peer
+ID from a key made once, connections are encrypted end to end by Noise and multiplexed by yamux, daemons find each other
+on the local network by mDNS, any daemon that can be reached relays for those that cannot (Circuit Relay v2), and a
+relayed connection is upgraded to a direct one where a hole can be punched (DCUtR); UPnP opens a router port where
+allowed. Phones run libp2p in the app's page and reach daemons over WebRTC-Direct, whose address carries the daemon's
+certificate hash, since a page can neither listen nor trust a self-signed certificate on a WebSocket. X-App keeps its
+own sync protocol and storage on top: the same sealed calls, carried as frames on the app's own libp2p protocol.
 
-**Why.** One rule with no exceptions to reason about, and nothing on the network in plain text, not even sealed bytes
-and their headers.
+https is for web UIs: anything with a web UI is served over https, never plain http, and on Android the app can check a
+daemon's certificate and trust it on first connection and sign-in. How a UI reaches its daemon is a separate matter
+from how daemons sync, and the two share no addresses, ports or credentials.
 
-**Ruled out.** Plain http on the phone because every call is sealed anyway.
+**Why.** libp2p already does what Syncthing does for files, for any protocol: device IDs, local and global discovery,
+NAT traversal and encrypted relays, in a library that runs in Node and in a browser. Writing NAT traversal and relaying
+ourselves would take years to make reliable. Noise authenticates a peer by its ID, so the self-signed certificate
+prompts between devices go away.
+
+**Ruled out.** Hyperswarm (no relay for traffic when hole-punching fails, and no browser transport), Iroh (relays are a
+separate server rather than any reachable peer), rolling our own transport, and keeping https between devices with
+libp2p only for discovery.
 
 
+## Sync ports sit from 10000 to 32767, and can be changed
 
+Decided 2026-12-14 (the user's choice).
+
+Each app's sync port, which its daemon's libp2p node listens on (TCP for daemons, UDP for phones over WebRTC-Direct),
+is picked from 10000 to 32767: the upper half of IANA's registered (user) ports, clear of the well-known ports, of the
+dynamic ports from 49152 and of the low registered ports other programs often take, as Syncthing's 22000 is.
+`define_app` refuses a `ports.peer` outside that range. The port can be changed: in Settings (Port, under "Let other
+devices connect"), or for a whole install by `<PREFIX>_PEER_PORT`, such as from a NixOS module that also opens it in
+the firewall. A firewall on the computer must let TCP and UDP in on it, which Settings says next to the port.
+
+The apps move their ports up by 20000, keeping them apart: X-Tasks 23928, X-Chat 23926, X-Control 23933, X-Dev 23934,
+X-Backups 27711, X-Nix 27721, X-Budget 27741, X-Movies 27751, X-Stream 27791, X-Books 27811, X-Games 27821,
+X-Monitor 28081, X-Fitness 23931. X-Movies is X-Media-Tracker renamed; X-Books and X-Games split from it.
+
+**Why.** On a phone test the computer's firewall dropped every connection from the phone, and the first port tried
+was already held by a running copy of the app. A known range with a stated rule keeps ports apart and easy to open.
 
 ## Sync only between devices on the same data layout
 
@@ -390,3 +438,42 @@ Avatars, covers, thumbnails and every other picture are rounded rectangles or sq
 rounded square, its first letter on a quiet square when it has no picture. Small status dots and colour swatches are not
 pictures and stay round. The user's rule, 2026-12-14 (Halon 0.50.3); `picture_column`'s shapes are `avatar` and
 `thumbnail`.
+
+## Connections stays until the last app has moved
+
+Connections keeps working, folded under Daemon settings, while the X-apps move to libp2p sync one at a time. Phase 4
+removes it in one release once no app needs it. The user's choice, 2026-12-14.
+
+**Why.** Apps such as X-Control, X-Backups and X-Nix reach a server's data through Connections today and keep no copy
+of their own. Removing Connections in the libp2p release would stop them working until each gets a local copy and the
+requests feature (phases 5 and 6).
+
+## A device's addresses are tried in order, then it is found automatically
+
+Decided 2026-12-14 (the user's choice). As in Syncthing, a device can be given a list of addresses on another device:
+IP addresses, names with a port, or libp2p addresses, tried from the top, LAN first and then a VPN, say. Finding it
+automatically, by mDNS and the addresses the group passes on, is on by default and tried after the list; turned off,
+only the list is tried. The list belongs to the device that keeps it and is never passed on to the group, since another
+device may reach the same machine at other addresses.
+
+**Why.** A home server reached over a VPN, or a laptop behind a router mDNS does not cross, cannot be found
+automatically; the user knows where it is.
+
+**Ruled out.** Sending the list to the group, and replacing automatic finding instead of adding to it.
+
+## Daemon settings: how a web UI reaches its daemon, https only
+
+Decided 2026-12-14 (the user's choice). Connections and Other devices become Daemon settings, folded at the end of
+Settings: which daemon this window talks to (this computer's own at its socket, or another at its https address, with
+Use another daemon… and Use this computer's own) and whether other web UIs may reach this daemon. A daemon serves its web
+UI over https only: with the user's own certificate, or else one it makes itself, whose fingerprint Daemon settings shows
+with Copy, and which a browser or the phone app trusts on first use ("Trust this daemon?") and remembers. When a window's
+daemon does not answer, the window shows Daemon settings by itself (Start it, Try again, Connect to another daemon…), and
+a page served by a daemon that stopped answering says so and tries again every 10 seconds. While another daemon's data is
+shown, a notice at the top of Settings says whose, with the way back. On a phone, Daemon settings shows what the app
+talks to and, where it keeps no data, Use another daemon…. None of this touches sync between daemons.
+
+**Why.** Most people never change which daemon a window talks to, so it no longer sits beside Sync; plain http sent the
+owner password as it is.
+
+**Ruled out.** Keeping a plain-http option for a VPN or a reverse proxy.

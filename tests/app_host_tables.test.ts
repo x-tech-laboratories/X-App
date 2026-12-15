@@ -1,3 +1,4 @@
+import { fetch_own_daemon } from "../src/test_helpers.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,9 +16,7 @@ import { call_daemon, follow_daemon_events } from "../src/local_daemon.ts";
 import { AccountStore } from "../src/server/account_store.ts";
 import { EventStream } from "../src/server/events.ts";
 import { hash_password } from "../src/server/passwords.ts";
-import { define_app, type App } from "../src/app/define.ts";
-import { current_viewer } from "../src/server/viewer_scope.ts";
-import { sample_app_options, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
+import { sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
 
 // ============================================================================
 // Helpers
@@ -25,7 +24,6 @@ import { sample_app_options, sample_app_with_tables, sample_table_services } fro
 
 const app = sample_app_with_tables;
 const admin_password = "sample test password";
-const user_password = "another test password";
 let server: FastifyInstance | null = null;
 
 afterEach(async () => {
@@ -35,18 +33,17 @@ afterEach(async () => {
 
 const no_backups = { list_backups: vi.fn(async () => []), create_backup: vi.fn(), restore_backup: vi.fn(), remove_backup: vi.fn(), get_backup_schedule: vi.fn(() => ({ automatic: true, to_keep: 14 })), set_backup_schedule: vi.fn() };
 
-// A server whose services may not have started yet, with an admin and a plain user signed in by token.
+// A server whose services may not have started yet, with the owner's device and a program of theirs signed in by token.
 async function start_server(services?: () => HostServices) {
   const started: HostServices = { stop: () => undefined, ...sample_table_services() };
   services ??= () => started;
   const database = new DatabaseSync(":memory:");
   app.open_store(database);
-  const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: app.name, declared: new Map([["admin", hash_password(admin_password)]]) });
-  accounts.create_user({ name: "user", role: "user", access: null, password: user_password });
+  const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: app.name, owner_password: { hash: hash_password(admin_password), identity: "admin" } });
   const changes = new EventStream();
   server = await build_server(app, { database: () => database, accounts, web_folder: "/nonexistent", changes, backup_methods: no_backups, services });
-  const token_of = async (name: string, password: string) => ((await server!.inject({ method: "POST", url: "/api/login", payload: { name, password, device: "tests" } })).json() as { token: string }).token;
-  return { changes, admin: await token_of("admin", admin_password), user: await token_of("user", user_password) };
+  const admin = ((await server!.inject({ method: "POST", url: "/api/login", payload: { password: admin_password, device: "tests" } })).json() as { token: string }).token;
+  return { changes, admin, user: accounts.create_token({ name: "script", read_only: false }).token };
 }
 
 function post(path: string, token: string, payload: unknown = []) {
@@ -114,11 +111,12 @@ describe("host tables on the server", () => {
     expect(announced).toHaveBeenCalledTimes(2);
   });
 
-  it("keep an admin's tables from anyone else, and answer what anyone signed in may read", async () => {
+  it("answer every table to any token of the owner's, and none to anyone not signed in", async () => {
     const { user } = await start_server();
 
-    expect((await post("/api/files/list_files", user)).statusCode).toBe(403);
+    expect((await post("/api/files/list_files", user)).statusCode).toBe(200);
     expect((await post("/api/status/get_status", user)).json()).toBe("fine");
+    expect((await server!.inject({ method: "POST", url: "/api/files/list_files", payload: [] })).statusCode).toBe(401);
   });
 
   it("leave out the tables only a desktop answers and those kept to its own window", async () => {
@@ -141,7 +139,7 @@ describe("host tables on the server", () => {
     const { admin, user } = await start_server();
 
     expect((await post("/api/host/get_host_abilities", admin)).json()).toEqual({ admin: true, tables: ["files", "status"] });
-    expect((await post("/api/host/get_host_abilities", user)).json()).toEqual({ admin: false, tables: ["status"] });
+    expect((await post("/api/host/get_host_abilities", user)).json()).toEqual({ admin: true, tables: ["files", "status"] });
   });
 
   it("are described in OpenAPI under their own paths", async () => {
@@ -152,7 +150,7 @@ describe("host tables on the server", () => {
     expect(Object.keys(document.paths)).not.toContain("/api/jobs/start_job");
   });
 
-  it("are MCP tools beside the data calls, an admin's refused to anyone else", async () => {
+  it("are MCP tools beside the data calls", async () => {
     const { admin, user } = await start_server();
 
     const tools = ((await mcp(admin, "tools/list")).result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
@@ -161,15 +159,14 @@ describe("host tables on the server", () => {
     await mcp(admin, "tools/call", { name: "add_file", arguments: { name: "a.txt" } });
     const listed = (await mcp(admin, "tools/call", { name: "list_files", arguments: {} })).result as { content: { text: string }[] };
     expect(JSON.parse(listed.content[0]!.text)).toEqual(["a.txt"]);
-    const refused = (await mcp(user, "tools/call", { name: "list_files", arguments: {} })) as { result?: { isError?: boolean; content: { text: string }[] } };
-    expect(refused.result?.isError).toBe(true);
-    expect(refused.result?.content[0]!.text).toContain("needs an admin");
+    const by_program = (await mcp(user, "tools/call", { name: "list_files", arguments: {} })).result as { content: { text: string }[] };
+    expect(JSON.parse(by_program.content[0]!.text)).toEqual(["a.txt"]);
   });
 
   it("take the app's own routes, an open one reached without signing in and answered from its services", async () => {
     const database = new DatabaseSync(":memory:");
     app.open_store(database);
-    const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: app.name, declared: new Map() });
+    const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: app.name });
     const services = { stop: () => undefined, own: { receive: (body: string) => `took ${body}` } };
     server = await build_server(app, {
       database: () => database,
@@ -190,14 +187,14 @@ describe("host tables on the server", () => {
   it("stream the app's media to an element through a link the server signs", async () => {
     const database = new DatabaseSync(":memory:");
     app.open_store(database);
-    const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: app.name, declared: new Map([["ada", hash_password(admin_password)]]) });
+    const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: app.name, owner_password: { hash: hash_password(admin_password), identity: "ada" } });
     server = await build_server(app, {
       database: () => database, accounts, web_folder: "/nonexistent", changes: new EventStream(), backup_methods: no_backups, services: () => ({ stop: () => undefined }),
-      routes: { media_prefixes: ["/api/stream/"], register: (given) => void given.get("/api/stream/:id", async (request) => `sound for ${request.viewer?.name}`) },
+      routes: { media_prefixes: ["/api/stream/"], register: (given) => void given.get("/api/stream/:id", async (request) => `sound, read-only ${String(request.viewer?.read_only)}`) },
     });
-    const token = ((await server.inject({ method: "POST", url: "/api/login", payload: { name: "ada", password: admin_password, device: "tests" } })).json() as { token: string }).token;
+    const token = ((await server.inject({ method: "POST", url: "/api/login", payload: { password: admin_password, device: "tests" } })).json() as { token: string }).token;
     const { link } = (await server.inject({ method: "POST", url: "/api/media_link", headers: { authorization: `Bearer ${token}` }, payload: ["/api/stream/m1"] })).json() as { link: string };
-    expect((await server.inject({ url: link })).body).toBe("sound for ada");
+    expect((await server.inject({ url: link })).body).toBe("sound, read-only true");
     expect((await server.inject({ url: "/api/stream/m1" })).statusCode).toBe(401);
   });
 
@@ -210,80 +207,34 @@ describe("host tables on the server", () => {
 });
 
 // ============================================================================
-// Roles and viewers
+// The app's own routes
 // ============================================================================
 
-describe("host tables with roles of the app's own", () => {
-  // An app whose users read, operate or manage, with a table anyone reads and only an operator changes.
-  const monitored = define_app({
-    ...sample_app_options,
-    id: "x-watch",
-    roles: ["viewer", "operator", "admin"],
-    sync: false,
-    host_tables: {
-      checks: {
-        hosts: ["server"],
-        network: "any",
-        needs: (method) => (method.startsWith("list_") ? null : "operator"),
-        api: { list_checks: { description: "Lists the checks.", params: [] }, run_check: { description: "Runs a check.", params: [] } },
-      },
-    },
-  });
-
-  async function start_watch(asked: string[]) {
+describe("the app's own routes", () => {
+  async function start_watch() {
     const database = new DatabaseSync(":memory:");
-    monitored.open_store(database);
-    const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: monitored.name, roles: monitored.roles, declared: new Map([["ada", hash_password(admin_password)]]) });
-    accounts.create_user({ name: "vera", role: "viewer", access: null, password: user_password });
-    accounts.create_user({ name: "otto", role: "operator", access: null, password: user_password });
-    const services: HostServices = {
-      stop: () => undefined,
-      tables: { checks: { methods: { list_checks: () => ["disk"], run_check: async () => void asked.push(current_viewer()?.name ?? "nobody") } } },
-    };
-    server = await build_server(monitored as unknown as App, {
-      database: () => database, accounts, web_folder: "/nonexistent", changes: new EventStream(), backup_methods: no_backups, services: () => services,
+    app.open_store(database);
+    const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: app.name, owner_password: { hash: hash_password(admin_password), identity: "ada" } });
+    server = await build_server(app, {
+      database: () => database, accounts, web_folder: "/nonexistent", changes: new EventStream(), backup_methods: no_backups, services: () => ({ stop: () => undefined }),
       routes: {
         open_prefixes: ["/api/push/"],
         guarded_paths: ["/metrics"],
-        needed: (method, path) => (method === "POST" && path.startsWith("/api/checks-by-rest/") ? { role: "operator" } : null),
         register: (given) => {
-          given.post("/api/checks-by-rest/disk", async () => "ran");
           given.get("/api/push/:id", async () => "pushed");
           given.get("/metrics", async () => "up 1");
         },
       },
     });
-    const token_of = async (name: string, password = user_password) => ((await server!.inject({ method: "POST", url: "/api/login", payload: { name, password, device: "tests" } })).json() as { token: string }).token;
-    return { viewer: await token_of("vera"), operator: await token_of("otto"), admin: await token_of("ada", admin_password) };
+    return accounts.create_token({ name: "scraper", read_only: true }).token;
   }
 
-  it("refuse a call to someone without the role it needs, on the route and through MCP", async () => {
-    const asked: string[] = [];
-    const { viewer, operator } = await start_watch(asked);
-
-    expect((await post("/api/checks/list_checks", viewer)).json()).toEqual(["disk"]);
-    const refused = await post("/api/checks/run_check", viewer);
-    expect(refused.statusCode).toBe(403);
-    expect(refused.body).toContain("needs the operator role");
-    expect((await post("/api/checks/run_check", operator)).statusCode).toBe(204);
-    const by_mcp = (await mcp(viewer, "tools/call", { name: "run_check", arguments: {} })) as { result?: { isError?: boolean; content: { text: string }[] } };
-    expect(by_mcp.result?.content[0]!.text).toContain("needs the operator role");
-    expect(asked).toEqual(["otto"]);
-  });
-
   it("open the routes under an open prefix and guard the paths outside the API it names", async () => {
-    const { viewer } = await start_watch([]);
+    const reader = await start_watch();
 
     expect((await server!.inject({ method: "GET", url: "/api/push/nightly" })).body).toBe("pushed");
     expect((await server!.inject({ method: "GET", url: "/metrics" })).statusCode).toBe(401);
-    expect((await server!.inject({ method: "GET", url: "/metrics", headers: { authorization: `Bearer ${viewer}` } })).body).toBe("up 1");
-  });
-
-  it("ask what the app's own routes need of the one asking", async () => {
-    const { viewer, operator } = await start_watch([]);
-
-    expect((await post("/api/checks-by-rest/disk", viewer)).statusCode).toBe(403);
-    expect((await post("/api/checks-by-rest/disk", operator)).body).toBe("ran");
+    expect((await server!.inject({ method: "GET", url: "/metrics", headers: { authorization: `Bearer ${reader}` } })).body).toBe("up 1");
   });
 });
 
@@ -408,21 +359,21 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
     stop();
   });
 
-  it("lets other devices sign in as an admin it keeps and reach its calls and tables, but not what only this computer may do", async () => {
+  it("lets other devices sign in with the owner password it keeps and reach its calls and tables, but not what only this computer may do", async () => {
     await start();
     const port = await free_port();
-    const remote = (path: string, args: unknown[]) => call_daemon(socket_path, `/api/remote/${path}`, args) as Promise<{ listening: string; problem: string; admins: string[] }>;
+    const remote = (path: string, args: unknown[]) => call_daemon(socket_path, `/api/remote/${path}`, args) as Promise<{ listening: string; problem: string; has_password: boolean }>;
 
-    expect((await remote("set_remote_access", [{ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" }])).problem).toBe("Add an admin first, so a device has someone to sign in as.");
-    const status = await remote("set_remote_admin", ["Root", admin_password]);
-    expect(status).toMatchObject({ admins: ["root"], listening: `http://127.0.0.1:${port}`, problem: "" });
+    expect((await remote("set_remote_access", [{ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" }])).problem).toBe("Set the owner password first, so a device can sign in.");
+    const status = await remote("set_remote_password", [admin_password]);
+    expect(status).toMatchObject({ has_password: true, listening: `https://127.0.0.1:${port}`, problem: "" });
     expect(statSync(join(folder, "remote-admins")).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(folder, "remote-admins"), "utf8")).not.toContain(admin_password);
 
     const base = status.listening;
-    const login = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "root", password: admin_password, device: "phone" }) });
+    const login = await fetch_own_daemon(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: admin_password, device: "phone" }) });
     const { token } = (await login.json()) as { token: string };
-    const call = (path: string, args: unknown[] = []) => fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(args) });
+    const call = (path: string, args: unknown[] = []) => fetch_own_daemon(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(args) });
 
     expect((await call("/api/call/add_note", ["From the phone"])).status).toBe(200);
     expect(await (await call("/api/jobs/start_job", ["echo"])).json()).toBe("started echo");
@@ -436,28 +387,28 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
 
     const off = await remote("set_remote_access", [{ enabled: false, host: "127.0.0.1", port, certificate_file: "", key_file: "" }]);
     expect(off.listening).toBe("");
-    await expect(fetch(`${base}/api/host/get_host_abilities`)).rejects.toThrow();
+    await expect(fetch_own_daemon(`${base}/api/host/get_host_abilities`)).rejects.toThrow();
   });
 
   it("listens again after a restart, as it was left", async () => {
     await start();
     const port = await free_port();
-    await call_daemon(socket_path, "/api/remote/set_remote_admin", ["root", admin_password]);
+    await call_daemon(socket_path, "/api/remote/set_remote_password", [admin_password]);
     await call_daemon(socket_path, "/api/remote/set_remote_access", [{ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" }]);
     await daemon!.shut_down();
 
     await start();
-    expect(((await call_daemon(socket_path, "/api/remote/get_remote_access")) as { listening: string }).listening).toBe(`http://127.0.0.1:${port}`);
+    expect(((await call_daemon(socket_path, "/api/remote/get_remote_access")) as { listening: string }).listening).toBe(`https://127.0.0.1:${port}`);
   });
 
   it("moves the accounts an older version kept in the data's own file into a file of their own, after a backup", async () => {
     const older = new DatabaseSync(join(folder, "sample.db"));
-    new AccountStore({ database: older, app_name: app.name, declared: new Map() }).create_user({ name: "phone", role: "admin", access: null, password: user_password });
+    const { token } = new AccountStore({ database: older, app_name: app.name }).create_token({ name: "phone", read_only: false, kind: "device" });
     older.close();
 
     await start();
-    const moved = new AccountStore({ database: new DatabaseSync(join(folder, "accounts.db")), app_name: app.name, declared: new Map() });
-    expect(moved.user("phone")).not.toBeNull();
+    const moved = new AccountStore({ database: new DatabaseSync(join(folder, "accounts.db")), app_name: app.name });
+    expect(moved.check_token(token)?.name).toBe("phone");
     expect(existsSync(join(folder, "backups"))).toBe(true);
   });
 });

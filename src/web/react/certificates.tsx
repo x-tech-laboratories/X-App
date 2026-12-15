@@ -82,16 +82,61 @@ export function CertificateDialog({ check, on_trust, on_close }: CertificateDial
   );
 }
 
+// A daemon whose own certificate this app has not seen before, as a phone or a desktop meets one the first time it
+// connects: its fingerprint in lines of eight, to check against the one in that daemon's Daemon settings.
+export function DaemonTrustDialog({ check, on_trust, on_close }: CertificateDialogProps) {
+  const [error, set_error] = useState("");
+  const [busy, set_busy] = useState(false);
+  const leaf = check.chain[0]!;
+  const parts = leaf.fingerprint.split(":");
+  const lines = Array.from({ length: Math.ceil(parts.length / 8) }, (_, index) => parts.slice(index * 8, index * 8 + 8).join(":"));
+  const by_itself = leaf.subject === leaf.issuer;
+
+  async function trust(): Promise<void> {
+    set_busy(true);
+    set_error("");
+    try {
+      await on_trust();
+      on_close(true);
+    } catch (caught) {
+      set_error(describe_error(caught));
+      set_busy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title="Trust this daemon?"
+      subtitle={check.origin}
+      on_close={() => { if (!busy) on_close(false); }}
+      buttons={<>
+        <button type="button" autoFocus disabled={busy} onClick={() => on_close(false)}>Cancel</button>
+        <button type="button" className={is_routine_problem(check.problems) ? "accent solid" : "danger solid"} disabled={busy} onClick={() => void trust()}>{busy ? "Trusting…" : "Trust this daemon"}</button>
+      </>}
+    >
+      <p style={{ margin: "0 0 var(--space-4)" }}>This app hasn't connected to it before. Check that the fingerprint below matches the one in that daemon's Daemon settings.</p>
+      {!is_routine_problem(check.problems) && <ul>{check.problems.map((problem) => <li key={problem}>{certificate_problem_text[problem]}</li>)}</ul>}
+      <div className="path" aria-label={`Fingerprint ${leaf.fingerprint}`} style={{ display: "grid", gap: 2, padding: "var(--space-4)", marginBottom: "var(--space-4)", borderRadius: "var(--radius-default)", background: "var(--surface-secondary)", fontFamily: "var(--font-family-monospace)", letterSpacing: "0.04em", overflowWrap: "anywhere" }}>
+        {lines.map((line) => <span key={line}>{line}</span>)}
+      </div>
+      <p className="setting-hint">Issued to {leaf.subject.replace(/^CN=/, "")}{by_itself ? ", by itself" : `, by ${leaf.issuer.replace(/^CN=/, "")}`}. Valid until {new Date(leaf.valid_to).toLocaleDateString(undefined, { dateStyle: "medium" })}.</p>
+      <p className="setting-hint">The app remembers it and asks again only if it changes.</p>
+      {error && <p className="tone-bad small" role="alert">{error}</p>}
+    </Dialog>
+  );
+}
+
 // ── Asking ───────────────────────────────────────────────────────────────────
 
 // Certificates the user turned down, so the same one is not offered again until the page reloads.
 const declined = new Set<string>();
 
 // Opens the dialog over the page; resolves true once the certificate is trusted, false when the user declines.
-export function ask_to_trust_certificate(check: CertificateCheck, certificates: CertificateClient): Promise<boolean> {
+export function ask_to_trust_certificate(check: CertificateCheck, certificates: CertificateClient, options: TrustOptions = {}): Promise<boolean> {
+  const Shown = options.daemon ? DaemonTrustDialog : CertificateDialog;
   return new Promise((resolve) => {
     open_dialog((close) => (
-      <CertificateDialog
+      <Shown
         check={check}
         on_trust={async () => { await certificates.trust_certificate(check.origin, check.chain[0]!.fingerprint); }}
         on_close={(trusted) => {
@@ -104,11 +149,16 @@ export function ask_to_trust_certificate(check: CertificateCheck, certificates: 
   });
 }
 
+export interface TrustOptions {
+  // A daemon's web UI being connected to for the first time, which asks in fewer words: Trust this daemon?
+  daemon?: boolean;
+}
+
 // Checks the address's certificate and asks about it when it is the reason a request failed; true once it is trusted.
-export async function offer_certificate_trust(url: string, certificates: CertificateClient): Promise<boolean> {
+export async function offer_certificate_trust(url: string, certificates: CertificateClient, options: TrustOptions = {}): Promise<boolean> {
   const check = await certificates.check_certificate(url).catch(() => null);
   if (!check || check.trusted || declined.has(check.chain[0]!.fingerprint)) return false;
-  return ask_to_trust_certificate(check, certificates);
+  return ask_to_trust_certificate(check, certificates, options);
 }
 
 // A fetch that, when a request fails over the server's certificate, asks the user and tries once more if they trust it.

@@ -1,5 +1,5 @@
-// The page's side of server/account_sign_in: signing in and out, the signed-in user's own account and preferences, and an
-// admin's users and tokens. A desktop or phone app gives the server's address and signs in as a device to get a token of its own.
+// The page's side of server/account_sign_in: signing in and out with the owner's password, and the owner's account,
+// tokens and preferences. A desktop or phone app gives the server's address and signs in as a device to get a token of its own.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -7,21 +7,17 @@ import { ApiError, create_api, type ApiOptions, type CallOptions } from "./api.t
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
+// How the owner is signed in, as /api/me answers.
 export interface Me {
-  name: string;
-  role: string;
-  // Every role from least to most able.
-  roles: string[];
-  // The app's own rules for what the user reaches, or null for everything.
-  access: unknown;
   via: "session" | "token" | "proxy";
   read_only: boolean;
   // The scope of the token asking, by id, or null.
   scope?: string | null;
   totp_enabled: boolean;
-  source: "declared" | "page";
+  // Where the password comes from: the accounts file, the page, or none for a token from the config.
+  source: "declared" | "page" | "config";
   has_password: boolean;
-  // Whether the role needs a second factor the user has not set up, so they may only read until they do.
+  // Whether the app requires a second factor the owner has not set up, so they may only read until they do.
   second_factor_needed?: boolean;
   // The most days a token may last, or null when tokens may last forever.
   longest_token_days?: number | null;
@@ -31,18 +27,8 @@ export interface SignInInfo {
   app_name: string;
   // The single sign-on provider's button and where it starts, or null when there is none.
   oidc: { label: string; start: string } | null;
-  // False when a name and password no longer sign in, so the form offers single sign-on alone; an older server leaves it out.
+  // False when the password no longer signs in, so the form offers single sign-on alone; an older server leaves it out.
   password?: boolean;
-}
-
-export interface AccountUser {
-  name: string;
-  role: string;
-  access: unknown;
-  totp_enabled: boolean;
-  has_password: boolean;
-  source: "declared" | "page";
-  created_epoch: number;
 }
 
 export interface AccountSession {
@@ -61,8 +47,7 @@ export interface AccountSession {
 export interface AccountToken {
   id: number;
   name: string;
-  owner: string;
-  // "device" for one the device sign-in made, which may sync what only the user's own devices may change.
+  // "device" for one the device sign-in made, which may sync what only the owner's own devices may change.
   kind?: "device" | "program";
   read_only: boolean;
   // The app's token scope it is kept to, by id, or null for a full or read-only token.
@@ -81,19 +66,11 @@ export interface AccountTokenScope {
   calls: string[];
 }
 
-// One of the signed-in user's preferences: its value and when it changed, or a null value and time when none is kept.
+// One of the owner's preferences: its value and when it changed, or a null value and time when none is kept.
 export interface AccountPref<Value = unknown> {
   key: string;
   value: Value | null;
   changed_epoch: number | null;
-}
-
-export interface UserFields {
-  name?: string;
-  role?: string;
-  access?: unknown;
-  // Left empty on an edit, the password stays as it was.
-  password?: string;
 }
 
 // A refused sign-in, saying whether the password was right and only the code is missing or wrong.
@@ -107,7 +84,6 @@ export class SignInRefused extends ApiError {
 }
 
 export interface SignInFields {
-  name: string;
   password: string;
   // The code from an authenticator app, or a recovery code, once the server asks for it.
   code?: string;
@@ -166,17 +142,8 @@ export function create_accounts_client(options: AccountsClientOptions = {}) {
       api<{ token: string; id: number; expires_epoch?: number | null }>(`${base}/account/tokens`, "POST", { name, read_only, ...(scope === null ? {} : { scope }), ...(days === null ? {} : { days }) }),
     token_scopes: () => api<AccountTokenScope[]>(`${base}/account/token_scopes`),
     delete_own_token: (id: number) => api<void>(`${base}/account/tokens/${segment(id)}`, "DELETE"),
-    // The signed-in user's own preferences, by a key the app allows; `keepalive` lets a last save outlive the page.
+    // The owner's preferences, by a key the app allows; `keepalive` lets a last save outlive the page.
     pref: <Value = unknown>(key: string) => api<AccountPref<Value>>(`${base}/account/prefs/${segment(key)}`),
     set_pref: <Value = unknown>(key: string, value: Value, call: CallOptions = {}) => api<AccountPref<Value>>(`${base}/account/prefs/${segment(key)}`, "PUT", { value }, call),
-
-    users: () => api<AccountUser[]>(`${base}/users`),
-    create_user: (fields: UserFields) => api<AccountUser>(`${base}/users`, "POST", fields),
-    update_user: (name: string, fields: UserFields) => api<AccountUser>(`${base}/users/${segment(name)}`, "PUT", fields),
-    delete_user: (name: string) => api<void>(`${base}/users/${segment(name)}`, "DELETE"),
-    reset_totp: (name: string) => api<void>(`${base}/users/${segment(name)}/totp/reset`, "POST", {}),
-    sign_user_out: (name: string) => api<void>(`${base}/users/${segment(name)}/sessions`, "DELETE"),
-    all_tokens: () => api<AccountToken[]>(`${base}/tokens`),
-    delete_token: (id: number) => api<void>(`${base}/tokens/${segment(id)}`, "DELETE"),
   };
 }

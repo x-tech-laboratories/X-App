@@ -1,4 +1,4 @@
-// Counting tries per key, such as an address or a user, in a fixed window: a key that has used up its tries waits until
+// Counting tries per key, such as an address, in a fixed window: a key that has used up its tries waits until
 // its window ends, and a try that succeeded can be given back so only failures and tries still running count.
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -23,11 +23,12 @@ interface Window {
 
 const default_most_keys = 10_000;
 
-// Four times one name's tries, so a household or office behind one address can all mistype, while names given in turn still wait.
+// Four times the password form's own tries, so a household or office behind one address can all mistype, while bearer
+// tokens guessed in turn still wait.
 export const default_address_tries_allowed = 20;
 export const default_address_try_window_seconds = 5 * 60;
 
-// What a refused try is told, the same whichever limit refused it, so it says nothing about the name.
+// What a refused try is told, the same whichever limit refused it.
 export const too_many_tries_text = "Too many tries; wait a few minutes.";
 
 // ── Limit ────────────────────────────────────────────────────────────────────

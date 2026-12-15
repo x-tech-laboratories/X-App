@@ -1,4 +1,5 @@
-// Password hashes: scrypt with a random salt, and the accounts file an app logs in with, one `name:hash` line per user.
+// Password hashes: scrypt with a random salt, and the accounts file holding the owner's password, a bare hash or a
+// `name:hash` line naming the owner for single sign-on.
 
 import { randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,12 +16,12 @@ export const default_hashes_waiting = 8;
 
 const scrypt_async = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>;
 
-// Each user's name and password hash.
+// Each entry of an accounts file by name, with its password hash.
 export type Accounts = Map<string, string>;
 
 export const account_name_pattern = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 
-// A line holding only a hash logs in as this user.
+// The name a line holding only a hash stands for.
 export const default_account_name = "admin";
 
 // ── Hashes ───────────────────────────────────────────────────────────────────
@@ -127,7 +128,8 @@ export const shared_password_hashes = new PasswordHashSlots();
 
 // ── Accounts file ────────────────────────────────────────────────────────────
 
-// Reads `name:hash` lines, skipping blank lines and `#` comments.
+// Reads `name:hash` lines, skipping blank lines and `#` comments; a line holding a hash alone is named bare_name. An
+// install has one owner, so `owner_password` takes the first line and the rest are only read for older files.
 export function parse_accounts(text: string, source = "the accounts file", bare_name = default_account_name): Accounts {
   const accounts: Accounts = new Map();
   for (const [index, raw_line] of text.split("\n").entries()) {
@@ -137,7 +139,7 @@ export function parse_accounts(text: string, source = "the accounts file", bare_
     const name = separator === -1 ? bare_name : line.slice(0, separator);
     const stored = separator === -1 ? line : line.slice(separator + 1);
     const where = `${source} line ${index + 1}`;
-    if (!account_name_pattern.test(name)) throw new Error(`${where}: '${name}' is not a user name of lowercase letters, digits, '.', '_' and '-'.`);
+    if (!account_name_pattern.test(name)) throw new Error(`${where}: '${name}' is not a name of lowercase letters, digits, '.', '_' and '-'.`);
     if (!stored.startsWith("scrypt$")) throw new Error(`${where} does not hold a hash from \`npm run hash-password\`.`);
     if (accounts.has(name)) throw new Error(`${where} names '${name}' a second time.`);
     accounts.set(name, stored);
@@ -145,21 +147,35 @@ export function parse_accounts(text: string, source = "the accounts file", bare_
   return accounts;
 }
 
-// The accounts in the file the environment variable names, such as X_NIX_PASSWORD_HASH_FILE.
-// A line holding a hash alone is the admin named bare_name, "admin" unless set.
-export function load_accounts(variable: string, file_path: string | undefined = process.env[variable], bare_name = default_account_name): Accounts {
-  if (!file_path) throw new Error(`${variable} is not set; create one with \`npm run hash-password -- <name> <file>\`.`);
-  const accounts = parse_accounts(readFileSync(file_path, "utf8"), file_path, bare_name);
-  if (accounts.size === 0) throw new Error(`${file_path} holds no users; add one with \`npm run hash-password -- <name> ${file_path}\`.`);
-  return accounts;
+// The owner's password as the accounts file gives it: its hash, and the name its line gave, which single sign-on and
+// the trusted proxy must name to sign the owner in, and by which an older install's account is kept as the owner's.
+export interface OwnerPassword {
+  hash: string;
+  identity: string;
 }
 
-// Sets one user's line in the accounts file's text, replacing their old one, whether it names them or holds only a hash.
-export function set_account(text: string, name: string, stored: string): string {
-  const names_user = (line: string) => {
-    const trimmed = line.trim();
-    return trimmed.startsWith(`${name}:`) || (name === default_account_name && trimmed.startsWith("scrypt$"));
-  };
-  const kept = text.split("\n").filter((line) => line.trim() !== "" && !names_user(line));
-  return [...kept, `${name}:${stored}`].join("\n") + "\n";
+// The owner's password from the accounts file's text: its first entry, the others ignored with a warning, as an older
+// file may name several users. Null when the file holds none.
+export function owner_password(text: string, source = "the accounts file", bare_name = default_account_name, warn: (message: string) => void = console.warn): OwnerPassword | null {
+  const entries = [...parse_accounts(text, source, bare_name)];
+  if (entries.length === 0) return null;
+  if (entries.length > 1) {
+    warn(`${source} names ${entries.length} accounts, but an install has one owner: signing in with the first, '${entries[0]![0]}', and ignoring ${entries.slice(1).map(([name]) => `'${name}'`).join(", ")}.`);
+  }
+  const [identity, hash] = entries[0]!;
+  return { hash, identity };
+}
+
+// The owner's password from the file the environment variable names, such as X_NIX_PASSWORD_HASH_FILE. A line holding a
+// hash alone names the owner bare_name, "admin" unless set, for single sign-on and the trusted proxy.
+export function load_owner_password(variable: string, file_path: string | undefined = process.env[variable], bare_name = default_account_name, warn?: (message: string) => void): OwnerPassword {
+  if (!file_path) throw new Error(`${variable} is not set; create one with \`npm run hash-password -- <file>\`.`);
+  const found = owner_password(readFileSync(file_path, "utf8"), file_path, bare_name, warn);
+  if (found === null) throw new Error(`${file_path} holds no password; set one with \`npm run hash-password -- ${file_path}\`.`);
+  return found;
+}
+
+// The accounts file's text holding the owner's password alone, under the name given or as a bare hash.
+export function owner_password_text(stored: string, identity: string | null = null): string {
+  return identity === null ? `${stored}\n` : `${identity}:${stored}\n`;
 }

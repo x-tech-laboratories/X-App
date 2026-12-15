@@ -80,8 +80,17 @@ new device is in.
    holds its address, or types the address once.
    It is enough that one connection works, in either direction: the new device reaching any member, or any member
    reaching the new device. Whichever side connects, the request then travels the mesh to every other member.
-2. **The request.** On the new device, **Link to your other devices** sends a linked device it reached a link request: its name, its
+2. **The request.** On the new device, **Link a device** sends a linked device it reached a link request: its name, its
    device key, a fresh one-time key, and a hash committing to that one-time key. That device keeps it for ten minutes and passes it on to the group.
+   **Either device can start.** On a device already in a group, Link a device invites the device picked instead (`invite`):
+   it sends that device who it is and where to reach it, and shows "Waiting for Pixel to answer" with Cancel. The device
+   invited shows "Desktop asks you to link with it" with Link and Ignore. The invite grants nothing: Link sends the
+   ordinary link request back to the device that invited it, and everything below follows as if the new device had
+   started. A device in a group of its own refuses an invite, and the device inviting says to remove its devices on it
+   first; two groups that both have devices never merge. An invite runs out after ten minutes like a request, and a
+   device takes one invite at a time from the same device, refusing another within a minute.
+   A phone announces nothing, so a daemon lists it among the devices found once the phone has connected to it, at its
+   relayed address through that daemon, until the connection closes; a desktop can then invite a phone too.
 3. **The prompt.** Every linked device that is open hears of the request through the waiting calls it already holds to
    other members, and shows "Pixel wants to link" in its Sync section. Anyone can start from either side.
 4. **The codes.** When a linked device opens the prompt, it sends its own one-time key; the new device then reveals the
@@ -99,6 +108,41 @@ faking a match is about one in a trillion. Two phones link directly when they sh
 
 Signing in to a server (above) stays as the way to join a group whose devices are all out of reach, or with no other
 device at hand.
+
+## How daemons reach each other
+
+Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decision
+[Daemons sync over js-libp2p; https is for web UIs](decisions.md#daemons-sync-over-js-libp2p-https-is-for-web-uis).
+
+- **Identity.** Each daemon's libp2p peer ID comes from a key made once and kept beside its data (`sync-peer-key`). A
+  device's addresses are multiaddrs ending in that ID, such as `/ip4/192.168.1.5/tcp/3920/p2p/12D3KooW…`, and travel
+  with the group's device list.
+- **Transports.** A desktop or server daemon listens on TCP for other daemons and on WebRTC-Direct (UDP, same port) for
+  phones. A phone's page only dials out, over WebRTC-Direct; the daemon's certificate hash is part of its address, so
+  the page needs no certificate trusted.
+- **Finding each other.** By mDNS on the local network, on a service tag of the app's own, so a device that moved is
+  reached again with no one typing an address. A phone, whose page cannot send mDNS, finds daemons through Android's
+  NsdManager, on the `_<app>-sync._udp` service each daemon also announces with its WebRTC-Direct address. Every address a
+  device has is tried in turn.
+- **Addresses you give a device.** As in Syncthing, Edit… in a device's ⋯ menu takes a list of addresses tried in order
+  from the top (an IP address, IP:port, a name and port, or a libp2p address; without a port the app's sync port is used,
+  and the device's peer ID is added), and "Also find it automatically", on by default, tries the found and announced
+  addresses after them. The list is this device's own preference and never travels to the group. The device's row says
+  which address reached it ("192.168.1.10 · 1st address", "found automatically") or that none of its addresses answered.
+- **Hard networks.** Any daemon that can be reached relays for devices that cannot (Circuit Relay v2), such as a phone,
+  which keeps a reservation on a linked always-on daemon. A relayed connection is upgraded to a direct one where a hole
+  can be punched (DCUtR), and UPnP opens a router port where the router allows it. Every stream is Noise-encrypted end to
+  end and every call inside is sealed with the device keys, so a relay reads nothing.
+- **Port.** Each app's sync port is from 10000 to 32767 (`sync_port_range`), changed in Settings or by
+  `<PREFIX>_PEER_PORT`; the computer's firewall must let TCP and UDP in on it. A headless daemon (the NixOS service)
+  runs the same node: its port is `sync_port` in its config or the module's `syncPort`, which `openFirewall` opens on
+  TCP and UDP. It is one more peer, as a Syncthing install on a home server is.
+- **Protocol.** The same sealed calls as before (`GET sync/peer/hello`, `POST sync/peer`), each a stream on
+  `/x-app/<app>/sync/1.0.0` carrying a length-prefixed head and body each way.
+- **Web UIs are separate.** How a UI reaches its daemon (Electron's preload, the phone's bridge, or https to a headless
+  daemon's web UI) has nothing to do with this; the two share no ports or credentials. That side lives in Daemon
+  settings: which daemon a window talks to, and "Let other web UIs reach this daemon", always https, with the daemon's
+  own certificate trusted on first use by its fingerprint.
 
 ## Work only one machine can do
 
@@ -194,7 +238,9 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
 3. **One Sync section and the first start.** `SyncSettings` takes on the layout described above (status, devices,
    server, Link a device, and Advanced folded). The first start asks where the data lives and the device's name.
    Connections leaves the Settings page, though the code stays until phase 4.
-4. **No remote control.** `daemon_router` sends every call to the local daemon. `connections`, the remote side of
+4. **No remote control.** This waits until every app has moved to libp2p sync and no app still needs Connections
+   to reach another daemon's data; until then Connections stays, folded under Daemon settings.
+   `daemon_router` sends every call to the local daemon. `connections`, the remote side of
    `daemon_link`, `desktop: "portal"`, `phone: "portal"` and `offers_local` go away. A device's saved remote daemon
    becomes its server sign-in. The thin client (b11) keeps a pinned host and a small slice of `daemon_link`, offered
    only on the first start under Advanced.

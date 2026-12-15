@@ -24,7 +24,7 @@ import type { Implementation, IpcMainEventLike, IpcMainLike } from "../electron/
 import type { WindowLike } from "../electron/events.ts";
 import { app_rows, create_app_tray, tray_groups, type AppTray, type TrayElectronLike, type TrayLike, type TrayRow } from "../electron/tray.ts";
 import { create_window, is_app_page, type BrowserWindowLike, type BrowserWindowOptionsLike, type NativeThemeLike, type ScreenLike, type ShellLike } from "../electron/window.ts";
-import { call_daemon, daemon_log_path, daemon_socket_path, start_daemon } from "../local_daemon.ts";
+import { call_daemon, daemon_log_path, daemon_socket_path, is_answering, start_daemon } from "../local_daemon.ts";
 import { peer_listening_method_names, sync_device_method_names } from "../sync_protocol.ts";
 import type { App } from "./define.ts";
 import { route_of_link } from "./links.ts";
@@ -35,7 +35,7 @@ import { with_site_headers } from "./outside_fetch.ts";
 import { no_server_text, server_headers, server_url } from "./server_fetch.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import { read_plugin_file } from "../plugin_folder.ts";
-import { file_scheme_of, host_ability_method_names, notice_event, read_desktop_settings, notice_is_on, notice_withdrawn_event, type AppNotice, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
+import { file_scheme_of, host_ability_method_names, notice_event, read_desktop_settings, notice_is_on, notice_withdrawn_event, type AppNotice, type DaemonStatus, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
 
 // ── Electron's shapes ────────────────────────────────────────────────────────
 
@@ -171,6 +171,15 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   // two windows of different builds that both replaced on reconnecting would stop each other's daemon in turn.
   // Settles once the daemon opening the app started answers; set by start_app, which opens the window without waiting for it.
   let daemon_ready: Promise<unknown> = Promise.resolve();
+  // Why this computer's daemon could not start, shown on the screen a window draws without one.
+  let daemon_failure = "";
+  // The router follows the daemon's events once it first answered.
+  let router_started = false;
+  const start_router = (): void => {
+    if (router_started) return;
+    router_started = true;
+    router.start();
+  };
 
   function ensure_daemon(replace_other_build = false): Promise<unknown> {
     if (portal) return Promise.resolve("portal");
@@ -451,6 +460,19 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         if (theme === "system" || theme === "light" || theme === "dark") electron.nativeTheme.themeSource = theme;
       },
       get_data_paths: () => ({ database: database_path, backups: join(profile, "backups") }),
+      get_daemon_status: daemon_status,
+      start_own_daemon: async () => {
+        daemon_failure = "";
+        daemon_ready = ensure_daemon(true);
+        try {
+          await daemon_ready;
+          start_router();
+          for (const window of windows()) window.webContents.reload();
+        } catch (error) {
+          daemon_failure = error instanceof Error ? error.message : String(error);
+        }
+        return daemon_status();
+      },
       pick_folder: async (current) => {
         if (!dialog.showOpenDialog) throw new Error("This desktop app cannot show a folder dialog.");
         const picked = await dialog.showOpenDialog({ properties: ["openDirectory"], ...(current ? { defaultPath: current } : {}) });
@@ -487,6 +509,18 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     bridges.desktop.handle(ipcMain, desktop, handle_options);
   }
 
+  // Which daemon the windows talk to and whether it answers; this computer's own waits for its start first.
+  async function daemon_status(): Promise<DaemonStatus> {
+    const current = connections.current();
+    if (current?.kind === "remote") {
+      const named = (await connections.methods.list_connections()).connections.find((each) => each.id === current.id);
+      return { kind: "remote", name: named?.name ?? current.address, where: current.address, answering: true, error: "" };
+    }
+    if (portal || current === null) return { kind: "none", name: "", where: "", answering: false, error: "" };
+    await daemon_ready.catch(() => undefined);
+    return { kind: "local", name: "This computer", where: socket_path, answering: await is_answering(socket_path), error: daemon_failure };
+  }
+
   // ── Start ────────────────────────────────────────────────────────────
 
   function start_app(): void {
@@ -502,11 +536,14 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       try {
         await daemon_ready;
       } catch (error) {
-        dialog.showErrorBox(`${app.name} could not start`, `${error instanceof Error ? error.message : String(error)}\n\nSee ${log_file}.`);
+        // The window shows Daemon settings by itself, with Start it and Try again, rather than the app closing.
+        daemon_failure = `${error instanceof Error ? error.message : String(error)} See ${log_file}.`;
+        if (!argv.includes("--hidden")) return;
+        dialog.showErrorBox(`${app.name} could not start`, daemon_failure);
         electron.app.exit(1);
         return;
       }
-      router.start();
+      start_router();
       await apply_window_settings().catch(() => undefined);
       // The tray is known only once the daemon gives the settings, so a hidden start without one shows the window now.
       if (argv.includes("--hidden") && !tray?.is_shown()) show_window(route_in(argv));

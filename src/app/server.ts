@@ -37,7 +37,7 @@ import { register_synced_files } from "../server/synced_file_route.ts";
 import { register_outside_route } from "./outside_route.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import type { SyncFileStore } from "../sync_files.ts";
-import { load_accounts } from "../server/passwords.ts";
+import { load_owner_password } from "../server/passwords.ts";
 import { BAD_JSON, register_error_replies, register_lenient_json_body, send_text } from "../server/replies.ts";
 import { sqlite_backups } from "../server/sqlite_backups.ts";
 import { register_sync_peer_routes, sync_peer_headers } from "../server/sync_peer_routes.ts";
@@ -47,7 +47,8 @@ import { file_sync_storage } from "../sync_file_storage.ts";
 import { read_server_theme, type ServerTheme } from "../web/theme.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
 import { announce_server, sign_in_address_of } from "../sync_peer_discovery.ts";
-import { data_change_of, type DataChange } from "../sync_protocol.ts";
+import { data_change_of, type DataChange, type PeerListeningMethods } from "../sync_protocol.ts";
+import { keep_listening_for_peers, type PeerListeningControl } from "../sync_peer_listening.ts";
 import { route_of, type App, type HostKind } from "./define.ts";
 import { call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
 import { notice_event, notice_withdrawn_event, type AppNotice } from "./protocol.ts";
@@ -239,9 +240,11 @@ export interface ServerOptions {
   // The server's copy as a sync peer, which other devices pair with and send their sealed changes to; a daemon other
   // devices connect to leaves it out, as sync listens apart.
   sync?: SyncPeer;
+  // "Let other devices connect" and its port, which the owner may change from the web UI.
+  peer_listening?: PeerListeningMethods;
   // Every page's event stream, also told when another device's changes arrived.
   changes: EventStream;
-  // The server's own backups, which only an admin reaches.
+  // The server's own backups.
   backup_methods: BackupMethods;
   // Which host this is, for the host tables it answers: the web server unless a daemon other devices connect to.
   kind?: HostKind;
@@ -251,9 +254,9 @@ export interface ServerOptions {
   routes?: AppRoutes;
   // The certificate and key to serve https with; plain http without them.
   https?: { cert: Buffer; key: Buffer };
-  // Single sign-on through an OpenID Connect provider, beside names and passwords.
+  // Single sign-on through an OpenID Connect provider, beside the owner's password.
   oidc?: OidcClient | null;
-  // Whether a name and password sign in; true unless set.
+  // Whether the owner's password signs in; true unless set.
   password_sign_in?: boolean;
   // How long a session lasts unticked and with "Keep me signed in", in seconds; the sign-in's own unless set.
   session_seconds?: number | null;
@@ -264,23 +267,20 @@ export interface ServerOptions {
   plugins_folder?: string | null;
   // The app's synced files, served under /api/files/ to those signed in.
   files?: SyncFileStore | null;
-  // The role that must set up a second factor before it changes anything, such as "admin"; nobody unless set.
-  second_factor_from?: string | null;
-  // A reverse proxy's sign-in, by the header it names the user in; none unless set.
+  // Whether the owner must set up a second factor before changing anything; false unless set.
+  second_factor_required?: boolean;
+  // A reverse proxy's sign-in, by the header it names the owner in; none unless set.
   proxy?: ProxySignIn | null;
 }
 
-// The backup calls MCP offers an admin; restoring and removing stay with the user at the page.
+// The backup calls MCP offers; restoring and removing stay with the user at the page.
 export const backup_tools: Record<"list_backups" | "create_backup" | "get_backup_schedule", MethodSpec> = {
   list_backups: { description: "Lists the backups of the server's database, newest first.", params: [] },
   create_backup: { description: "Backs up the server's database now, and answers with the new backup.", params: [] },
   get_backup_schedule: { description: "Shows whether the server's database is backed up daily, and how many backups are kept.", params: [] },
 };
 
-// The server's backups and its sync peer's pairings, which only an admin reaches.
-const admin_paths = ["/api/backups/", "/api/sync/"];
-
-// Backup calls only the user at the page may make, since a restored backup could undo what only the user may change.
+// Backup calls only the owner at the page may make, since a restored backup could undo what only the user may change.
 export const user_only_backup_calls: ReadonlySet<string> = new Set(["restore_backup", "remove_backup", "set_backup_schedule"]);
 
 export async function build_server(app: App, options: ServerOptions): Promise<FastifyInstance> {
@@ -304,10 +304,9 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     });
   }
   const table_paths = app.tables_on(kind, true).map((name) => `/api/${name}/`);
-  const admin_tables = app.tables_on(kind, true).filter((name) => app.host_tables[name]!.network !== "any").map((name) => `/api/${name}/`);
-  const is_admin = (request: FastifyRequest): boolean => request.viewer !== null && request.viewer !== undefined && options.accounts.has_role(request.viewer.role, options.accounts.top_role);
-  const has_role = (request: FastifyRequest, role: string): boolean => request.viewer !== null && request.viewer !== undefined && options.accounts.has_role(request.viewer.role, role);
-  const reach: HostReach = { kind, from_network: true, is_admin, has_role };
+  // Whoever is signed in is the owner, or a program of theirs, which read-only and scoped tokens keep to less.
+  const is_admin = (request: FastifyRequest): boolean => request.viewer !== null && request.viewer !== undefined;
+  const reach: HostReach = { kind, from_network: true, is_admin };
   await register_accounts(server, {
     accounts: options.accounts,
     cookie_name: `${app.id.replaceAll("-", "_")}_session`,
@@ -321,12 +320,11 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     proxy: options.proxy ?? null,
     ...(options.session_seconds !== undefined ? { session_seconds: options.session_seconds } : {}),
     ...(options.remembered_seconds !== undefined ? { remembered_seconds: options.remembered_seconds } : {}),
-    ...(options.second_factor_from ? { second_factor_from: options.second_factor_from } : {}),
+    ...(options.second_factor_required ? { second_factor_required: true } : {}),
     // A read-only token may still list and read through MCP, which posts every request.
     read_only_paths: ["/api/mcp"],
     media_links: options.routes?.media_prefixes?.length ? create_media_links({ prefixes: options.routes.media_prefixes }) : null,
     needed: (method, path, route) => {
-      if ([...admin_paths, ...admin_tables].some((admin_path) => path.startsWith(admin_path))) return { role: options.accounts.top_role };
       // A host table's calls follow its own reach, and a route table's each run its route, which the app's rule checks.
       if (table_paths.some((table_path) => path.startsWith(table_path))) return "any";
       return options.routes?.needed?.(method, path, route) ?? "any";
@@ -334,7 +332,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     // A token is refused the calls only the user at the page may make; a read-only one may make the calls that only read.
     call_of: calls_under("/api/call"),
     is_read_only: app.is_read_only,
-    // Every page's dashboards are kept for each person beside the app's own preferences.
+    // Every page's dashboards are kept for the owner beside the app's own preferences.
     prefs: { ...app.account_prefs, keys: { dashboards: clean_page_dashboards, ...app.account_prefs?.keys } },
     page_only: app.page_only,
   });
@@ -373,7 +371,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
         listing: app.mcp.listing,
         call: async (method, args, request) => {
           if (!Object.hasOwn(backup_tools, method)) return tools.call(method, args, request);
-          if (!is_admin(request)) throw new Error(`${method} needs an admin's token.`);
+          if (!is_admin(request)) throw new Error(`${method} needs a token.`);
           return app.bridges.backups.dispatch(options.backup_methods, method, []);
         },
       });
@@ -394,6 +392,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
         register_sync_peer_routes(api, options.sync);
         register_call_table(api, "/sync", sync_device_methods(options.sync), { is_read_only: app.is_read_only });
       }
+      if (options.peer_listening) register_call_table(api, "/peer_listening", options.peer_listening, { is_read_only: app.is_read_only });
     },
     { prefix: "/api" },
   );
@@ -414,6 +413,9 @@ interface ServerConfig {
   plugins_folder?: string;
   // Where other devices reach this server's sync, such as "https://budget.example.org/api/"; none unless set.
   sync_address?: string;
+  // The port this daemon's libp2p node listens on for other devices, TCP and UDP; the app's sync port unless set, or
+  // <PREFIX>_PEER_PORT.
+  sync_port?: number;
   // Whether a server with a sync_address announces itself on the local network, so devices there offer it at sign-in.
   announce_on_network?: boolean;
   // How long a session lasts unticked and with "Keep me signed in", in seconds.
@@ -423,13 +425,16 @@ interface ServerConfig {
   theme?: unknown;
   // Where the server's notices go beside its pages, such as ntfy or a webhook, each secret read from a file.
   notify_channels?: unknown;
-  // The role that must set up a second factor before it changes anything, such as "admin".
+  // Whether the owner must set up a second factor before changing anything. An older config's `second_factor_from`,
+  // which named a role, requires it too.
+  second_factor_required?: boolean;
   second_factor_from?: string;
   // The longest a token lasts, in whole days; null for no limit, which is the default.
   token_days?: number | null;
-  // The user a line of the accounts file holding a hash alone signs in as; "admin" unless set.
+  // The name a line of the accounts file holding a hash alone stands for, which single sign-on and the proxy must give
+  // to sign the owner in; "admin" unless set.
   admin_name?: string;
-  // A reverse proxy that has signed someone in already names them in this header, such as "x-remote-user", believed
+  // A reverse proxy that has signed the owner in already names them in this header, such as "x-remote-user", believed
   // only from the trusted addresses, 127.0.0.1 and ::1 unless set.
   proxy_user_header?: string;
   trusted_proxies?: string[];
@@ -475,7 +480,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     secret: false,
     options: {
       config: { variable: `${prefix}_CONFIG`, help: "the JSON config naming the database and the backups folder", placeholder: "<file>", required: true },
-      password_hash_file: { variable: `${prefix}_PASSWORD_HASH_FILE`, help: "the admins' name:hash lines, made with `npm run hash-password -- <name> <file>`", placeholder: "<file>", required: true },
+      password_hash_file: { variable: `${prefix}_PASSWORD_HASH_FILE`, help: "the owner's password hash, made with `npm run hash-password -- <file>`", placeholder: "<file>", required: true },
     },
     ...(options.argv ? { argv: options.argv } : {}),
     ...(options.env ? { env: options.env } : {}),
@@ -502,12 +507,10 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const accounts = new AccountStore({
     database: accounts_database,
     app_name: app.name,
-    ...(app.roles ? { roles: app.roles } : {}),
     ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}),
-    ...(app.check_access ? { check_access: app.check_access } : {}),
     ...(config.token_days !== undefined ? { longest_token_days: config.token_days } : {}),
-    declared: load_accounts(`${prefix}_PASSWORD_HASH_FILE`, server_config.values.password_hash_file, config.admin_name?.toLowerCase()),
-    declared_tokens: declared_tokens.filter((token) => token.role !== null),
+    owner_password: load_owner_password(`${prefix}_PASSWORD_HASH_FILE`, server_config.values.password_hash_file, config.admin_name?.toLowerCase()),
+    declared_tokens: declared_tokens.filter((token) => token.signs_in),
   });
   const oidc_settings = oidc_from_environment(prefix, options.env ?? process.env);
   const password_sign_in = (options.env ?? process.env)[`${prefix}_PASSWORD_SIGN_IN`] !== "off";
@@ -525,7 +528,14 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   // The app's synced files, such as covers, kept beside the data.
   const files = app.synced_files ? folder_file_store(join(dirname(database_path), app.synced_files.folder)) : null;
 
-  const sync = app.sync === false ? null : create_sync_peer({
+  // A headless daemon is one more peer, its libp2p node listening for the app's other devices as a desktop's does.
+  const env_port = Number((options.env ?? process.env)[`${app.env_prefix}_PEER_PORT`] ?? NaN);
+  const listening: PeerListeningControl | null = app.sync === false ? null : keep_listening_for_peers({
+    peer: (): SyncPeer => sync!, app: app.id, file: join(dirname(database_path), "sync-listening.json"),
+    default_port: config.sync_port ?? (Number.isInteger(env_port) ? env_port : app.ports.peer),
+  });
+
+  const sync: SyncPeer | null = app.sync === false ? null : create_sync_peer({
     app: app.id,
     require_peer_schema: app.require_peer_schema === true,
     engine: app.sync_engine,
@@ -533,7 +543,10 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     storage: file_sync_storage({ file: join(dirname(database_path), "sync-peers.json"), back_up_before_replace: opened.back_up }),
     ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} server on ${hostname()}`,
-    addresses: () => (config.sync_address ? [config.sync_address] : []),
+    device_kind: "always_on",
+    sync_port: app.ports.peer,
+    addresses: () => [...(listening?.addresses() ?? []), ...(config.sync_address ? [config.sync_address] : [])],
+    peer_fetch: (address, path, init) => listening!.fetch(address, path, init),
     on_remote_change: () => {
       changes.announce_change();
       services.after_remote_change?.();
@@ -543,12 +556,13 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const server = await build_server(app, {
     database: opened.database, accounts, web_folder: server_config.web_folder, changes, backup_methods: opened.backup_methods, services: () => services,
     ...(sync ? { sync } : {}),
+    ...(listening ? { peer_listening: listening.methods } : {}),
     ...(options.routes ? { routes: options.routes } : {}),
     ...(oidc_settings ? { oidc: new OidcClient(oidc_settings) } : {}),
     password_sign_in,
     ...(config.session_seconds !== undefined ? { session_seconds: config.session_seconds } : {}),
     ...(config.remembered_seconds !== undefined ? { remembered_seconds: config.remembered_seconds } : {}),
-    ...(config.second_factor_from ? { second_factor_from: config.second_factor_from } : {}),
+    ...(config.second_factor_required === true || config.second_factor_from ? { second_factor_required: true } : {}),
     ...(config.proxy_user_header ? { proxy: { header: config.proxy_user_header.toLowerCase(), trusted: new Set(config.trusted_proxies ?? ["127.0.0.1", "::1"]) } } : {}),
     theme: read_server_theme(config.theme),
     plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
@@ -556,6 +570,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   });
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
+  await listening?.start();
   sync?.start();
   const announcement = sync && config.sync_address && config.announce_on_network !== false
     ? (options.announce ?? announce_server)({ app: app.id, name: `${app.name} server on ${hostname()}`, address: sign_in_address_of(config.sync_address), port: server_config.port })
@@ -573,7 +588,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
         declared_tokens: () => declared_tokens,
         reread_declared_tokens: (from) => {
           declared_tokens = declare_tokens(from);
-          accounts.set_declared_tokens(declared_tokens.filter((token) => token.role !== null));
+          accounts.set_declared_tokens(declared_tokens.filter((token) => token.signs_in));
         },
         plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
         files,
@@ -607,6 +622,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
       stop_watching();
       announcement?.stop();
       sync?.stop();
+      await listening?.stop();
       sides.close_all();
       opened.close();
       accounts_database.close();

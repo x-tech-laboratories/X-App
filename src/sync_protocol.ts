@@ -32,17 +32,39 @@ export function format_device_id(device: string): string {
   return device.match(/.{1,8}/g)?.join("-") ?? device;
 }
 
+// What sort of device it is, for the badge beside its name: a computer with a window, a phone, or a headless daemon that
+// is always on, such as a NixOS service on a home server.
+export type DeviceKind = "computer" | "phone" | "always_on";
+
+export const device_kinds: readonly DeviceKind[] = ["computer", "phone", "always_on"];
+
+// The kind a device said it is, or undefined for anything else, such as from a device older than kinds.
+export function kind_of(value: unknown): DeviceKind | undefined {
+  return device_kinds.includes(value as DeviceKind) ? (value as DeviceKind) : undefined;
+}
+
 // A device of the group as every member knows it; the newer entry wins when two devices' copies differ.
 export interface PeerRecord {
   device: string;
   public_key: string;
-  // What the device calls itself, such as "X-Tasks on laptop".
+  // What the device calls itself, such as "X-Tasks on laptop", or the name its user gave it.
   name: string;
+  // Absent from a device older than kinds.
+  kind?: DeviceKind;
   // Where the device answers other devices, such as "https://192.168.1.5:3920/"; empty when it only reaches out.
   addresses: string[];
   updated_at: number;
   // Removed from the group, kept so the removal reaches every device.
   removed: boolean;
+}
+
+// The addresses the user gave another device, tried in order before it is found automatically, as Syncthing allows.
+// They are this device's own choice, kept on it and never passed on to the group.
+export interface DeviceAddresses {
+  // As typed: an IP address, IP:port, name:port or a libp2p multiaddr.
+  addresses: string[];
+  // Whether to look for it on the network and at the addresses the group passed on too, after these; true by default.
+  find_automatically: boolean;
 }
 
 // Where each platform keeps this device's keys and the group, and how it saves a copy before another copy replaces the data.
@@ -52,6 +74,12 @@ export interface PeerStorage {
   read_peers: () => PeerRecord[];
   write_peers: (peers: PeerRecord[]) => void;
   back_up_before_replace: () => void | Promise<void>;
+  // The name the user gave this device, kept here; a storage without these keeps it only while the app runs.
+  read_name?: () => string | null;
+  write_name?: (name: string) => void;
+  // The addresses the user gave each device, by device id; a storage without these keeps them only while the app runs.
+  read_device_addresses?: () => Record<string, DeviceAddresses>;
+  write_device_addresses?: (book: Record<string, DeviceAddresses>) => void;
   // The server this device signed in to, kept with its token; a storage without these keeps none.
   read_server?: () => SavedServer | null;
   write_server?: (server: SavedServer | null) => void;
@@ -137,6 +165,25 @@ export function server_address(typed: string): string {
 // ── Calls between devices ────────────────────────────────────────────────────
 
 // Under the address a device answers at.
+// Whether an address is a peer's multiaddr, such as "/ip4/192.168.1.5/tcp/3920/p2p/12D3KooW…", rather than an https one.
+export function is_peer_address(address: string): boolean {
+  return address.startsWith("/") && address.includes("/p2p/");
+}
+
+// The peer ID a multiaddr ends with, or null when it names none.
+export function peer_id_of(address: string): string | null {
+  const match = /\/p2p\/([^/]+)\/?$/.exec(address);
+  return match ? match[1]! : null;
+}
+
+// The ports a daemon's sync may listen on: the upper half of IANA's registered (user) ports, clear of the well-known
+// and dynamic ranges and of the low registered ports other programs commonly take, as Syncthing's 22000 is.
+export const sync_port_range = { lowest: 10000, highest: 32767 } as const;
+
+export function is_sync_port(port: number): boolean {
+  return Number.isInteger(port) && port >= sync_port_range.lowest && port <= sync_port_range.highest;
+}
+
 export const sync_peer_path = "sync/peer";
 export const peer_device_header = "x-sync-device";
 // Sent only while pairing, when the other device does not know this one's key yet.
@@ -197,6 +244,24 @@ export interface PeerCalls {
   // after the request, which carries what it adds and answers what the group added.
   link_request: { args: { entry: LinkEntry }; result: { entry: LinkEntry } };
   link_poll: { args: { id: string; reveal?: LinkReveal; new_proof?: string; cancelled?: boolean }; result: { entry: LinkEntry | null } };
+  // From a device of a group to one it found outside it: an invitation to ask to link, which grants nothing; the
+  // device invited answers by sending an ordinary link request back. Either side ends an invite with `cancelled`.
+  invite: { args: { id: string; from: InviteFrom; cancelled?: boolean }; result: { kept: boolean } };
+}
+
+// Who sends an invite, and where the device invited reaches it to ask to link.
+export interface InviteFrom extends PeerHello {
+  addresses: string[];
+}
+
+// An invite as the page shows it: one this device sent and waits on, or one it received and may answer.
+export interface InviteView {
+  id: string;
+  role: "sent" | "received";
+  // The other device's name.
+  name: string;
+  kind?: DeviceKind;
+  expires_at: string;
 }
 
 // ── Linking ──────────────────────────────────────────────────────────────────
@@ -207,6 +272,31 @@ export interface PeerHello {
   device: string;
   public_key: string;
   name: string;
+  // Absent from a device older than kinds.
+  kind?: DeviceKind;
+}
+
+// A device of this app found on the local network that is not in the group, which the page offers to link with.
+export interface FoundDevice {
+  device: string;
+  name: string;
+  kind?: DeviceKind;
+  // Where it answers, such as "/ip4/192.168.1.5/tcp/23928/p2p/12D3KooW…", for start_linking.
+  address: string;
+}
+
+// The host part of a device's address, as the page shows it: "192.168.1.5" for a multiaddr or an https address, and
+// the address as it is when neither names a host.
+export function address_host(address: string): string {
+  const multi = /^\/(?:ip4|ip6|dns|dns4|dns6)\/([^/]+)/.exec(address);
+  if (multi) return multi[1]!;
+  const web = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(address);
+  return web ? web[1]! : address;
+}
+
+// Whether a multiaddr reaches the device through another one, as a phone is reached through a daemon's relay.
+export function is_relayed_address(address: string): boolean {
+  return address.includes("/p2p-circuit");
 }
 
 export const sync_hello_path = "sync/peer/hello";
@@ -302,6 +392,12 @@ export type PeerState = "idle" | "syncing" | "offline" | "failed";
 export interface PeerStatus {
   device: string;
   name: string;
+  kind?: DeviceKind;
+  // The addresses the user gave it, in the order they are tried, and whether it is also found automatically.
+  address_list?: string[];
+  find_automatically?: boolean;
+  // The address that reached it last, and its place in address_list, or null when it was found automatically.
+  reached?: { address: string; rank: number | null } | null;
   addresses: string[];
   state: PeerState;
   // When the last exchange with this device finished, as an ISO time; empty if never.
@@ -313,6 +409,8 @@ export interface SyncStatus {
   state: SyncState;
   device: string;
   name: string;
+  // What sort of device this one is, when its host says.
+  kind?: DeviceKind;
   // Where other devices can reach this one; empty when it only reaches out.
   addresses: string[];
   peers: PeerStatus[];
@@ -326,6 +424,8 @@ export interface SyncStatus {
   server_sign_in?: ServerSignIn | null;
   // Links this device started, and requests from devices waiting to join the group.
   links?: LinkView[];
+  // Invites this device sent to a device outside the group, and invites it received from a device of another one.
+  invites?: InviteView[];
 }
 
 // ── Device calls ─────────────────────────────────────────────────────────────
@@ -356,6 +456,18 @@ export interface SyncDeviceMethods {
   // On either side, once the user saw the codes match; the device is linked once both sides accepted.
   accept_link: (id: string) => SyncStatus;
   cancel_link: (id: string) => SyncStatus;
+  // Devices of this app on the local network that are not in the group, by name, to offer for linking.
+  list_found_devices: () => FoundDevice[];
+  // Invites the device answering at the address, found outside the group, to ask to link with this one; the invite
+  // grants nothing, and that device shows it with Link and Ignore. Refused when that device is in a group of its own.
+  invite_device: (address: string) => Promise<SyncStatus>;
+  // Answers an invite this device received: Link asks to link with the device that sent it, as start_linking does;
+  // false ignores it. On an invite this device sent, false takes it back.
+  answer_invite: (id: string, accept: boolean) => Promise<SyncStatus>;
+  // Sets the addresses tried for a device of the group, in order, and whether it is also found automatically.
+  set_device_addresses: (device: string, addresses: string[], find_automatically: boolean) => SyncStatus;
+  // Gives this device the name the others list it by; kept on this device and passed on to the group.
+  rename_device: (name: string) => SyncStatus;
 }
 
 export const sync_device_method_names = [
@@ -373,6 +485,11 @@ export const sync_device_method_names = [
   "answer_link",
   "accept_link",
   "cancel_link",
+  "list_found_devices",
+  "rename_device",
+  "invite_device",
+  "answer_invite",
+  "set_device_addresses",
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];
 
 // The same calls as the page makes them, each answered later, as a bridge's client gives them.
@@ -385,8 +502,8 @@ export interface PeerListening {
   on: boolean;
   port: number;
   addresses: string[];
-  // The SHA-256 fingerprint of the certificate it answers with, for the other device's user to check; empty before it first listened.
-  fingerprint: string;
+  // The libp2p peer ID other devices know this one by, for the other device's user to check; empty while the node is not running.
+  peer_id: string;
   // Why the port could not be opened, such as another program holding it; empty when it opened.
   error: string;
 }
@@ -416,4 +533,104 @@ export function data_change_of(text: string): DataChange | null {
   } catch {
     return null;
   }
+}
+
+// ── A device's addresses ─────────────────────────────────────────────────────
+
+// What sort of entry an address the user typed is, as the device's address list says under it.
+export type TypedAddressKind = "ip" | "ip_port" | "name" | "name_port" | "multiaddr";
+
+export const typed_address_text: Record<TypedAddressKind, string> = {
+  ip: "IP address, on this app's sync port",
+  ip_port: "IP address and port",
+  name: "Name, on this app's sync port",
+  name_port: "Name and port",
+  multiaddr: "libp2p address",
+};
+
+interface TypedAddress {
+  kind: TypedAddressKind;
+  // For a multiaddr, the address as typed; otherwise the host, its family and the port if one was given.
+  multiaddr?: string;
+  host?: string;
+  family?: "ip4" | "ip6" | "dns";
+  port?: number;
+}
+
+function port_of(text: string, whole: string): number {
+  const port = Number(text);
+  if (!/^\d+$/.test(text) || port < 1 || port > 65535) throw new Error(`${whole} has no usable port: a port is a number from 1 to 65535.`);
+  return port;
+}
+
+// Reads an address the user typed, or says in plain words why it isn't one.
+export function read_typed_address(typed: string): TypedAddress {
+  const text = typed.trim();
+  if (text === "") throw new Error("Enter an address.");
+  if (/\s/.test(text)) throw new Error(`${text} isn't an address: it has a space in it.`);
+  if (text.startsWith("/")) {
+    if (!/^\/(ip4|ip6|dns|dns4|dns6)\/[^/]+\/(tcp|udp)\/\d+(\/.*)?$/.test(text)) {
+      throw new Error(`${text} isn't a libp2p address: one starts like /ip4/192.168.1.5/tcp/23928.`);
+    }
+    return { kind: "multiaddr", multiaddr: text.replace(/\/+$/, "") };
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) throw new Error(`${text} is a web address: give the device's IP address or name, without https://.`);
+  const bracketed = /^\[([0-9a-f:.]+)\](?::(.*))?$/i.exec(text);
+  if (bracketed) return { kind: bracketed[2] === undefined ? "ip" : "ip_port", host: bracketed[1]!, family: "ip6", ...(bracketed[2] !== undefined ? { port: port_of(bracketed[2], text) } : {}) };
+  if ((text.match(/:/g) ?? []).length > 1) {
+    if (!/^[0-9a-f:.]+$/i.test(text)) throw new Error(`${text} isn't an IP address.`);
+    return { kind: "ip", host: text, family: "ip6" };
+  }
+  const [host, port_text] = text.split(":") as [string, string | undefined];
+  const port = port_text === undefined ? undefined : port_of(port_text, text);
+  if (/^[\d.]+$/.test(host)) {
+    const parts = host.split(".");
+    if (parts.length !== 4 || parts.some((part) => part === "")) throw new Error(`${host} isn't an IP address: it has four numbers parted by dots, such as 192.168.1.20.`);
+    if (parts.some((part) => Number(part) > 255)) throw new Error(`${host} isn't an IP address: each of its four numbers goes up to 255.`);
+    return { kind: port === undefined ? "ip" : "ip_port", host, family: "ip4", ...(port !== undefined ? { port } : {}) };
+  }
+  if (!/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(host)) {
+    throw new Error(`${host} isn't a name a device can have: use letters, digits, dots and dashes, such as home.example.org.`);
+  }
+  return { kind: port === undefined ? "name" : "name_port", host: host.toLowerCase(), family: "dns", ...(port !== undefined ? { port } : {}) };
+}
+
+// What a device's known addresses tell about reaching it: its peer ID, its sync port, and the hash of its
+// WebRTC-Direct certificate, which a phone needs to dial it.
+export interface KnownAddresses {
+  peer_id: string | null;
+  port: number | null;
+  certhash: string | null;
+}
+
+export function known_from(addresses: readonly string[]): KnownAddresses {
+  const peer_id = addresses.map(peer_id_of).find((each) => each !== null) ?? null;
+  const direct = addresses.filter((address) => !address.includes("/p2p-circuit"));
+  const port = direct.map((address) => /\/(?:tcp|udp)\/(\d+)/.exec(address)?.[1]).find((each) => each !== undefined);
+  const certhash = direct.map((address) => /\/certhash\/([^/]+)/.exec(address)?.[1]).find((each) => each !== undefined) ?? null;
+  return { peer_id, port: port === undefined ? null : Number(port), certhash };
+}
+
+// The libp2p addresses an entry the user typed stands for, the peer ID added when it has none: TCP for daemons, and
+// WebRTC-Direct as well, for a phone, when the device's certificate hash is known. A name is dialled as /dns/, which
+// the node resolves itself.
+export function addresses_for_entry(typed: string, known: KnownAddresses, sync_port: number | null): string[] {
+  const entry = read_typed_address(typed);
+  if (entry.kind === "multiaddr") {
+    const named = peer_id_of(entry.multiaddr!);
+    if (named !== null) {
+      if (known.peer_id !== null && named !== known.peer_id) throw new Error(`${typed.trim()} ends in another device's network ID.`);
+      return [entry.multiaddr!];
+    }
+    if (known.peer_id === null) throw new Error(`This device's network ID isn't known yet, so give its full libp2p address, ending in /p2p/….`);
+    return [`${entry.multiaddr}/p2p/${known.peer_id}`];
+  }
+  if (known.peer_id === null) throw new Error(`This device's network ID isn't known yet, so give its full libp2p address, ending in /p2p/….`);
+  const port = entry.port ?? sync_port ?? known.port;
+  if (port === null) throw new Error(`Add the port after ${entry.host}, such as ${entry.host}:23928.`);
+  const base = `/${entry.family}/${entry.host}`;
+  return [
+    `${base}/tcp/${port}/p2p/${known.peer_id}`,
+    ...(known.certhash && entry.family !== "dns" ? [`${base}/udp/${port}/webrtc-direct/certhash/${known.certhash}/p2p/${known.peer_id}`] : []),
+  ];
 }

@@ -1,5 +1,5 @@
-// The base app's Settings: the app's own general sections, each page's own settings, the desktop app's daemons and
-// its own settings, sync on a device, and backups of a device or the server.
+// The base app's Settings: the app's own general sections, each page's own settings, the desktop app's own settings,
+// sync on a device, backups of a device or the server, and the daemon's settings folded at the end.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -8,17 +8,13 @@ import { useEffect, useState } from "react";
 
 import type { BackupClient } from "../../backups.ts";
 import { BackupSettings } from "../../web/react/backup_settings.tsx";
-import { TrustedCertificates } from "../../web/react/certificates.tsx";
-import { ConnectionSettings } from "../../web/react/connections.tsx";
+import { DaemonSettings, OtherDaemonNotice } from "../../web/react/daemon_settings.tsx";
 import { LocalMcpSettings } from "../../web/react/local_mcp_settings.tsx";
 import { FileButton, Switch } from "../../web/react/controls.tsx";
 import type { IconGlyph } from "../../web/react/icons.tsx";
-import type { AccountsClient, Me } from "../../web/accounts.ts";
-import { users_settings, type AccessEditor } from "../../web/react/accounts.tsx";
 import { PageHeading, SettingRow, SettingsPage, type SettingsCategory, type SettingsSection } from "../../web/react/layout.tsx";
 import type { ShellSidePane, SidebarWidth } from "../../web/react/shell.tsx";
 import { Loaded } from "../../web/react/states.tsx";
-import { RemoteAccessSettings } from "../../web/react/remote_access_settings.tsx";
 import { PeerListeningSettings, SyncSettings } from "../../web/react/sync_settings.tsx";
 import type { LocalNotificationsLike } from "../../phone_notices.ts";
 import { save_text } from "../../web/files.ts";
@@ -93,7 +89,7 @@ export interface AppChrome {
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.
 export interface AppPages {
-  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone">>;
+  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop">>;
   pages: readonly AppPage[];
   general_settings?: (props: PageSettingsProps) => SettingsSection[];
   // Categories of the app's own after General, for settings that belong to no one page, such as an assistant's.
@@ -115,12 +111,6 @@ export interface AppPages {
   remote_access_reach?: string;
   // Offers "Include keys and tokens" on exporting the settings, for an app whose settings hold other services' keys.
   exports_secrets?: boolean;
-  // What each of the app's roles may do, shown where an admin picks a user's role, such as { viewer: "Reads everything." }.
-  role_text?: Readonly<Record<string, string>>;
-  // How a user's access reads, and how an admin picks it, for an app whose users reach only part of it, such as the
-  // jobs they are granted; every user reaches everything unless set.
-  access_text?: (access: unknown) => string;
-  access_editor?: AccessEditor;
 }
 
 // ── Sections ─────────────────────────────────────────────────────────────────
@@ -237,20 +227,11 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
   const { data_name, name } = app;
   const on_server = host === "web" || !device;
   const sections: SettingsSection[] = [];
-  if (connections) {
-    const hint = host === "android" ? `The ${name} daemon or server this phone works on, signed in once as this phone.` : `The ${data_name} this window works on: This computer's own, or an ${name} server's.`;
-    sections.push({ id: "connections", heading: "Connections", hint, content: <>
-      <ConnectionSettings client={connections} certificates={certificates} placeholder={app.server_example} />
-      {!device && certificates && <TrustedCertificates certificates={certificates} />}
-    </> });
-  }
   if (desktop) sections.push({ id: "desktop", heading: "Desktop app", content: <Desktop app_name={name} own={app.desktop_settings ?? {}} /> });
   if (notice_switches) sections.push({ id: "notices", heading: "Notifications", hint: `What this phone tells you of from the ${name} it works on.`, content: <NoticeSwitches app={app} switches={notice_switches} /> });
-  if (remote_access) sections.push({ id: "remote", heading: "Other devices", hint: `Let phones, browsers and other computers work on this computer's ${data_name}.`, content: <RemoteAccessSettings remote={remote_access} {...(pages.remote_access_reach ? { reach: pages.remote_access_reach } : {})} /> });
   if (local_mcp) sections.push({ id: "mcp", heading: "MCP server", hint: `Let AI assistants such as Claude Code reach this computer's ${data_name} without the server.`, content: <LocalMcpSettings device={local_mcp} name={name} /> });
   if (device && (!on_server || is_admin)) {
-    const hint = on_server ? `Keep the server's ${data_name} alike with the devices paired with it.` : `Keep this device's ${data_name} alike with your other devices and your ${name} server.`;
-    sections.push({ id: "sync", heading: "Sync", hint, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
+    sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
   }
   if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
   sections.push({ id: "settings-file", heading: "Import and export", hint: `Take ${name}'s settings to another device, or bring them back.`, content: <SettingsFile app_id={app.id} secrets={pages.exports_secrets === true} /> });
@@ -265,30 +246,38 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
     const content = backup_folder ? <FolderBackups backups={backups} folder={backup_folder} data_name={data_name} /> : <BackupSettings device={backups} data_name={data_name} on_restored={() => location.reload()} {...(show_folder ? { folder_row: show_folder } : {})} />;
     sections.push({ id: "backups", heading: "Backups", hint, content });
   }
+  // Which daemon this window or app talks to, and which web UIs may reach this one, are settings most people never need:
+  // they sit folded at the end, apart from sync between devices.
+  if (host === "desktop" || host === "android") {
+    const hint = host === "android"
+      ? `Which ${name} daemon this app talks to. Most people never need this.`
+      : `Which ${name} daemon this window talks to, and which web UIs may reach this one. Most people never need these.`;
+    sections.push({ id: "daemon", heading: "Daemon settings", folded: true, hint, content: (
+      <DaemonSettings
+        host={host}
+        app_name={name}
+        data_name={data_name}
+        has_own={has_own_daemon(pages)}
+        {...(typeof desktop?.get_daemon_status === "function" ? { read_status: desktop.get_daemon_status } : {})}
+        {...(connections ? { connections } : {})}
+        {...(remote_access ? { remote_access } : {})}
+        {...(certificates ? { certificates } : {})}
+        {...(app.server_example ? { placeholder: app.server_example } : {})}
+        {...(pages.remote_access_reach ? { reach: pages.remote_access_reach } : {})}
+      />
+    ) });
+  }
   return sections.length === 0 ? [] : [{ heading: host === "web" ? "Server" : "This device", sections }];
 }
 
-// ── Users ────────────────────────────────────────────────────────────────────
-
-// The server's users and every token, for its admin in a browser; nobody else sees the category.
-function users_category(pages: AppPages, viewer: SettingsViewer | null): SettingsCategory[] {
-  if (viewer === null) return [];
-  const sections = users_settings({
-    client: viewer.client, me: viewer.me,
-    ...(pages.role_text ? { role_text: pages.role_text } : {}),
-    ...(pages.access_text ? { access_text: pages.access_text } : {}),
-    ...(pages.access_editor ? { access_editor: pages.access_editor } : {}),
-  });
-  return sections.length > 0 ? [{ heading: "Users", sections }] : [];
+// Whether the app runs a daemon of its own here, which a portal app does not: it keeps no data and works on another's.
+export function has_own_daemon(pages: AppPages): boolean {
+  const { host, device } = page();
+  if (host === "android") return device !== null && device !== undefined;
+  return pages.app.desktop !== "portal";
 }
 
 // ── Page ─────────────────────────────────────────────────────────────────────
-
-// Who is signed in in a browser, so an admin of the server also manages its users and tokens here.
-export interface SettingsViewer {
-  client: AccountsClient;
-  me: Me;
-}
 
 // Categories of the same heading made one, where the first of them stands, its sections first, so an app's own
 // "General" joins the base app's instead of showing twice.
@@ -303,13 +292,14 @@ export function merge_categories(categories: SettingsCategory[]): SettingsCatego
   return [...merged.values()];
 }
 
-export function SettingsView({ pages, is_admin = true, viewer = null }: { pages: AppPages; is_admin?: boolean; viewer?: SettingsViewer | null }) {
+export function SettingsView({ pages }: { pages: AppPages }) {
   const settings = use_settings();
   const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
 
   return (
     <>
       <PageHeading title="Settings" />
+      {page().connections && <OtherDaemonNotice connections={page().connections!} has_own={has_own_daemon(pages)} here={page().host === "android" ? "phone" : "computer"} />}
       <Loaded resource={settings}>
         {(values) => {
           const props = { settings: values, set_setting };
@@ -325,8 +315,7 @@ export function SettingsView({ pages, is_admin = true, viewer = null }: { pages:
                 ...pages.pages
                   .map((each) => ({ heading: each.label, sections: each.settings?.(props) ?? [] }))
                   .filter((category) => category.sections.length > 0),
-                ...storage_category(pages, is_admin && page().admin !== false),
-                ...users_category(pages, viewer),
+                ...storage_category(pages, page().admin !== false),
               ])}
             />
           );

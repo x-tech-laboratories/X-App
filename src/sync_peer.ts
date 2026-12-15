@@ -26,7 +26,15 @@ import {
   type PeerState,
   type PeerStatus,
   type PeerStorage,
+  type DeviceAddresses,
+  type DeviceKind,
+  addresses_for_entry,
+  known_from,
+  type FoundDevice,
+  type InviteFrom,
+  type InviteView,
   type FoundServer,
+  kind_of,
   type LinkAnswer,
   type LinkEntry,
   type LinkReveal,
@@ -39,6 +47,8 @@ import {
   type ServerSignIn,
   type ServerSummary,
   is_https_or_loopback,
+  is_peer_address,
+  peer_id_of,
   server_address,
   type SyncDeviceMethods,
   type SyncStatus,
@@ -54,8 +64,10 @@ export interface SyncPeerOptions {
   engine: SyncEngine;
   database: () => SqlDatabase;
   storage: PeerStorage;
-  // What the other devices list this one as, such as "X-Tasks on laptop".
+  // What the other devices list this one as, such as "X-Tasks on laptop", until the user renames it.
   device_name: string;
+  // What sort of device this is, for the badge the others show: "computer", "phone" or "always_on".
+  device_kind?: DeviceKind;
   // Files the rows name, such as covers, sent and fetched after each exchange of changes.
   files?: SyncFilesOptions<SqlDatabase>;
   // Where other devices can reach this one, such as "https://192.168.1.5:3920/"; none when it only reaches out.
@@ -67,6 +79,8 @@ export interface SyncPeerOptions {
   // Runs whenever the status changes, for a page that shows it.
   on_status?: (status: SyncStatus) => void;
   fetch?: typeof fetch;
+  // Carries calls to a device at a libp2p multiaddr, such as a daemon's node (peer_wire); such addresses are skipped unless set.
+  peer_fetch?: (address: string, path: string, init: RequestInit) => Promise<Response>;
   local_check_ms?: number;
   full_sync_ms?: number;
   retry_after_failure_ms?: number;
@@ -77,6 +91,16 @@ export interface SyncPeerOptions {
   link_poll_ms?: number;
   // How often a device signing in from a browser asks whether the user approved it.
   sign_in_poll_ms?: number;
+  // How long a device found on the network that is not in the group stays offered after it was last found, and how
+  // long its name, asked at its hello path, is kept before it is asked again.
+  found_device_ms?: number;
+  found_name_ms?: number;
+  // The app's sync port, used for an address the user gave a device without one.
+  sync_port?: number;
+  // How long a link request or an invite waits; ten minutes unless set.
+  link_ms?: number;
+  // How soon after an invite the same device may send this one another, so no device can flood another's settings.
+  invite_gap_ms?: number;
   // How far apart two devices' clocks may be before their calls are refused as stale.
   clock_skew_ms?: number;
   // Refuse a device that does not say which migration steps it has run, as one older than the schema check, such as
@@ -117,6 +141,8 @@ interface Link {
   waiting: AbortController | null;
   // Files known to be on both devices, so each round only looks at new ones.
   settled_files: Set<string>;
+  // The address that answered last, and its place in the user's list for the device, or null when found automatically.
+  reached: { address: string; rank: number | null } | null;
 }
 
 const call_timeout_ms = 30_000;
@@ -131,10 +157,12 @@ const server_sign_out_path = "/api/logout";
 const server_pairing_path = "/api/sync/create_pairing_code";
 const server_removal_path = "/api/sync/remove_device";
 // How long a link request waits, and how many wait on one device at a time.
-const link_ms = 10 * 60_000;
+const default_link_ms = 10 * 60_000;
 const most_link_requests = 8;
+// What a device in a group of its own answers an invite with, which the device inviting turns into its own words.
+const in_a_group_text = "this device is linked with other devices of its own";
 // Calls a device not in the group yet may make, sealed with the key it sends along.
-const unpaired_calls = new Set<PeerCallName>(["pair", "link_request", "link_poll"]);
+const unpaired_calls = new Set<PeerCallName>(["pair", "link_request", "link_poll", "invite"]);
 const device_sign_in_start_path = "/api/login/device/start";
 const device_sign_in_poll_path = "/api/login/device/poll";
 
@@ -170,6 +198,8 @@ function describe_failure(error: unknown): string {
 
 // A trailing slash keeps a device's own folder when the call's path is resolved against its address.
 export function normalise_address(address: string): string {
+  // A libp2p multiaddr names the peer it reaches, so it is kept as it is.
+  if (is_peer_address(address.trim())) return address.trim();
   const url = new URL(address.trim());
   if (!is_https_or_loopback(url.href)) throw new Error("a device's address must start with https://");
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
@@ -193,13 +223,30 @@ export function create_sync_peer(options: SyncPeerOptions) {
   const pairing_code_ms = options.pairing_code_ms ?? 10 * 60_000;
   const clock_skew_ms = options.clock_skew_ms ?? 10 * 60_000;
   const do_fetch = (input: URL, init?: RequestInit) => (options.fetch ?? fetch)(input, init);
+  // A call to a device at an address, over https or, for a multiaddr, over the libp2p node.
+  const call_at = (address: string, path: string, init: RequestInit): Promise<Response> => {
+    const normalised = normalise_address(address);
+    if (!is_peer_address(normalised)) return do_fetch(new URL(path, normalised), init);
+    if (!options.peer_fetch) return Promise.reject(new Error("this device has no libp2p node to reach a multiaddr with"));
+    return options.peer_fetch(normalised, path, init);
+  };
   const addresses = () => (options.addresses?.() ?? []).map(normalise_address);
+
+  const found_device_ms = options.found_device_ms ?? 10 * 60_000;
+  const link_ms = options.link_ms ?? default_link_ms;
+  const invite_gap_ms = options.invite_gap_ms ?? 60_000;
+  const found_name_ms = options.found_name_ms ?? 5 * 60_000;
 
   const identity: PeerIdentity = storage.read_identity() ?? create_identity();
   if (storage.read_identity() === null) storage.write_identity(identity);
   const me = identity.device;
 
   let roster = storage.read_peers();
+  // The addresses the user gave each device, kept on this device only.
+  let address_book: Record<string, DeviceAddresses> = storage.read_device_addresses?.() ?? {};
+  // The name the user gave this device, kept by the storage; the host's default until then.
+  let given_name = storage.read_name?.() ?? null;
+  const device_name = (): string => given_name ?? options.device_name;
   const links = new Map<string, Link>();
   // Addresses found on the local network, tried before the ones the group passed on.
   const found_addresses = new Map<string, string>();
@@ -226,8 +273,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // This device's own entry, newer whenever its name or addresses changed, so the change reaches the group.
   function my_record(): PeerRecord {
     const saved = roster.find((peer) => peer.device === me);
-    const current = { name: options.device_name, addresses: addresses() };
-    if (saved && saved.name === current.name && JSON.stringify(saved.addresses) === JSON.stringify(current.addresses)) return saved;
+    const current = { name: device_name(), addresses: addresses(), ...(options.device_kind ? { kind: options.device_kind } : {}) };
+    if (saved && saved.name === current.name && saved.kind === current.kind && JSON.stringify(saved.addresses) === JSON.stringify(current.addresses)) return saved;
     const record: PeerRecord = { device: me, public_key: identity.public_key, ...current, updated_at: Math.max(Date.now(), (saved?.updated_at ?? 0) + 1), removed: false };
     save_roster([...roster.filter((peer) => peer.device !== me), record]);
     return record;
@@ -256,7 +303,12 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (device_id_of(record.public_key) !== record.device) continue;
       const current = peers.get(record.device);
       if (current && current.updated_at >= record.updated_at) continue;
-      peers.set(record.device, { ...record, addresses: Array.isArray(record.addresses) ? record.addresses.filter((address) => typeof address === "string") : [] });
+      // A kind this device does not know, such as one added later, is left off rather than kept.
+      const kept: PeerRecord = { ...record, addresses: Array.isArray(record.addresses) ? record.addresses.filter((address) => typeof address === "string") : [] };
+      const kind = kind_of(record.kind);
+      if (kind) kept.kind = kind;
+      else delete kept.kind;
+      peers.set(record.device, kept);
       changed = true;
     }
     if (!changed) return;
@@ -278,7 +330,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   function link_of(device: string): Link {
     let link = links.get(device);
     if (!link) {
-      link = { state: "offline", last_synced_at: "", error: "", last_failure_at: 0, running: null, waiting: null, settled_files: new Set() };
+      link = { state: "offline", last_synced_at: "", error: "", last_failure_at: 0, running: null, waiting: null, settled_files: new Set(), reached: null };
       links.set(device, link);
     }
     return link;
@@ -287,14 +339,19 @@ export function create_sync_peer(options: SyncPeerOptions) {
   function get_status(): SyncStatus {
     const peers: PeerStatus[] = active_peers().map((peer) => {
       const link = link_of(peer.device);
-      return { device: peer.device, name: peer.name, addresses: peer.addresses, state: link.state, last_synced_at: link.last_synced_at, error: link.error };
+      const chosen = address_book[peer.device];
+      return {
+        device: peer.device, name: peer.name, ...(kind_of(peer.kind) ? { kind: peer.kind! } : {}), addresses: peer.addresses,
+        address_list: chosen?.addresses ?? [], find_automatically: chosen?.find_automatically !== false, reached: link.reached,
+        state: link.state, last_synced_at: link.last_synced_at, error: link.error,
+      };
     });
     const states = new Set(peers.map((peer) => peer.state));
     const state = peers.length === 0 ? "off" : states.has("syncing") ? "syncing" : states.has("idle") ? "idle" : states.has("failed") ? "failed" : "offline";
     const last_synced_at = peers.map((peer) => peer.last_synced_at).sort().at(-1) ?? "";
     const error = state === "idle" || state === "syncing" ? "" : (peers.find((peer) => peer.error)?.error ?? "");
     const pending_changes = engine.count_unsent_rows(database(), peers.map((peer) => peer.device));
-    return { state, device: me, name: options.device_name, addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views() };
+    return { state, device: me, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}), addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views(), invites: invite_views() };
   }
 
   function set_link(device: string, changes: Partial<Link>): void {
@@ -308,9 +365,38 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   // ── Calling another device ───────────────────────────────────────────────
 
-  function addresses_of(peer: PeerRecord): string[] {
+  // What the device's known addresses say about its peer ID, port and certificate, for turning typed entries into
+  // addresses to dial.
+  function known_of(peer: PeerRecord): ReturnType<typeof known_from> {
     const found = found_addresses.get(peer.device);
-    return [...new Set([...(found ? [found] : []), ...peer.addresses])];
+    return known_from([...(found ? [found] : []), ...peer.addresses]);
+  }
+
+  // The user's addresses for the device first, in their order, then, unless the user turned it off, where it was
+  // found on the network and the addresses the group passed on. An entry that cannot be read yet is skipped.
+  function addresses_of(peer: PeerRecord): { address: string; rank: number | null }[] {
+    const chosen = address_book[peer.device];
+    const tried: { address: string; rank: number | null }[] = [];
+    const add = (address: string, rank: number | null) => {
+      try {
+        const normalised = normalise_address(address);
+        if (!tried.some((each) => each.address === normalised)) tried.push({ address: normalised, rank });
+      } catch {
+        // An address of a kind this device cannot reach, such as one from an older device, is left out.
+      }
+    };
+    (chosen?.addresses ?? []).forEach((entry, rank) => {
+      try {
+        for (const address of addresses_for_entry(entry, known_of(peer), options.sync_port ?? null)) add(address, rank);
+      } catch {
+        // Not readable until the device's network ID is known.
+      }
+    });
+    if (chosen?.find_automatically !== false) {
+      const found = found_addresses.get(peer.device);
+      for (const address of [...(found ? [found] : []), ...peer.addresses]) add(address, null);
+    }
+    return tried;
   }
 
   // Tries each of the device's addresses in turn; the answer must be sealed by that device for this call.
@@ -328,11 +414,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const tried = addresses_of(peer);
     if (tried.length === 0) throw new PeerOffline(`${peer.name} cannot be reached; it reaches this device instead`);
     let failure: unknown = null;
-    for (const address of tried) {
+    for (const { address, rank } of tried) {
       let response: Response;
       try {
         const timeout = AbortSignal.timeout(extra.timeout_ms ?? call_timeout_ms);
-        response = await do_fetch(new URL(sync_peer_path, normalise_address(address)), {
+        response = await call_at(address, sync_peer_path, {
           method: "POST",
           headers,
           body: sealed.body as Uint8Array<ArrayBuffer>,
@@ -347,6 +433,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const answer = opened?.json as PeerAnswerBody | undefined;
       if (!opened || answer?.reply_to !== sealed.nonce) throw new PeerRefused(`the answer from ${address} was not sealed by ${peer.name}`);
       if (answer.error !== undefined) throw new PeerRefused(`${peer.name} refused: ${answer.error}`);
+      if (find_peer(peer.device)) link_of(peer.device).reached = { address, rank };
       return { result: answer.result as PeerCalls[Name]["result"], bytes: opened.bytes };
     }
     throw new PeerOffline(`${peer.name} cannot be reached: ${describe_failure(failure)}`);
@@ -479,7 +566,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const secret = random_secret();
     const expires_at = Date.now() + pairing_code_ms;
     pairing_secrets.set(secret, expires_at);
-    const code = encode_pairing_offer({ app: options.app, device: me, public_key: identity.public_key, name: options.device_name, addresses: reachable, secret });
+    const code = encode_pairing_offer({ app: options.app, device: me, public_key: identity.public_key, name: device_name(), addresses: reachable, secret });
     return { code, expires_at: new Date(expires_at).toISOString() };
   }
 
@@ -548,7 +635,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   async function sign_in_to_server(typed_address: string, credentials: ServerCredentials): Promise<SyncStatus> {
     if (!storage.write_server) throw new Error("This device cannot keep a server sign-in.");
     const address = server_address(typed_address);
-    const signed_in = await post_to_server(address, server_sign_in_path, { name: credentials.name, password: credentials.password, ...(credentials.code ? { code: credentials.code } : {}), device: options.device_name });
+    const signed_in = await post_to_server(address, server_sign_in_path, { name: credentials.name, password: credentials.password, ...(credentials.code ? { code: credentials.code } : {}), device: device_name() });
     const token = typeof signed_in.token === "string" ? signed_in.token : "";
     if (token === "") throw new Error(`The server at ${address} gave no token.`);
     await link_with_token(address, credentials.name.trim().toLowerCase(), token);
@@ -588,7 +675,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   async function start_server_sign_in(typed_address: string): Promise<ServerSignIn> {
     if (!storage.write_server) throw new Error("This device cannot keep a server sign-in.");
     const address = server_address(typed_address);
-    const started = await post_to_server(address, device_sign_in_start_path, { device: options.device_name });
+    const started = await post_to_server(address, device_sign_in_start_path, { device: device_name() });
     if (typeof started.poll !== "string" || typeof started.code !== "string" || typeof started.link !== "string") throw new Error(`The server at ${address} cannot sign a device in from the browser; update it.`);
     browser_sign_in?.stop.abort();
     const shown: ServerSignIn = { address, code: started.code, link: new URL(started.link, `${address}/`).href, expires_at: String(started.expires_at ?? ""), error: "" };
@@ -668,6 +755,86 @@ export function create_sync_peer(options: SyncPeerOptions) {
     found_addresses.set(device, normalise_address(address));
     refresh_links();
     sync_soon(device);
+  }
+
+  // Devices found on the network outside the group, by libp2p peer ID: where they answer, when they were last found,
+  // and who they said they are at their hello path, asked once in a while.
+  const strangers = new Map<string, { address: string; found_at: number; hello: PeerHello | null; asked_at: number; asking: boolean }>();
+
+  // Remembers where a device found on the network by its libp2p peer ID is: a device of the group syncs there soon, and
+  // any other is asked who it is, to be offered for linking. Its first address is kept, as the node lists the most
+  // direct first.
+  function found_peer(addresses: string[]): void {
+    const id = addresses.map(peer_id_of).find((each) => each !== null);
+    if (!id || addresses.length === 0) return;
+    const known = roster.find((peer) => !peer.removed && peer.addresses.some((address) => peer_id_of(address) === id));
+    if (known) return found_address(known.device, addresses[0]!);
+    const now = Date.now();
+    const stranger = strangers.get(id) ?? { address: addresses[0]!, found_at: now, hello: null, asked_at: 0, asking: false };
+    Object.assign(stranger, { address: addresses[0]!, found_at: now });
+    strangers.set(id, stranger);
+    if (stranger.asking || now - stranger.asked_at < found_name_ms) return;
+    stranger.asking = true;
+    void hello_at(stranger.address).then(
+      (record) => {
+        stranger.hello = { app: options.app, device: record.device, public_key: record.public_key, name: record.name, ...(record.kind ? { kind: record.kind } : {}) };
+        // A group member whose saved addresses carry no network ID, such as one linked before devices synced over
+        // libp2p, is known again by the key it answers with, so an upgraded group finds itself.
+        const member = find_peer(record.device);
+        if (member && !member.removed && member.public_key === record.public_key) found_address(member.device, stranger.address);
+      },
+      () => (stranger.hello = null),
+    ).finally(() => Object.assign(stranger, { asking: false, asked_at: Date.now() }));
+  }
+
+  // Forgets a device found by connecting to this one, such as a phone, once its connection closed.
+  function lost_peer(peer_id: string): void {
+    strangers.delete(peer_id);
+  }
+
+  // The devices found on the network lately that answered who they are and are neither this one nor in the group.
+  function list_found_devices(): FoundDevice[] {
+    const now = Date.now();
+    const found: FoundDevice[] = [];
+    for (const [id, stranger] of strangers) {
+      if (now - stranger.found_at > found_device_ms) {
+        strangers.delete(id);
+        continue;
+      }
+      const hello = stranger.hello;
+      if (!hello || hello.device === me || find_peer(hello.device)) continue;
+      found.push({ device: hello.device, name: hello.name, ...(hello.kind ? { kind: hello.kind } : {}), address: stranger.address });
+    }
+    return found.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // Sets the addresses tried for a device, in order, and whether it is also found automatically; each entry is
+  // checked first, and the list stays on this device.
+  function set_device_addresses(device: string, entries: string[], find_automatically: boolean): SyncStatus {
+    const peer = find_peer(device);
+    if (!peer) throw new Error("That device isn't one of your devices.");
+    const addresses = [...new Set(entries.map((entry) => entry.trim()).filter((entry) => entry !== ""))];
+    if (addresses.length === 0 && !find_automatically) throw new Error("Add an address, or let it be found automatically.");
+    for (const entry of addresses) addresses_for_entry(entry, known_of(peer), options.sync_port ?? null);
+    address_book = { ...address_book, [device]: { addresses, find_automatically } };
+    storage.write_device_addresses?.(address_book);
+    link_of(device).reached = null;
+    sync_soon(device);
+    options.on_status?.(get_status());
+    return get_status();
+  }
+
+  // Gives this device a name of the user's choosing, which reaches the group with the next exchange.
+  function rename_device(name: string): SyncStatus {
+    const trimmed = name.trim();
+    if (trimmed === "") throw new Error("Enter a name for this device.");
+    if (trimmed.length > 64) throw new Error("A device's name can be at most 64 letters long.");
+    given_name = trimmed;
+    storage.write_name?.(trimmed);
+    my_record();
+    for (const peer of active_peers()) sync_soon(peer.device);
+    options.on_status?.(get_status());
+    return get_status();
   }
 
   // ── Linking ──────────────────────────────────────────────────────────────
@@ -771,7 +938,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (!my_answers.has(id)) {
       const once = one_time_key();
       my_answers.set(id, { once, accepted: false, done: false });
-      put_link({ ...entry, answers: { ...entry.answers, [me]: { by: me, device_key: identity.public_key, name: options.device_name, one_time: once.public_key } } });
+      put_link({ ...entry, answers: { ...entry.answers, [me]: { by: me, device_key: identity.public_key, name: device_name(), one_time: once.public_key } } });
     }
     return get_status();
   }
@@ -807,33 +974,24 @@ export function create_sync_peer(options: SyncPeerOptions) {
   async function hello_at(address: string): Promise<PeerRecord> {
     let response: Response;
     try {
-      response = await do_fetch(new URL(sync_hello_path, normalise_address(address)), { method: "GET" });
+      response = await call_at(address, sync_hello_path, { method: "GET" });
     } catch (error) {
       throw new PeerOffline(`nothing answers at ${address}: ${describe_failure(error)}`);
     }
     const hello = (await response.json().catch(() => null)) as PeerHello | null;
     if (!response.ok || !hello || typeof hello.public_key !== "string" || device_id_of(hello.public_key) !== hello.device) throw new PeerRefused(`${address} is not a device of an X-app`);
     if (hello.app !== options.app) throw new PeerRefused(`${address} is ${hello.app}, not this app`);
-    return { device: hello.device, public_key: hello.public_key, name: hello.name, addresses: [normalise_address(address)], updated_at: 0, removed: false };
+    const kind = kind_of(hello.kind);
+    return { device: hello.device, public_key: hello.public_key, name: String(hello.name), ...(kind ? { kind } : {}), addresses: [normalise_address(address)], updated_at: 0, removed: false };
   }
 
   // On the new device: asks to join through the member at the address, then asks after the request every second or so,
   // revealing its key to the first answer, and joining once both sides accepted.
   async function start_linking(address: string): Promise<SyncStatus> {
     if (active_peers().length > 0) throw new Error("this device is in a group already; remove its devices first to join another");
-    // A desktop answers at its own root and a server under /api/, so both are tried, as typed first.
-    const typed = server_address(address);
-    let contact: PeerRecord | null = null;
-    let first_failure: unknown = null;
-    for (const candidate of [`${typed}/`, `${typed}/api/`]) {
-      try {
-        contact = await hello_at(candidate);
-        break;
-      } catch (error) {
-        first_failure ??= error;
-      }
-    }
-    if (!contact) throw first_failure;
+    // A daemon's libp2p address is reached as it is; over https a desktop answers at its own root and a server under
+    // /api/, so both are tried, as typed first.
+    const contact = await contact_at(address);
     if (contact.device === me) throw new Error("that address is this device's own");
     my_request?.stop.abort();
     const id = random_secret();
@@ -931,8 +1089,101 @@ export function create_sync_peer(options: SyncPeerOptions) {
     return views;
   }
 
+  // ── Invites ──────────────────────────────────────────────────────────────
+
+  // Invites this device sent, waiting for the device invited to ask to link, and invites it received, by id.
+  const sent_invites = new Map<string, { id: string; to: PeerRecord; expires_at: number }>();
+  const received_invites = new Map<string, { id: string; from: PeerRecord; expires_at: number }>();
+  // When each device last invited this one, for the rate limit.
+  const last_invited = new Map<string, number>();
+
+  function forget_expired_invites(): void {
+    const now = Date.now();
+    for (const [id, sent] of sent_invites) if (sent.expires_at < now || find_peer(sent.to.device)) sent_invites.delete(id);
+    for (const [id, received] of received_invites) if (received.expires_at < now || find_peer(received.from.device)) received_invites.delete(id);
+    for (const [device, at] of last_invited) if (now - at > Math.max(invite_gap_ms, link_ms)) last_invited.delete(device);
+  }
+
+  function invite_views(): InviteView[] {
+    forget_expired_invites();
+    const view = (id: string, role: InviteView["role"], other: PeerRecord, expires_at: number): InviteView =>
+      ({ id, role, name: other.name, ...(other.kind ? { kind: other.kind } : {}), expires_at: new Date(expires_at).toISOString() });
+    return [
+      ...[...received_invites.values()].map((each) => view(each.id, "received", each.from, each.expires_at)),
+      ...[...sent_invites.values()].map((each) => view(each.id, "sent", each.to, each.expires_at)),
+    ];
+  }
+
+  // Who answers at a typed address: a libp2p address as it is, an https one at its root or under /api/.
+  async function contact_at(address: string): Promise<PeerRecord> {
+    const typed = is_peer_address(address.trim()) ? null : server_address(address);
+    let first_failure: unknown = null;
+    for (const candidate of typed === null ? [address.trim()] : [`${typed}/`, `${typed}/api/`]) {
+      try {
+        return await hello_at(candidate);
+      } catch (error) {
+        first_failure ??= error;
+      }
+    }
+    throw first_failure;
+  }
+
+  function invite_from(): InviteFrom {
+    return { ...hello(), addresses: addresses() };
+  }
+
+  // Invites a device found outside the group to ask to link with this one; it grants that device nothing.
+  async function invite_device(address: string): Promise<SyncStatus> {
+    const contact = await contact_at(address);
+    if (contact.device === me) throw new Error("that address is this device's own");
+    if (find_peer(contact.device)) throw new Error(`${contact.name} is in your devices already`);
+    const id = random_secret();
+    try {
+      await call(contact, "invite", { id, from: invite_from() }, { pairing: true });
+    } catch (error) {
+      if (error instanceof PeerRefused && error.message.includes(in_a_group_text)) {
+        throw new Error(`${contact.name} is linked with other devices of its own. Remove its devices on it first, then invite it again.`);
+      }
+      throw error;
+    }
+    sent_invites.set(id, { id, to: contact, expires_at: Date.now() + link_ms });
+    options.on_status?.(get_status());
+    return get_status();
+  }
+
+  // Link asks to link with the device that sent the invite, at each address it gave until one answers; false ignores
+  // an invite received or takes back one sent, telling the other device either way.
+  async function answer_invite(id: string, accept: boolean): Promise<SyncStatus> {
+    forget_expired_invites();
+    const received = received_invites.get(id);
+    const sent = sent_invites.get(id);
+    if (!received && !sent) throw new Error("that invite ran out or was taken back");
+    if (!accept) {
+      received_invites.delete(id);
+      sent_invites.delete(id);
+      const other = received?.from ?? sent!.to;
+      void call(other, "invite", { id, from: invite_from(), cancelled: true }, { pairing: true }).catch(() => {});
+      options.on_status?.(get_status());
+      return get_status();
+    }
+    if (!received) throw new Error("only the device invited can answer an invite");
+    let failure: unknown = new Error(`${received.from.name} gave no address to reach it at`);
+    for (const address of received.from.addresses) {
+      try {
+        const status = await start_linking(address);
+        received_invites.delete(id);
+        options.on_status?.(get_status());
+        return { ...status, invites: invite_views() };
+      } catch (error) {
+        failure = error;
+        if (!(error instanceof PeerOffline)) break;
+      }
+    }
+    throw failure;
+  }
+
   function hello(): PeerHello {
-    return { app: options.app, device: me, public_key: identity.public_key, name: options.device_name };
+    return { app: options.app, device: me, public_key: identity.public_key, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}) };
   }
 
   // ── Answering another device ─────────────────────────────────────────────
@@ -1021,6 +1272,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
         new_device: { ...entry.new_device, name: String(entry.new_device.name).slice(0, 120), addresses: [], updated_at: 0, removed: false },
         expires_at: Math.min(Number(entry.expires_at) || 0, Date.now() + link_ms),
       };
+      for (const [id, sent] of sent_invites) if (sent.to.device === from.device) sent_invites.delete(id);
       put_link(kept);
       return { result: { entry: kept } };
     },
@@ -1036,6 +1288,41 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (args.cancelled === true) next.cancelled = true;
       if (JSON.stringify(next) !== JSON.stringify(entry)) put_link(next);
       return { result: { entry: board.get(entry.id) ?? null } };
+    },
+
+    // An invite grants nothing: it is kept to show, and the device invited may answer it by asking to link.
+    invite: async (args: PeerCalls["invite"]["args"], from) => {
+      const sender = args.from;
+      if (typeof args.id !== "string" || sender?.device !== from.device || sender.public_key !== from.key || sender.app !== options.app) {
+        throw new CallRefused("an invite names the device that sealed it");
+      }
+      forget_expired_invites();
+      if (args.cancelled === true) {
+        if (received_invites.get(args.id)?.from.device === from.device) received_invites.delete(args.id);
+        if (sent_invites.get(args.id)?.to.device === from.device) sent_invites.delete(args.id);
+        options.on_status?.(get_status());
+        return { result: { kept: false } };
+      }
+      if (find_peer(from.device)) throw new CallRefused("that device is in the group already");
+      if (active_peers().length > 0) throw new CallRefused(`${in_a_group_text}; remove them on it first to link it with another group`);
+      const now = Date.now();
+      const last = last_invited.get(from.device);
+      if (last !== undefined && now - last < invite_gap_ms) throw new CallRefused("it was invited by this device a moment ago; try again in a minute");
+      if (received_invites.size >= most_link_requests) throw new CallRefused("too many invites are waiting on it; try again in a few minutes");
+      last_invited.set(from.device, now);
+      for (const [id, each] of received_invites) if (each.from.device === from.device) received_invites.delete(id);
+      const usable = (Array.isArray(sender.addresses) ? sender.addresses : []).filter((address): address is string => {
+        try {
+          return typeof address === "string" && Boolean(normalise_address(address));
+        } catch {
+          return false;
+        }
+      });
+      const kind = kind_of(sender.kind);
+      const record: PeerRecord = { device: from.device, public_key: from.key, name: String(sender.name).slice(0, 120), ...(kind ? { kind } : {}), addresses: usable, updated_at: 0, removed: false };
+      received_invites.set(args.id, { id: args.id, from: record, expires_at: now + link_ms });
+      options.on_status?.(get_status());
+      return { result: { kept: true } };
     },
 
     file_put: async (args: PeerCalls["file_put"]["args"], _from, bytes) => {
@@ -1146,7 +1433,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, hello, found_address, answer };
+  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -1166,5 +1453,10 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     answer_link: peer.answer_link,
     accept_link: peer.accept_link,
     cancel_link: peer.cancel_link,
+    list_found_devices: peer.list_found_devices,
+    rename_device: peer.rename_device,
+    invite_device: peer.invite_device,
+    answer_invite: peer.answer_invite,
+    set_device_addresses: peer.set_device_addresses,
   };
 }

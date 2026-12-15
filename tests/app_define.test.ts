@@ -161,15 +161,24 @@ describe("app store", () => {
 
 describe("history days", () => {
   it("keeps the app's own default for how far the history reaches back, 365 unless it gives one", () => {
-    const short = define_app({ id: "x-short", name: "X-Short", env_prefix: "X_SHORT", version: "1", summary: "", instructions: "", data_name: "notes", database_file: "short.db", backup_prefix: "short", ports: { server: 1, peer: 2 }, server_example: "", features: [], history_days: 180 });
+    const short = define_app({ id: "x-short", name: "X-Short", env_prefix: "X_SHORT", version: "1", summary: "", instructions: "", data_name: "notes", database_file: "short.db", backup_prefix: "short", ports: { server: 1, peer: 22000 }, server_example: "", features: [], history_days: 180 });
 
     expect(short.setting_defaults).toMatchObject({ history_days: 180 });
     expect(sample_app.setting_defaults).toMatchObject({ history_days: 365 });
   });
 });
 
+describe("sync port", () => {
+  it("refuses a sync port outside 10000 to 32767", () => {
+    const at = (peer: number) => () => define_app({ id: "x-port", name: "X-Port", env_prefix: "X_PORT", version: "1", summary: "", instructions: "", data_name: "notes", database_file: "port.db", backup_prefix: "port", ports: { server: 1, peer }, server_example: "", features: [] });
+    expect(at(3928)).toThrow("X-Port's sync port 3928 must be from 10000 to 32767.");
+    expect(at(40000)).toThrow("from 10000 to 32767");
+    expect(at(23928)).not.toThrow();
+  });
+});
+
 describe("older layouts and daily pruning", () => {
-  const bare = { id: "x-old", name: "X-Old", env_prefix: "X_OLD", version: "1", summary: "", instructions: "", data_name: "notes", database_file: "old.db", backup_prefix: "old", ports: { server: 1, peer: 2 }, server_example: "" } as const;
+  const bare = { id: "x-old", name: "X-Old", env_prefix: "X_OLD", version: "1", summary: "", instructions: "", data_name: "notes", database_file: "old.db", backup_prefix: "old", ports: { server: 1, peer: 22000 }, server_example: "" } as const;
 
   it("brings an older layout in line before any migration, and says an upgrade is needed until then", () => {
     const old = define_app({

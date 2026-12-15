@@ -25,7 +25,6 @@ const fleet_api = {
 
 const app = define_app({
   ...sample_app_options,
-  roles: ["viewer", "admin"],
   sync: false,
   security_headers: true,
   host_tables: { fleet: { hosts: ["server"], network: "any", routes: true, api: fleet_api } },
@@ -34,12 +33,12 @@ const app = define_app({
 const poked: unknown[] = [];
 const asked: (string | null)[] = [];
 
-// Anyone signed in reads; only an admin pokes, as the app's own rule says.
+// The app's own rule sees each route it owns; anyone signed in reaches them, a read-only token only to read.
 const routes: AppRoutes = {
-  needed: (method, _path, route) => {
+  needed: (_method, _path, route) => {
     if (!route?.startsWith("/api/things")) return null;
     asked.push(route);
-    return method === "GET" ? null : { role: "admin" };
+    return "any";
   },
   register: (server) => {
     server.get("/api/things", async () => [{ id: "a" }]);
@@ -55,7 +54,6 @@ const routes: AppRoutes = {
 
 let server: FastifyInstance | null = null;
 const admin_password = "route tables admin password";
-const viewer_password = "route tables viewer password";
 const backup_methods = {
   list_backups: vi.fn(async () => [{ name: "x-sample-1.db", taken_at: "2026-11-29T00:00:00Z", is_automatic: true, size_bytes: 1 }]),
   create_backup: vi.fn(async () => ({ name: "x-sample-2.db", taken_at: "2026-11-29T00:00:00Z", is_automatic: false, size_bytes: 1 })),
@@ -72,28 +70,31 @@ afterEach(async () => {
   asked.length = 0;
 });
 
+// The owner's session cookie, and a read-only token as an Authorization header's value.
 async function start(): Promise<{ admin: string; viewer: string }> {
   const database = new DatabaseSync(":memory:");
   app.open_store(database);
-  const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Sample", roles: ["viewer", "admin"], declared: new Map([["admin", hash_password(admin_password)]]) });
-  accounts.create_user({ name: "vera", role: "viewer", access: null, password: viewer_password });
+  const accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Sample", owner_password: { hash: hash_password(admin_password), identity: "admin" } });
   server = await build_server(app, { database: () => database, accounts, web_folder: "/nonexistent", changes: new EventStream(), backup_methods, routes });
-  const cookie_of = async (name: string, password: string) => {
-    const signed_in = await server!.inject({ method: "POST", url: "/api/login", payload: { name, password } });
-    return signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
-  };
-  return { admin: await cookie_of("admin", admin_password), viewer: await cookie_of("vera", viewer_password) };
+  const signed_in = await server.inject({ method: "POST", url: "/api/login", payload: { password: admin_password } });
+  const admin = signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
+  return { admin, viewer: `Bearer ${accounts.create_token({ name: "reader", read_only: true }).token}` };
 }
 
-function call(method: string, payload: unknown, cookie: string) {
-  return server!.inject({ method: "POST", url: `/api/fleet/${method}`, payload: payload as object, headers: { cookie } });
+// A session's cookie or a token's Authorization header.
+function credentials(who: string): Record<string, string> {
+  return who.startsWith("Bearer ") ? { authorization: who } : { cookie: who };
 }
 
-async function mcp(cookie: string, method: string, params: unknown = {}): Promise<Record<string, unknown>> {
+function call(method: string, payload: unknown, who: string) {
+  return server!.inject({ method: "POST", url: `/api/fleet/${method}`, payload: payload as object, headers: credentials(who) });
+}
+
+async function mcp(who: string, method: string, params: unknown = {}): Promise<Record<string, unknown>> {
   const reply = await server!.inject({
     method: "POST",
     url: "/api/mcp",
-    headers: { cookie, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
+    headers: { ...credentials(who), "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
     payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   const data = /^data: (.+)$/m.exec(reply.body)?.[1] ?? reply.body;
@@ -105,12 +106,12 @@ async function mcp(cookie: string, method: string, params: unknown = {}): Promis
 // ============================================================================
 
 describe("a host table answered by the app's own routes", () => {
-  it("runs each call as its route, in order or by name, a GET reading and anything else needing the route's own role", async () => {
+  it("runs each call as its route, in order or by name, a read-only token kept to reading", async () => {
     const { admin, viewer } = await start();
 
-    expect((await call("list_things", [], viewer)).json()).toEqual([{ id: "a" }]);
-    expect((await call("get_thing", { id: "a" }, viewer)).json()).toEqual({ id: "a" });
-    expect((await call("select_things", ["web-*"], viewer)).json()).toEqual(["web-*"]);
+    expect((await call("list_things", [], admin)).json()).toEqual([{ id: "a" }]);
+    expect((await call("get_thing", { id: "a" }, admin)).json()).toEqual({ id: "a" });
+    expect((await call("select_things", ["web-*"], admin)).json()).toEqual(["web-*"]);
     expect((await call("poke_thing", ["a"], viewer)).statusCode).toBe(403);
     expect((await call("poke_thing", ["a", true], admin)).json()).toEqual({ poked: "a" });
 
@@ -123,7 +124,7 @@ describe("a host table answered by the app's own routes", () => {
   it("documents the route table's calls as the routes they run", async () => {
     const { viewer } = await start();
 
-    const document = (await server!.inject({ method: "GET", url: "/api/openapi.json", headers: { cookie: viewer } })).json() as { paths: Record<string, Record<string, { operationId: string }>> };
+    const document = (await server!.inject({ method: "GET", url: "/api/openapi.json", headers: credentials(viewer) })).json() as { paths: Record<string, Record<string, { operationId: string }>> };
 
     expect(document.paths["/api/things/{id}/poke"]!.post).toMatchObject({ operationId: "poke_thing" });
     expect(document.paths["/api/things/{id}"]!.get).toMatchObject({ operationId: "get_thing" });
@@ -131,15 +132,15 @@ describe("a host table answered by the app's own routes", () => {
   });
 
   it("passes on a route's refusal in its own words and status", async () => {
-    const { viewer } = await start();
+    const { admin } = await start();
 
-    const missing = await call("get_thing", ["b"], viewer);
+    const missing = await call("get_thing", ["b"], admin);
 
     expect(missing.statusCode).toBe(404);
     expect(missing.body).toBe("No thing named 'b'");
   });
 
-  it("offers the route table and an admin's backups as MCP tools, each run as the caller", async () => {
+  it("offers the route table and the server's backups as MCP tools, each run as the caller", async () => {
     const { admin, viewer } = await start();
     await mcp(viewer, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } });
 
@@ -151,7 +152,8 @@ describe("a host table answered by the app's own routes", () => {
     const text = (result: Record<string, unknown>) => ((result as { content: { text: string }[] }).content[0]!.text);
     expect(text(await mcp(viewer, "tools/call", { name: "get_thing", arguments: { id: "a" } }))).toBe(JSON.stringify({ id: "a" }));
     expect((await mcp(viewer, "tools/call", { name: "poke_thing", arguments: { id: "a" } })).isError).toBe(true);
-    expect((await mcp(viewer, "tools/call", { name: "list_backups", arguments: {} })).isError).toBe(true);
+    expect(text(await mcp(viewer, "tools/call", { name: "list_backups", arguments: {} }))).toContain("x-sample-1.db");
+    expect((await mcp(viewer, "tools/call", { name: "create_backup", arguments: {} })).isError).toBe(true);
     expect(text(await mcp(admin, "tools/call", { name: "create_backup", arguments: {} }))).toContain("x-sample-2.db");
     expect(text(await mcp(admin, "tools/call", { name: "get_backup_schedule", arguments: {} }))).toBe(JSON.stringify({ automatic: true, to_keep: 14 }));
   });
@@ -165,9 +167,9 @@ describe("the base server's hardening", () => {
   it("refuses a path spelled two ways and a body that is not JSON, trusts a proxy on this machine for the visitor's address, and sends an app's security headers", async () => {
     const { admin, viewer } = await start();
 
-    expect((await server!.inject({ method: "GET", url: "/api/th%69ngs", headers: { cookie: viewer } })).statusCode).toBe(400);
-    expect((await server!.inject({ method: "GET", url: "/api/address", headers: { cookie: viewer, "x-forwarded-for": "203.0.113.7" }, remoteAddress: "127.0.0.1" })).body).toBe("203.0.113.7");
-    const answer = await server!.inject({ method: "GET", url: "/api/things", headers: { cookie: viewer } });
+    expect((await server!.inject({ method: "GET", url: "/api/th%69ngs", headers: credentials(viewer) })).statusCode).toBe(400);
+    expect((await server!.inject({ method: "GET", url: "/api/address", headers: { ...credentials(viewer), "x-forwarded-for": "203.0.113.7" }, remoteAddress: "127.0.0.1" })).body).toBe("203.0.113.7");
+    const answer = await server!.inject({ method: "GET", url: "/api/things", headers: credentials(viewer) });
     expect(answer.headers["content-security-policy"]).toContain("script-src 'self'");
     expect(answer.headers["x-frame-options"]).toBe("DENY");
     const bad = await server!.inject({ method: "POST", url: "/api/things/a/poke", headers: { cookie: admin, "content-type": "application/json" }, payload: "{hard" });

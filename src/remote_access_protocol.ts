@@ -1,6 +1,7 @@
-// "Let other devices connect" for a desktop daemon's own calls: its network address, off unless turned on, behind the
-// sign-in, so a phone, a browser or another computer's desktop app can work on this computer, such as on files only it
-// holds. It is apart from sync's own listening, which lets paired devices sync with it.
+// "Let other web UIs reach this daemon": a desktop daemon's own web UI and calls on the network, off unless turned on,
+// behind the owner password and always over https, so a browser, the phone app or another computer's desktop app can
+// work on this computer, such as on files only it holds. The certificate is the daemon's own unless the user gives
+// one. It is apart from sync, which runs between daemons on libp2p and shares no address, port or password with it.
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -9,12 +10,12 @@ export interface RemoteAccessSettings {
   // The address to listen on, such as 0.0.0.0 for every network or a VPN's own address.
   host: string;
   port: number;
-  // The https certificate and key files; both empty for plain http, which only a VPN or a reverse proxy should carry.
+  // The user's own https certificate and key files; both empty for the daemon's own self-signed one.
   certificate_file: string;
   key_file: string;
 }
 
-// Off, on every network, at the port given, such as the app's web server's, over plain http.
+// Off, on every network, at the port given, such as the app's web server's, with the daemon's own certificate.
 export function remote_access_defaults(port: number): RemoteAccessSettings {
   return { enabled: false, host: "0.0.0.0", port, certificate_file: "", key_file: "" };
 }
@@ -37,9 +38,9 @@ export function read_remote_access(saved: unknown, default_port: number): Remote
 }
 
 // Why the settings cannot be used as they are, or "" when they can.
-export function remote_access_problem(settings: RemoteAccessSettings, admins: string[]): string {
+export function remote_access_problem(settings: RemoteAccessSettings, has_password: boolean): string {
   if (!settings.enabled) return "";
-  if (admins.length === 0) return "Add an admin first, so a device has someone to sign in as.";
+  if (!has_password) return "Set the owner password first, so a device can sign in.";
   if ((settings.certificate_file === "") !== (settings.key_file === "")) return "Give both the certificate and its key, or neither.";
   return "";
 }
@@ -48,24 +49,26 @@ export function remote_access_problem(settings: RemoteAccessSettings, admins: st
 
 export interface RemoteAccessStatus {
   settings: RemoteAccessSettings;
-  // The names that sign in from other devices as admins.
-  admins: string[];
+  // Whether the owner's password is set, with which other devices sign in.
+  has_password: boolean;
   // The address other devices reach, such as https://0.0.0.0:7760, or "" while not listening.
   listening: string;
   // Why it is not listening though turned on; "" otherwise.
   problem: string;
+  // The SHA-256 fingerprint of the certificate it serves, for a browser or phone to check on first use; "" before one
+  // was made or read.
+  fingerprint?: string;
 }
 
 // Answered only over the daemon's own socket, so only this computer's user changes who may connect.
 export interface RemoteAccessMethods {
   get_remote_access: () => RemoteAccessStatus;
   set_remote_access: (settings: RemoteAccessSettings) => Promise<RemoteAccessStatus>;
-  // Adds an admin or changes their password.
-  set_remote_admin: (name: string, password: string) => Promise<RemoteAccessStatus>;
-  remove_remote_admin: (name: string) => Promise<RemoteAccessStatus>;
+  // Sets the owner's password, or changes it.
+  set_remote_password: (password: string) => Promise<RemoteAccessStatus>;
 }
 
-export const remote_access_method_names = ["get_remote_access", "set_remote_access", "set_remote_admin", "remove_remote_admin"] as const satisfies readonly (keyof RemoteAccessMethods)[];
+export const remote_access_method_names = ["get_remote_access", "set_remote_access", "set_remote_password"] as const satisfies readonly (keyof RemoteAccessMethods)[];
 
 // The calls as a page makes them, each answering later.
 export type RemoteAccessClient = { [Name in keyof RemoteAccessMethods]: (...args: Parameters<RemoteAccessMethods[Name]>) => Promise<Awaited<ReturnType<RemoteAccessMethods[Name]>>> };

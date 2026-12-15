@@ -71,6 +71,23 @@ export interface DesktopMethods {
   // One of the plugins' web files of the daemon the window works on, "index.json" listing their entries, as the
   // server's /api/plugins/ serves them; "" when there is none.
   read_plugin_file: (path: string) => string;
+  // Which daemon this window talks to and whether it answers, for Daemon settings and the screen shown without one.
+  get_daemon_status: () => DaemonStatus;
+  // Starts this computer's daemon again, such as after it stopped, and reloads the windows once it answers.
+  start_own_daemon: () => DaemonStatus;
+}
+
+// The daemon a window talks to: this computer's own at its socket, or another one at its https address. This is how a
+// web UI reaches its daemon, apart from sync between daemons.
+export interface DaemonStatus {
+  kind: "local" | "remote" | "none";
+  // What the window calls it, such as "This computer" or "Home server".
+  name: string;
+  // The local daemon's socket, or the other daemon's address; "" for none.
+  where: string;
+  answering: boolean;
+  // Why this computer's daemon could not start, as it said; "" otherwise.
+  error: string;
 }
 
 // The kinds of file a dialog offers, such as { name: "Playlists", extensions: ["m3u", "pls"] }.
@@ -98,7 +115,7 @@ export interface DataPaths {
   backups: string;
 }
 
-export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder", "pick_file", "pick_save_path", "show_in_folder", "read_plugin_file"] as const satisfies readonly (keyof DesktopMethods)[];
+export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder", "pick_file", "pick_save_path", "show_in_folder", "read_plugin_file", "get_daemon_status", "start_own_daemon"] as const satisfies readonly (keyof DesktopMethods)[];
 
 // The desktop page's scheme for the app's synced files, as <scheme>://<name>, such as x-notes-file://<name>.
 export function file_scheme_of(app_id: string): string {

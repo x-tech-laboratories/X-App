@@ -52,7 +52,7 @@ afterEach(async () => {
 async function start(web_folder = "/nonexistent", app: App = sample_app): Promise<FastifyInstance> {
   const database = new DatabaseSync(":memory:");
   app.open_store(database);
-  accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Sample", declared: new Map([["admin", hash_password(test_password)]]) });
+  accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Sample", owner_password: { hash: hash_password(test_password), identity: "admin" } });
   const sync = create_sync_peer({
     app: "x-sample",
     engine: sample_app.sync_engine,
@@ -62,7 +62,7 @@ async function start(web_folder = "/nonexistent", app: App = sample_app): Promis
     addresses: () => ["https://notes.example.org/api/"],
   });
   server = await build_server(app, { database: () => database, accounts, web_folder, sync, changes: new EventStream(), backup_methods });
-  const signed_in = await server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+  const signed_in = await server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
   cookie = signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
   return server;
 }
@@ -128,27 +128,24 @@ describe("app server", () => {
     expect(() => call_args(sample_app, "list_notes", "5")).toThrow("JSON list or object");
   });
 
-  it("lets only an admin reach the server's backups and its own pairing", async () => {
+  it("lets the owner reach the server's backups and its own pairing, and a read-only token only read them", async () => {
     await start();
-    accounts.create_user({ name: "reader", role: "user", access: null, password: "another made-up password" });
-    const reader = await server!.inject({ method: "POST", url: "/api/login", payload: { name: "reader", password: "another made-up password" } });
-    const reader_cookie = reader.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
+    const reader = { authorization: `Bearer ${accounts.create_token({ name: "reader", read_only: true }).token}` };
 
     const listed = await server!.inject({ method: "POST", url: "/api/backups/list_backups", payload: [], headers: { cookie } });
-    const refused = await server!.inject({ method: "POST", url: "/api/backups/list_backups", payload: [], headers: { cookie: reader_cookie } });
+    const refused = await server!.inject({ method: "POST", url: "/api/backups/create_backup", payload: [], headers: reader });
     const pairing = await server!.inject({ method: "POST", url: "/api/sync/create_pairing_code", payload: [], headers: { cookie } });
 
     expect(listed.json()).toEqual([]);
     expect(refused.statusCode).toBe(403);
     expect(JSON.parse(pairing.body)).toHaveProperty("code");
-    expect((await server!.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: { cookie: reader_cookie } })).statusCode).toBe(200);
+    expect((await server!.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: reader })).statusCode).toBe(200);
     expect((await server!.inject({ method: "POST", url: "/api/backups/list_backups", payload: { not: "a list" }, headers: { cookie } })).statusCode).toBe(400);
     expect((await server!.inject({ method: "POST", url: "/api/backups/drop_everything", payload: [], headers: { cookie } })).statusCode).toBe(404);
   });
 
-  it("links a device that signs in to it as an admin, and takes it out of the group when it signs out", async () => {
+  it("links a device that signs in to it with the owner's password, and takes it out of the group when it signs out", async () => {
     await start();
-    accounts.create_user({ name: "reader", role: "user", access: null, password: "another made-up password" });
     // Every call to the server's address reaches this server, as the network would.
     const through_server: typeof fetch = async (input, init) => {
       const url = new URL(String(input));
@@ -172,7 +169,7 @@ describe("app server", () => {
       fetch: through_server,
     });
 
-    await expect(laptop.sign_in_to_server("notes.example.org", { name: "reader", password: "another made-up password" })).rejects.toThrow("Only an admin");
+    await expect(laptop.sign_in_to_server("notes.example.org", { name: "admin", password: "a wrong password" })).rejects.toThrow("Wrong password.");
     const status = await laptop.sign_in_to_server("notes.example.org", { name: "admin", password: test_password });
 
     expect(status.server).toMatchObject({ address: "https://notes.example.org", user: "admin" });
@@ -215,7 +212,7 @@ describe("app server", () => {
     expect(started.link).toBe(`https://notes.example.org/#/link-device?code=${started.code}`);
     expect(phone.get_status().server_sign_in?.code).toBe(started.code);
 
-    const { token } = accounts.create_token("admin", { name: "script", read_only: false });
+    const { token } = accounts.create_token({ name: "script", read_only: false });
     const by_token = await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { authorization: `Bearer ${token}` } });
     expect(by_token.statusCode).toBe(403);
     const pending = await server!.inject({ method: "GET", url: `/api/login/device/pending?code=${started.code.toLowerCase().replace("-", " ")}`, headers: { cookie } });
@@ -223,10 +220,10 @@ describe("app server", () => {
     const approved = await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { cookie } });
     expect(approved.json()).toEqual({ device: "X-Sample on phone" });
 
-    await vi.waitFor(() => expect(phone.get_status().server).toMatchObject({ address: "https://notes.example.org", user: "admin" }));
+    await vi.waitFor(() => expect(phone.get_status().server).toMatchObject({ address: "https://notes.example.org", user: "" }));
     expect(phone.get_status().server_sign_in).toBeNull();
     expect(phone.get_status().peers.map((peer) => peer.name)).toEqual(["X-Sample test server"]);
-    expect(accounts.tokens("admin").map((each) => each.name)).toContain("X-Sample on phone");
+    expect(accounts.tokens().map((each) => each.name)).toContain("X-Sample on phone");
     expect((await server!.inject({ method: "POST", url: "/api/login/device/approve", payload: { code: started.code }, headers: { cookie } })).statusCode).toBe(404);
     expect((await server!.inject({ method: "POST", url: "/api/login/device/poll", payload: { poll: "made-up" } })).statusCode).toBe(404);
     expect((await server!.inject({ method: "POST", url: "/api/login/device/start", payload: {} })).statusCode).toBe(400);
@@ -244,7 +241,7 @@ describe("app server", () => {
 
   it("refuses a token the calls, setting writes and backup calls only the user at the page may make", async () => {
     await start();
-    const { token } = accounts.create_token("admin", { name: "script", read_only: false });
+    const { token } = accounts.create_token({ name: "script", read_only: false });
     const as_token = (url: string, payload: unknown) => server!.inject({ method: "POST", url, payload: payload as never, headers: { authorization: `Bearer ${token}` } });
 
     expect((await as_token("/api/call/clear_notes", [])).statusCode).toBe(403);
@@ -271,7 +268,7 @@ describe("app server", () => {
 
   it("names the session cookie after the app", async () => {
     await start();
-    const signed_in = await server!.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+    const signed_in = await server!.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
     expect(signed_in.cookies.map((each) => each.name)).toContain("x_sample_session");
   });
 
@@ -326,7 +323,7 @@ describe("run_server", { timeout: 30_000 }, () => {
       env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file },
       announce,
     });
-    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
 
     expect(running.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(signed_in.statusCode).toBeLessThan(300);
@@ -342,8 +339,7 @@ describe("run_server", { timeout: 30_000 }, () => {
     const old = new DatabaseSync(join(folder, "data", "sample.db"));
     sample_app.open_store(old);
     const old_accounts = new AccountStore({ database: old, app_name: "X-Sample" });
-    old_accounts.create_user({ name: "ana", role: "admin", access: null, password: "a made-up older password" });
-    const { token } = old_accounts.create_token("ana", { name: "laptop", read_only: false });
+    const { token } = old_accounts.create_token({ name: "laptop", read_only: false });
     old.close();
     const config = join(folder, "config.json");
     writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups") }));
@@ -393,52 +389,46 @@ describe("run_server", { timeout: 30_000 }, () => {
 });
 
 describe("run_server's sign-in from its config", { timeout: 30_000 }, () => {
-  it("signs a bare hash in as the admin the config names, believes a trusted proxy's header, and checks each user's access", async () => {
+  it("signs the owner in with a bare hash, and believes a trusted proxy's header only when it names the owner the config names", async () => {
     const folder = mkdtempSync(join(tmpdir(), "x-libs-app-signin-"));
     const config = join(folder, "config.json");
     writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), admin_name: "Root", proxy_user_header: "X-Remote-User" }));
     const password_file = join(folder, "password.hash");
     writeFileSync(password_file, `${hash_password(test_password)}\n`);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const with_grants = define_app({
+    const with_prefs = define_app({
       ...sample_app_options,
-      check_access: (value) => {
-        if (value === null || (Array.isArray(value) && value.every((item) => typeof item === "string"))) return value;
-        throw new Error("Access is a list of notebook names, or null for everything.");
-      },
       account_prefs: { keys: { layout: (value) => (typeof value === "string" ? value : null) } },
     });
 
-    running = await run_server(with_grants, {
+    running = await run_server(with_prefs, {
       web_folder: pathToFileURL(join(folder, "web")),
       argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
       env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
     });
     const app_server = running.server;
 
-    const as_root = await app_server.inject({ method: "POST", url: "/api/login", payload: { name: "root", password: test_password } });
-    const session = as_root.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
-    const proxied = await app_server.inject({ method: "GET", url: "/api/me", headers: { "x-remote-user": "root" } });
+    const as_owner = await app_server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
+    const session = as_owner.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
+    const proxied = await app_server.inject({ method: "GET", url: "/api/me", headers: { "x-remote-user": "Root" } });
+    const someone_else = await app_server.inject({ method: "GET", url: "/api/me", headers: { "x-remote-user": "vera" } });
     const from_elsewhere = await app_server.inject({ method: "GET", url: "/api/me", headers: { "x-remote-user": "root" }, remoteAddress: "192.168.1.20" });
-    const good = await app_server.inject({ method: "POST", url: "/api/users", headers: { cookie: session }, payload: { name: "reader", role: "user", access: ["work"], password: "a long enough password" } });
-    const bad = await app_server.inject({ method: "POST", url: "/api/users", headers: { cookie: session }, payload: { name: "other", role: "user", access: [{ any: 1 }], password: "a long enough password" } });
 
     const kept = await app_server.inject({ method: "PUT", url: "/api/account/prefs/layout", headers: { cookie: session }, payload: { value: "wide" } });
     const read_back = await app_server.inject({ method: "GET", url: "/api/account/prefs/layout", headers: { cookie: session } });
     const unknown_key = await app_server.inject({ method: "GET", url: "/api/account/prefs/other", headers: { cookie: session } });
 
-    expect(as_root.statusCode).toBe(204);
+    expect(as_owner.statusCode).toBe(204);
     expect(kept.statusCode).toBe(200);
     expect(read_back.json()).toMatchObject({ key: "layout", value: "wide" });
     expect(unknown_key.statusCode).toBe(404);
     const dashboards = await app_server.inject({ method: "PUT", url: "/api/account/prefs/dashboards", headers: { cookie: session }, payload: { value: { overview: [{ id: "main", name: "Main", cards: [], places: [] }], "": [] } } });
     expect(dashboards.json().value).toEqual({ overview: [{ id: "main", name: "Main", cards: [], places: [] }] });
     expect(proxied.statusCode).toBe(200);
-    expect(proxied.json()).toMatchObject({ name: "root" });
+    expect(proxied.json()).toMatchObject({ via: "proxy" });
+    expect(someone_else.statusCode).toBe(401);
     expect(from_elsewhere.statusCode).toBe(401);
-    expect(good.statusCode).toBe(201);
-    expect(good.json()).toMatchObject({ access: ["work"] });
-    expect(bad.statusCode).toBeGreaterThanOrEqual(400);
+    expect((await app_server.inject({ method: "GET", url: "/api/users", headers: { cookie: session } })).statusCode).toBe(404);
   });
 });
 
@@ -466,7 +456,7 @@ describe("run_server for an app with synced files", { timeout: 30_000 }, () => {
       },
     });
     const app_server = running.server;
-    const signed_in = await app_server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+    const signed_in = await app_server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
     const session = signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
 
     const served = await app_server.inject({ method: "GET", url: `/api/files/${name}`, headers: { cookie: session } });
@@ -501,7 +491,7 @@ describe("run_server for an app whose server is the only copy", () => {
     const watched = define_app({
       ...sample_app_options,
       sync: false,
-      declared_tokens: { key: "tokens", scopes: { read: { role: "user", read_only: true }, push: { role: null, read_only: true } } },
+      declared_tokens: { key: "tokens", scopes: { read: { signs_in: true, read_only: true }, push: { signs_in: false, read_only: true } } },
     }) as unknown as App;
 
     running = await run_server(watched, {
@@ -511,7 +501,7 @@ describe("run_server for an app whose server is the only copy", () => {
       services: (given) => ((context = given), { stop: () => undefined }),
     });
     const as_scraper = { authorization: `Bearer ${scraper}` };
-    const admin = ((await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password, device: "tests" } })).json() as { token: string }).token;
+    const admin = ((await running.server.inject({ method: "POST", url: "/api/login", payload: { password: test_password, device: "tests" } })).json() as { token: string }).token;
 
     expect((await running.server.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: as_scraper })).statusCode).toBe(200);
     expect((await running.server.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers: { authorization: `Bearer ${admin}` } })).statusCode).toBe(404);
@@ -519,7 +509,7 @@ describe("run_server for an app whose server is the only copy", () => {
     expect((await running.server.inject({ method: "GET", url: "/api/theme" })).json()).toEqual({ scheme: "dark", colors: { accent: "#7c3aed" } });
     expect((await running.server.inject({ method: "GET", url: "/api/plugins/index.json", headers: { authorization: `Bearer ${admin}` } })).json()).toEqual({ entries: [], problems: [] });
     expect(context!.config_file).toBe(config);
-    expect(context!.declared_tokens().map((token) => [token.name, token.role])).toEqual([["prometheus", "user"], ["cron", null]]);
+    expect(context!.declared_tokens().map((token) => [token.name, token.signs_in])).toEqual([["prometheus", true], ["cron", false]]);
 
     context!.reread_declared_tokens({ tokens: [] });
     expect((await running.server.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: as_scraper })).statusCode).toBe(401);
@@ -528,10 +518,13 @@ describe("run_server for an app whose server is the only copy", () => {
 });
 
 describe("a server's sign-in rules from its config", { timeout: 30_000 }, () => {
-  it("makes the role named set up a second factor first, and keeps tokens to the longest the config allows", async () => {
+  it.each([
+    ["second_factor_required", { second_factor_required: true }],
+    ["an older config's second_factor_from", { second_factor_from: "admin" }],
+  ])("makes the owner set up a second factor first with %s, and keeps tokens to the longest the config allows", async (_name, rule) => {
     const folder = mkdtempSync(join(tmpdir(), "x-libs-app-sign-in-"));
     const config = join(folder, "config.json");
-    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), second_factor_from: "admin", token_days: 30 }));
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), ...rule, token_days: 30 }));
     const password_file = join(folder, "password.hash");
     writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -541,7 +534,7 @@ describe("a server's sign-in rules from its config", { timeout: 30_000 }, () => 
       argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
       env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
     });
-    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
     const session = signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ");
     const me = (await running.server.inject({ method: "GET", url: "/api/me", headers: { cookie: session } })).json() as { second_factor_needed: boolean; longest_token_days: number | null };
 
@@ -567,7 +560,7 @@ describe("a server's own notices, changes and plugins", { timeout: 30_000 }, () 
       env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
       services: (given) => ((context = given), { stop: () => undefined, after_change: (change) => void changes.push(change) }),
     });
-    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: test_password } });
+    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
     const cookie = String(signed_in.headers["set-cookie"]).split(";")[0]!;
     await running.server.inject({ method: "POST", url: "/api/call/add_note", payload: ["Groceries"], headers: { cookie } });
     await running.server.inject({ method: "POST", url: "/api/call/add_note", payload: ["Errands"], headers: { cookie } });

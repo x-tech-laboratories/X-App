@@ -9,7 +9,7 @@ import { keep_backing_up } from "../../backups.ts";
 import type { Client } from "../../electron/bridge.ts";
 import { phone_backups, type BackupFolderPlugin } from "../../phone_backups.ts";
 import { phone_certificates } from "../../phone_certificates.ts";
-import { phone_mesh, type PeerListenerPlugin } from "../../phone_mesh.ts";
+import { phone_mesh, type LanDiscoveryPlugin } from "../../phone_mesh.ts";
 import { create_sync_peer, sync_device_methods } from "../../sync_peer.ts";
 import type { SyncFileStore } from "../../sync_files.ts";
 import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/sqlite_wasm.ts";
@@ -55,7 +55,7 @@ export interface PhoneOptions {
   // Where an older version kept the backup schedule; the page's own localStorage unless a test hands in its own.
   storage?: Pick<Storage, "getItem" | "removeItem">;
   // Answers other devices and finds them on the network; X-App's XLibsPeerListener unless a test hands in its own.
-  peer_listener?: PeerListenerPlugin;
+  peer_listener?: LanDiscoveryPlugin;
 }
 
 // An older version kept the phone's backup schedule in the page's storage; it moves into the setting once.
@@ -138,11 +138,12 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   const before_sync_file = app.database_file.replace(/\.db$/, "") + "-before-sync.db";
   const back_up_before_replace = async () => ((await has_folder()) ? void (await kept.create()) : files.write(before_sync_file, database.export_bytes()));
   const storage = local_sync_storage({ key: `${app.id}-sync-peers`, back_up_before_replace });
-  // The phone answers the app's other devices while it is open, and finds them and its servers on the network.
-  const mesh = phone_mesh({ app: app.id, peer: () => sync, port: app.ports.peer, ...(options.peer_listener ? { plugin: options.peer_listener } : {}) });
+  // The phone's libp2p node reaches the app's daemons and takes calls they relay while the app is open, and the plugin
+  // finds daemons and servers on the network.
+  const mesh = phone_mesh({ app: app.id, peer: () => sync, ...(options.peer_listener ? { plugin: options.peer_listener } : {}) });
   const sync = create_sync_peer({
-    app: app.id, require_peer_schema: app.require_peer_schema === true, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, on_remote_change: announce,
-    addresses: () => mesh.addresses(), found_servers: () => mesh.found_servers(),
+    app: app.id, require_peer_schema: app.require_peer_schema === true, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, device_kind: "phone", sync_port: app.ports.peer, on_remote_change: announce,
+    addresses: () => mesh.addresses(), found_servers: () => mesh.found_servers(), peer_fetch: (address, path, init) => mesh.fetch(address, path, init),
     ...(synced ? { files: { store: synced, referenced: app.synced_files!.referenced } } : {}),
   });
 
@@ -166,12 +167,11 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
       tidied_at = Date.now();
       if (tidy_database(database.connection)) void database.save_now();
     }
-    void mesh.refresh().catch(() => {});
     void sync.sync_now();
     services.changed?.();
   });
   sync.start();
-  // An app built before the plugin was there keeps only reaching out.
+  // An app built before the plugin was there still syncs; it only finds no devices on the network by itself.
   void mesh.start().catch(() => {});
 
   return {

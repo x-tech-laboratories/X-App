@@ -72,7 +72,7 @@ const history_feature = item_history_feature(
 
 const app = define_app({
   id: "x-recipes", name: "X-Recipes", env_prefix: "X_RECIPES", version: "1", summary: "", instructions: "", data_name: "recipes",
-  database_file: "recipes.db", backup_prefix: "recipes", ports: { server: 1, peer: 2 }, server_example: "", features: [recipes_feature, history_feature],
+  database_file: "recipes.db", backup_prefix: "recipes", ports: { server: 1, peer: 22000 }, server_example: "", features: [recipes_feature, history_feature],
 });
 
 function open(): { database: DatabaseSync; methods: ReturnType<typeof app.bind_methods> } {

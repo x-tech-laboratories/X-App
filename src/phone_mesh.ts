@@ -1,26 +1,30 @@
-// A phone as a full member of the mesh: it answers other devices on a port of its own while the app is open, announces
-// itself on the local network, and finds the app's other devices and servers there, through X-App's XLibsPeerListener
-// plugin (a small https listener and Android's NsdManager). It answers over https with a self-signed certificate made
-// once on the phone and kept with the app's data, as a desktop does; every call is also sealed between the two devices.
+// A phone as a member of the mesh: the app's page runs a libp2p node of its own, which reaches the app's daemons over
+// WebRTC-Direct (a page can neither open a TCP socket nor trust a self-signed certificate, and WebRTC-Direct checks the
+// daemon by the certificate hash in its address), keeps a relay reservation on a daemon it reached, so other devices
+// reach the phone through that daemon, and upgrades to a direct WebRTC connection where one can be made. The page
+// cannot listen on a port or send mDNS itself, so X-App's XLibsPeerListener plugin finds the app's daemons and servers
+// on the local network through Android's NsdManager and hands their addresses over. The node's peer ID comes from a
+// key made once and kept in the page's storage.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import { circuitRelayTransport } from "@libp2p/circuit-relay-v2";
+import { generateKeyPair, privateKeyFromProtobuf, privateKeyToProtobuf } from "@libp2p/crypto/keys";
+import { identify, identifyPush } from "@libp2p/identify";
+import type { Libp2p, PrivateKey } from "@libp2p/interface";
+import { noise } from "@libp2p/noise";
+import { ping } from "@libp2p/ping";
+import { webRTC, webRTCDirect } from "@libp2p/webrtc";
+import { yamux } from "@libp2p/yamux";
+import { createLibp2p } from "libp2p";
 
-import { make_device_certificate, type DeviceCertificate, type WebCrypto } from "./device_certificate.ts";
+import { serve_wire, wire_fetch, type WireAnswerer, type WireFetch } from "./peer_wire.ts";
 import type { SyncPeer } from "./sync_peer.ts";
-import { peer_device_header, peer_key_header, type FoundServer } from "./sync_protocol.ts";
+import { is_peer_address, type FoundServer } from "./sync_protocol.ts";
 import { from_base64, to_base64 } from "./sync_seal.ts";
 
 // ── Plugin ───────────────────────────────────────────────────────────────────
-
-export interface PeerRequestEvent {
-  id: number;
-  method: string;
-  path: string;
-  headers: Record<string, string>;
-  body: string;
-}
 
 export interface FoundServiceEvent {
   name: string;
@@ -30,145 +34,133 @@ export interface FoundServiceEvent {
   txt?: Record<string, string>;
 }
 
-export interface PeerListenerPlugin {
-  // Opens the port over https with the certificate and its PKCS #8 key, both PEM.
-  start: (options: { port: number; cert: string; key: string }) => Promise<{ port: number; addresses: string[] }>;
-  // The phone's own IPv4 addresses, listening or not, for the certificate to cover.
-  network_addresses: () => Promise<{ addresses: string[] }>;
-  stop: () => Promise<void>;
-  addresses: () => Promise<{ addresses: string[] }>;
-  reply: (options: { id: number; status: number; body: string; base64: boolean; content_type: string }) => Promise<void>;
-  announce: (options: { name: string; type: string; port: number; txt: Record<string, string> }) => Promise<void>;
-  unannounce: () => Promise<void>;
+// Finding services on the local network through NsdManager; the page cannot send mDNS itself.
+export interface LanDiscoveryPlugin {
   discover: (options: { types: string[] }) => Promise<void>;
   stop_discovering: () => Promise<void>;
-  addListener(event: "request", listener: (event: PeerRequestEvent) => void): Promise<PluginListenerHandle>;
   addListener(event: "found" | "lost", listener: (event: FoundServiceEvent) => void): Promise<PluginListenerHandle>;
 }
 
-export const peer_listener_plugin = registerPlugin<PeerListenerPlugin>("XLibsPeerListener");
+export const lan_discovery_plugin = registerPlugin<LanDiscoveryPlugin>("XLibsPeerListener");
 
-// The DNS-SD types desktops announce through bonjour as "x-sync" and "x-app-server".
-const sync_type = "_x-sync._tcp";
+// The DNS-SD type a daemon announces its WebRTC-Direct address as (sync_peer_listening), and a server's sign-in.
+const daemon_type = (app: string) => `_${app}-sync._udp`;
 const server_type = "_x-app-server._tcp";
+
+// ── Node ─────────────────────────────────────────────────────────────────────
+
+// The page's node: it dials daemons over WebRTC-Direct, takes calls relayed by a daemon it reached, and talks WebRTC
+// directly once a relay has introduced it. A page keeps to its default of refusing private addresses unless told, so it
+// is told to dial them: the app's daemons are on the home network.
+export async function make_page_node(privateKey: PrivateKey): Promise<Libp2p> {
+  return createLibp2p({
+    privateKey,
+    addresses: { listen: ["/p2p-circuit", "/webrtc"] },
+    transports: [webRTCDirect(), webRTC(), circuitRelayTransport()],
+    connectionEncrypters: [noise()],
+    streamMuxers: [yamux()],
+    connectionGater: { denyDialMultiaddr: async () => false },
+    // Identify push tells the daemons it is connected to of its relayed addresses once it holds a reservation.
+    services: { identify: identify(), identifyPush: identifyPush(), ping: ping() },
+  });
+}
+
+// The page's key, kept under "<app>-peer-key" so its peer ID stays the same; a missing or damaged one is made again.
+export async function kept_page_key(app: string, storage: Pick<Storage, "getItem" | "setItem"> = localStorage): Promise<PrivateKey> {
+  const name = `${app}-peer-key`;
+  const saved = storage.getItem(name);
+  if (saved) {
+    try {
+      return privateKeyFromProtobuf(from_base64(saved));
+    } catch {
+      // A damaged key is replaced below.
+    }
+  }
+  const key = await generateKeyPair("Ed25519");
+  storage.setItem(name, to_base64(privateKeyToProtobuf(key)));
+  return key;
+}
 
 // ── Mesh ─────────────────────────────────────────────────────────────────────
 
 export interface PhoneMeshOptions {
   app: string;
-  peer: () => Pick<SyncPeer, "device" | "answer" | "hello" | "found_address">;
-  // The port it asks for; another is used when that one is taken.
-  port: number;
-  plugin?: PeerListenerPlugin;
-  // The certificate it answers with, made once and kept in the page's storage unless set.
-  certificate?: (addresses: string[]) => Promise<DeviceCertificate>;
+  peer: () => WireAnswerer & Pick<SyncPeer, "found_peer">;
+  plugin?: LanDiscoveryPlugin;
+  // A test hands in its own; the page's kept key and node unless set.
+  key?: () => Promise<PrivateKey>;
+  make_node?: (key: PrivateKey) => Promise<Libp2p>;
 }
 
 export interface PhoneMesh {
   start: () => Promise<void>;
   stop: () => Promise<void>;
-  // Where other devices reach this phone, once it listens.
+  // Where other devices reach this phone: through the daemons it keeps a relay reservation on, once it has one.
   addresses: () => string[];
-  // Reads the phone's addresses again, such as after it moved to another network.
-  refresh: () => Promise<void>;
   // The app's servers announcing themselves on this network.
   found_servers: () => FoundServer[];
-  // The SHA-256 fingerprint of the certificate it answers with, for the other device's user to check; empty before it listened.
-  fingerprint: () => string;
-}
-
-// The phone's certificate, kept under "<app>-peer-certificate" so its fingerprint stays the same and a device that trusted
-// it keeps reaching it; a missing or damaged one is made again.
-export function kept_phone_certificate(app: string, storage: Pick<Storage, "getItem" | "setItem"> = localStorage, crypto: WebCrypto = globalThis.crypto) {
-  const key = `${app}-peer-certificate`;
-  return async (addresses: string[]): Promise<DeviceCertificate> => {
-    try {
-      const saved = JSON.parse(storage.getItem(key) ?? "null") as Partial<DeviceCertificate> | null;
-      if (saved && typeof saved.cert === "string" && typeof saved.key === "string" && typeof saved.fingerprint === "string") return saved as DeviceCertificate;
-    } catch {
-      // A damaged entry is replaced below.
-    }
-    const made = await make_device_certificate(crypto, `${app} on this phone`, { dns: ["localhost"], ip: addresses });
-    storage.setItem(key, JSON.stringify(made));
-    return made;
-  };
+  // The peer ID other devices know this phone by; empty before it started.
+  peer_id: () => string;
+  // Calls to a device at a multiaddr, for the sync peer.
+  fetch: WireFetch;
 }
 
 export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
-  const plugin = options.plugin ?? peer_listener_plugin;
-  const certificate = options.certificate ?? kept_phone_certificate(options.app);
-  let fingerprint = "";
-  let reached_at: string[] = [];
-  let listening = false;
+  const plugin = options.plugin ?? lan_discovery_plugin;
   const servers = new Map<string, FoundServer>();
+  let node: Libp2p | null = null;
+  let call: WireFetch | null = null;
+  let stop_serving: (() => Promise<void>) | null = null;
   let handles: Promise<PluginListenerHandle>[] = [];
+  // Settles once the node is up or failed to start, so a call made while the page starts waits for it.
+  let started: Promise<void> | null = null;
 
-  const reply = (id: number, status: number, body: Uint8Array | string, content_type: string) =>
-    plugin.reply(typeof body === "string" ? { id, status, body, base64: false, content_type } : { id, status, body: to_base64(body), base64: true, content_type });
-
-  async function answer(request: PeerRequestEvent): Promise<void> {
-    const path = request.path.split("?")[0]!;
-    try {
-      if (request.method === "GET" && path.endsWith("/sync/peer/hello")) {
-        return void (await reply(request.id, 200, JSON.stringify(options.peer().hello()), "application/json"));
-      }
-      const device = request.headers[peer_device_header];
-      if (request.method !== "POST" || !path.endsWith("/sync/peer") || !device) {
-        return void (await reply(request.id, 404, "not found", "text/plain; charset=utf-8"));
-      }
-      const key = request.headers[peer_key_header];
-      const answered = await options.peer().answer({ device, ...(key ? { key } : {}), body: from_base64(request.body) });
-      await reply(request.id, answered.status, answered.body, typeof answered.body === "string" ? "text/plain; charset=utf-8" : "application/octet-stream");
-    } catch (error) {
-      await reply(request.id, 500, error instanceof Error ? error.message : String(error), "text/plain; charset=utf-8").catch(() => {});
-    }
-  }
-
+  // A daemon's announcement carries the WebRTC-Direct address a page can dial in its TXT record.
   function found(service: FoundServiceEvent): void {
-    if (!service.host || !service.port) return;
     const txt = service.txt ?? {};
-    if (txt.app !== options.app) return;
-    const host = service.host.includes(":") ? `[${service.host}]` : service.host;
     if (service.type.includes("x-app-server")) {
-      if (typeof txt.address === "string" && txt.address.startsWith("https://")) servers.set(service.name, { name: service.name, address: txt.address });
+      if (txt.app === options.app && typeof txt.address === "string" && txt.address.startsWith("https://")) servers.set(service.name, { name: service.name, address: txt.address });
       return;
     }
-    if (service.type.includes("x-sync") && txt.device && txt.device !== options.peer().device) {
-      options.peer().found_address(txt.device, `https://${host}:${service.port}/`);
+    if (txt.app === options.app && typeof txt.webrtc === "string" && is_peer_address(txt.webrtc) && txt.webrtc.includes("/webrtc-direct/")) {
+      options.peer().found_peer([txt.webrtc]);
     }
   }
 
   return {
-    async start() {
-      handles = [
-        plugin.addListener("request", (request) => void answer(request)),
-        plugin.addListener("found", found),
-        plugin.addListener("lost", (service) => void servers.delete(service.name)),
-      ];
-      const settled = await Promise.allSettled(handles);
-      const refused = settled.find((each) => each.status === "rejected");
-      if (refused) throw refused.reason;
-      const own = await certificate((await plugin.network_addresses()).addresses);
-      const opened = await plugin.start({ port: options.port, cert: own.cert, key: own.key });
-      fingerprint = own.fingerprint;
-      reached_at = opened.addresses;
-      listening = true;
-      const device = options.peer().device;
-      await plugin.announce({ name: `${options.app}-${device}`, type: sync_type, port: opened.port, txt: { app: options.app, device } });
-      await plugin.discover({ types: [sync_type, server_type] });
+    start() {
+      started = (async () => {
+        const key = await (options.key ?? (() => kept_page_key(options.app)))();
+        node = await (options.make_node ?? make_page_node)(key);
+        call = wire_fetch(node, options.app);
+        stop_serving = await serve_wire(node, options.app, options.peer());
+        handles = [plugin.addListener("found", found), plugin.addListener("lost", (service) => void servers.delete(service.name))];
+        const settled = await Promise.allSettled(handles);
+        const refused = settled.find((each) => each.status === "rejected");
+        if (refused) throw refused.reason;
+        await plugin.discover({ types: [daemon_type(options.app), server_type] });
+      })();
+      return started;
     },
     async stop() {
-      await Promise.allSettled([plugin.stop_discovering(), plugin.unannounce(), plugin.stop()]);
+      await Promise.allSettled([plugin.stop_discovering(), stop_serving?.()]);
       for (const handle of handles) void handle.then((each) => each.remove(), () => {});
       handles = [];
-      reached_at = [];
-      listening = false;
+      const stopping = node;
+      node = null;
+      call = null;
+      await stopping?.stop();
     },
-    addresses: () => reached_at,
-    async refresh() {
-      if (listening) reached_at = (await plugin.addresses()).addresses;
-    },
+    // Relayed addresses only, as a page answers nothing directly until a relay has introduced the caller; the plain relayed
+    // ones first, since a daemon has no browser WebRTC to take the others with.
+    addresses: () => (node?.getMultiaddrs().map((address) => address.toString()).filter((address) => address.includes("/p2p-circuit")) ?? [])
+      .sort((a, b) => Number(a.includes("/webrtc/")) - Number(b.includes("/webrtc/"))),
     found_servers: () => [...servers.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    fingerprint: () => fingerprint,
+    peer_id: () => node?.peerId.toString() ?? "",
+    fetch: async (address, path, init) => {
+      await started?.catch(() => {});
+      if (call === null) throw new Error("the phone's sync node is not running");
+      return call(address, path, init);
+    },
   };
 }

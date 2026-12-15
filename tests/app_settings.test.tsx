@@ -80,21 +80,17 @@ describe("app settings", () => {
     set_page_api({ host: "desktop", calls: fake_calls({}), device, backups: null, on_change: () => () => undefined });
     render(<><SettingsView pages={pages} /><Dialogs /></>);
 
-    expect(await screen.findByText("Keep this device's notes alike with your other devices and your X-Sample server.")).toBeTruthy();
+    expect(await screen.findByText("Keep your notes the same on every device you use.")).toBeTruthy();
     await waitFor(() => expect(device.get_sync_status).toHaveBeenCalled());
   });
 
-  it("shows the server's sync and backups to an admin in a browser, and not to anyone else", async () => {
+  it("shows the server's sync and backups to the owner in a browser", async () => {
     const backups = { list_backups: vi.fn(async () => []), get_backup_schedule: vi.fn(async () => ({ automatic: true, to_keep: 14 })) } as unknown as BackupClient;
     set_page_api({ host: "web", calls: fake_calls({}), device: fake_device(), backups, on_change: () => () => undefined });
-    const { unmount } = render(<SettingsView pages={pages} is_admin={false} />);
-    expect((await screen.findAllByText("Money")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("Keep the server's notes alike with the devices paired with it.")).toBeNull();
-    unmount();
 
-    render(<SettingsView pages={pages} is_admin />);
+    render(<SettingsView pages={pages} />);
 
-    expect(await screen.findByText("Keep the server's notes alike with the devices paired with it.")).toBeTruthy();
+    expect(await screen.findByText("Keep your notes the same on every device you use.")).toBeTruthy();
     expect(screen.getByText("The server's notes, kept in its data folder.")).toBeTruthy();
   });
 
@@ -115,11 +111,20 @@ describe("app settings", () => {
       pick_save_path: vi.fn(async () => null),
       show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
+      get_daemon_status: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
+      start_own_daemon: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, connections, desktop, on_change: () => () => undefined });
     render(<><SettingsView pages={pages} /><Dialogs /></>);
 
-    expect(await screen.findByText("This computer")).toBeTruthy();
+    // Which daemon the window works on is a daemon setting, folded shut at the end of the category.
+    const talks_to = await screen.findByText("X-Sample's daemon on this computer, at /run/user/1000/x-sample.sock. It starts with the app.");
+    const folded = screen.getByRole("heading", { name: "Daemon settings" }).closest("details")!;
+    expect(folded.open).toBe(false);
+    expect(folded.contains(talks_to)).toBe(true);
+    expect(folded.textContent).toContain("This window talks to");
+    expect(folded.textContent).toContain("Running");
+    expect(await screen.findByRole("button", { name: "Use another daemon…" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("switch", { name: "Keep running in the background" }));
     fireEvent.click(screen.getByRole("button", { name: "Quit completely" }));
 
@@ -143,6 +148,8 @@ describe("app settings", () => {
       pick_save_path: vi.fn(async () => null),
       show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
+      get_daemon_status: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
+      start_own_daemon: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
     };
     const backups = { list_backups: vi.fn(async () => []), get_backup_schedule: vi.fn(async () => ({ automatic: true, to_keep: 14 })) } as unknown as BackupClient;
     set_page_api({ host: "desktop", calls: fake_calls({}), device: fake_device(), backups, desktop, on_change: () => () => undefined });
@@ -194,6 +201,8 @@ describe("app settings", () => {
       pick_save_path: vi.fn(async () => null),
       show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
+      get_daemon_status: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
+      start_own_daemon: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
     };
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, desktop, on_change: () => () => undefined });
     const own: AppPages = { ...pages, app: { ...pages.app, desktop_settings: { notify_inbox: { default: true, label: "Inbox notifications", hint: "Says when something waits." } } } };
@@ -255,37 +264,35 @@ describe("app settings", () => {
 
 describe("settings for other devices", () => {
   function fake_remote() {
-    let status: RemoteAccessStatus = { settings: remote_access_defaults(7790), admins: [], listening: "", problem: "" };
+    let status: RemoteAccessStatus = { settings: remote_access_defaults(7790), has_password: false, listening: "", problem: "" };
     return {
       get_remote_access: vi.fn(async () => status),
-      set_remote_access: vi.fn(async (settings: RemoteAccessStatus["settings"]) => (status = { ...status, settings, listening: settings.enabled ? "http://0.0.0.0:7790" : "" })),
-      set_remote_admin: vi.fn(async (name: string) => (status = { ...status, admins: [name] })),
-      remove_remote_admin: vi.fn(async () => (status = { ...status, admins: [] })),
+      set_remote_access: vi.fn(async (settings: RemoteAccessStatus["settings"]) => (status = { ...status, settings, listening: settings.enabled ? "https://0.0.0.0:7790" : "", fingerprint: settings.enabled ? "3F:9A:C2" : "" })),
+      set_remote_password: vi.fn(async () => (status = { ...status, has_password: true })),
     };
   }
 
-  it("let this computer's daemon listen for other devices and keep the admins they sign in as", async () => {
+  it("let this computer's daemon serve its web UI to other devices over https, with its certificate's fingerprint and the owner password", async () => {
     const remote = fake_remote();
     set_page_api({ host: "desktop", calls: fake_calls({}), device: null, backups: null, remote_access: remote, on_change: () => () => undefined });
     render(<><SettingsView pages={{ ...pages, remote_access_reach: "Other devices can start jobs here." }} /><Dialogs /></>);
 
-    expect((await screen.findAllByText("Other devices")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Let other web UIs reach this daemon")).length).toBeGreaterThan(0);
     expect(await screen.findByText(/Other devices can start jobs here\./)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/^Admin name/), { target: { value: "root" } });
-    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "a long enough password" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add Admin" }));
-    await waitFor(() => expect(remote.set_remote_admin).toHaveBeenCalledWith("root", "a long enough password"));
-    expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Daemon settings" }).closest("details")!.contains(screen.getByText(/Other devices can start jobs here\./))).toBe(true);
+    expect(screen.queryByText(/plain http/)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/^Owner password/), { target: { value: "a long enough password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(remote.set_remote_password).toHaveBeenCalledWith("a long enough password"));
+    expect(await screen.findByRole("button", { name: "Change" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("switch", { name: "Let other devices connect" }));
-    expect(await screen.findByText("Listening on http://0.0.0.0:7790")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Let other web UIs reach this daemon" }));
+    expect(await screen.findByText("Listening on https://0.0.0.0:7790")).toBeTruthy();
+    expect(screen.getByText("3F:9A:C2")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use your own…" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Port"), { target: { value: "7800" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.blur(screen.getByLabelText("Port"));
     await waitFor(() => expect(remote.set_remote_access).toHaveBeenLastCalledWith(expect.objectContaining({ port: 7800, enabled: true })));
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    fireEvent.click((await screen.findAllByRole("button", { name: "Remove" })).at(-1)!);
-    await waitFor(() => expect(remote.remove_remote_admin).toHaveBeenCalledWith("root"));
   });
 
   it("let a phone that keeps no data choose which notices it shows", async () => {

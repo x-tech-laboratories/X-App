@@ -31,50 +31,46 @@ function fake_client(start: ConnectionsView) {
   return { client, tries };
 }
 
-test("marks the daemon in use, adds another after asking for the code, and connects to it", async () => {
+test("uses another daemon from a dialog: its address and owner password, the code when asked, then connects to it", async () => {
   const { client, tries } = fake_client({ connections: [local], current: "local" });
-  render(<><ConnectionSettings client={client} /><Dialogs /></>);
+  render(<><ConnectionSettings client={client} data_name="tasks" /><Dialogs /></>);
 
-  await waitFor(() => screen.getByText("This computer"));
-  expect(screen.getByText("Connected")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Daemon address"), { target: { value: "home.example.org" } });
-  fireEvent.change(screen.getByLabelText("User name"), { target: { value: "ada" } });
-  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } });
-  fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Home server" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add daemon" }));
-  fireEvent.change(await screen.findByLabelText("Code from your authenticator app, or a recovery code"), { target: { value: "123456" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add daemon" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Use another daemon…" }));
+  const dialog = await screen.findByRole("dialog");
+  within(dialog).getByText("This window then shows that daemon's tasks instead of its own. Sync carries on as before.");
+  fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: "home.example.org" } });
+  fireEvent.change(within(dialog).getByLabelText("Owner password"), { target: { value: "secret" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+  fireEvent.change(await within(dialog).findByLabelText("Code from your authenticator app, or a recovery code"), { target: { value: "123456" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
 
-  await waitFor(() => screen.getByText("ada at https://home.example.org"));
-  expect(tries.map((each) => each.credentials)).toEqual([{ name: "ada", password: "secret" }, { name: "ada", password: "secret", code: "123456" }]);
-  expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
-
-  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-  await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(1));
-  expect(screen.getByRole("button", { name: "Connect" }).closest(".setting-row")?.textContent).toContain("This computer");
+  await waitFor(() => screen.getByText("https://home.example.org"));
+  expect(tries.map((each) => each.credentials)).toEqual([{ name: "", password: "secret" }, { name: "", password: "secret", code: "123456" }]);
+  expect(screen.getByText("Connected").closest(".setting-row")?.textContent).toContain("home.example.org");
 });
 
-test("renames and, after asking, removes a daemon on another host, offering no such buttons for this computer", async () => {
-  const { client } = fake_client({ connections: [local, home], current: "remote-1" });
+test("renames and, after asking, removes a daemon on another host, and lists no row for this computer's own", async () => {
+  const { client } = fake_client({ connections: [local, home], current: "local" });
   render(<><ConnectionSettings client={client} /><Dialogs /></>);
 
   await waitFor(() => screen.getByText("Home server"));
-  expect(screen.getAllByRole("button", { name: "Rename" })).toHaveLength(1);
+  expect(screen.queryByText("This computer")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Rename" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Attic NAS" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
   await waitFor(() => screen.getByText("Attic NAS"));
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await screen.findByText("Connected");
 
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(screen.queryByText("Attic NAS")).toBeNull());
-  expect(screen.getByText("Connected").closest(".setting-row")?.textContent).toContain("This computer");
 });
 
-test("a portal app with no daemon yet says so", async () => {
+test("a portal app with no daemon yet offers to use one", async () => {
   const { client } = fake_client({ connections: [], current: null });
-  render(<ConnectionSettings client={client} />);
+  render(<ConnectionSettings client={client} here="app" />);
 
-  await waitFor(() => screen.getByText("No daemon yet"));
+  await screen.findByRole("button", { name: "Use another daemon…" });
 });
