@@ -501,3 +501,9 @@ app the user knows take an address and a port.
 
 **Ruled out.** Typing a certificate hash on the phone. Showing multiaddrs under Advanced for those who want them: a
 pasted one still works, but nothing shows or suggests it.
+
+## A grid tile's number sits before its title
+
+A tile's `lead`, such as its place in a playlist, shows in quiet grey before the tile's title in the grid, and before
+the picture in Cards, so the picture stays uncovered and the number reads the same way in every view. The user's
+choice, 2026-12-15, over a badge on the picture's corner.

@@ -1506,14 +1506,14 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     const media = (
       <MediaTile
         key={key}
-        title={first ? first.cell(row) : key}
+        title={grid?.lead && shown_view === "grid" ? <><span className="media-title-lead">{grid.lead(row, index)}</span>{first ? first.cell(row) : key}</> : first ? first.cell(row) : key}
         href={grid?.href?.(row) ?? "#"}
         on_open={grid?.on_open ? () => grid.on_open!(row) : undefined}
         image={grid?.image ? grid.image(row) : picture_col?.picture!(row)}
         lines={[...(facts.length ? [<span className="media-facts">{facts}</span>] : []), grid?.below?.(row)]}
         corner={grid?.corner?.(row)}
         dimmed={grid?.dimmed?.(row) ?? false}
-        {...(grid?.lead ? { lead: grid.lead(row, index) } : {})}
+        {...(grid?.lead && shown_view === "cards" ? { lead: grid.lead(row, index) } : {})}
         actions={grid?.actions ? grid.actions(row) : actions_cell?.cell(row)}
       />
     );
