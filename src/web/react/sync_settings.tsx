@@ -107,7 +107,7 @@ function PeerRow({ peer, peers, on_edit, on_remove }: { peer: PeerStatus; peers:
   const detail = [reached, synced, peer.error].filter(Boolean).join(" · ");
   const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} /></span>;
   return (
-    <SettingRow label={label} hint={detail.charAt(0).toUpperCase() + detail.slice(1)}>
+    <SettingRow label={label} hint={reached ? detail : detail.charAt(0).toUpperCase() + detail.slice(1)}>
       <Controls>
         <StatusPill tone={tones[peer.state]} busy={peer.state === "syncing"} label={state_text[peer.state]} />
         <MenuButton label={`More for ${peer.name}`} glyph="⋯" items={[{ label: "Edit…", run: on_edit }, { label: "Remove", danger: true, run: on_remove }]} />
@@ -283,9 +283,13 @@ function DeviceDialog({ device, peer, on_close, on_status }: { device: SyncDevic
           {problem && <span className="field-error tone-bad small" role="alert">{problem}</span>}
         </span>
       </div>
-      <SettingRow label={automatic_label} hint={addresses.length === 0 ? "Looks for it on this network, and asks your other devices where they last reached it." : "Tried after the addresses above: looks for it on this network, and asks your other devices."} as_label class_name="device-automatic">
+      <label className="setting-row" style={two_columns}>
+        <span className="setting-text">
+          <span className="setting-label">{automatic_label}</span>
+          <span className="setting-hint">{addresses.length === 0 ? "Looks for it on this network, and asks your other devices where they last reached it." : "Tried after the addresses above: looks for it on this network, and asks your other devices."}</span>
+        </span>
         <Switch label={automatic_label} checked={automatic} on_change={set_automatic} />
-      </SettingRow>
+      </label>
     </Dialog>
   );
 }
