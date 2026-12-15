@@ -101,7 +101,8 @@ export function HistoryButton({ kind, item_id, name }: { kind: string; item_id: 
 const limits: [number, string][] = [[50, "Last 50"], [200, "Last 200"], [1000, "Last 1000"]];
 
 // The latest changes to every item, each opening its own history and a deleted one brought back from here.
-export function HistoryView({ subtitle }: { subtitle?: string }) {
+// title names the page, "History" when not given, such as "Playlist history" in an app with a History page of its own.
+export function HistoryView({ title = "History", subtitle }: { title?: string; subtitle?: string }) {
   const [limit, set_limit] = useState(50);
   const changes = use_data(() => history_calls().list_recent_changes(limit), [limit]);
   const columns: TableColumn<ItemChange>[] = [
@@ -126,7 +127,7 @@ export function HistoryView({ subtitle }: { subtitle?: string }) {
 
   return (
     <>
-      <PageHeading title="History" {...(subtitle ? { subtitle } : {})} />
+      <PageHeading title={title} {...(subtitle ? { subtitle } : {})} />
       <Toolbar>
         <Select label="Changes shown" options={limits} value={limit} on_change={set_limit} />
       </Toolbar>
