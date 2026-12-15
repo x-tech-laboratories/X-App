@@ -1220,3 +1220,15 @@ describe("picture columns", () => {
     expect(container.querySelector(".media-tile")!.textContent).toContain("Cooking");
   });
 });
+
+describe("the cards view", () => {
+  it("offers Cards only when the grid turns it on, and lays the tiles out as wide rows", () => {
+    const { container, rerender } = render(<DataTable caption="Tasks" columns={columns} rows={tasks} remember={false} grid={{}} />);
+    expect(screen.queryByRole("radio", { name: "Cards" })).toBeNull();
+    rerender(<DataTable caption="Tasks" columns={columns} rows={tasks} remember={false} grid={{ cards: true }} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Cards" }));
+    expect(container.querySelector(".media-grid.media-rows .media-tile")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
+    expect(container.querySelector(".media-rows")).toBeNull();
+  });
+});

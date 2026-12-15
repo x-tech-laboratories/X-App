@@ -69,7 +69,7 @@ export interface TableColumn<Row> {
 }
 
 // Whether a table with a grid shows its rows as the table or as tiles.
-export type TableView = "table" | "grid";
+export type TableView = "table" | "grid" | "cards";
 
 // The rows as tiles, one per row, in place of the table, with the same control row: search, filters, Group and Columns
 // work as in the table, Columns choosing the lines under each tile's title, and Sort stands in for the headings.
@@ -93,6 +93,9 @@ export interface TableGrid<Row> {
   // the user ticks Show labels in the Columns menu; either way they run on one after another, parted by a dot, over two
   // lines at most.
   labels?: boolean;
+  // Offers Cards beside Table and Grid: each row a wide card, its picture on the left and its words on the right, such
+  // as search results with photos. Off unless the app turns it on.
+  cards?: boolean;
   // The view shown and its change; the table keeps the user's choice itself, starting as the table, when not given.
   view?: TableView;
   on_view_change?: (view: TableView) => void;
@@ -562,7 +565,9 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const [own_view, set_own_view] = useState<TableView>(() => remembered.saved.view ?? "table");
   const [own_labels, set_own_labels] = useState<boolean | undefined>(() => remembered.saved.labels);
   const labels = own_labels ?? props.grid?.labels ?? false;
-  const shown_view: TableView = props.grid && !form ? props.grid.view ?? own_view : "table";
+  const wanted_view: TableView = props.grid && !form ? props.grid.view ?? own_view : "table";
+  const shown_view: TableView = wanted_view === "cards" && !props.grid?.cards ? "grid" : wanted_view;
+  const tiled = shown_view !== "table";
   // Widths and order the app leaves to the table, which then sizes and moves its columns itself.
   const sizes_itself = !props.on_column_widths_change;
   const orders_itself = !props.on_column_order_change && props.column_order === undefined;
@@ -881,7 +886,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     return { label: column.label, checked: visible, disabled: fixed, keep_open: true, run: () => change_hidden(visible ? [...hidden, id] : hidden.filter((each) => each !== id)) };
   });
   // In the grid the same menu also names the tiles' values or leaves them bare.
-  if (shown_view === "grid") {
+  if (tiled) {
     column_choices.push({ label: "Show labels", checked: labels, disabled: false, keep_open: true, separator_before: true, run: () => {
       set_own_labels(!labels);
       remembered.keep({ labels: !labels });
@@ -1425,9 +1430,9 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
           {props.tools}
           {can_clear && <button type="button" onClick={clear_filters}>Clear filters</button>}
           <div className="table-bar-end">
-            {grid && <Segmented label={`Show ${(caption ?? "rows").toLocaleLowerCase()} as`} choices={view_choices} value={shown_view} on_change={choose_view} />}
+            {grid && <Segmented label={`Show ${(caption ?? "rows").toLocaleLowerCase()} as`} choices={grid.cards ? view_choices : view_choices.filter((choice) => choice.value !== "cards")} value={shown_view} on_change={choose_view} />}
             {props.view_tools}
-            {shown_view === "grid" && sort_choices.length > 0 && (
+            {tiled && sort_choices.length > 0 && (
               <button type="button" aria-haspopup="menu" title="Put the tiles in order by a column" onClick={open_sort_menu}>
                 {sort_label ? `Sort: ${sort_label}` : "Sort"}
               </button>
@@ -1527,7 +1532,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     }
     const folds = Boolean(props.on_collapsed_groups_change) || folds_itself;
     const fold_of = (group: RowGroup<Row>) => (folds ? { open: !folded_set?.has(group.key), on_toggle: () => toggle_group(group.key) } : undefined);
-    const tiles_of = (part: Part, label: string | undefined) => (part.tiles.length > 0 ? <MediaGrid label={label} size={grid?.size}>{part.tiles}</MediaGrid> : null);
+    const tiles_of = (part: Part, label: string | undefined) => (part.tiles.length > 0 ? <MediaGrid label={label} rows={shown_view === "cards"} size={grid?.size}>{part.tiles}</MediaGrid> : null);
     const sub_heading = (group: RowGroup<Row>) => {
       const fold = fold_of(group);
       return (
@@ -1548,12 +1553,12 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
           ))}
         </Section>
       )
-      : <MediaGrid key={index} label={caption} size={grid?.size}>{card.parts[0]!.tiles}</MediaGrid>);
+      : <MediaGrid key={index} label={caption} rows={shown_view === "cards"} size={grid?.size}>{card.parts[0]!.tiles}</MediaGrid>);
   }
 
   const more = shown_lines.length < lines.length ? <div ref={reveal.more_ref} className="table-more" aria-hidden="true" /> : null;
   const lazy_end = lazy ? <>{more}<span ref={lazy_box} hidden /></> : null;
-  const body = shown_view === "grid" ? <div className={cx("stack", props.wrap_class)}>{grid_sections()}{lazy_end}</div> : lazy_end ? <>{table_wrap}{lazy_end}</> : table_wrap;
+  const body = tiled ? <div className={cx("stack", props.wrap_class)}>{grid_sections()}{lazy_end}</div> : lazy_end ? <>{table_wrap}{lazy_end}</> : table_wrap;
 
   return (
     <>
@@ -1614,6 +1619,7 @@ function tree_groups<Row>(rows: Row[], paths_of: (row: Row) => string[][], level
 const view_choices: { value: TableView; label: string }[] = [
   { value: "table", label: "Table" },
   { value: "grid", label: "Grid" },
+  { value: "cards", label: "Cards" },
 ];
 
 // ── Persisted table layout ───────────────────────────────────────────────────
@@ -1641,7 +1647,7 @@ export function is_remembered_layout(value: unknown): value is RememberedLayout 
     && (layout.column_order === undefined || is_strings(layout.column_order))
     && (layout.hidden_columns === undefined || is_strings(layout.hidden_columns))
     && (layout.group_by === undefined || layout.group_by === null || typeof layout.group_by === "string")
-    && (layout.view === undefined || layout.view === "table" || layout.view === "grid")
+    && (layout.view === undefined || layout.view === "table" || layout.view === "grid" || layout.view === "cards")
     && (layout.labels === undefined || typeof layout.labels === "boolean")
     && (layout.group_levels === undefined || layout.group_levels === null || typeof layout.group_levels === "number");
 }

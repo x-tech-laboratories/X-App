@@ -477,3 +477,10 @@ talks to and, where it keeps no data, Use another daemon…. None of this touche
 owner password as it is.
 
 **Ruled out.** Keeping a plain-http option for a VPN or a reverse proxy.
+
+## Cards: a table's third view, opt-in
+
+Beside Table and Grid, a table can offer Cards: each row a wide card, its picture on the left and its words on the
+right, with every control the grid has. It is general, for any rows with pictures (search results with photos, a
+playlist), and shows only when the app sets `grid.cards`. Named Cards, not List, which X-Tasks' task list will use. The
+user's choice, 2026-12-15.
