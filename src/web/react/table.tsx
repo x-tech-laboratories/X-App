@@ -14,7 +14,7 @@ import { use_reveal } from "./reveal.ts";
 import { SearchBox, Segmented } from "./controls.tsx";
 import { CloseIcon, DeleteIcon, DragIcon, Icon } from "./icons.tsx";
 import { Section } from "./layout.tsx";
-import { MediaGrid, MediaTile, type MediaGridSize } from "./media.tsx";
+import { Avatar, Cover, MediaGrid, MediaTile, type MediaGridSize } from "./media.tsx";
 import { ContextMenu, Popover } from "./menus.tsx";
 import { use_phone } from "./phone.ts";
 import { ResizeHandle } from "./split.tsx";
@@ -61,6 +61,8 @@ export interface TableColumn<Row> {
   align?: "left" | "right";
   // Set false to leave the column off a grid's tiles while the table still shows it, such as long notes.
   tile?: false;
+  // A picture column (`picture_column`): its picture per row, which the grid also takes as each tile's picture.
+  picture?: (row: Row) => string | null | undefined;
   // Set false to leave the column's name off its cells in a phone's cards, for cells that say what they are, such as a
   // nutrient's name and its unit.
   card_label?: false;
@@ -1479,7 +1481,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   // Each row as a tile: the first shown column's cell is its title and the others' its lines, under the group headings.
   function tile(row: Row, key: string, index: number): ReactNode {
-    const [first, ...rest] = shown.filter((column) => column_id(column) !== "actions");
+    const picture_col = grid?.image ? undefined : shown.find((column) => column.picture);
+    const [first, ...rest] = shown.filter((column) => column_id(column) !== "actions" && column !== picture_col);
     const actions_cell = shown.find((column) => column_id(column) === "actions");
     const filled = (column: TableColumn<Row>) => column.tile !== false && (column.text ? column.text(row) !== "" : true);
     const facts = rest.filter(filled).map((column, index) => (
@@ -1497,7 +1500,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         title={first ? first.cell(row) : key}
         href={grid?.href?.(row) ?? "#"}
         on_open={grid?.on_open ? () => grid.on_open!(row) : undefined}
-        image={grid?.image?.(row)}
+        image={grid?.image ? grid.image(row) : picture_col?.picture!(row)}
         lines={[...(facts.length ? [<span className="media-facts">{facts}</span>] : []), grid?.below?.(row)]}
         corner={grid?.corner?.(row)}
         dimmed={grid?.dimmed?.(row) ?? false}
@@ -1799,4 +1802,33 @@ function use_scroll_memory(key: string | null, box: RefObject<HTMLElement | null
       target.removeEventListener("scroll", save);
     };
   }, [key]);
+}
+
+// ── Picture columns ──────────────────────────────────────────────────────────
+
+export interface PictureColumnOptions<Row> {
+  label: string;
+  id?: string;
+  // The row's picture: null when it has none, undefined while it is still being found.
+  src: (row: Row) => string | null | undefined;
+  // A round avatar (the name's first letter when there is no picture), or a wide thumbnail.
+  shape?: "round" | "thumbnail";
+  // The name an avatar takes its letter from.
+  name?: (row: Row) => string;
+}
+
+// A small picture in each row: a round avatar such as a channel's, or a thumbnail such as a video's. The grid takes it
+// as each tile's picture unless the grid names its own.
+export function picture_column<Row>({ label, id, src, shape = "thumbnail", name }: PictureColumnOptions<Row>): TableColumn<Row> {
+  return {
+    label,
+    id: id ?? "picture",
+    header: <span className="visually-hidden">{label}</span>,
+    class: "picture-col",
+    width: shape === "round" ? 40 : 64,
+    min_width: 32,
+    card_label: false,
+    picture: src,
+    cell: (row) => (shape === "round" ? <Avatar src={src(row)} name={name?.(row) ?? ""} size="small" /> : <Cover src={src(row)} aspect="16 / 9" size="small" />),
+  };
 }

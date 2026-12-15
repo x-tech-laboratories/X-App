@@ -5,7 +5,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within }
 import { Profiler, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DataTable, use_table_layout, type RowGroup, type Sorting, type TableColumn, type TableLayoutValue } from "../src/web/react/table.tsx";
+import { DataTable, picture_column, use_table_layout, type RowGroup, type Sorting, type TableColumn, type TableLayoutValue } from "../src/web/react/table.tsx";
 import { move_column, ordered_columns, sort_after_click, sorted_rows, sorted_tree, type SortableColumn } from "../src/web/tables.ts";
 
 afterEach(cleanup);
@@ -1198,5 +1198,25 @@ describe("the keyboard walk of a tree", () => {
     expect(focused()).toBe("Beta");
     fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
     expect(focused()).toBe("Alpha");
+  });
+});
+
+describe("picture columns", () => {
+  interface Channel { id: string; name: string; avatar: string | null }
+  const channels: Channel[] = [{ id: "c1", name: "Cooking", avatar: "data:image/png;base64,AAAA" }, { id: "c2", name: "Tech", avatar: null }];
+  const channel_columns: TableColumn<Channel>[] = [
+    picture_column<Channel>({ label: "Avatar", src: (row) => row.avatar, shape: "round", name: (row) => row.name }),
+    { label: "Name", cell: (row) => row.name },
+  ];
+
+  it("draws a small avatar in the table, and the grid takes it as each tile's picture", () => {
+    const { container } = render(<DataTable columns={channel_columns} rows={channels} row_key={(row) => row.id} remember={false} grid={{}} />);
+    expect(container.querySelector("td img.avatar")!.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect(container.querySelector("td .avatar-initial")!.textContent).toBe("T");
+
+    fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
+    expect(container.querySelector(".media-tile img")!.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect(container.querySelector(".media-tile .avatar")).toBeNull();
+    expect(container.querySelector(".media-tile")!.textContent).toContain("Cooking");
   });
 });
