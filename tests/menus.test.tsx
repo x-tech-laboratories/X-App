@@ -222,3 +222,18 @@ it("a text MenuButton shows its words and a caret, and ticked items carry a chec
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Cooking" }));
   expect(document.querySelectorAll<HTMLInputElement>(".menu-item input.menu-check")[1]!.checked).toBe(true);
 });
+
+it("hangs a MenuButton's menu from the button, its right edge lined up when the button sits right", () => {
+  render(
+    <>
+      <MenuButton label="Groups" text="Science" items={[{ label: "Science", checked: true, run: () => {} }]} />
+      <ContextMenus />
+    </>,
+  );
+  const button = screen.getByRole("button", { name: "Groups" });
+  button.getBoundingClientRect = () => ({ left: 600, right: 700, top: 10, bottom: 40, width: 100, height: 30, x: 600, y: 10, toJSON: () => ({}) });
+  fireEvent.click(button);
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  expect(menu.style.left).toBe("700px");
+  expect(menu.style.top).toBe("40px");
+});

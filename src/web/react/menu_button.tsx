@@ -24,7 +24,7 @@ export function MenuButton({ label, items, glyph = "⋮", text, class_name }: Me
     event.stopPropagation();
     const box = event.currentTarget.getBoundingClientRect();
     set_open(true);
-    open_context_menu({ clientX: box.left, clientY: box.bottom, preventDefault: () => {} }, typeof items === "function" ? items() : items, () => set_open(false));
+    open_context_menu({ clientX: box.left, clientY: box.bottom, preventDefault: () => {} }, typeof items === "function" ? items() : items, () => set_open(false), event.currentTarget);
   }
 
   if (text !== undefined) {
