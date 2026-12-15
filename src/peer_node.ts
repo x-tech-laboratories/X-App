@@ -10,6 +10,7 @@
 import { createSocket } from "node:dgram";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { X509Certificate } from "node:crypto";
 import { dirname } from "node:path";
 
 import { autoNAT } from "@libp2p/autonat";
@@ -23,9 +24,13 @@ import { noise } from "@libp2p/noise";
 import { ping } from "@libp2p/ping";
 import { tcp } from "@libp2p/tcp";
 import { uPnPNAT } from "@libp2p/upnp-nat";
-import { webRTCDirect } from "@libp2p/webrtc";
+import { webRTCDirect, type TransportCertificate } from "@libp2p/webrtc";
 import { yamux } from "@libp2p/yamux";
 import { createLibp2p } from "libp2p";
+import { base64url } from "multiformats/bases/base64";
+import { sha256 } from "multiformats/hashes/sha2";
+
+import { make_web_ui_certificate } from "./web_ui_certificate.ts";
 
 import { serve_wire, wire_fetch, type WireAnswerer, type WireFetch } from "./peer_wire.ts";
 
@@ -105,7 +110,7 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     start: false,
     privateKey,
     addresses: { listen },
-    transports: [tcp(), webRTCDirect(), circuitRelayTransport()],
+    transports: [tcp(), webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`) }), circuitRelayTransport()],
     connectionEncrypters: [noise()],
     streamMuxers: [yamux()],
     peerDiscovery: local_discovery ? [mdns({ serviceTag: `_${options.app}._udp.local` })] : [],
@@ -144,4 +149,20 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
       await node.stop();
     },
   };
+}
+
+// The WebRTC-Direct certificate, made once for ten years and kept beside the node's key. Its hash is part of every
+// WebRTC-Direct address, so one made fresh at each start would leave phones holding addresses that no longer work.
+export async function kept_webrtc_certificate(file: string): Promise<TransportCertificate> {
+  if (existsSync(file)) {
+    const kept = JSON.parse(readFileSync(file, "utf8")) as TransportCertificate;
+    if (kept.privateKey && kept.pem && kept.certhash) return kept;
+  }
+  const made = await make_web_ui_certificate("webrtc-direct", { dns: [], ip: [] });
+  const der = new Uint8Array(new X509Certificate(made.cert).raw);
+  const certificate: TransportCertificate = { privateKey: made.key, pem: made.cert, certhash: base64url.encode((await sha256.digest(der)).bytes) };
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(certificate), { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return certificate;
 }

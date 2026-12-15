@@ -106,6 +106,22 @@ describe("a daemon's libp2p node", () => {
   }, 30_000);
 });
 
+describe("a daemon's WebRTC-Direct certificate", () => {
+  it("is kept across restarts, so the addresses phones saved still work", async () => {
+    const key_file = join(folder(), "sync-peer-key");
+    const options = { app: "x-test", key_file, port: 0, host: "127.0.0.1", answerer: { hello: () => ({ app: "x-test", device: "D", public_key: "K", name: "D" }), answer: async () => ({ status: 200, body: "" }) }, local_discovery: false, open_router_port: false };
+    const hash_of = (node: DaemonNode) => node.addresses().map((address) => address.match(/certhash\/([^/]+)/)?.[1]).find(Boolean);
+    const first = await start_daemon_node(options);
+    const before = hash_of(first);
+    await first.stop();
+    const again = await start_daemon_node(options);
+    nodes.push(again);
+    expect(before).toBeTruthy();
+    expect(hash_of(again)).toBe(before);
+    expect(statSync(`${key_file}.webrtc.json`).mode & 0o777).toBe(0o600);
+  }, 30_000);
+});
+
 describe("a daemon's node on a port that is taken", () => {
   it("fails to start and leaves nothing bound, so the port is free once the other program lets it go", async () => {
     const { createServer } = await import("node:net");
