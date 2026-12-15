@@ -83,6 +83,17 @@ describe("the phone's mesh", () => {
     expect(await through.json()).toMatchObject({ name: "phone" });
   }, 60_000);
 
+  it("holds a call made while the node starts until it is up", async () => {
+    const desktop = await daemon("desktop");
+    const mesh = phone_mesh({ app: "x-test", peer: () => answerer("phone"), plugin: fake_plugin().plugin, key: () => generateKeyPair("Ed25519") });
+    const starting = mesh.start();
+    stops.push(() => mesh.stop());
+    const webrtc = desktop.addresses().find((address) => address.includes("/webrtc-direct/"))!;
+    const reply = await mesh.fetch(webrtc, "sync/peer/hello", { method: "GET" });
+    await starting;
+    expect(await reply.json()).toMatchObject({ name: "desktop" });
+  }, 60_000);
+
   it("hands the WebRTC-Direct address of the app's daemons found on the network to the sync peer, and lists the app's servers", async () => {
     const peer = answerer("phone");
     const { plugin, emit } = fake_plugin();

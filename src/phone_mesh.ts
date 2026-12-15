@@ -111,6 +111,8 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
   let call: WireFetch | null = null;
   let stop_serving: (() => Promise<void>) | null = null;
   let handles: Promise<PluginListenerHandle>[] = [];
+  // Settles once the node is up or failed to start, so a call made while the page starts waits for it.
+  let started: Promise<void> | null = null;
 
   // A daemon's announcement carries the WebRTC-Direct address a page can dial in its TXT record.
   function found(service: FoundServiceEvent): void {
@@ -125,16 +127,19 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
   }
 
   return {
-    async start() {
-      const key = await (options.key ?? (() => kept_page_key(options.app)))();
-      node = await (options.make_node ?? make_page_node)(key);
-      call = wire_fetch(node, options.app);
-      stop_serving = await serve_wire(node, options.app, options.peer());
-      handles = [plugin.addListener("found", found), plugin.addListener("lost", (service) => void servers.delete(service.name))];
-      const settled = await Promise.allSettled(handles);
-      const refused = settled.find((each) => each.status === "rejected");
-      if (refused) throw refused.reason;
-      await plugin.discover({ types: [daemon_type(options.app), server_type] });
+    start() {
+      started = (async () => {
+        const key = await (options.key ?? (() => kept_page_key(options.app)))();
+        node = await (options.make_node ?? make_page_node)(key);
+        call = wire_fetch(node, options.app);
+        stop_serving = await serve_wire(node, options.app, options.peer());
+        handles = [plugin.addListener("found", found), plugin.addListener("lost", (service) => void servers.delete(service.name))];
+        const settled = await Promise.allSettled(handles);
+        const refused = settled.find((each) => each.status === "rejected");
+        if (refused) throw refused.reason;
+        await plugin.discover({ types: [daemon_type(options.app), server_type] });
+      })();
+      return started;
     },
     async stop() {
       await Promise.allSettled([plugin.stop_discovering(), stop_serving?.()]);
@@ -151,6 +156,10 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
       .sort((a, b) => Number(a.includes("/webrtc/")) - Number(b.includes("/webrtc/"))),
     found_servers: () => [...servers.values()].sort((a, b) => a.name.localeCompare(b.name)),
     peer_id: () => node?.peerId.toString() ?? "",
-    fetch: (address, path, init) => (call === null ? Promise.reject(new Error("the phone's sync node is not running")) : call(address, path, init)),
+    fetch: async (address, path, init) => {
+      await started?.catch(() => {});
+      if (call === null) throw new Error("the phone's sync node is not running");
+      return call(address, path, init);
+    },
   };
 }
