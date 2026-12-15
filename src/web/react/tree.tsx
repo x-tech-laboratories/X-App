@@ -5,6 +5,7 @@ import {
   by_position, can_drop as is_outside_subtree, key_drop, move_for_drop, nest, placement_at,
   type DropPlacement, type KeyMove, type TreeItem, type TreeMove, type TreeNode,
 } from "../tree.ts";
+import { FoldIcon } from "./icons.tsx";
 
 export type { DropPlacement, TreeItem, TreeMove } from "../tree.ts";
 
@@ -242,7 +243,7 @@ export function Tree<Item extends TreeItem>({
                 aria-label={is_collapsed ? `Expand ${name}` : `Collapse ${name}`}
                 onClick={(event) => { event.stopPropagation(); set_collapsed(item.id, !is_collapsed); }}
               >
-                <span aria-hidden="true">{is_collapsed ? "▸" : "▾"}</span>
+                <FoldIcon open={!is_collapsed} />
               </button>
             )
             : <span className="tree-toggle" aria-hidden="true" />}

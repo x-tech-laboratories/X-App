@@ -5,6 +5,7 @@ import type { Tone } from "./badges.tsx";
 import { format_count } from "../format.ts";
 import { Outline } from "./outline.tsx";
 import type { ItemGroup } from "../../grouping.ts";
+import { FoldIcon } from "./icons.tsx";
 
 export { moved } from "../tables.ts";
 
@@ -69,7 +70,7 @@ export function Section({ title, tools, class_name, on_context_menu, level = 2, 
   return (
     <section className={classes} onContextMenu={on_context_menu}>
       <div className="panel-head" onClick={fold ? (event) => { if (!(event.target as HTMLElement).closest(".panel-tools, button")) fold.on_toggle(); } : undefined}>
-        {fold && <button type="button" className="tree-toggle" aria-expanded={fold.open} aria-label={fold.open ? "Fold" : "Open"} onClick={fold.on_toggle}>{fold.open ? "▾" : "▸"}</button>}
+        {fold && <button type="button" className="tree-toggle" aria-expanded={fold.open} aria-label={fold.open ? "Fold" : "Open"} onClick={fold.on_toggle}><FoldIcon open={fold.open} /></button>}
         <Title>{title}</Title>
         {tools && <div className="panel-tools">{tools}</div>}
       </div>
