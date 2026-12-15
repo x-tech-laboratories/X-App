@@ -1,5 +1,9 @@
 // Links such as x-notes://note/<id>, which open the desktop app on that page from a notification or any other program,
-// in the scheme the app names.
+// in the scheme the app names, and the link a computer's code for a phone holds.
+
+import { addresses_of_device_link } from "../sync_protocol.ts";
+
+export { addresses_of_device_link, device_link } from "../sync_protocol.ts";
 
 // ── Links ────────────────────────────────────────────────────────────────────
 
@@ -17,23 +21,6 @@ export function route_of_link(scheme: string, text: string): string | null {
 }
 
 // ── Linking a phone ──────────────────────────────────────────────────────────
-
-// The link a computer's "Show a code for a phone" draws as a QR code, such as
-// x-notes://link?a=%2Fip4%2F192.168.1.5%2Fudp%2F23928%2Fwebrtc-direct%2F…: the computer's WebRTC-Direct addresses with
-// their certificate hash, which a phone needs and cannot be typed. The phone's camera opens the app on it.
-export function device_link(scheme: string, addresses: readonly string[]): string {
-  return `${scheme}://link?a=${encodeURIComponent(addresses.join(","))}`;
-}
-
-// The addresses a device link carries, or null when the text is not one of the app's device links. Only multiaddrs are
-// kept, so a link can name nothing else to dial.
-export function addresses_of_device_link(scheme: string, text: string): string[] | null {
-  const prefix = `${scheme.toLowerCase()}://link?`;
-  if (!text.toLowerCase().startsWith(prefix)) return null;
-  const list = new URLSearchParams(text.slice(prefix.length)).get("a") ?? "";
-  const addresses = list.split(",").map((each) => each.trim()).filter((each) => /^\/(?:ip4|ip6|dns|dns4|dns6)\/[^/]+\/(?:tcp|udp)\/\d+\//.test(each));
-  return addresses.length > 0 ? addresses : null;
-}
 
 // What following a device link needs of the device: whether it is in a group, and the two ways of asking to link.
 export interface DeviceLinkTarget {

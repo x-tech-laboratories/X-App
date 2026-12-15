@@ -332,6 +332,29 @@ export function plain_words(text: string): string {
     .replace(/\/p2p\/[1-9A-HJ-NP-Za-km-z]+/g, "");
 }
 
+// The link a computer's "Show a code for a phone" draws as a QR code, such as
+// x-notes://link?a=%2Fip4%2F192.168.1.5%2Fudp%2F23928%2Fwebrtc-direct%2F…: the computer's WebRTC-Direct addresses with
+// their certificate hash, which a phone needs and cannot be typed. The phone's camera opens the app on it.
+export function device_link(scheme: string, addresses: readonly string[]): string {
+  return `${scheme}://link?a=${encodeURIComponent(addresses.join(","))}`;
+}
+
+// The addresses a device link carries, or null when the text is not one of the app's device links. Only multiaddrs are
+// kept, so a link can name nothing else to dial.
+export function addresses_of_device_link(scheme: string, text: string): string[] | null {
+  const prefix = `${scheme.toLowerCase()}://link?`;
+  if (!text.toLowerCase().startsWith(prefix)) return null;
+  const pair = text.slice(prefix.length).split("&").find((each) => each.startsWith("a="));
+  let list = "";
+  try {
+    list = decodeURIComponent((pair ?? "a=").slice(2).replace(/\+/g, " "));
+  } catch {
+    return null;
+  }
+  const addresses = list.split(",").map((each) => each.trim()).filter((each) => is_multiaddr(each));
+  return addresses.length > 0 ? addresses : null;
+}
+
 // Whether a multiaddr reaches the device through another one, as a phone is reached through a daemon's relay.
 export function is_relayed_address(address: string): boolean {
   return address.includes("/p2p-circuit");
