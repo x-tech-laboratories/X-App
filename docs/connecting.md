@@ -80,8 +80,15 @@ new device is in.
    holds its address, or types the address once.
    It is enough that one connection works, in either direction: the new device reaching any member, or any member
    reaching the new device. Whichever side connects, the request then travels the mesh to every other member.
-2. **The request.** On the new device, **Link to your other devices** sends a linked device it reached a link request: its name, its
+2. **The request.** On the new device, **Link a device** sends a linked device it reached a link request: its name, its
    device key, a fresh one-time key, and a hash committing to that one-time key. That device keeps it for ten minutes and passes it on to the group.
+   **Either device can start.** On a device already in a group, Link a device invites the device picked instead (`invite`):
+   it sends that device who it is and where to reach it, and shows "Waiting for Pixel to answer" with Cancel. The device
+   invited shows "Desktop asks you to link with it" with Link and Ignore. The invite grants nothing: Link sends the
+   ordinary link request back to the device that invited it, and everything below follows as if the new device had
+   started. A device in a group of its own refuses an invite, and the device inviting says to remove its devices on it
+   first; two groups that both have devices never merge. An invite runs out after ten minutes like a request, and a
+   device takes one invite at a time from the same device, refusing another within a minute.
 3. **The prompt.** Every linked device that is open hears of the request through the waiting calls it already holds to
    other members, and shows "Pixel wants to link" in its Sync section. Anyone can start from either side.
 4. **The codes.** When a linked device opens the prompt, it sends its own one-time key; the new device then reveals the

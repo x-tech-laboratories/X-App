@@ -120,6 +120,24 @@ also leaves the user nothing to type, and a hash commitment keeps the relay from
 - Keeping today's direction, where the reachable device shows a code.
 - Code linking through a server only.
 
+## Either device can start a link; an invite grants nothing
+
+Decided 2026-12-14 (the user's choice). Adds to [Linking a device works like verifying a session in Element](#linking-a-device-works-like-verifying-a-session-in-element).
+
+A device already in a group can start linking a device it found outside the group: Link a device sends that device an
+invite, which says who is inviting and where to reach it. The invite grants nothing. The device invited shows it with
+Link and Ignore, and Link sends the ordinary link request back, so both still show the same code and the user still
+accepts on both. A device in a group of its own refuses an invite: two groups that both have devices do not merge, and
+one side removes its devices first. Invites run out after ten minutes, and a device takes one at a time from the same
+device, refusing another within a minute, so no device can fill another's settings with them. See
+[Connecting devices](connecting.md#linking-a-device).
+
+**Why.** Only the new device could start before, so the user had to walk to it even when the device at hand was the one
+in the group. With an invite either side starts, and the codes and the commitment stay exactly as they were.
+
+**Ruled out.** Letting the device in the group add the other one directly, which would grant access without the other
+side's codes; and merging two groups that both have devices.
+
 ## Devices form a mesh, phones included
 
 Decided 2026-12-13 (the user's choice).
