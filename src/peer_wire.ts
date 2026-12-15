@@ -11,7 +11,7 @@ import { lpStream } from "@libp2p/utils";
 import { multiaddr } from "@multiformats/multiaddr";
 
 import type { PeerReply, PeerRequest } from "./sync_peer.ts";
-import { peer_device_header, peer_key_header, sync_hello_path, sync_peer_path, type PeerHello } from "./sync_protocol.ts";
+import { peer_device_header, peer_id_of, peer_key_header, sync_hello_path, sync_peer_path, wire_peer_header, type PeerHello } from "./sync_protocol.ts";
 
 export { is_peer_address, peer_id_of } from "./sync_protocol.ts";
 
@@ -100,7 +100,13 @@ export function wire_fetch(node: Libp2p, app: string): WireFetch {
   const protocol = sync_wire_protocol(app);
   return async (address, path, init) => {
     const signal = init.signal ?? undefined;
-    const stream = await node.dialProtocol(multiaddr(address), protocol, { ...(signal ? { signal } : {}), runOnLimitedConnection: true });
+    // An address with no peer ID, such as "/ip4/192.168.1.5/tcp/23928" a user typed, is dialled as it is: Noise tells
+    // whose node answered during the handshake, and the answer says so, for the caller to keep the whole address.
+    const options = { ...(signal ? { signal } : {}), runOnLimitedConnection: true };
+    const target = multiaddr(address);
+    const bare = peer_id_of(address) === null;
+    const connection = bare ? await node.dial(target, options) : null;
+    const stream = connection ? await connection.newStream(protocol, options) : await node.dialProtocol(target, protocol, options);
     try {
       const frames = lpStream(stream, { maxDataLength: longest_frame_bytes });
       const head: WireHead = { method: init.method ?? "GET", path, headers: plain_headers(init.headers) };
@@ -108,7 +114,8 @@ export function wire_fetch(node: Libp2p, app: string): WireFetch {
       await frames.write(body_bytes(init.body), signal ? { signal } : {});
       const answer = JSON.parse(decoder.decode((await frames.read(signal ? { signal } : {})).subarray())) as WireAnswerHead;
       const body = (await frames.read(signal ? { signal } : {})).subarray();
-      return new Response(answer.status === 204 ? null : (body as Uint8Array<ArrayBuffer>), { status: answer.status, headers: { "content-type": answer.content_type } });
+      const headers: Record<string, string> = { "content-type": answer.content_type, ...(connection ? { [wire_peer_header]: connection.remotePeer.toString() } : {}) };
+      return new Response(answer.status === 204 ? null : (body as Uint8Array<ArrayBuffer>), { status: answer.status, headers });
     } finally {
       await stream.close().catch(() => stream.abort(new Error("closed")));
     }

@@ -170,6 +170,16 @@ export function is_peer_address(address: string): boolean {
   return address.startsWith("/") && address.includes("/p2p/");
 }
 
+// Whether an address is a libp2p multiaddr at all, with or without the peer ID at its end, such as
+// "/ip4/192.168.1.5/tcp/23928", which a node dials and learns the peer's ID from during the handshake.
+export function is_multiaddr(address: string): boolean {
+  return /^\/(?:ip4|ip6|dns|dns4|dns6)\/[^/]+\//.test(address.trim());
+}
+
+// The answer to a call dialled at an address with no peer ID carries, under this header, the peer ID of the node that
+// answered, learnt in the handshake.
+export const wire_peer_header = "x-libp2p-peer";
+
 // The peer ID a multiaddr ends with, or null when it names none.
 export function peer_id_of(address: string): string | null {
   const match = /\/p2p\/([^/]+)\/?$/.exec(address);
@@ -292,6 +302,34 @@ export function address_host(address: string): string {
   if (multi) return multi[1]!;
   const web = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(address);
   return web ? web[1]! : address;
+}
+
+// An address as the page shows it: an IP address or name and a port, such as "192.168.1.5:23928" or
+// "[fd00::5]:23928", for a multiaddr or an https address; the address as it is when it names no host. A multiaddr never
+// reaches the screen: it stays inside, between the nodes.
+export function plain_address(address: string): string {
+  const multi = /^\/(ip4|ip6|dns|dns4|dns6)\/([^/]+)(?:\/(?:tcp|udp)\/(\d+))?/.exec(address.trim());
+  if (multi) {
+    const host = multi[1] === "ip6" ? `[${multi[2]}]` : multi[2]!;
+    return multi[3] ? `${host}:${multi[3]}` : host;
+  }
+  const web = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)(?::(\d+))?/i.exec(address.trim());
+  if (web) return web[2] ? `${web[1]}:${web[2]}` : web[1]!;
+  return address;
+}
+
+// This device's own addresses as the page shows them, "IP:port" once each: direct ones only, since a relayed address is
+// another device's.
+export function plain_addresses(addresses: readonly string[]): string[] {
+  return [...new Set(addresses.filter((address) => !is_relayed_address(address)).map(plain_address))];
+}
+
+// A message with every multiaddr in it put as its IP or name and port, and any peer ID left over taken out, so an error
+// from the libp2p node reads in plain words.
+export function plain_words(text: string): string {
+  return text
+    .replace(/\/(?:ip4|ip6|dns|dns4|dns6)\/[^\s/]+(?:\/[^\s/,;:)]+)*/g, (address) => plain_address(address))
+    .replace(/\/p2p\/[1-9A-HJ-NP-Za-km-z]+/g, "");
 }
 
 // Whether a multiaddr reaches the device through another one, as a phone is reached through a daemon's relay.
@@ -545,7 +583,7 @@ export const typed_address_text: Record<TypedAddressKind, string> = {
   ip_port: "IP address and port",
   name: "Name, on this app's sync port",
   name_port: "Name and port",
-  multiaddr: "libp2p address",
+  multiaddr: "Address and port",
 };
 
 interface TypedAddress {
@@ -570,7 +608,7 @@ export function read_typed_address(typed: string): TypedAddress {
   if (/\s/.test(text)) throw new Error(`${text} isn't an address: it has a space in it.`);
   if (text.startsWith("/")) {
     if (!/^\/(ip4|ip6|dns|dns4|dns6)\/[^/]+\/(tcp|udp)\/\d+(\/.*)?$/.test(text)) {
-      throw new Error(`${text} isn't a libp2p address: one starts like /ip4/192.168.1.5/tcp/23928.`);
+      throw new Error("That isn't an address this app can use. Give the device's IP address or name, and its port if it isn't this app's sync port.");
     }
     return { kind: "multiaddr", multiaddr: text.replace(/\/+$/, "") };
   }
@@ -593,6 +631,17 @@ export function read_typed_address(typed: string): TypedAddress {
     throw new Error(`${host} isn't a name a device can have: use letters, digits, dots and dashes, such as home.example.org.`);
   }
   return { kind: port === undefined ? "name" : "name_port", host: host.toLowerCase(), family: "dns", ...(port !== undefined ? { port } : {}) };
+}
+
+// The multiaddr a desktop dials for an address the user typed, such as "192.168.1.5" or "host.example.org:23928": TCP
+// at the IP address or name and the port, the app's sync port when none was given, and no peer ID, which the node learns
+// from the other side during the handshake. A multiaddr pasted whole is used as it is.
+export function dial_address(typed: string, sync_port: number | null): string {
+  const entry = read_typed_address(typed);
+  if (entry.kind === "multiaddr") return entry.multiaddr!;
+  const port = entry.port ?? sync_port;
+  if (port === undefined || port === null) throw new Error(`Add the port after ${entry.host}, such as ${entry.host}:23928.`);
+  return `/${entry.family}/${entry.host}/tcp/${port}`;
 }
 
 // What a device's known addresses tell about reaching it: its peer ID, its sync port, and the hash of its
@@ -619,18 +668,19 @@ export function addresses_for_entry(typed: string, known: KnownAddresses, sync_p
   if (entry.kind === "multiaddr") {
     const named = peer_id_of(entry.multiaddr!);
     if (named !== null) {
-      if (known.peer_id !== null && named !== known.peer_id) throw new Error(`${typed.trim()} ends in another device's network ID.`);
+      if (known.peer_id !== null && named !== known.peer_id) throw new Error(`${plain_address(typed)} is another device's address.`);
       return [entry.multiaddr!];
     }
-    if (known.peer_id === null) throw new Error(`This device's network ID isn't known yet, so give its full libp2p address, ending in /p2p/….`);
-    return [`${entry.multiaddr}/p2p/${known.peer_id}`];
+    return [known.peer_id === null ? entry.multiaddr! : `${entry.multiaddr}/p2p/${known.peer_id}`];
   }
-  if (known.peer_id === null) throw new Error(`This device's network ID isn't known yet, so give its full libp2p address, ending in /p2p/….`);
   const port = entry.port ?? sync_port ?? known.port;
   if (port === null) throw new Error(`Add the port after ${entry.host}, such as ${entry.host}:23928.`);
   const base = `/${entry.family}/${entry.host}`;
+  // Without the device's peer ID the node dials the address bare and learns it in the handshake; every call is sealed
+  // with the device's key besides, so whatever else answers there is refused.
+  const peer = known.peer_id === null ? "" : `/p2p/${known.peer_id}`;
   return [
-    `${base}/tcp/${port}/p2p/${known.peer_id}`,
-    ...(known.certhash && entry.family !== "dns" ? [`${base}/udp/${port}/webrtc-direct/certhash/${known.certhash}/p2p/${known.peer_id}`] : []),
+    `${base}/tcp/${port}${peer}`,
+    ...(known.certhash && known.peer_id !== null && entry.family !== "dns" ? [`${base}/udp/${port}/webrtc-direct/certhash/${known.certhash}${peer}`] : []),
   ];
 }
