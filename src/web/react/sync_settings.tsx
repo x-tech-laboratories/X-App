@@ -8,7 +8,7 @@
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { address_host, format_device_id, is_peer_address, is_relayed_address, peer_id_of, read_typed_address, server_address, typed_address_text, sync_port_range, type DeviceKind, type FoundDevice, type InviteView, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
+import { device_link, format_device_id, is_multiaddr, is_relayed_address, peer_id_of, plain_address, plain_addresses, plain_words, read_typed_address, server_address, typed_address_text, sync_port_range, type DeviceKind, type FoundDevice, type InviteView, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_error } from "../errors.ts";
 import { Badge, StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
@@ -18,6 +18,7 @@ import { confirm_dialog, Dialog, open_dialog } from "./dialog.tsx";
 import { FormGroup, FormRow, RowActions, SettingRow } from "./layout.tsx";
 import { MenuButton } from "./menu_button.tsx";
 import { use_media_query } from "./phone.ts";
+import { QrCode } from "./qr_code.tsx";
 import { toast } from "./toasts.tsx";
 
 export interface SyncSettingsProps {
@@ -31,15 +32,18 @@ export interface SyncSettingsProps {
   extra?: ReactNode;
   // Asks to review and trust a device's self-signed certificate when linking at an https address fails over it.
   certificates?: CertificateClient;
+  // The app's link scheme, such as "x-tasks", for the code a phone scans to link with this computer; no code unless set.
+  link_scheme?: string;
 }
 
 const tones = { off: "none", idle: "good", syncing: "info", offline: "warn", failed: "bad" } as const;
 const state_text = { off: "Only on this device", idle: "Synced", syncing: "Syncing", offline: "Offline", failed: "Failed" } as const;
 const kind_text: Record<DeviceKind, string> = { computer: "Computer", phone: "Phone", always_on: "Always on" };
 
-// Strips what Electron adds in front of an error that crossed from the main process.
+// Strips what Electron adds in front of an error that crossed from the main process, and puts any multiaddr in it as
+// its IP address and port.
 function error_text(error: unknown): string {
-  return describe_error(error).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+  return plain_words(describe_error(error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
 }
 
 // When something last synced, in words: "just now", "5 minutes ago", "today at 14:05", "yesterday at 18:20", or the
@@ -59,11 +63,11 @@ export function synced_ago(iso_time: string, now = new Date()): string {
   return time.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-// How a device is reached, in words: the host of its first direct address, or the device whose relay it is reached
+// How a device is reached, in words: the IP address or name and port of its first direct address, or the device whose relay it is reached
 // through, such as "Through Home server"; empty when it gave no address, as a device that only reaches out.
 export function reached_text(peer: Pick<PeerStatus, "addresses">, peers: Pick<PeerStatus, "name" | "addresses">[]): string {
   const direct = peer.addresses.find((address) => !is_relayed_address(address));
-  if (direct) return address_host(direct);
+  if (direct) return plain_address(direct);
   const relayed = peer.addresses.find(is_relayed_address);
   if (!relayed) return "";
   const relay_id = peer_id_of(relayed.split("/p2p-circuit")[0]!);
@@ -97,14 +101,14 @@ export function reached_detail(peer: PeerStatus, peers: PeerStatus[]): string {
     return list.length === 1 ? "Couldn't reach its address" : `Couldn't reach any of its ${list.length} addresses`;
   }
   if (!peer.reached) return reached_text(peer, peers);
-  const where = is_relayed_address(peer.reached.address) ? reached_text({ addresses: [peer.reached.address] }, peers) : address_host(peer.reached.address);
+  const where = is_relayed_address(peer.reached.address) ? reached_text({ addresses: [peer.reached.address] }, peers) : plain_address(peer.reached.address);
   return `${where} · ${peer.reached.rank === null ? "found automatically" : `${ordinal(peer.reached.rank + 1)} address`}`;
 }
 
 function PeerRow({ peer, peers, on_edit, on_remove }: { peer: PeerStatus; peers: PeerStatus[]; on_edit: () => void; on_remove: () => void }) {
   const reached = reached_detail(peer, peers);
   const synced = peer.last_synced_at ? `last synced ${synced_ago(peer.last_synced_at)}` : "not synced yet";
-  const detail = [reached, synced, peer.error].filter(Boolean).join(" · ");
+  const detail = [reached, synced, plain_words(peer.error)].filter(Boolean).join(" · ");
   const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} /></span>;
   return (
     <SettingRow label={label} hint={reached ? detail : detail.charAt(0).toUpperCase() + detail.slice(1)}>
@@ -116,7 +120,7 @@ function PeerRow({ peer, peers, on_edit, on_remove }: { peer: PeerStatus; peers:
   );
 }
 
-export function SyncSettings({ device, subscribe, data_name = "data", extra, certificates }: SyncSettingsProps) {
+export function SyncSettings({ device, subscribe, data_name = "data", extra, certificates, link_scheme }: SyncSettingsProps) {
   const [status, set_status] = useState<SyncStatus | null>(null);
 
   // Read again on every change of the data, and every two seconds besides, since a link request answered on another
@@ -147,9 +151,12 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
   const has_peers = status.peers.length > 0;
   const pending = status.pending_changes > 0 ? `${status.pending_changes} ${status.pending_changes === 1 ? "change" : "changes"} waiting` : "";
   const status_hint = has_peers
-    ? [`Last synced ${synced_ago(status.last_synced_at)}`, pending, status.error].filter(Boolean).join(" · ")
+    ? [`Last synced ${synced_ago(status.last_synced_at)}`, pending, plain_words(status.error)].filter(Boolean).join(" · ")
     : `Link another device to keep your ${data_name} the same on both.`;
-  const link_a_device = () => open_dialog((close) => <LinkDialog device={device} in_group={has_peers} certificates={certificates} on_close={close} on_status={set_status} />);
+  // A phone cannot draw a code a phone could use, as it is reached only through a relay; a computer or server can.
+  const phone_code = link_scheme && status.kind !== "phone" ? { scheme: link_scheme, addresses: status.addresses } : null;
+  const link_a_device = () => open_dialog((close) => <LinkDialog device={device} in_group={has_peers} on_phone={status.kind === "phone"} phone_code={phone_code} certificates={certificates} on_close={close} on_status={set_status} />);
+  const own_addresses = plain_addresses(status.addresses);
 
   return (
     <>
@@ -176,6 +183,12 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
         <SettingRow label="Device ID" hint={format_device_id(status.device)}>
           <CopyButton text={status.device} label="Copy device ID" />
         </SettingRow>
+        {own_addresses.length > 0 && <h3 className="settings-heading">This device's addresses</h3>}
+        {own_addresses.map((address) => (
+          <SettingRow key={address} label={<span style={{ fontFamily: "var(--font-family-monospace)" }}>{address}</span>}>
+            <CopyButton text={address} title={`Copy ${address}`} />
+          </SettingRow>
+        ))}
       </FormGroup>
     </>
   );
@@ -206,7 +219,7 @@ function DeviceDialog({ device, peer, on_close, on_status }: { device: SyncDevic
     try {
       read_typed_address(typed);
       const text = typed.trim();
-      if (addresses.includes(text)) throw new Error(`${text} is in the list already.`);
+      if (addresses.includes(text)) throw new Error(`${plain_address(text)} is in the list already.`);
       set_addresses([...addresses, text]);
       set_typed("");
       set_problem("");
@@ -256,12 +269,12 @@ function DeviceDialog({ device, peer, on_close, on_status }: { device: SyncDevic
                   <span className="setting-text">
                     <span className="setting-label" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-3)" }}>
                       <span style={rank_style} aria-label={`${ordinal(index + 1)} address`}>{index + 1}</span>
-                      <span className="path" style={{ fontFamily: "var(--font-family-monospace)", overflowWrap: "normal" }}>{breakable(address)}</span>
+                      <span className="path" style={{ fontFamily: "var(--font-family-monospace)", overflowWrap: "normal" }}>{breakable(is_multiaddr(address) ? plain_address(address) : address)}</span>
                       {reached_rank === index && peer.address_list?.[index] === address && <Badge tone="good">Reached last</Badge>}
                     </span>
                     <span className="setting-hint">{kind}</span>
                   </span>
-                  <RowActions index={index} count={addresses.length} on_move={move} on_remove={() => set_addresses(addresses.filter((each) => each !== address))} remove_label={`Remove ${address}`} />
+                  <RowActions index={index} count={addresses.length} on_move={move} on_remove={() => set_addresses(addresses.filter((each) => each !== address))} remove_label={`Remove ${is_multiaddr(address) ? plain_address(address) : address}`} />
                 </li>
               );
             })}
@@ -270,7 +283,7 @@ function DeviceDialog({ device, peer, on_close, on_status }: { device: SyncDevic
       <div className="setting-row" style={{ gridTemplateColumns: "minmax(0, 1fr)", alignItems: "start" }}>
         <span className="setting-text">
           <label className="setting-label" htmlFor={id}>Add an address</label>
-          <span className="setting-hint">An IP address, a name such as host.example.org:23928, or a libp2p address. Without a port, this app's sync port is used.</span>
+          <span className="setting-hint">An IP address or a name, such as 192.168.1.20 or host.example.org:23928. Without a port, this app's sync port is used.</span>
         </span>
         <span style={{ display: "grid", gap: "var(--space-2)" }}>
           <span style={{ display: "flex", gap: "var(--space-3)", minWidth: 0 }}>
@@ -338,7 +351,7 @@ function LinkCodeShown({ code }: { code: NonNullable<LinkView["code"]> }) {
 // What a link in progress says, on the device asking ("new") and on a device of the group ("linked").
 function link_words(link: LinkView): { label: string; hint: string } {
   const { name } = link;
-  if (link.state === "failed" || link.error) return { label: link.role === "new" ? `Linking to ${name}` : `${name} wanted to link`, hint: `Linking failed. ${link.error}`.trim() };
+  if (link.state === "failed" || link.error) return { label: link.role === "new" ? `Linking to ${name}` : `${name} wanted to link`, hint: `Linking failed. ${plain_words(link.error)}`.trim() };
   if (link.state === "comparing") return { label: `Compare with ${name}`, hint: `Check that ${name} shows the same emoji in the same order, then press They match on both.` };
   if (link.state === "accepted") return { label: `Compare with ${name}`, hint: `Waiting for ${name} to accept too.` };
   if (link.state === "linked") return { label: `Linked with ${name}`, hint: "Linked." };
@@ -399,11 +412,30 @@ const FOUND_DEVICES_POLL_MS = 1500;
 // A device ID or libp2p peer ID as typed, without the dashes and spaces it is shown with.
 const bare_id = (typed: string) => typed.replace(/[\s-]+/g, "").toUpperCase();
 
+// The most addresses a phone's code holds, so it stays easy for a camera to read.
+const most_code_addresses = 4;
+
+// The addresses a phone reaches this computer at: its WebRTC-Direct ones, which carry the certificate hash a phone's
+// page checks it by, IPv4 first. A phone cannot reach a computer by its IP address alone, so they travel in a code.
+export function phone_addresses(addresses: readonly string[]): string[] {
+  return addresses
+    .filter((address) => address.includes("/webrtc-direct/") && address.includes("/certhash/") && !is_relayed_address(address) && peer_id_of(address) !== null)
+    .sort((a, b) => Number(a.startsWith("/ip6/")) - Number(b.startsWith("/ip6/")))
+    .slice(0, most_code_addresses);
+}
+
+interface PhoneCode {
+  scheme: string;
+  addresses: string[];
+}
+
 // The devices found on this network that are not linked yet, each asked to link with a click, and a field for an
-// address or a device ID found on the network. A device already in a group invites the one picked instead, which then
-// asks to link back; the invite grants nothing.
-function LinkDialog({ device, in_group, certificates, on_close, on_status }: { device: SyncDeviceClient; in_group: boolean; certificates: CertificateClient | undefined; on_close: () => void; on_status: (status: SyncStatus) => void }) {
+// address: an IP address or name, and a port when it isn't the app's sync port. A Device ID of a device found, or an
+// address pasted whole, is taken too, though nothing suggests either. A device already in a group invites the one picked
+// instead, which then asks to link back; the invite grants nothing. A computer also offers a code a phone scans.
+function LinkDialog({ device, in_group, on_phone, phone_code, certificates, on_close, on_status }: { device: SyncDeviceClient; in_group: boolean; on_phone: boolean; phone_code: PhoneCode | null; certificates: CertificateClient | undefined; on_close: () => void; on_status: (status: SyncStatus) => void }) {
   const [address, set_address] = useState("");
+  const [problem, set_problem] = useState("");
   const [busy, set_busy] = useState(false);
   const [found, set_found] = useState<FoundDevice[]>([]);
   const id = useId();
@@ -415,16 +447,21 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
     return () => clearInterval(timer);
   }, [device]);
 
-  // A device ID or peer ID of a device found on the network stands for its address.
-  function address_of(typed: string): string {
+  // What to ask at for what was typed: a found device's address for its Device ID, an https address as it is, and
+  // otherwise the address, checked first, so a mistake is said here in plain words.
+  function target_of(typed: string): string {
     const wanted = bare_id(typed);
     const match = found.find((each) => bare_id(each.device) === wanted || bare_id(peer_id_of(each.address) ?? "") === wanted);
-    return match ? match.address : typed.trim();
+    if (match) return match.address;
+    const text = typed.trim();
+    if (/^https?:\/\//i.test(text)) return text;
+    read_typed_address(text);
+    return text;
   }
 
   // A device answering over https with its own certificate is reviewed and trusted before asking again.
   async function trusted_after_review(target: string): Promise<boolean> {
-    if (!certificates || is_peer_address(target)) return false;
+    if (!certificates || is_multiaddr(target) || !/^https?:\/\//i.test(target)) return false;
     try {
       return await offer_certificate_trust(server_address(target), certificates);
     } catch {
@@ -432,21 +469,38 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
     }
   }
 
-  async function ask(target: string, is_retry = false): Promise<void> {
+  async function ask(target: string, typed: boolean, is_retry = false): Promise<void> {
     set_busy(true);
     try {
       on_status(await (in_group ? device.invite_device(target) : device.start_linking(target)));
       on_close();
     } catch (error) {
-      if (!is_retry && (await trusted_after_review(target))) return void (await ask(target, true));
-      toast(error_text(error), { tone: "bad" });
+      if (!is_retry && (await trusted_after_review(target))) return void (await ask(target, typed, true));
+      if (typed) set_problem(error_text(error));
+      else toast(error_text(error), { tone: "bad" });
     } finally {
       set_busy(false);
     }
   }
 
+  function submit(): void {
+    try {
+      void ask(target_of(address), true);
+    } catch (error) {
+      set_problem(error_text(error));
+    }
+  }
+
+  function show_code(code: PhoneCode): void {
+    on_close();
+    open_dialog((close) => <PhoneCodeDialog code={code} on_close={close} />);
+  }
+
+  const hint = on_phone
+    ? "The other device's IP address or name. A computer is easier linked from its own code: open Link a device on it."
+    : "The other device's IP address or name. Add the port after a colon if it isn't this app's sync port.";
   return (
-    <Dialog title="Link a device" subtitle={in_group ? "Pick the device to invite. It then asks to join your devices, and both show a code to compare." : "Pick one of your devices. Both then show a code to compare."} on_close={on_close} form={{ on_submit: () => void ask(address_of(address)), submit_label: in_group ? "Invite" : "Ask to link", submit_disabled: busy || address.trim() === "" }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
+    <Dialog title="Link a device" subtitle={in_group ? "Pick the device to invite. It then asks to join your devices, and both show a code to compare." : "Pick one of your devices. Both then show a code to compare."} on_close={on_close} form={{ on_submit: submit, submit_label: in_group ? "Invite" : "Ask to link", submit_disabled: busy || address.trim() === "" }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
       <h3 className="settings-heading">Found on this network</h3>
       {found.length === 0
         ? <p className="muted">Looking for devices… A device shows here once it runs this app on the same network and lets other devices connect.</p>
@@ -454,10 +508,10 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
           <ul className="result-list" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-3)" }}>
             {found.map((each) => (
               <li key={each.device}>
-                <button type="button" className="result-row" disabled={busy} onClick={() => void ask(each.address)}>
+                <button type="button" className="result-row" disabled={busy} onClick={() => void ask(each.address, false)}>
                   <span className="setting-text">
                     <span className="setting-label">{each.name}</span>
-                    <span className="setting-hint">{[each.kind ? kind_text[each.kind] : "", address_host(each.address)].filter(Boolean).join(" · ")}</span>
+                    <span className="setting-hint">{[each.kind ? kind_text[each.kind] : "", is_relayed_address(each.address) ? "" : plain_address(each.address)].filter(Boolean).join(" · ")}</span>
                   </span>
                   {in_group && <span className="tone-info">Invite</span>}
                 </button>
@@ -465,16 +519,47 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
             ))}
           </ul>
         )}
-      <FormGroup summary="Enter an address or device ID instead">
+      {phone_code && (
+        <div className="setting-row">
+          <span className="setting-text">
+            <span className="setting-label">Linking a phone?</span>
+            <span className="setting-hint">Scan a code with the phone's camera. A phone can't reach a computer by its address alone.</span>
+          </span>
+          <button type="button" onClick={() => show_code(phone_code)}>Show a code for a phone</button>
+        </div>
+      )}
+      <FormGroup summary="Enter an address instead">
         <div className="form-rows">
-          <FormRow label="Address or device ID" id={id} hint="Shown under Advanced on the other device.">
-            <input id={id} type="text" autoCapitalize="none" spellCheck={false} placeholder="/ip4/192.168.1.5/tcp/23928/p2p/12D3KooW…" value={address} onChange={(event) => set_address(event.currentTarget.value)} />
+          <FormRow label="Address" id={id} hint={hint}>
+            <input id={id} type="text" autoCapitalize="none" spellCheck={false} placeholder="192.168.1.5 or host.example.org:23928" value={address} aria-invalid={problem ? true : undefined}
+              onChange={(event) => (set_address(event.currentTarget.value), set_problem(""))} />
           </FormRow>
+          {problem && <span className="field-error tone-bad small" role="alert">{problem}</span>}
         </div>
       </FormGroup>
     </Dialog>
   );
 }
+
+// A code a phone's camera scans to link with this computer: a link in the app's scheme holding the computer's
+// WebRTC-Direct addresses, which the app on the phone opens and asks to link at.
+function PhoneCodeDialog({ code, on_close }: { code: PhoneCode; on_close: () => void }) {
+  const addresses = phone_addresses(code.addresses);
+  const reached = plain_addresses(addresses);
+  return (
+    <Dialog title="Scan with your phone" subtitle="Point the phone's camera at the code. The app opens on the phone and asks to link; then compare the codes on both." on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>Done</button>}>
+      {addresses.length === 0
+        ? <p className="setting-hint">A phone can't reach this computer yet. Turn on Let other devices connect under Advanced, then show the code again.</p>
+        : (
+          <div style={{ display: "grid", justifyItems: "center", gap: "var(--space-4)", paddingBlock: "var(--space-3)" }}>
+            <QrCode text={device_link(code.scheme, addresses)} label="Code to link a phone" />
+            <p className="setting-hint" style={{ textAlign: "center", margin: 0 }}>The phone must be on the same network, at {reached.join(" or ")}.</p>
+          </div>
+        )}
+    </Dialog>
+  );
+}
+
 
 // ── Listening ────────────────────────────────────────────────────────────────
 
@@ -496,8 +581,7 @@ export function PeerListeningSettings({ listening }: { listening: PeerListeningC
   }
 
   if (!state) return null;
-  const reached = state.on && state.addresses.length > 0 ? `Paired devices reach this one at ${state.addresses.join(", ")}.` : "Lets your other devices reach this one directly, so they sync without a server between them.";
-  const hint = state.peer_id ? `${reached} Its network ID is ${state.peer_id}.` : reached;
+  const hint = "Lets your other devices reach this one directly, so they sync without a server between them. Its addresses are below.";
   // A firewall that drops connections from the network is the usual reason a phone finds this computer yet cannot link.
   const port_hint = `Other devices connect on TCP and UDP ${state.port}; a firewall on this computer must let both in. Pick a port from ${sync_port_range.lowest} to ${sync_port_range.highest}.`;
   return (

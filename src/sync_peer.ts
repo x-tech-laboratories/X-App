@@ -47,9 +47,14 @@ import {
   type ServerSignIn,
   type ServerSummary,
   is_https_or_loopback,
-  is_peer_address,
+  address_host,
+  dial_address,
+  is_multiaddr,
   peer_id_of,
+  plain_address,
+  read_typed_address,
   server_address,
+  wire_peer_header,
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
@@ -159,6 +164,8 @@ const server_removal_path = "/api/sync/remove_device";
 // How long a link request waits, and how many wait on one device at a time.
 const default_link_ms = 10 * 60_000;
 const most_link_requests = 8;
+// What a phone says for an IP address no device found on the network has.
+export const phone_needs_code_text = "A phone can't reach a computer by its address alone. On that computer, open Link a device and scan its code.";
 // What a device in a group of its own answers an invite with, which the device inviting turns into its own words.
 const in_a_group_text = "this device is linked with other devices of its own";
 // Calls a device not in the group yet may make, sealed with the key it sends along.
@@ -198,8 +205,8 @@ function describe_failure(error: unknown): string {
 
 // A trailing slash keeps a device's own folder when the call's path is resolved against its address.
 export function normalise_address(address: string): string {
-  // A libp2p multiaddr names the peer it reaches, so it is kept as it is.
-  if (is_peer_address(address.trim())) return address.trim();
+  // A libp2p multiaddr is kept as it is, with the peer it reaches or, typed by the user, without.
+  if (is_multiaddr(address)) return address.trim();
   const url = new URL(address.trim());
   if (!is_https_or_loopback(url.href)) throw new Error("a device's address must start with https://");
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
@@ -226,7 +233,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // A call to a device at an address, over https or, for a multiaddr, over the libp2p node.
   const call_at = (address: string, path: string, init: RequestInit): Promise<Response> => {
     const normalised = normalise_address(address);
-    if (!is_peer_address(normalised)) return do_fetch(new URL(path, normalised), init);
+    if (!is_multiaddr(normalised)) return do_fetch(new URL(path, normalised), init);
     if (!options.peer_fetch) return Promise.reject(new Error("this device has no libp2p node to reach a multiaddr with"));
     return options.peer_fetch(normalised, path, init);
   };
@@ -982,15 +989,17 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (!response.ok || !hello || typeof hello.public_key !== "string" || device_id_of(hello.public_key) !== hello.device) throw new PeerRefused(`${address} is not a device of an X-app`);
     if (hello.app !== options.app) throw new PeerRefused(`${address} is ${hello.app}, not this app`);
     const kind = kind_of(hello.kind);
-    return { device: hello.device, public_key: hello.public_key, name: String(hello.name), ...(kind ? { kind } : {}), addresses: [normalise_address(address)], updated_at: 0, removed: false };
+    // An address dialled without a peer ID is kept whole, with the one the node learnt in the handshake.
+    const answered = response.headers.get(wire_peer_header);
+    const whole = is_multiaddr(address) && peer_id_of(address) === null && answered ? `${address.trim()}/p2p/${answered}` : address;
+    return { device: hello.device, public_key: hello.public_key, name: String(hello.name), ...(kind ? { kind } : {}), addresses: [normalise_address(whole)], updated_at: 0, removed: false };
   }
 
   // On the new device: asks to join through the member at the address, then asks after the request every second or so,
   // revealing its key to the first answer, and joining once both sides accepted.
   async function start_linking(address: string): Promise<SyncStatus> {
     if (active_peers().length > 0) throw new Error("this device is in a group already; remove its devices first to join another");
-    // A daemon's libp2p address is reached as it is; over https a desktop answers at its own root and a server under
-    // /api/, so both are tried, as typed first.
+    // A plain IP address or name is dialled over the node without a peer ID; see candidates_for.
     const contact = await contact_at(address);
     if (contact.device === me) throw new Error("that address is this device's own");
     my_request?.stop.abort();
@@ -1114,16 +1123,42 @@ export function create_sync_peer(options: SyncPeerOptions) {
     ];
   }
 
-  // Who answers at a typed address: a libp2p address as it is, an https one at its root or under /api/.
+  // The addresses to try for one the user typed. A multiaddr is tried as it is. An IP address or name, with or without a
+  // port, is dialled over TCP by a device with a libp2p node, with no peer ID, which the handshake tells. A phone can
+  // only dial WebRTC-Direct, which needs the daemon's certificate hash, so it takes the address of a device found on
+  // the network at that IP address, or says to scan the computer's code. A device with no node, and an https address,
+  // reach a desktop at its root and a server under /api/.
+  function candidates_for(address: string): string[] {
+    const text = address.trim();
+    if (is_multiaddr(text)) return [text];
+    const web = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
+    if (!web && options.peer_fetch) {
+      const entry = read_typed_address(text);
+      if (options.device_kind !== "phone") return [dial_address(text, options.sync_port ?? null)];
+      const found = [...strangers.values()].map((each) => each.address).filter((each) => each.includes("/webrtc-direct/") && address_host(each).toLowerCase() === entry.host);
+      if (found.length > 0) return found;
+      throw new Error(phone_needs_code_text);
+    }
+    const typed = server_address(text);
+    return [`${typed}/`, `${typed}/api/`];
+  }
+
+  // Who answers at a typed address: a libp2p address as it is, an IP address or name over the node, an https one at its
+  // root or under /api/.
   async function contact_at(address: string): Promise<PeerRecord> {
-    const typed = is_peer_address(address.trim()) ? null : server_address(address);
+    const candidates = candidates_for(address);
     let first_failure: unknown = null;
-    for (const candidate of typed === null ? [address.trim()] : [`${typed}/`, `${typed}/api/`]) {
+    for (const candidate of candidates) {
       try {
         return await hello_at(candidate);
       } catch (error) {
         first_failure ??= error;
       }
+    }
+    // Nothing answered at an address the user typed: said with the address as typed, and what to check.
+    if (first_failure instanceof PeerOffline && !is_multiaddr(address) && options.peer_fetch && options.device_kind !== "phone") {
+      const port = /\/tcp\/(\d+)/.exec(candidates[0]!)?.[1];
+      throw new PeerOffline(`Nothing answered at ${plain_address(candidates[0]!)}. Check that the app is open on that device, and that its firewall lets in TCP port ${port}.`);
     }
     throw first_failure;
   }

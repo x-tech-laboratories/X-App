@@ -97,6 +97,31 @@ describe("a daemon's libp2p node", () => {
     expect(await hash_bytes((await desktop.files.read(name))!)).toBe(name);
   }, 30_000);
 
+  it("links to a typed IP address and port, dialled over TCP with no peer ID, which the handshake tells", async () => {
+    const desktop = await device("Desktop", true);
+    const laptop = await device("Laptop", false);
+    const port = /\/tcp\/(\d+)/.exec(desktop.node.addresses().find((address) => address.includes("/tcp/"))!)![1];
+
+    const started = await laptop.peer.start_linking(`127.0.0.1:${port}`);
+
+    expect(started.links).toEqual([expect.objectContaining({ role: "new", name: "Desktop", state: "waiting" })]);
+    await expect.poll(() => desktop.peer.get_status().links?.length).toBe(1);
+    expect(desktop.peer.get_status().links![0]).toMatchObject({ role: "linked", name: "Laptop" });
+    // The answer named the node that took the call, so the bare address is kept whole.
+    const response = await laptop.node.fetch(`/ip4/127.0.0.1/tcp/${port}`, "sync/peer/hello", { method: "GET" });
+    expect(response.headers.get("x-libp2p-peer")).toBe(desktop.node.peer_id);
+  }, 30_000);
+
+  it("says in plain words that nothing answered at a typed address", async () => {
+    const laptop = await device("Laptop", false);
+    const closed = await device("Closed", true);
+    const port = /\/tcp\/(\d+)/.exec(closed.node.addresses().find((address) => address.includes("/tcp/"))!)![1];
+    await closed.node.stop();
+    nodes.splice(nodes.indexOf(closed.node), 1);
+
+    await expect(laptop.peer.start_linking(`127.0.0.1:${port}`)).rejects.toThrow(`Nothing answered at 127.0.0.1:${port}. Check that the app is open on that device, and that its firewall lets in TCP port ${port}.`);
+  }, 30_000);
+
   it("answers a call it does not know in plain words", async () => {
     const desktop = await device("Desktop", true);
     const phone = await device("Phone", false);

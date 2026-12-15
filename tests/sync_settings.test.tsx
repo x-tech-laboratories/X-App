@@ -4,11 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, test } from "vitest";
 
 import type { CertificateClient } from "../src/certificate_protocol.ts";
-import type { PeerListening, PeerListeningClient, PeerStatus, SyncDeviceClient, SyncStatus } from "../src/sync_protocol.ts";
+import { device_link, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../src/sync_protocol.ts";
 import { SyncCertificatePrompt } from "../src/web/react/certificates.tsx";
 import { Dialogs } from "../src/web/react/dialog.tsx";
 import { ContextMenus } from "../src/web/react/menus.tsx";
-import { PeerListeningSettings, reached_detail, reached_text, SyncButton, SyncSettings, synced_ago } from "../src/web/react/sync_settings.tsx";
+import { PeerListeningSettings, phone_addresses, reached_detail, reached_text, SyncButton, SyncSettings, synced_ago } from "../src/web/react/sync_settings.tsx";
 import { Toasts } from "../src/web/react/toasts.tsx";
 
 afterEach(cleanup);
@@ -73,7 +73,7 @@ test("lists each linked device with its kind, how it is reached and its state, a
   screen.getByText("Always on");
   screen.getByText("Phone");
   screen.getByText("Computer");
-  screen.getByText("192.168.1.10 · last synced a minute ago");
+  screen.getByText("192.168.1.10:23928 · last synced a minute ago");
   screen.getByText("Through Home server · not synced yet");
   screen.getByText("Not synced yet · cannot be reached");
   expect(screen.getAllByText("Synced")).toHaveLength(2);
@@ -123,20 +123,20 @@ test("links a device found on this network with a click, or one typed by its dev
 
   fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
   await screen.findByText("Found on this network");
-  screen.getByText("Always on · 192.168.1.10");
+  screen.getByText("Always on · 192.168.1.10:23928");
   fireEvent.click(await screen.findByRole("button", { name: /Home server/ }));
   await waitFor(() => expect(asked).toEqual([found[0]!.address]));
 
   fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
   await screen.findByText("Desktop");
-  fireEvent.click(screen.getByText("Enter an address or device ID instead"));
-  fireEvent.change(screen.getByLabelText("Address or device ID"), { target: { value: "qrstuvwx-yz234567" } });
+  fireEvent.click(screen.getByText("Enter an address instead"));
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "qrstuvwx-yz234567" } });
   fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
   await waitFor(() => expect(asked).toEqual([found[0]!.address, found[1]!.address]));
 
   fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
-  fireEvent.click(await screen.findByText("Enter an address or device ID instead"));
-  fireEvent.change(screen.getByLabelText("Address or device ID"), { target: { value: "/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar" } });
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar" } });
   fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
   await waitFor(() => expect(asked.at(-1)).toBe("/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar"));
 });
@@ -158,8 +158,8 @@ test("on a device already in a group, Link a device invites a found device or a 
   await waitFor(() => expect(invited).toEqual([found[0]!.address]));
 
   fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
-  fireEvent.click(await screen.findByText("Enter an address or device ID instead"));
-  fireEvent.change(screen.getByLabelText("Address or device ID"), { target: { value: "/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar" } });
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar" } });
   fireEvent.click(screen.getByRole("button", { name: "Invite" }));
   await waitFor(() => expect(invited.at(-1)).toBe("/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar"));
   expect(linked).toEqual([]);
@@ -249,7 +249,7 @@ test("says when a device last synced, and how it is reached", () => {
   expect(synced_ago(new Date(2026, 11, 14, 9, 5).toISOString(), now)).toMatch(/^today at /);
   expect(synced_ago(new Date(2026, 11, 13, 18, 20).toISOString(), now)).toMatch(/^yesterday at /);
   const relay = { name: "Home server", addresses: ["/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ"] };
-  expect(reached_text(relay, [relay])).toBe("192.168.1.10");
+  expect(reached_text(relay, [relay])).toBe("192.168.1.10:23928");
   expect(reached_text({ addresses: ["/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ/p2p-circuit/p2p/12D3KooWPhone"] }, [relay])).toBe("Through Home server");
   expect(reached_text({ addresses: ["/ip4/10.0.0.1/tcp/1/p2p/12D3KooWElse/p2p-circuit/p2p/12D3KooWPhone"] }, [relay])).toBe("Through another device");
   expect(reached_text({ addresses: [] }, [relay])).toBe("");
@@ -313,7 +313,10 @@ test("turns letting other devices connect on, shows where they reach it, moves t
   render(<><PeerListeningSettings listening={listening} /><Toasts /></>);
 
   fireEvent.click(await screen.findByRole("switch", { name: "Let other devices connect" }));
-  await waitFor(() => screen.getByText("Paired devices reach this one at /ip4/192.168.1.5/tcp/23928/p2p/12D3KooWTest. Its network ID is 12D3KooWTest."));
+  await waitFor(() => expect(state.on).toBe(true));
+  // The libp2p peer ID and multiaddrs stay inside; the Sync section lists this device's addresses as IP and port.
+  screen.getByText("Lets your other devices reach this one directly, so they sync without a server between them. Its addresses are below.");
+  expect(document.body.textContent).not.toMatch(/12D3KooW|\/ip4\/|network ID/);
   screen.getByText("Other devices connect on TCP and UDP 23928; a firewall on this computer must let both in. Pick a port from 10000 to 32767.");
   fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "80" } });
   fireEvent.blur(screen.getByRole("spinbutton"));
@@ -323,9 +326,9 @@ test("turns letting other devices connect on, shows where they reach it, moves t
 
 test("says which of a device's addresses reached it, or that none did", () => {
   const server: PeerStatus = { ...desktop, name: "Home server", address_list: ["192.168.1.10", "home.example.org"], reached: { address: "/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ", rank: 0 } };
-  expect(reached_detail(server, [server])).toBe("192.168.1.10 · 1st address");
-  expect(reached_detail({ ...server, reached: { address: "/dns/home.example.org/tcp/23928/p2p/12D3KooWServ", rank: 1 } }, [server])).toBe("home.example.org · 2nd address");
-  expect(reached_detail({ ...server, address_list: [], reached: { address: "/ip4/192.168.1.23/tcp/23928/p2p/12D3KooWServ", rank: null } }, [server])).toBe("192.168.1.23 · found automatically");
+  expect(reached_detail(server, [server])).toBe("192.168.1.10:23928 · 1st address");
+  expect(reached_detail({ ...server, reached: { address: "/dns/home.example.org/tcp/23928/p2p/12D3KooWServ", rank: 1 } }, [server])).toBe("home.example.org:23928 · 2nd address");
+  expect(reached_detail({ ...server, address_list: [], reached: { address: "/ip4/192.168.1.23/tcp/23928/p2p/12D3KooWServ", rank: null } }, [server])).toBe("192.168.1.23:23928 · found automatically");
   expect(reached_detail({ ...server, state: "offline" }, [server])).toBe("Couldn't reach any of its 2 addresses");
 });
 
@@ -352,4 +355,160 @@ test("edits a device's addresses from its ⋯ menu: adds, refuses a bad one, reo
   fireEvent.click(screen.getByRole("switch", { name: "Also find it automatically" }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(saved).toEqual([[desktop.device, ["home.example.org:23928"], false]]));
+});
+
+// ── Plain addresses ──────────────────────────────────────────────────────────
+
+const desk_tcp = "/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk";
+const desk_webrtc = "/ip4/192.168.1.5/udp/23928/webrtc-direct/certhash/uEiHash/p2p/12D3KooWDesk";
+const desk_webrtc6 = "/ip6/fd00::5/udp/23928/webrtc-direct/certhash/uEiHash/p2p/12D3KooWDesk";
+
+// No multiaddr, peer ID or "network ID" anywhere in the page, its text or its attributes.
+function expect_no_multiaddrs(): void {
+  const html = document.body.innerHTML;
+  for (const inside of ["/p2p/", "/ip4/", "/ip6/", "/dns/", "12D3KooW", "certhash", "network ID", "libp2p"]) expect(html).not.toContain(inside);
+}
+
+test("links a device at a typed IP address or name, with an optional port, and says what is wrong with one in plain words", async () => {
+  const asked: string[] = [];
+  const device = device_with(() => off, { start_linking: async (address) => (asked.push(address), off) });
+  render(<><SyncSettings device={device} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  const field = screen.getByLabelText("Address");
+  expect(field.getAttribute("placeholder")).toBe("192.168.1.5 or host.example.org:23928");
+  screen.getByText("The other device's IP address or name. Add the port after a colon if it isn't this app's sync port.");
+  expect_no_multiaddrs();
+
+  fireEvent.change(field, { target: { value: "192.168.1.300" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  expect(screen.getByRole("alert").textContent).toBe("192.168.1.300 isn't an IP address: each of its four numbers goes up to 255.");
+  fireEvent.change(field, { target: { value: "host.example.org:port" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  screen.getByText(/host.example.org:port has no usable port/);
+  expect(asked).toEqual([]);
+
+  fireEvent.change(field, { target: { value: "host.example.org:23929" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  await waitFor(() => expect(asked).toEqual(["host.example.org:23929"]));
+});
+
+test("says in the dialog, in plain words, why linking at a typed address failed", async () => {
+  const device = device_with(() => off, { start_linking: async () => Promise.reject(new Error(`nothing answers at ${desk_tcp}: connection refused`)) });
+  render(<><SyncSettings device={device} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+
+  expect((await screen.findByRole("alert")).textContent).toBe("nothing answers at 192.168.1.5:23928: connection refused");
+  expect_no_multiaddrs();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
+test("on a phone, a typed IP address no found device has says to scan the computer's code", async () => {
+  const phone_text = "A phone can't reach a computer by its address alone. On that computer, open Link a device and scan its code.";
+  const device = device_with(() => ({ ...off, kind: "phone" }), { start_linking: async () => Promise.reject(new Error(phone_text)) });
+  render(<><SyncSettings device={device} link_scheme="x-test" /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  expect(screen.queryByRole("button", { name: "Show a code for a phone" })).toBeNull();
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+
+  expect((await screen.findByRole("alert")).textContent).toBe(phone_text);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
+test("lists this device's addresses under Advanced as IP and port, each with Copy, and no network ID", async () => {
+  const status: SyncStatus = { ...off, addresses: [desk_tcp, desk_webrtc, "/ip6/fd00::5/tcp/23928/p2p/12D3KooWDesk", desk_webrtc6, "/ip4/10.0.0.1/tcp/23928/p2p/12D3KooWRelay/p2p-circuit/p2p/12D3KooWDesk"] };
+  render(<><SyncSettings device={device_with(() => status)} extra={<PeerListeningSettings listening={{ get_peer_listening: async () => ({ on: true, port: 23928, addresses: [desk_tcp], peer_id: "12D3KooWDesk", error: "" }), set_peer_listening: async () => ({ on: true, port: 23928, addresses: [], peer_id: "", error: "" }) }} />} /><Dialogs /></>);
+
+  await screen.findByText("This device's addresses");
+  await screen.findByText("Let other devices connect");
+  screen.getByText("192.168.1.5:23928");
+  screen.getByText("[fd00::5]:23928");
+  expect(screen.getAllByRole("button", { name: /^Copy \S+:23928$/ }).map((button) => button.getAttribute("title"))).toEqual(["Copy 192.168.1.5:23928", "Copy [fd00::5]:23928"]);
+  screen.getByRole("button", { name: "Copy device ID" });
+  expect_no_multiaddrs();
+});
+
+test("never shows a multiaddr: device rows, errors, found devices, links and a device's addresses", async () => {
+  const far = `/ip4/10.0.0.9/tcp/23928/p2p/12D3KooWFar`;
+  const server: PeerStatus = { device: "SERVER234567ABCD", name: "Home server", kind: "always_on", addresses: [desk_tcp, desk_webrtc], state: "failed", last_synced_at: "", error: `cannot be reached: nothing answers at ${desk_webrtc}`, address_list: [far, "192.168.1.5"], find_automatically: true, reached: { address: desk_tcp, rank: 1 } };
+  const phone: PeerStatus = { device: "PHONE234567ABCDE", name: "Pixel 8", kind: "phone", addresses: [`${desk_tcp}/p2p-circuit/p2p/12D3KooWPixel`], state: "idle", last_synced_at: "", error: "" };
+  const status: SyncStatus = {
+    ...off, state: "failed", error: `Home server cannot be reached: nothing answers at ${far}`, addresses: [desk_tcp, desk_webrtc], peers: [server, phone],
+    links: [{ id: "r1", role: "new", name: "Desktop", state: "failed", code: null, expires_at: "", error: `nothing answers at ${far}` }],
+  };
+  const found = [{ device: "QRSTUVWXYZ234567", name: "Laptop", kind: "computer" as const, address: "/ip4/192.168.1.7/tcp/23928/p2p/12D3KooWLap" }];
+  render(<><SyncSettings device={device_with(() => status, { list_found_devices: async () => found })} link_scheme="x-test" /><Dialogs /><ContextMenus /><Toasts /></>);
+
+  await screen.findByText("Home server");
+  screen.getByText("Through Home server · not synced yet");
+  screen.getByText(/nothing answers at 192.168.1.5:23928/);
+  screen.getByText("Linking failed. nothing answers at 10.0.0.9:23928");
+  expect_no_multiaddrs();
+
+  fireEvent.click(screen.getByRole("button", { name: "More for Home server" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
+  await screen.findByText("Addresses");
+  expect(document.querySelector("dialog")!.textContent).toContain("10.0.0.9:23928");
+  screen.getByRole("button", { name: "Remove 10.0.0.9:23928" });
+  expect_no_multiaddrs();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
+  await screen.findByText("Computer · 192.168.1.7:23928");
+  fireEvent.click(screen.getByText("Enter an address instead"));
+  expect_no_multiaddrs();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
+test("shows a computer's code for a phone: a link in the app's scheme holding its WebRTC-Direct addresses, drawn as a QR code", async () => {
+  const status: SyncStatus = { ...off, kind: "computer", addresses: [desk_tcp, desk_webrtc, desk_webrtc6] };
+  render(<><SyncSettings device={device_with(() => status)} link_scheme="x-test" /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  screen.getByText("Linking a phone?");
+  fireEvent.click(screen.getByRole("button", { name: "Show a code for a phone" }));
+
+  await screen.findByText("Scan with your phone");
+  expect(screen.queryByText("Link a device", { selector: "h2" })).toBeNull();
+  const code = screen.getByRole("img", { name: "Code to link a phone" });
+  await waitFor(() => expect(code.querySelector("svg path")).not.toBeNull());
+  expect(code.querySelector("svg")!.getAttribute("width")).toBe("100%");
+  screen.getByText("The phone must be on the same network, at 192.168.1.5:23928 or [fd00::5]:23928.");
+  expect_no_multiaddrs();
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.queryByText("Scan with your phone")).toBeNull());
+});
+
+test("the code for a phone holds only the addresses a phone can dial, IPv4 first", () => {
+  expect(phone_addresses([desk_tcp, desk_webrtc6, desk_webrtc, `${desk_tcp}/p2p-circuit/p2p/12D3KooWPixel`])).toEqual([desk_webrtc, desk_webrtc6]);
+  expect(device_link("x-test", phone_addresses([desk_webrtc]))).toBe(`x-test://link?a=${encodeURIComponent(desk_webrtc)}`);
+});
+
+test("says to let other devices connect when a computer has no address a phone could use", async () => {
+  render(<><SyncSettings device={device_with(() => ({ ...off, kind: "computer" }))} link_scheme="x-test" /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show a code for a phone" }));
+
+  await screen.findByText("A phone can't reach this computer yet. Turn on Let other devices connect under Advanced, then show the code again.");
+  expect(screen.queryByRole("img", { name: "Code to link a phone" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+});
+
+test("offers no code for a phone where the app gave no link scheme", async () => {
+  render(<><SyncSettings device={device_with(() => off)} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  await screen.findByText("Found on this network");
+  expect(screen.queryByRole("button", { name: "Show a code for a phone" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 });

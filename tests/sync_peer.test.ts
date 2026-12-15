@@ -874,8 +874,8 @@ describe("a device's addresses, tried in order", () => {
     expect(() => read_typed_address("home.example.org:99999")).toThrow("a port is a number from 1 to 65535");
     expect(() => read_typed_address("https://home.example.org")).toThrow("without https://");
     expect(() => read_typed_address("home_server")).toThrow("isn't a name a device can have");
-    expect(() => read_typed_address("/ip4/1.2.3.4")).toThrow("isn't a libp2p address");
-    expect(() => laptop.peer.set_device_addresses(desktop.peer.device, ["/ip4/1.2.3.4/tcp/1/p2p/12D3KooWOther"], true)).toThrow("another device's network ID");
+    expect(() => read_typed_address("/ip4/1.2.3.4")).toThrow("That isn't an address this app can use.");
+    expect(() => laptop.peer.set_device_addresses(desktop.peer.device, ["/ip4/1.2.3.4/tcp/1/p2p/12D3KooWOther"], true)).toThrow("1.2.3.4:1 is another device's address.");
     expect(() => laptop.peer.set_device_addresses("NOPE", ["1.2.3.4"], true)).toThrow("isn't one of your devices");
   });
 
@@ -887,6 +887,7 @@ describe("a device's addresses, tried in order", () => {
     expect(addresses_for_entry("Home.Example.org:24000", known, 23928)).toEqual([`/dns/home.example.org/tcp/24000/p2p/${desk_id}`]);
     expect(addresses_for_entry("/ip4/192.168.1.11/tcp/23928", known, 23928)).toEqual([`/ip4/192.168.1.11/tcp/23928/p2p/${desk_id}`]);
     expect(read_typed_address("192.168.1.10").kind).toBe("ip");
-    expect(() => addresses_for_entry("192.168.1.10", known_from(["https://desktop.lan/"]), 23928)).toThrow("network ID isn't known yet");
+    // With no peer ID known yet, the node dials the address bare and learns it in the handshake.
+    expect(addresses_for_entry("192.168.1.10", known_from(["https://desktop.lan/"]), 23928)).toEqual(["/ip4/192.168.1.10/tcp/23928"]);
   });
 });
