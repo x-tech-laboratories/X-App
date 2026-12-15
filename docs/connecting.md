@@ -76,8 +76,8 @@ new device is in.
    while the app is open, and keeps it while its foreground service runs. So the new device can send its request to any
    linked device it can reach, and that device passes it on to the rest. The server, when there is one, is just one
    more member that is always on and reachable from outside the home network. The new device finds members on the
-   network by mDNS (a phone through a Capacitor mDNS plugin), or the user scans a QR code a linked device shows, which
-   holds its address, or types the address once.
+   network by mDNS (a phone through a Capacitor mDNS plugin), or the user types the other device's IP address or name
+   once, or a phone scans the code a computer shows (see [Addresses on screen](#addresses-on-screen)).
    It is enough that one connection works, in either direction: the new device reaching any member, or any member
    reaching the new device. Whichever side connects, the request then travels the mesh to every other member.
 2. **The request.** On the new device, **Link a device** sends a linked device it reached a link request: its name, its
@@ -116,7 +116,8 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
 
 - **Identity.** Each daemon's libp2p peer ID comes from a key made once and kept beside its data (`sync-peer-key`). A
   device's addresses are multiaddrs ending in that ID, such as `/ip4/192.168.1.5/tcp/3920/p2p/12D3KooW…`, and travel
-  with the group's device list.
+  with the group's device list. They stay inside: the page shows an IP address or name and a port (see
+  [Addresses on screen](#addresses-on-screen)).
 - **Transports.** A desktop or server daemon listens on TCP for other daemons and on WebRTC-Direct (UDP, same port) for
   phones. A phone's page only dials out, over WebRTC-Direct; the daemon's certificate hash is part of its address, so
   the page needs no certificate trusted.
@@ -125,8 +126,8 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   NsdManager, on the `_<app>-sync._udp` service each daemon also announces with its WebRTC-Direct address. Every address a
   device has is tried in turn.
 - **Addresses you give a device.** As in Syncthing, Edit… in a device's ⋯ menu takes a list of addresses tried in order
-  from the top (an IP address, IP:port, a name and port, or a libp2p address; without a port the app's sync port is used,
-  and the device's peer ID is added), and "Also find it automatically", on by default, tries the found and announced
+  from the top (an IP address, IP:port, a name or a name and port; without a port the app's sync port is used, and the
+  device's peer ID is added once it is known), and "Also find it automatically", on by default, tries the found and announced
   addresses after them. The list is this device's own preference and never travels to the group. The device's row says
   which address reached it ("192.168.1.10 · 1st address", "found automatically") or that none of its addresses answered.
 - **Hard networks.** Any daemon that can be reached relays for devices that cannot (Circuit Relay v2), such as a phone,
@@ -143,6 +144,35 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   daemon's web UI) has nothing to do with this; the two share no ports or credentials. That side lives in Daemon
   settings: which daemon a window talks to, and "Let other web UIs reach this daemon", always https, with the daemon's
   own certificate trusted on first use by its fingerprint.
+
+## Addresses on screen
+
+Decided 2026-12-15 (see [Addresses are plain](decisions.md#addresses-are-plain-an-ip-or-name-and-a-port-multiaddrs-stay-inside)).
+An address the user reads or types is an IP address or a name and, at most, a port: `192.168.1.5`,
+`host.example.org:23928`, `[fd00::5]:23928`. Multiaddrs and libp2p peer IDs never reach the screen.
+
+- **Typing one.** Link a device's "Enter an address instead" takes an IP address or a name, with an optional `:port`;
+  without one the app's sync port is used. A desktop dials `/ip4/<ip>/tcp/<port>` or `/dns/<name>/tcp/<port>` with no
+  `/p2p/` part, and Noise tells it the other node's peer ID during the handshake, so the address is kept whole from then
+  on. Every call is sealed with the device keys besides, so whatever else answers there is refused. A Device ID of a
+  device found on the network, or a multiaddr pasted whole, still works, but nothing suggests either. A mistake is said
+  under the field in plain words ("192.168.1.300 isn't an IP address: each of its four numbers goes up to 255."), and
+  so is an address where nothing answered ("Nothing answered at 192.168.1.5:23928. Check that the app is open on that
+  device, and that its firewall lets in TCP port 23928.").
+- **Showing them.** Device rows, devices found, a device's address list and every error show `IP:port`; an error
+  from the node has its multiaddrs put that way (`plain_words`). Advanced shows the Device ID and this device's own
+  addresses, one `IP:port` line each with Copy. The libp2p peer ID ("network ID") is not shown.
+- **A phone.** A phone's page can only dial WebRTC-Direct, which needs the daemon's certificate hash, so a bare IP
+  address is not enough. For a typed IP address it uses a device found on the network at that IP, whose hash it knows,
+  and otherwise says: "A phone can't reach a computer by its address alone. On that computer, open Link a device and
+  scan its code."
+- **The code for a phone.** On a computer or a headless daemon's web UI, Link a device has **Show a code for a
+  phone**. It draws a QR code (`QrCode`, the `qrcode` package as SVG) of `x-<app>://link?a=<multiaddrs>`, the
+  computer's WebRTC-Direct addresses, IPv4 first and at most four, URL-encoded and parted by commas. The phone's own
+  camera opens the app on that link (`x-app-android` gives the main activity an intent filter for the app's scheme,
+  and the page follows Capacitor's `appUrlOpen` and launch URL), which asks to link at each address in turn, or invites
+  the computer from a group, and opens Settings, where both devices then show the codes to compare. The link carries
+  addresses only; it grants nothing, since linking still needs the codes to match on both.
 
 ## Work only one machine can do
 
@@ -183,8 +213,8 @@ One section in Settings, named Sync, replaces Connections and Sync:
   Tailscale's list of machines.
 - **Server**: "Signed in to stream.example.org" with Sign out, or Sign in to a server.
 - **Link a device**: the button from the previous section.
-- **Advanced**, folded: "Sync with your devices, no server", "Let other devices connect", the port, and trusted
-  certificates.
+- **Advanced**, folded: "Sync with your devices, no server", "Let other devices connect", the port, trusted
+  certificates, the Device ID, and this device's addresses as `IP:port` with Copy.
 
 `SyncButton` stays in the sidebar's foot.
 

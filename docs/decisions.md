@@ -484,3 +484,20 @@ Beside Table and Grid, a table can offer Cards: each row a wide card, its pictur
 right, with every control the grid has. It is general, for any rows with pictures (search results with photos, a
 playlist), and shows only when the app sets `grid.cards`. Named Cards, not List, which X-Tasks' task list will use. The
 user's choice, 2026-12-15.
+
+## Addresses are plain: an IP or name and a port; multiaddrs stay inside
+
+Decided 2026-12-15 (the user's choice: "why is the address schema so complicated? I expected all you'd need was an
+address, at worst the address and port"). Replaces asking for, and showing, libp2p multiaddrs such as
+`/ip4/192.168.1.5/udp/23928/webrtc-direct/certhash/…/p2p/12D3KooW…` and the "network ID" (the libp2p peer ID).
+
+Everything the user reads or types is an IP address or a name and, at most, a port. A desktop dials a typed address
+over TCP with no peer ID and learns it from the Noise handshake. A phone, which can only dial WebRTC-Direct and needs
+the daemon's certificate hash, uses a device found on the network at that IP, or scans a QR code the computer shows,
+whose `x-<app>://link` holds the computer's multiaddrs. See [Addresses on screen](connecting.md#addresses-on-screen).
+
+**Why.** A multiaddr is libp2p's wiring, not something a person can read, check or type; Syncthing and every other
+app the user knows take an address and a port.
+
+**Ruled out.** Typing a certificate hash on the phone. Showing multiaddrs under Advanced for those who want them: a
+pasted one still works, but nothing shows or suggests it.
