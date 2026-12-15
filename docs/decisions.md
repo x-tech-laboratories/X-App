@@ -507,3 +507,10 @@ pasted one still works, but nothing shows or suggests it.
 A tile's `lead`, such as its place in a playlist, shows in quiet grey before the tile's title in the grid, and before
 the picture in Cards, so the picture stays uncovered and the number reads the same way in every view. The user's
 choice, 2026-12-15, over a badge on the picture's corner.
+
+## Menu items that tick show a checkbox
+
+A menu item that ticks on and off, such as a group a channel is in or a column in Columns, carries a checkbox before
+its words, ticked or not, so what is picked shows at once and the menu says several may be picked. A `MenuButton` can
+show words and a caret in place of its ⋮, for a picker such as a channel's groups. The user's choice, 2026-12-15, over
+a tick beside picked items only.
