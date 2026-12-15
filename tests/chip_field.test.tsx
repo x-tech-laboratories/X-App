@@ -128,3 +128,13 @@ test("a tag picker draws chips in the tags' own colours inside its field, and sh
   expect(chip.querySelector(".tag-parent")?.textContent).toBe("Protein");
   expect(field.getAttribute("placeholder")).toBe("");
 });
+
+test("a tag picker's list draws a checkbox on every item, ticked for the tags already picked", () => {
+  render(<TagPicker label="Tags" items={categories} name_of={(category) => category.name} values={["m"]} on_change={() => {}} />);
+  fireEvent.focus(screen.getByRole("combobox", { name: "Tags" }));
+  const options = screen.getAllByRole("option").filter((option) => option.querySelector("input.menu-check"));
+  expect(options.length).toBeGreaterThan(1);
+  const meat = options.find((option) => option.getAttribute("aria-checked") === "true")!;
+  expect(meat.querySelector<HTMLInputElement>("input.menu-check")!.checked).toBe(true);
+  expect(options.filter((option) => option.querySelector<HTMLInputElement>("input.menu-check")!.checked)).toHaveLength(1);
+});
