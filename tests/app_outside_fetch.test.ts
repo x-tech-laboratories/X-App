@@ -55,6 +55,16 @@ describe("the server's outside route", () => {
     expect(new Uint8Array(sent[0]!.init.body as Uint8Array)).toEqual(new Uint8Array([9, 0, 200]));
   });
 
+  it("carries a site's headers of any size in the body, so no proxy's header limit refuses them", async () => {
+    const big = "x".repeat(40_000);
+    const outside_fetch = await serve(async () => new Response("<html>", { headers: { "content-type": "text/html", "content-security-policy": big } }));
+
+    const response = await outside_fetch("https://www.example.org/");
+
+    expect(response.headers.get("content-security-policy")).toBe(big);
+    expect(await response.text()).toBe("<html>");
+  });
+
   it("keeps a site's answer without a body bodiless", async () => {
     const outside_fetch = await serve(async () => new Response(null, { status: 204 }));
 
