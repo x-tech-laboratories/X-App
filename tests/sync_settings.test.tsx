@@ -7,13 +7,14 @@ import type { CertificateClient } from "../src/certificate_protocol.ts";
 import type { PeerListening, PeerListeningClient, PeerStatus, SyncDeviceClient, SyncStatus } from "../src/sync_protocol.ts";
 import { SyncCertificatePrompt } from "../src/web/react/certificates.tsx";
 import { Dialogs } from "../src/web/react/dialog.tsx";
-import { PeerListeningSettings, SyncButton, SyncSettings } from "../src/web/react/sync_settings.tsx";
+import { ContextMenus } from "../src/web/react/menus.tsx";
+import { PeerListeningSettings, reached_text, SyncButton, SyncSettings, synced_ago } from "../src/web/react/sync_settings.tsx";
 import { Toasts } from "../src/web/react/toasts.tsx";
 
 afterEach(cleanup);
 
 const off: SyncStatus = { state: "off", device: "ABCDEFGHIJKLMNOP", name: "Laptop", addresses: [], peers: [], last_synced_at: "", pending_changes: 0, error: "" };
-const desktop: PeerStatus = { device: "QRSTUVWXYZ234567", name: "Desktop", addresses: ["http://192.168.1.5:3920/"], state: "idle", last_synced_at: "", error: "" };
+const desktop: PeerStatus = { device: "QRSTUVWXYZ234567", name: "Desktop", kind: "computer", addresses: ["/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk"], state: "idle", last_synced_at: "", error: "" };
 
 function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClient> = {}): SyncDeviceClient {
   return {
@@ -37,62 +38,178 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
   };
 }
 
-test("pairs with the code another device shows, then lists that device", async () => {
-  let status = off;
-  const codes: string[] = [];
-  const device = device_with(() => status, {
-    pair_device: async (code) => {
-      codes.push(code);
-      status = { ...status, state: "idle", peers: [desktop] };
-      return status;
-    },
-  });
-  render(<><SyncSettings device={device} data_name="tasks" extra={<p>Let other devices connect</p>} /><Dialogs /></>);
+test("alone, it says the data is only on this device, names it with its device ID, and keeps the port under Advanced", async () => {
+  render(<><SyncSettings device={device_with(() => off)} data_name="tasks" extra={<p>Let other devices connect</p>} /><Dialogs /></>);
 
-  await waitFor(() => screen.getByText("This device: Laptop"));
-  expect(screen.getByText("ABCDEFGH-IJKLMNOP · other devices cannot reach it; it reaches them")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Show pairing code" })).toBeNull();
-  expect(screen.getByText("Let other devices connect")).toBeTruthy();
-  fireEvent.change(screen.getByPlaceholderText("x-sync:…"), { target: { value: "x-sync:from-desktop" } });
-  fireEvent.click(screen.getByRole("button", { name: "Pair" }));
-
-  await waitFor(() => screen.getByText("Desktop"));
-  expect(codes).toEqual(["x-sync:from-desktop"]);
+  await screen.findByText("Only on this device");
+  screen.getByText("Link another device to keep your tasks the same on both.");
+  expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+  screen.getByText("Laptop");
+  screen.getByText("Device ID ABCDEFGH-IJKLMNOP. Other devices show it by its name.");
+  screen.getByText("No other devices yet. Open this app on another computer, phone or server and press Link a device on either one.");
+  const advanced = screen.getByText("Advanced").closest("details")!;
+  expect(advanced.open).toBe(false);
+  expect(advanced.textContent).toContain("Let other devices connect");
+  expect(advanced.textContent).toContain("Device ID");
+  // Servers, sign-in and pairing codes are gone: a server is one more device, linked like any other.
+  for (const gone of [/Server/, /Sign in/, /Pair/, /pairing code/]) expect(screen.queryByText(gone)).toBeNull();
+  expect(screen.queryByPlaceholderText("x-sync:…")).toBeNull();
 });
 
-test("shows a pairing code when other devices can reach it, and says why pairing failed", async () => {
-  const status = { ...off, addresses: ["http://192.168.1.9:3920/"] };
-  const device = device_with(() => status, { pair_device: async () => { throw new Error("Error invoking remote method 'pair_device': Error: the pairing code was used already"); } });
-  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
-
-  fireEvent.click(await screen.findByRole("button", { name: "Show pairing code" }));
-  await waitFor(() => screen.getByText(/x-sync:abc/));
-  fireEvent.change(screen.getByPlaceholderText("x-sync:…"), { target: { value: "x-sync:old" } });
-  fireEvent.click(screen.getByRole("button", { name: "Pair" }));
-  await waitFor(() => screen.getByText("the pairing code was used already"));
-});
-
-test("asks before removing a paired device, and syncs now", async () => {
-  let status: SyncStatus = { ...off, state: "idle", peers: [{ ...desktop, state: "offline", error: "cannot be reached" }], pending_changes: 2 };
-  const removed: string[] = [];
+test("lists each linked device with its kind, how it is reached and its state, and syncs now", async () => {
+  const minute_ago = new Date(Date.now() - 90_000).toISOString();
+  const server: PeerStatus = { device: "SERVER234567ABCD", name: "Home server", kind: "always_on", addresses: ["/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ"], state: "idle", last_synced_at: minute_ago, error: "" };
+  const phone: PeerStatus = { device: "PHONE234567ABCDE", name: "Pixel 8", kind: "phone", addresses: ["/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ/p2p-circuit/p2p/12D3KooWPhone"], state: "syncing", last_synced_at: "", error: "" };
+  const laptop: PeerStatus = { ...desktop, device: "LAPTOP234567ABCD", name: "Old laptop", state: "offline", addresses: [], error: "cannot be reached" };
   let syncs = 0;
-  const device = device_with(() => status, {
-    remove_device: async (id) => ((removed.push(id), status = { ...status, peers: [] }), status),
-    sync_now: async () => (syncs++, status),
-  });
-  let listener = () => {};
-  render(<><SyncSettings device={device} subscribe={(next) => ((listener = next), () => {})} /><Dialogs /></>);
+  const status: SyncStatus = { ...off, state: "idle", peers: [server, phone, laptop], last_synced_at: minute_ago, pending_changes: 2 };
+  render(<><SyncSettings device={device_with(() => status, { sync_now: async () => (syncs++, status) })} /><Dialogs /></>);
 
-  await waitFor(() => screen.getByText(/2 changes waiting/));
-  expect(screen.getByText(/cannot be reached/)).toBeTruthy();
-  listener();
+  await screen.findByText("Home server");
+  screen.getByText("Last synced a minute ago · 2 changes waiting");
+  screen.getByText("Always on");
+  screen.getByText("Phone");
+  screen.getByText("Computer");
+  screen.getByText("192.168.1.10 · last synced a minute ago");
+  screen.getByText("Through Home server · not synced yet");
+  screen.getByText("Not synced yet · cannot be reached");
+  expect(screen.getAllByText("Synced")).toHaveLength(2);
+  screen.getByText("Syncing");
+  screen.getByText("Offline");
   fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
   await waitFor(() => expect(syncs).toBe(1));
-  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-  await waitFor(() => expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2));
-  fireEvent.click(screen.getAllByRole("button", { name: "Remove" }).at(-1)!);
-  await waitFor(() => expect(removed).toEqual([desktop.device]));
 });
+
+test("removes a device from its ⋯ menu, after asking", async () => {
+  let status: SyncStatus = { ...off, state: "idle", peers: [desktop] };
+  const removed: string[] = [];
+  const device = device_with(() => status, { remove_device: async (id) => ((removed.push(id), status = { ...status, state: "off", peers: [] }), status) });
+  render(<><SyncSettings device={device} /><Dialogs /><ContextMenus /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "More for Desktop" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+  await screen.findByText("Remove Desktop?");
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(removed).toEqual([desktop.device]));
+  await screen.findByText("Only on this device");
+});
+
+test("renames this device", async () => {
+  let status = off;
+  const names: string[] = [];
+  const device = device_with(() => status, { rename_device: async (name) => (names.push(name), (status = { ...status, name }), status) });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+  const field = screen.getByLabelText("Name");
+  expect((field as HTMLInputElement).value).toBe("Laptop");
+  fireEvent.change(field, { target: { value: "Kitchen laptop" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Rename" }).at(-1)!);
+  await screen.findByText("Kitchen laptop");
+  expect(names).toEqual(["Kitchen laptop"]);
+});
+
+test("links a device found on this network with a click, or one typed by its device ID or address", async () => {
+  const found = [
+    { device: "SERVER234567ABCD", name: "Home server", kind: "always_on" as const, address: "/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ" },
+    { device: "QRSTUVWXYZ234567", name: "Desktop", kind: "computer" as const, address: "/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk" },
+  ];
+  const asked: string[] = [];
+  const device = device_with(() => off, { list_found_devices: async () => found, start_linking: async (address) => (asked.push(address), off) });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  await screen.findByText("Found on this network");
+  screen.getByText("Always on · 192.168.1.10");
+  fireEvent.click(await screen.findByRole("button", { name: /Home server/ }));
+  await waitFor(() => expect(asked).toEqual([found[0]!.address]));
+
+  fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
+  await screen.findByText("Desktop");
+  fireEvent.click(screen.getByText("Enter an address or device ID instead"));
+  fireEvent.change(screen.getByLabelText("Address or device ID"), { target: { value: "qrstuvwx-yz234567" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  await waitFor(() => expect(asked).toEqual([found[0]!.address, found[1]!.address]));
+
+  fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
+  fireEvent.click(await screen.findByText("Enter an address or device ID instead"));
+  fireEvent.change(screen.getByLabelText("Address or device ID"), { target: { value: "/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  await waitFor(() => expect(asked.at(-1)).toBe("/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar"));
+});
+
+test("on a device already in a group, Link a device says to ask from the new device", async () => {
+  let looked = 0;
+  render(<><SyncSettings device={device_with(() => ({ ...off, state: "idle", peers: [desktop] }), { list_found_devices: async () => (looked++, []) })} /><Dialogs /></>);
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  await screen.findByText(/Open this app on the new device and press Link a device there/);
+  expect(looked).toBe(0);
+});
+
+test("asks through the device it picked, shows the same code, and accepts when they match", async () => {
+  const linking: SyncStatus["links"] = [{ id: "r1", role: "new", name: "Desktop", state: "waiting", code: null, expires_at: "", error: "" }];
+  let status: SyncStatus = { ...off, links: linking };
+  const calls: string[] = [];
+  const code = { emoji: ["🐶", "🐱", "🦁", "🐎", "🦄", "🐷", "🐘"], numbers: [1234, 5678, 9012] };
+  const device = device_with(() => status, {
+    accept_link: async (id) => (calls.push(`accept ${id}`), (status = { ...status, links: [{ ...linking[0]!, state: "accepted", code }] }), status),
+  });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
+  await screen.findByText("Asking Desktop");
+  screen.getByText(/press Compare codes. The request lasts 10 minutes./);
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+
+  status = { ...status, links: [{ ...linking[0]!, state: "comparing", code }] };
+  cleanup();
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+  await screen.findByText("🐶 🐱 🦁 🐎 🦄 🐷 🐘");
+  screen.getByText("1234 5678 9012");
+  screen.getByText("Compare with Desktop");
+  screen.getByRole("button", { name: "They don't match" });
+  fireEvent.click(screen.getByRole("button", { name: "They match" }));
+  await screen.findByText("Waiting for Desktop to accept too.");
+  expect(calls).toEqual(["accept r1"]);
+});
+
+test("shows a device that wants to link above the device list, and compares codes or declines", async () => {
+  const status: SyncStatus = { ...off, state: "idle", peers: [desktop], links: [{ id: "r2", role: "linked", name: "Phone", state: "waiting", code: null, expires_at: "", error: "" }] };
+  const answered: string[] = [];
+  const cancelled: string[] = [];
+  const device = device_with(() => status, { answer_link: async (id) => (answered.push(id), status), cancel_link: async (id) => (cancelled.push(id), status) });
+  render(<><SyncSettings device={device} /><Dialogs /></>);
+
+  const request = await screen.findByText("Phone wants to link");
+  screen.getByText("It asked to join your devices. Only accept if it is yours.");
+  expect(request.compareDocumentPosition(screen.getByText("Your devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Compare codes" }));
+  await waitFor(() => expect(answered).toEqual(["r2"]));
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  await waitFor(() => expect(cancelled).toEqual(["r2"]));
+});
+
+test("shows a link answered on the other device without any change to the data, reading the status again every two seconds", async () => {
+  let current: SyncStatus = { ...off, links: [{ id: "l1", role: "new", name: "Desktop", state: "waiting", code: null, expires_at: "", error: "" }] };
+  render(<SyncSettings device={device_with(() => current)} />);
+  await screen.findByText("Asking Desktop");
+  current = { ...current, links: [{ id: "l1", role: "new", name: "Desktop", state: "comparing", code: { emoji: ["🐼"], numbers: [1234, 5678, 9012] }, expires_at: "", error: "" }] };
+  await waitFor(() => screen.getByRole("button", { name: "They match" }), { timeout: 3000 });
+});
+
+test("says when a device last synced, and how it is reached", () => {
+  const now = new Date(2026, 11, 14, 12, 0);
+  expect(synced_ago("", now)).toBe("never");
+  expect(synced_ago(new Date(2026, 11, 14, 11, 59, 30).toISOString(), now)).toBe("just now");
+  expect(synced_ago(new Date(2026, 11, 14, 11, 55).toISOString(), now)).toBe("5 minutes ago");
+  expect(synced_ago(new Date(2026, 11, 14, 9, 5).toISOString(), now)).toMatch(/^today at /);
+  expect(synced_ago(new Date(2026, 11, 13, 18, 20).toISOString(), now)).toMatch(/^yesterday at /);
+  const relay = { name: "Home server", addresses: ["/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ"] };
+  expect(reached_text(relay, [relay])).toBe("192.168.1.10");
+  expect(reached_text({ addresses: ["/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ/p2p-circuit/p2p/12D3KooWPhone"] }, [relay])).toBe("Through Home server");
+  expect(reached_text({ addresses: ["/ip4/10.0.0.1/tcp/1/p2p/12D3KooWElse/p2p-circuit/p2p/12D3KooWPhone"] }, [relay])).toBe("Through another device");
+  expect(reached_text({ addresses: [] }, [relay])).toBe("");
+});
+
 
 test("offers to trust a paired device's self-signed https certificate when syncing with it fails", async () => {
   let trusted = false;
@@ -151,148 +268,10 @@ test("turns letting other devices connect on, shows where they reach it, moves t
   render(<><PeerListeningSettings listening={listening} /><Toasts /></>);
 
   fireEvent.click(await screen.findByRole("switch", { name: "Let other devices connect" }));
-  await waitFor(() => screen.getByText("Paired devices reach this one at /ip4/192.168.1.5/tcp/23928/p2p/12D3KooWTest. Its device ID is 12D3KooWTest."));
+  await waitFor(() => screen.getByText("Paired devices reach this one at /ip4/192.168.1.5/tcp/23928/p2p/12D3KooWTest. Its network ID is 12D3KooWTest."));
   screen.getByText("Other devices connect on TCP and UDP 23928; a firewall on this computer must let both in. Pick a port from 10000 to 32767.");
   fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "80" } });
   fireEvent.blur(screen.getByRole("spinbutton"));
   await waitFor(() => screen.getByText("Other devices cannot connect: permission denied"));
   expect(calls).toEqual([[true, 23928], [true, 80]]);
-});
-
-test("asks to review and trust a desktop's self-signed certificate when pairing fails over it, then pairs again", async () => {
-  let trusted = false;
-  let tries = 0;
-  const code = `x-sync:${btoa(JSON.stringify({ app: "x-test", addresses: ["https://192.168.1.5:3920/"] })).replace(/=+$/, "")}`;
-  const device = device_with(() => off, {
-    pair_device: async () => {
-      tries += 1;
-      if (!trusted) throw new Error("Desktop cannot be reached: fetch failed: self-signed certificate");
-      return { ...off, state: "idle", peers: [desktop] };
-    },
-  });
-  const leaf = { subject: "CN=x-test on this computer", issuer: "CN=x-test on this computer", alt_names: [], valid_from: "2026-01-01T00:00:00Z", valid_to: "2036-01-01T00:00:00Z", fingerprint: "AB:CD", serial_number: "01", pem: "" };
-  const certificates: CertificateClient = {
-    check_certificate: async () => ({ origin: "https://192.168.1.5:3920", host: "192.168.1.5", problems: ["self_signed"], reason: "DEPTH_ZERO_SELF_SIGNED_CERT", chain: [leaf], trusted }),
-    trust_certificate: async () => ((trusted = true), []),
-    list_trusted_certificates: async () => [],
-    forget_certificate: async () => [],
-  };
-  render(<><SyncSettings device={device} certificates={certificates} /><Dialogs /><Toasts /></>);
-
-  fireEvent.change(await screen.findByPlaceholderText("x-sync:…"), { target: { value: code } });
-  fireEvent.click(screen.getByRole("button", { name: "Pair" }));
-  expect(await screen.findByText("AB:CD")).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Trust this certificate" }));
-  await waitFor(() => expect(tries).toBe(2));
-});
-
-test("signs in to a server from a dialog, asking for the code when the server does, then signs out", async () => {
-  let status = off;
-  const tried: unknown[] = [];
-  const device = device_with(() => status, {
-    sign_in_to_server: async (address, credentials) => {
-      tried.push([address, credentials]);
-      if (!credentials.code) throw new Error("Error invoking remote method 'sign_in_to_server': Error: Enter the code from your authenticator app.");
-      status = { ...status, state: "idle", peers: [{ ...desktop, name: "Tasks server" }], server: { address: "https://tasks.example.org", user: "alice", device: desktop.device } };
-      return status;
-    },
-    sign_out_of_server: async () => ((status = off), status),
-  });
-  render(<><SyncSettings device={device} data_name="tasks" /><Dialogs /><Toasts /></>);
-
-  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
-  fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "tasks.example.org" } });
-  fireEvent.change(screen.getByLabelText("User name"), { target: { value: "alice" } });
-  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } });
-  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  fireEvent.change(await screen.findByLabelText(/authenticator app/), { target: { value: "123456" } });
-  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-
-  await waitFor(() => screen.getByText("Signed in to https://tasks.example.org as alice."));
-  expect(screen.getByText(/^Server · /)).toBeTruthy();
-  expect(tried).toEqual([["tasks.example.org", { name: "alice", password: "secret" }], ["tasks.example.org", { name: "alice", password: "secret", code: "123456" }]]);
-
-  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  await waitFor(() => expect(screen.getAllByRole("button", { name: "Sign out" })).toHaveLength(2));
-  fireEvent.click(screen.getAllByRole("button", { name: "Sign out" }).at(-1)!);
-  await waitFor(() => screen.getByRole("button", { name: "Sign in to a server" }));
-});
-
-test("offers the servers found on this network in the sign-in dialog", async () => {
-  const device = device_with(() => off, { list_found_servers: async () => [{ name: "X-Tasks server on nas", address: "https://tasks.example.org" }] });
-  render(<><SyncSettings device={device} /><Dialogs /></>);
-
-  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
-  await waitFor(() => screen.getByText(/Found on this network: X-Tasks server on nas/));
-  expect(document.querySelector("datalist option")?.getAttribute("value")).toBe("https://tasks.example.org");
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-});
-
-test("signs in on the server's page: opens it, waits with the code, and can be cancelled", async () => {
-  let status = off;
-  const opened: string[] = [];
-  const sign_in = { address: "https://tasks.example.org", code: "K7QM-4XPD", link: "https://tasks.example.org/#/link-device?code=K7QM-4XPD", expires_at: "", error: "" };
-  const device = device_with(() => status, {
-    start_server_sign_in: async () => ((status = { ...status, server_sign_in: sign_in }), sign_in),
-    cancel_server_sign_in: async () => ((status = { ...status, server_sign_in: null }), status),
-  });
-  render(<><SyncSettings device={device} open_link={(url) => opened.push(url)} /><Dialogs /><Toasts /></>);
-
-  fireEvent.click(await screen.findByRole("button", { name: "Sign in to a server" }));
-  fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "tasks.example.org" } });
-  fireEvent.click(screen.getByRole("button", { name: "Sign in on the server's page" }));
-
-  await waitFor(() => screen.getByText(/Approve this device on https:\/\/tasks.example.org in your browser. The page shows the code K7QM-4XPD./));
-  expect(opened).toEqual([sign_in.link]);
-  fireEvent.click(screen.getByRole("button", { name: "Open the page again" }));
-  expect(opened).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => screen.getByRole("button", { name: "Sign in to a server" }));
-});
-
-test("links to the group: asks through an address, shows the same code, and accepts when they match", async () => {
-  const linking: SyncStatus["links"] = [{ id: "r1", role: "new", name: "Desktop", state: "waiting", code: null, expires_at: "", error: "" }];
-  let status: SyncStatus = off;
-  const calls: string[] = [];
-  const code = { emoji: ["🐶", "🐱", "🦁", "🐎", "🦄", "🐷", "🐘"], numbers: [1234, 5678, 9012] };
-  const device = device_with(() => status, {
-    start_linking: async (address) => (calls.push(`start ${address}`), (status = { ...status, links: linking }), status),
-    accept_link: async (id) => (calls.push(`accept ${id}`), (status = { ...status, links: [{ ...linking[0]!, name: "Laptop", state: "accepted", code }] }), status),
-  });
-  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
-
-  fireEvent.click(await screen.findByRole("button", { name: "Link to your devices" }));
-  fireEvent.change(screen.getByLabelText("Device or server address"), { target: { value: "192.168.1.5:3920" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
-  await waitFor(() => screen.getByText("Linking to Desktop"));
-  expect(screen.getByText(/Open Sync on one of your devices to answer/)).toBeTruthy();
-
-  status = { ...status, links: [{ ...linking[0]!, name: "Laptop", state: "comparing", code }] };
-  cleanup();
-  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
-  await waitFor(() => screen.getByText("🐶 🐱 🦁 🐎 🦄 🐷 🐘"));
-  expect(screen.getByText("1234 5678 9012")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "They match" }));
-  await waitFor(() => screen.getByText("Waiting for Laptop to accept too."));
-  expect(calls).toEqual(["start 192.168.1.5:3920", "accept r1"]);
-});
-
-test("shows a device that wants to link, and compares codes on a click", async () => {
-  const status: SyncStatus = { ...off, state: "idle", peers: [desktop], links: [{ id: "r2", role: "linked", name: "Phone", state: "waiting", code: null, expires_at: "", error: "" }] };
-  const answered: string[] = [];
-  const device = device_with(() => status, { answer_link: async (id) => (answered.push(id), status) });
-  render(<><SyncSettings device={device} /><Dialogs /></>);
-
-  fireEvent.click(await screen.findByRole("button", { name: "Compare codes" }));
-  await waitFor(() => expect(answered).toEqual(["r2"]));
-  expect(screen.getByText("Phone wants to link")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Link to your devices" })).toBeNull();
-});
-
-test("shows a link answered on the other device without any change to the data, reading the status again every two seconds", async () => {
-  let current: SyncStatus = { ...off, links: [{ id: "l1", role: "new", name: "Desktop", state: "waiting", code: null, expires_at: "", error: "" }] };
-  render(<SyncSettings device={device_with(() => current)} />);
-  await screen.findByText("Linking to Desktop");
-  current = { ...current, links: [{ id: "l1", role: "new", name: "Desktop", state: "comparing", code: { emoji: ["🐼"], numbers: [1234, 5678, 9012] }, expires_at: "", error: "" }] };
-  await waitFor(() => screen.getByRole("button", { name: "They match" }), { timeout: 3000 });
 });
