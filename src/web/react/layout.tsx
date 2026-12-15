@@ -325,6 +325,9 @@ export interface SettingsSection {
   heading: string;
   hint?: ReactNode;
   content: ReactNode;
+  // Folded shut under its heading, for settings most people never need, such as the daemon's; its content draws its
+  // own groups rather than sitting in one card.
+  folded?: boolean;
 }
 
 export interface SettingsCategory {
@@ -352,7 +355,14 @@ export function SettingsPage({ categories }: { categories: SettingsCategory[] })
               <h2 className="settings-category-heading">{category.heading}</h2>
               {category.sections.map((section) => (
                 <div key={section.id} id={section_anchor(section.id)} className="settings-section">
-                  <SettingsGroup heading={section.heading} hint={section.hint}>{section.content}</SettingsGroup>
+                  {section.folded ? (
+                    <FormGroup summary={<h3 className="settings-heading" style={{ margin: 0 }}>{section.heading}</h3>}>
+                      <div className="form-sections">
+                        {section.hint && <p className="setting-hint">{section.hint}</p>}
+                        {section.content}
+                      </div>
+                    </FormGroup>
+                  ) : <SettingsGroup heading={section.heading} hint={section.hint}>{section.content}</SettingsGroup>}
                 </div>
               ))}
             </section>

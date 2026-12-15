@@ -80,7 +80,7 @@ describe("app settings", () => {
     set_page_api({ host: "desktop", calls: fake_calls({}), device, backups: null, on_change: () => () => undefined });
     render(<><SettingsView pages={pages} /><Dialogs /></>);
 
-    expect(await screen.findByText("Keep this device's notes alike with your other devices and your X-Sample server.")).toBeTruthy();
+    expect(await screen.findByText("Keep your notes the same on every device you use.")).toBeTruthy();
     await waitFor(() => expect(device.get_sync_status).toHaveBeenCalled());
   });
 
@@ -90,7 +90,7 @@ describe("app settings", () => {
 
     render(<SettingsView pages={pages} />);
 
-    expect(await screen.findByText("Keep the server's notes alike with the devices paired with it.")).toBeTruthy();
+    expect(await screen.findByText("Keep your notes the same on every device you use.")).toBeTruthy();
     expect(screen.getByText("The server's notes, kept in its data folder.")).toBeTruthy();
   });
 
@@ -116,6 +116,11 @@ describe("app settings", () => {
     render(<><SettingsView pages={pages} /><Dialogs /></>);
 
     expect(await screen.findByText("This computer")).toBeTruthy();
+    // Which daemon the window works on is a daemon setting, folded shut at the end of the category.
+    const folded = screen.getByRole("heading", { name: "Daemon settings" }).closest("details")!;
+    expect(folded.open).toBe(false);
+    expect(folded.contains(screen.getByText("This computer"))).toBe(true);
+    expect(folded.textContent).toContain("Connections");
     fireEvent.click(await screen.findByRole("switch", { name: "Keep running in the background" }));
     fireEvent.click(screen.getByRole("button", { name: "Quit completely" }));
 
@@ -266,6 +271,7 @@ describe("settings for other devices", () => {
 
     expect((await screen.findAllByText("Other devices")).length).toBeGreaterThan(0);
     expect(await screen.findByText(/Other devices can start jobs here\./)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Daemon settings" }).closest("details")!.contains(screen.getByText(/Other devices can start jobs here\./))).toBe(true);
     expect(screen.queryByLabelText(/^Admin name/)).toBeNull();
     fireEvent.change(screen.getByLabelText(/^Owner password/), { target: { value: "a long enough password" } });
     fireEvent.click(screen.getByRole("button", { name: "Set Password" }));

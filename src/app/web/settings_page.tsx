@@ -1,5 +1,5 @@
-// The base app's Settings: the app's own general sections, each page's own settings, the desktop app's daemons and
-// its own settings, sync on a device, and backups of a device or the server.
+// The base app's Settings: the app's own general sections, each page's own settings, the desktop app's own settings,
+// sync on a device, backups of a device or the server, and the daemon's settings folded at the end.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -13,7 +13,7 @@ import { ConnectionSettings } from "../../web/react/connections.tsx";
 import { LocalMcpSettings } from "../../web/react/local_mcp_settings.tsx";
 import { FileButton, Switch } from "../../web/react/controls.tsx";
 import type { IconGlyph } from "../../web/react/icons.tsx";
-import { PageHeading, SettingRow, SettingsPage, type SettingsCategory, type SettingsSection } from "../../web/react/layout.tsx";
+import { PageHeading, SettingRow, SettingsGroup, SettingsPage, type SettingsCategory, type SettingsSection } from "../../web/react/layout.tsx";
 import type { ShellSidePane, SidebarWidth } from "../../web/react/shell.tsx";
 import { Loaded } from "../../web/react/states.tsx";
 import { RemoteAccessSettings } from "../../web/react/remote_access_settings.tsx";
@@ -229,20 +229,22 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
   const { data_name, name } = app;
   const on_server = host === "web" || !device;
   const sections: SettingsSection[] = [];
+  // Which daemon this window works on, and what reaches this computer's own, are the daemon's settings, which most
+  // people never need: they sit folded at the end, apart from sync between devices.
+  const daemon_groups: React.ReactNode[] = [];
   if (connections) {
     const hint = host === "android" ? `The ${name} daemon or server this phone works on, signed in once as this phone.` : `The ${data_name} this window works on: This computer's own, or an ${name} server's.`;
-    sections.push({ id: "connections", heading: "Connections", hint, content: <>
+    daemon_groups.push(<SettingsGroup key="connections" heading="Connections" hint={hint}>
       <ConnectionSettings client={connections} certificates={certificates} placeholder={app.server_example} />
       {!device && certificates && <TrustedCertificates certificates={certificates} />}
-    </> });
+    </SettingsGroup>);
   }
   if (desktop) sections.push({ id: "desktop", heading: "Desktop app", content: <Desktop app_name={name} own={app.desktop_settings ?? {}} /> });
   if (notice_switches) sections.push({ id: "notices", heading: "Notifications", hint: `What this phone tells you of from the ${name} it works on.`, content: <NoticeSwitches app={app} switches={notice_switches} /> });
-  if (remote_access) sections.push({ id: "remote", heading: "Other devices", hint: `Let phones, browsers and other computers work on this computer's ${data_name}.`, content: <RemoteAccessSettings remote={remote_access} {...(pages.remote_access_reach ? { reach: pages.remote_access_reach } : {})} /> });
+  if (remote_access) daemon_groups.push(<SettingsGroup key="remote" heading="Other devices" hint={`Let phones, browsers and other computers work on this computer's ${data_name}.`}><RemoteAccessSettings remote={remote_access} {...(pages.remote_access_reach ? { reach: pages.remote_access_reach } : {})} /></SettingsGroup>);
   if (local_mcp) sections.push({ id: "mcp", heading: "MCP server", hint: `Let AI assistants such as Claude Code reach this computer's ${data_name} without the server.`, content: <LocalMcpSettings device={local_mcp} name={name} /> });
   if (device && (!on_server || is_admin)) {
-    const hint = on_server ? `Keep the server's ${data_name} alike with the devices paired with it.` : `Keep this device's ${data_name} alike with your other devices and your ${name} server.`;
-    sections.push({ id: "sync", heading: "Sync", hint, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
+    sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
   }
   if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
   sections.push({ id: "settings-file", heading: "Import and export", hint: `Take ${name}'s settings to another device, or bring them back.`, content: <SettingsFile app_id={app.id} secrets={pages.exports_secrets === true} /> });
@@ -257,6 +259,7 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
     const content = backup_folder ? <FolderBackups backups={backups} folder={backup_folder} data_name={data_name} /> : <BackupSettings device={backups} data_name={data_name} on_restored={() => location.reload()} {...(show_folder ? { folder_row: show_folder } : {})} />;
     sections.push({ id: "backups", heading: "Backups", hint, content });
   }
+  if (daemon_groups.length > 0) sections.push({ id: "daemon", heading: "Daemon settings", folded: true, hint: `Which ${name} daemon this window works on, and what may reach this computer's. Most people never need these.`, content: <>{daemon_groups}</> });
   return sections.length === 0 ? [] : [{ heading: host === "web" ? "Server" : "This device", sections }];
 }
 
