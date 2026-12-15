@@ -180,17 +180,38 @@ interface ContextMenuProps {
   items: MenuItem[];
   on_close: () => void;
   label?: string;
+  // The button it hangs from, such as a MenuButton's, which it follows while open: under its left edge, or under its
+  // right edge when the button sits in the right half of the window, so a button whose words change stays lined up.
+  anchor?: HTMLElement | null;
+}
+
+// Where a menu hanging from a button goes: under it, its edge nearer the window's middle lined up with the button's.
+function show_under(popover: HTMLElement, anchor: HTMLElement): void {
+  if (!popover.matches(":popover-open")) popover.showPopover();
+  const box = anchor.getBoundingClientRect();
+  const width = popover.getBoundingClientRect().width;
+  const at_right = box.left + box.width / 2 > window.innerWidth / 2;
+  show_at(popover, at_right ? box.right - width : box.left, box.bottom);
 }
 
 // Manual, since on Linux the menu opens on the button's press and an auto popover would close on its release.
-export function ContextMenu({ x, y, items, on_close, label }: ContextMenuProps) {
+export function ContextMenu({ x, y, items, on_close, label, anchor }: ContextMenuProps) {
   const { element: menu, dismiss, return_focus } = use_popover(on_close, undefined, true);
   const keys = use_menu_keys(menu, dismiss, true);
 
   useLayoutEffect(() => {
-    show_at(menu.current!, x, y);
+    if (anchor) show_under(menu.current!, anchor);
+    else show_at(menu.current!, x, y);
     menu.current!.querySelector<HTMLElement>(item_selector)?.focus();
-  }, [x, y]);
+  }, [x, y, anchor]);
+
+  // A menu hanging from a button moves with it, such as when ticking an item changes the button's words.
+  useEffect(() => {
+    if (!anchor || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => { if (menu.current) show_under(menu.current, anchor); });
+    observer.observe(anchor);
+    return () => observer.disconnect();
+  }, [anchor]);
 
   return (
     <div ref={menu} popover="manual" className="menu" role="menu" aria-label={label} tabIndex={-1} onKeyDown={keys}>
@@ -207,6 +228,7 @@ interface OpenMenu {
   y: number;
   items: MenuItem[];
   on_close?: () => void;
+  anchor?: HTMLElement | null;
 }
 
 let open_menu: OpenMenu | null = null;
@@ -221,9 +243,10 @@ function publish_menu(menu: OpenMenu | null): void {
 }
 
 // Opens a menu where the event happened, such as a right-click, replacing any menu already open; on_close hears when it closes for any reason.
-export function open_context_menu(event: { clientX: number; clientY: number; preventDefault(): void }, items: MenuItem[], on_close?: () => void): void {
+// An anchor, such as the button it opens from, keeps it hanging from that element while open.
+export function open_context_menu(event: { clientX: number; clientY: number; preventDefault(): void }, items: MenuItem[], on_close?: () => void, anchor?: HTMLElement | null): void {
   event.preventDefault();
-  publish_menu({ id: next_menu_id++, x: event.clientX, y: event.clientY, items, on_close });
+  publish_menu({ id: next_menu_id++, x: event.clientX, y: event.clientY, items, on_close, anchor });
 }
 
 // Where menus opened from anywhere are drawn; the Shell holds one.
@@ -234,7 +257,7 @@ export function ContextMenus() {
     return () => void menu_listeners.delete(set_menu);
   }, []);
   if (!menu) return null;
-  return <ContextMenu key={menu.id} x={menu.x} y={menu.y} items={menu.items} on_close={() => { if (open_menu?.id === menu.id) publish_menu(null); }} />;
+  return <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} items={menu.items} on_close={() => { if (open_menu?.id === menu.id) publish_menu(null); }} />;
 }
 
 // ── Popover ──────────────────────────────────────────────────────────────────
