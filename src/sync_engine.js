@@ -380,12 +380,12 @@ export function create_sync_engine(options) {
                 const values = changes.filter((change) => change.column !== exists_column && known_columns.includes(change.column));
                 for (const change of values) {
                     database
-                        .prepare(`UPDATE "${table.name}" SET "${change.column}" = ? WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`)
+                        .prepare(`UPDATE "${table.name}" AS row SET "${change.column}" = ? WHERE ${where_row}`)
                         .run(change.value, row_key);
                 }
             }
             if (exists_change.value === 0 && exists) {
-                database.prepare(`DELETE FROM "${table.name}" WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`).run(row_key);
+                database.prepare(`DELETE FROM "${table.name}" AS row WHERE ${where_row}`).run(row_key);
                 exists = false;
             }
         }
@@ -407,12 +407,12 @@ export function create_sync_engine(options) {
                 else
                     object[map_cell.key] = change.value;
                 database
-                    .prepare(`UPDATE "${table.name}" SET "${map_cell.column}" = ? WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`)
+                    .prepare(`UPDATE "${table.name}" AS row SET "${map_cell.column}" = ? WHERE ${where_row}`)
                     .run(JSON.stringify(object), row_key);
             }
             else if (exists) {
                 database
-                    .prepare(`UPDATE "${table.name}" SET "${change.column}" = ? WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`)
+                    .prepare(`UPDATE "${table.name}" AS row SET "${change.column}" = ? WHERE ${where_row}`)
                     .run(change.value, row_key);
             }
         }

@@ -512,12 +512,12 @@ export function create_sync_engine(options: SyncEngineOptions) {
         const values = changes.filter((change) => change.column !== exists_column && known_columns.includes(change.column));
         for (const change of values) {
           database
-            .prepare(`UPDATE "${table.name}" SET "${change.column}" = ? WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`)
+            .prepare(`UPDATE "${table.name}" AS row SET "${change.column}" = ? WHERE ${where_row}`)
             .run(change.value as SqlValue, row_key);
         }
       }
       if (exists_change.value === 0 && exists) {
-        database.prepare(`DELETE FROM "${table.name}" WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`).run(row_key);
+        database.prepare(`DELETE FROM "${table.name}" AS row WHERE ${where_row}`).run(row_key);
         exists = false;
       }
     }
@@ -537,11 +537,11 @@ export function create_sync_engine(options: SyncEngineOptions) {
         if (change.value === null || change.value === undefined) delete object[map_cell.key];
         else object[map_cell.key] = change.value;
         database
-          .prepare(`UPDATE "${table.name}" SET "${map_cell.column}" = ? WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`)
+          .prepare(`UPDATE "${table.name}" AS row SET "${map_cell.column}" = ? WHERE ${where_row}`)
           .run(JSON.stringify(object), row_key);
       } else if (exists) {
         database
-          .prepare(`UPDATE "${table.name}" SET "${change.column}" = ? WHERE rowid IN (SELECT rowid FROM "${table.name}" AS row WHERE ${where_row})`)
+          .prepare(`UPDATE "${table.name}" AS row SET "${change.column}" = ? WHERE ${where_row}`)
           .run(change.value as SqlValue, row_key);
       }
     }
@@ -551,9 +551,20 @@ export function create_sync_engine(options: SyncEngineOptions) {
   // Rows left pointing at something another device removed go too; every device removes the same ones.
   function remove_orphans(database: SqlDatabase): void {
     for (;;) {
-      const orphans = database.prepare("PRAGMA foreign_key_check").all() as { table: string; rowid: number }[];
+      const orphans = database.prepare("PRAGMA foreign_key_check").all() as { table: string; rowid: number | null; parent: string; fkid: number }[];
       if (orphans.length === 0) return;
-      for (const orphan of orphans) database.prepare(`DELETE FROM "${orphan.table}" WHERE rowid = ?`).run(orphan.rowid);
+      for (const orphan of orphans) {
+        if (orphan.rowid !== null) {
+          database.prepare(`DELETE FROM "${orphan.table}" WHERE rowid = ?`).run(orphan.rowid);
+          continue;
+        }
+        // A table WITHOUT ROWID has no rowid to name the row by, so its rows whose link finds no parent go by the link.
+        const links = (database.prepare(`PRAGMA foreign_key_list("${orphan.table}")`).all() as { id: number; from: string; to: string | null }[]).filter((link) => link.id === orphan.fkid);
+        const parent_key = links.some((link) => link.to === null) ? (database.prepare(`PRAGMA table_info("${orphan.parent}")`).all() as { name: string; pk: number }[]).filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk).map((column) => column.name) : links.map((link) => link.to!);
+        const set = links.map((link) => `row."${link.from}" IS NOT NULL`).join(" AND ");
+        const match = links.map((link, index) => `parent."${parent_key[index]}" = row."${link.from}"`).join(" AND ");
+        database.prepare(`DELETE FROM "${orphan.table}" AS row WHERE ${set} AND NOT EXISTS (SELECT 1 FROM "${orphan.parent}" AS parent WHERE ${match})`).run();
+      }
     }
   }
 
