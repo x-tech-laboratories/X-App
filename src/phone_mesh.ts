@@ -11,7 +11,7 @@
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { circuitRelayTransport } from "@libp2p/circuit-relay-v2";
 import { generateKeyPair, privateKeyFromProtobuf, privateKeyToProtobuf } from "@libp2p/crypto/keys";
-import { identify } from "@libp2p/identify";
+import { identify, identifyPush } from "@libp2p/identify";
 import type { Libp2p, PrivateKey } from "@libp2p/interface";
 import { noise } from "@libp2p/noise";
 import { ping } from "@libp2p/ping";
@@ -60,7 +60,8 @@ export async function make_page_node(privateKey: PrivateKey): Promise<Libp2p> {
     connectionEncrypters: [noise()],
     streamMuxers: [yamux()],
     connectionGater: { denyDialMultiaddr: async () => false },
-    services: { identify: identify(), ping: ping() },
+    // Identify push tells the daemons it is connected to of its relayed addresses once it holds a reservation.
+    services: { identify: identify(), identifyPush: identifyPush(), ping: ping() },
   });
 }
 

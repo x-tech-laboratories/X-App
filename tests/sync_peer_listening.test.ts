@@ -21,11 +21,12 @@ function setup(listen_fails = false) {
     };
   });
   const found_peer = vi.fn();
-  const peer = { device: "ME", found_peer } as unknown as SyncPeer;
+  const lost_peer = vi.fn();
+  const peer = { device: "ME", found_peer, lost_peer } as unknown as SyncPeer;
   const published: unknown[] = [];
   const bonjour = () => ({ publish: vi.fn((service: unknown) => (published.push(service), {}) as never), destroy: vi.fn() });
   const control = keep_listening_for_peers({ peer: () => peer, app: "x-test", file, default_port: 3920, start_node, bonjour });
-  return { file, control, start_node, stopped, found_peer, published };
+  return { file, control, start_node, stopped, found_peer, lost_peer, published };
 }
 
 describe("keep_listening_for_peers", () => {
@@ -40,7 +41,7 @@ describe("keep_listening_for_peers", () => {
   });
 
   it("only reaches out once turned off, and hands devices found on the network to the sync peer", async () => {
-    const { file, control, start_node, found_peer } = setup();
+    const { file, control, start_node, found_peer, lost_peer } = setup();
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify({ on: false, port: 3920 }));
     await control.start();
@@ -48,6 +49,8 @@ describe("keep_listening_for_peers", () => {
     expect(start_node).toHaveBeenCalledWith(expect.objectContaining({ port: null }));
     start_node.mock.calls[0]![0].on_found!(["/ip4/192.168.1.7/tcp/3920/p2p/12D3KooWOther"]);
     expect(found_peer).toHaveBeenCalledWith(["/ip4/192.168.1.7/tcp/3920/p2p/12D3KooWOther"]);
+    start_node.mock.calls[0]![0].on_lost!("12D3KooWPhone");
+    expect(lost_peer).toHaveBeenCalledWith("12D3KooWPhone");
   });
 
   it("moves the port and stops listening when turned off, keeping the choice", async () => {

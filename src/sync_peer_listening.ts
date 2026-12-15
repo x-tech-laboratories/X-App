@@ -74,7 +74,7 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
     const saved = read_saved();
     error = "";
     const peer = options.peer();
-    const base = { app: options.app, key_file, answerer: peer, on_found: (addresses: string[]) => peer.found_peer(addresses) };
+    const base = { app: options.app, key_file, answerer: peer, on_found: (addresses: string[]) => peer.found_peer(addresses), on_lost: (peer_id: string) => peer.lost_peer(peer_id) };
     try {
       node = await start_node({ ...base, port: saved.on ? saved.port : null });
     } catch (failure) {

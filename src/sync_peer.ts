@@ -787,6 +787,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
     ).finally(() => Object.assign(stranger, { asking: false, asked_at: Date.now() }));
   }
 
+  // Forgets a device found by connecting to this one, such as a phone, once its connection closed.
+  function lost_peer(peer_id: string): void {
+    strangers.delete(peer_id);
+  }
+
   // The devices found on the network lately that answered who they are and are neither this one nor in the group.
   function list_found_devices(): FoundDevice[] {
     const now = Date.now();
@@ -1428,7 +1433,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, answer };
+  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.

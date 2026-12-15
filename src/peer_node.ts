@@ -17,7 +17,7 @@ import { autoNAT } from "@libp2p/autonat";
 import { circuitRelayServer, circuitRelayTransport } from "@libp2p/circuit-relay-v2";
 import { generateKeyPair, privateKeyFromProtobuf, privateKeyToProtobuf } from "@libp2p/crypto/keys";
 import { dcutr } from "@libp2p/dcutr";
-import { identify } from "@libp2p/identify";
+import { identify, identifyPush } from "@libp2p/identify";
 import type { Libp2p, PrivateKey } from "@libp2p/interface";
 import { mdns } from "@libp2p/mdns";
 import { noise } from "@libp2p/noise";
@@ -45,8 +45,11 @@ export interface DaemonNodeOptions {
   // The interface it listens on; every one unless set, such as "127.0.0.1" in a test.
   host?: string;
   answerer: WireAnswerer;
-  // Runs for each of the app's daemons found on the local network, with its addresses.
+  // Runs for each of the app's daemons found on the local network, with its addresses, and for each device that
+  // connected to this one and cannot be reached directly, such as a phone, with the address it is reached at here.
   on_found?: (addresses: string[]) => void;
+  // Runs when such a connected device's last connection closes, with its peer ID.
+  on_lost?: (peer_id: string) => void;
   // Finds daemons on the local network, and opens a port on the router; both on unless a test turns them off.
   local_discovery?: boolean;
   open_router_port?: boolean;
@@ -116,6 +119,8 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     peerDiscovery: local_discovery ? [mdns({ serviceTag: `_${options.app}._udp.local` })] : [],
     services: {
       identify: identify(),
+      // A phone tells this node its relayed address once it holds a reservation here, so the address it is listed at follows.
+      identifyPush: identifyPush(),
       ping: ping(),
       autoNAT: autoNAT(),
       dcutr: dcutr(),
@@ -136,6 +141,22 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
       const id = event.detail.id.toString();
       const addresses = event.detail.multiaddrs.map((address) => (address.toString().includes("/p2p/") ? address.toString() : `${address.toString()}/p2p/${id}`));
       if (addresses.length > 0) on_found(addresses.filter(is_reachable_elsewhere));
+    });
+    // A phone never announces itself, so it is found by connecting: a device listening on no direct address is reported
+    // at its relayed address through this node once it holds a reservation here, at the one it connected from until
+    // then. A call to either goes over the connection it keeps open. A daemon listens directly and is found by mDNS.
+    const connected = new Set<string>();
+    node.addEventListener("peer:identify", (event) => {
+      const id = event.detail.peerId.toString();
+      const listening = event.detail.listenAddrs.map((address) => address.toString());
+      if (listening.some((address) => !address.includes("/p2p-circuit") && !address.endsWith("/webrtc"))) return;
+      const relayed = listening.find((address) => address.includes(`/p2p/${node.peerId.toString()}/p2p-circuit`) && !address.includes("/webrtc/") && !address.endsWith("/webrtc"));
+      const address = relayed ?? event.detail.connection.remoteAddr.toString();
+      connected.add(id);
+      on_found([address.endsWith(`/p2p/${id}`) ? address : `${address}/p2p/${id}`]);
+    });
+    node.addEventListener("peer:disconnect", (event) => {
+      if (connected.delete(event.detail.toString())) options.on_lost?.(event.detail.toString());
     });
   }
   const stop_serving = await serve_wire(node, options.app, options.answerer);

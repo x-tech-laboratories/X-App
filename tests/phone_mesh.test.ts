@@ -2,12 +2,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { DatabaseSync } from "node:sqlite";
+
 import { generateKeyPair } from "@libp2p/crypto/keys";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { start_daemon_node, type DaemonNode } from "../src/peer_node.ts";
 import { kept_page_key, phone_mesh, type FoundServiceEvent, type LanDiscoveryPlugin, type PhoneMesh } from "../src/phone_mesh.ts";
-import type { PeerHello } from "../src/sync_protocol.ts";
+import type { SqlDatabase } from "../src/sql.ts";
+import { create_sync_engine } from "../src/sync_engine.ts";
+import { create_sync_peer, type SyncPeer } from "../src/sync_peer.ts";
+import type { PeerHello, PeerIdentity, PeerRecord, PeerStorage } from "../src/sync_protocol.ts";
 
 function fake_plugin() {
   const listeners: Record<string, (event: FoundServiceEvent) => void> = {};
@@ -110,4 +115,59 @@ describe("the phone's mesh", () => {
     emit("found", { name: "Other app", type: "_x-app-server._tcp", txt: { app: "x-other", address: "https://other.example.org/" } });
     expect(mesh.found_servers()).toEqual([{ name: "Home server", address: "https://tasks.example.org/" }]);
   });
+});
+
+describe("a phone connected to a daemon", () => {
+  const engine = create_sync_engine({ tables: [{ name: "lists", key_columns: ["id"] }] });
+
+  function sync_peer(name: string, extra: { addresses: () => string[]; peer_fetch: (address: string, path: string, init: RequestInit) => Promise<Response>; device_kind?: "phone" }): SyncPeer {
+    const database: SqlDatabase = new DatabaseSync(":memory:");
+    database.exec("CREATE TABLE lists (id TEXT PRIMARY KEY)");
+    engine.install(database);
+    let identity: PeerIdentity | null = null;
+    let peers: PeerRecord[] = [];
+    const storage: PeerStorage = {
+      read_identity: () => identity, write_identity: (written) => void (identity = written),
+      read_peers: () => peers, write_peers: (written) => void (peers = written), back_up_before_replace: () => {},
+    };
+    return create_sync_peer({ app: "x-test", engine, database: () => database, storage, device_name: name, ...extra });
+  }
+
+  it("is listed by the daemon among the devices found, takes its invite, and asks back to link", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "phone-mesh-"));
+    folders.push(folder);
+    let node: DaemonNode | null = null;
+    const desktop = sync_peer("Desktop", { addresses: () => node?.addresses() ?? [], peer_fetch: (address, path, init) => node!.fetch(address, path, init) });
+    node = await start_daemon_node({
+      app: "x-test", key_file: join(folder, "key"), port: 0, host: "127.0.0.1", answerer: desktop, local_discovery: false, open_router_port: false,
+      on_found: (addresses) => desktop.found_peer(addresses), on_lost: (peer_id) => desktop.lost_peer(peer_id),
+    });
+    stops.push(() => node!.stop());
+
+    let mesh: PhoneMesh | null = null;
+    const phone_peer = sync_peer("Phone", { addresses: () => mesh?.addresses() ?? [], peer_fetch: (address, path, init) => mesh!.fetch(address, path, init), device_kind: "phone" });
+    const { plugin, emit } = fake_plugin();
+    mesh = phone_mesh({ app: "x-test", peer: () => phone_peer, plugin, key: () => generateKeyPair("Ed25519") });
+    await mesh.start();
+    stops.push(() => mesh!.stop());
+
+    // The phone finds the daemon as NsdManager would, and asks who it is, which connects it.
+    const webrtc = node.addresses().find((address) => address.includes("/webrtc-direct/"))!;
+    emit("found", { name: "desktop", type: "_x-test-sync._udp", txt: { app: "x-test", webrtc } });
+    await vi.waitFor(() => expect(desktop.list_found_devices()).toMatchObject([{ name: "Phone", kind: "phone" }]), { timeout: 20_000, interval: 100 });
+    // Once the phone holds a reservation here, it is listed at its relayed address through this daemon.
+    await vi.waitFor(() => expect(desktop.list_found_devices()[0]!.address).toContain(`/p2p/${node!.peer_id}/p2p-circuit/p2p/${mesh!.peer_id()}`), { timeout: 20_000, interval: 100 });
+    const [found] = desktop.list_found_devices();
+
+    await desktop.invite_device(found!.address);
+    const [received] = phone_peer.get_status().invites!;
+    expect(received).toMatchObject({ role: "received", name: "Desktop" });
+
+    await phone_peer.answer_invite(received!.id, true);
+    expect(desktop.get_status().links).toMatchObject([{ role: "linked", name: "Phone", state: "waiting" }]);
+
+    // Once the phone's connection closes, the daemon no longer offers it.
+    await mesh.stop();
+    await vi.waitFor(() => expect(desktop.list_found_devices()).toEqual([]), { timeout: 20_000, interval: 100 });
+  }, 60_000);
 });
