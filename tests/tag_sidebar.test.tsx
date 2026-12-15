@@ -123,3 +123,17 @@ test("tag_group_columns builds one sortable, chip-rendering DataTable column per
   expect(within(table).getByRole("columnheader", { name: /^Filters/ })).toBeTruthy();
   expect(within(table).getByText("💼 Work")).toBeTruthy();
 });
+
+test("TagSidebar draws a row's picture as a small avatar in place of its colour dot, or its first letter while it has none", () => {
+  const pictured: SidebarTag[] = [
+    { id: "c1", group_id: "g1", parent_id: null, name: "Cooking", color: "#3b82f6", icon: null, picture: "data:image/png;base64,AAAA", position: 0 },
+    { id: "c2", group_id: "g1", parent_id: null, name: "Tech", color: null, icon: null, picture: null, position: 1 },
+  ];
+  const noop = () => {};
+  const { container } = render(
+    <TagSidebar groups={groups.slice(0, 1)} tags={pictured} selected_ids={new Set()} counts={new Map()} collapsed_pref="test-tag-sidebar-pictures" on_select_tag={noop} on_add_group={noop} on_edit_group={noop} on_delete_group={noop} on_move_group={noop} on_quick_add_tag={noop} on_add_rule_tag={noop} on_edit_tag={noop} on_delete_tag={noop} on_move_tag={noop} />,
+  );
+  expect(container.querySelector("img.avatar")!.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+  expect(container.querySelector(".avatar-initial")!.textContent).toBe("T");
+  expect(container.querySelector(".color-dot")).toBeNull();
+});

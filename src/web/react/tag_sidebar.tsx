@@ -7,6 +7,7 @@
 import { useState, type FormEvent } from "react";
 import { Chip, Chips, ColorDot } from "./badges.tsx";
 import { AddIcon, Icon } from "./icons.tsx";
+import { Avatar } from "./media.tsx";
 import { open_context_menu, type MenuItem } from "./menus.tsx";
 import { use_pref } from "./prefs.ts";
 import type { TableColumn } from "./table.tsx";
@@ -28,6 +29,8 @@ export interface SidebarTag {
   name: string;
   color: string | null;
   icon: string | null;
+  // A small round picture in place of the colour dot, such as a channel's avatar; its first letter while it has none.
+  picture?: string | null;
   position: number;
   is_rule?: boolean;
 }
@@ -193,7 +196,7 @@ export function TagSidebar<Group extends SidebarTagGroup, Tag extends SidebarTag
                 }
               }}
             >
-              {row.tag.color && <ColorDot color={row.tag.color} />}
+              {row.tag.picture !== undefined ? <Avatar src={row.tag.picture} name={row.tag.name} size="small" /> : row.tag.color && <ColorDot color={row.tag.color} />}
               {row.tag.icon && <span>{row.tag.icon}</span>}
               <span>{row.tag.name}</span>
             </span>
