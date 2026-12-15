@@ -543,6 +543,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     storage: file_sync_storage({ file: join(dirname(database_path), "sync-peers.json"), back_up_before_replace: opened.back_up }),
     ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} server on ${hostname()}`,
+    device_kind: "always_on",
     addresses: () => [...(listening?.addresses() ?? []), ...(config.sync_address ? [config.sync_address] : [])],
     peer_fetch: (address, path, init) => listening!.fetch(address, path, init),
     on_remote_change: () => {

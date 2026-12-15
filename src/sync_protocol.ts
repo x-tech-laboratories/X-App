@@ -32,12 +32,25 @@ export function format_device_id(device: string): string {
   return device.match(/.{1,8}/g)?.join("-") ?? device;
 }
 
+// What sort of device it is, for the badge beside its name: a computer with a window, a phone, or a headless daemon that
+// is always on, such as a NixOS service on a home server.
+export type DeviceKind = "computer" | "phone" | "always_on";
+
+export const device_kinds: readonly DeviceKind[] = ["computer", "phone", "always_on"];
+
+// The kind a device said it is, or undefined for anything else, such as from a device older than kinds.
+export function kind_of(value: unknown): DeviceKind | undefined {
+  return device_kinds.includes(value as DeviceKind) ? (value as DeviceKind) : undefined;
+}
+
 // A device of the group as every member knows it; the newer entry wins when two devices' copies differ.
 export interface PeerRecord {
   device: string;
   public_key: string;
-  // What the device calls itself, such as "X-Tasks on laptop".
+  // What the device calls itself, such as "X-Tasks on laptop", or the name its user gave it.
   name: string;
+  // Absent from a device older than kinds.
+  kind?: DeviceKind;
   // Where the device answers other devices, such as "https://192.168.1.5:3920/"; empty when it only reaches out.
   addresses: string[];
   updated_at: number;
@@ -52,6 +65,9 @@ export interface PeerStorage {
   read_peers: () => PeerRecord[];
   write_peers: (peers: PeerRecord[]) => void;
   back_up_before_replace: () => void | Promise<void>;
+  // The name the user gave this device, kept here; a storage without these keeps it only while the app runs.
+  read_name?: () => string | null;
+  write_name?: (name: string) => void;
   // The server this device signed in to, kept with its token; a storage without these keeps none.
   read_server?: () => SavedServer | null;
   write_server?: (server: SavedServer | null) => void;
@@ -226,6 +242,31 @@ export interface PeerHello {
   device: string;
   public_key: string;
   name: string;
+  // Absent from a device older than kinds.
+  kind?: DeviceKind;
+}
+
+// A device of this app found on the local network that is not in the group, which the page offers to link with.
+export interface FoundDevice {
+  device: string;
+  name: string;
+  kind?: DeviceKind;
+  // Where it answers, such as "/ip4/192.168.1.5/tcp/23928/p2p/12D3KooW…", for start_linking.
+  address: string;
+}
+
+// The host part of a device's address, as the page shows it: "192.168.1.5" for a multiaddr or an https address, and
+// the address as it is when neither names a host.
+export function address_host(address: string): string {
+  const multi = /^\/(?:ip4|ip6|dns|dns4|dns6)\/([^/]+)/.exec(address);
+  if (multi) return multi[1]!;
+  const web = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(address);
+  return web ? web[1]! : address;
+}
+
+// Whether a multiaddr reaches the device through another one, as a phone is reached through a daemon's relay.
+export function is_relayed_address(address: string): boolean {
+  return address.includes("/p2p-circuit");
 }
 
 export const sync_hello_path = "sync/peer/hello";
@@ -321,6 +362,7 @@ export type PeerState = "idle" | "syncing" | "offline" | "failed";
 export interface PeerStatus {
   device: string;
   name: string;
+  kind?: DeviceKind;
   addresses: string[];
   state: PeerState;
   // When the last exchange with this device finished, as an ISO time; empty if never.
@@ -332,6 +374,8 @@ export interface SyncStatus {
   state: SyncState;
   device: string;
   name: string;
+  // What sort of device this one is, when its host says.
+  kind?: DeviceKind;
   // Where other devices can reach this one; empty when it only reaches out.
   addresses: string[];
   peers: PeerStatus[];
@@ -375,6 +419,10 @@ export interface SyncDeviceMethods {
   // On either side, once the user saw the codes match; the device is linked once both sides accepted.
   accept_link: (id: string) => SyncStatus;
   cancel_link: (id: string) => SyncStatus;
+  // Devices of this app on the local network that are not in the group, by name, to offer for linking.
+  list_found_devices: () => FoundDevice[];
+  // Gives this device the name the others list it by; kept on this device and passed on to the group.
+  rename_device: (name: string) => SyncStatus;
 }
 
 export const sync_device_method_names = [
@@ -392,6 +440,8 @@ export const sync_device_method_names = [
   "answer_link",
   "accept_link",
   "cancel_link",
+  "list_found_devices",
+  "rename_device",
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];
 
 // The same calls as the page makes them, each answered later, as a bridge's client gives them.

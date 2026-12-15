@@ -26,7 +26,10 @@ import {
   type PeerState,
   type PeerStatus,
   type PeerStorage,
+  type DeviceKind,
+  type FoundDevice,
   type FoundServer,
+  kind_of,
   type LinkAnswer,
   type LinkEntry,
   type LinkReveal,
@@ -56,8 +59,10 @@ export interface SyncPeerOptions {
   engine: SyncEngine;
   database: () => SqlDatabase;
   storage: PeerStorage;
-  // What the other devices list this one as, such as "X-Tasks on laptop".
+  // What the other devices list this one as, such as "X-Tasks on laptop", until the user renames it.
   device_name: string;
+  // What sort of device this is, for the badge the others show: "computer", "phone" or "always_on".
+  device_kind?: DeviceKind;
   // Files the rows name, such as covers, sent and fetched after each exchange of changes.
   files?: SyncFilesOptions<SqlDatabase>;
   // Where other devices can reach this one, such as "https://192.168.1.5:3920/"; none when it only reaches out.
@@ -81,6 +86,10 @@ export interface SyncPeerOptions {
   link_poll_ms?: number;
   // How often a device signing in from a browser asks whether the user approved it.
   sign_in_poll_ms?: number;
+  // How long a device found on the network that is not in the group stays offered after it was last found, and how
+  // long its name, asked at its hello path, is kept before it is asked again.
+  found_device_ms?: number;
+  found_name_ms?: number;
   // How far apart two devices' clocks may be before their calls are refused as stale.
   clock_skew_ms?: number;
   // Refuse a device that does not say which migration steps it has run, as one older than the schema check, such as
@@ -208,11 +217,17 @@ export function create_sync_peer(options: SyncPeerOptions) {
   };
   const addresses = () => (options.addresses?.() ?? []).map(normalise_address);
 
+  const found_device_ms = options.found_device_ms ?? 10 * 60_000;
+  const found_name_ms = options.found_name_ms ?? 5 * 60_000;
+
   const identity: PeerIdentity = storage.read_identity() ?? create_identity();
   if (storage.read_identity() === null) storage.write_identity(identity);
   const me = identity.device;
 
   let roster = storage.read_peers();
+  // The name the user gave this device, kept by the storage; the host's default until then.
+  let given_name = storage.read_name?.() ?? null;
+  const device_name = (): string => given_name ?? options.device_name;
   const links = new Map<string, Link>();
   // Addresses found on the local network, tried before the ones the group passed on.
   const found_addresses = new Map<string, string>();
@@ -239,8 +254,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // This device's own entry, newer whenever its name or addresses changed, so the change reaches the group.
   function my_record(): PeerRecord {
     const saved = roster.find((peer) => peer.device === me);
-    const current = { name: options.device_name, addresses: addresses() };
-    if (saved && saved.name === current.name && JSON.stringify(saved.addresses) === JSON.stringify(current.addresses)) return saved;
+    const current = { name: device_name(), addresses: addresses(), ...(options.device_kind ? { kind: options.device_kind } : {}) };
+    if (saved && saved.name === current.name && saved.kind === current.kind && JSON.stringify(saved.addresses) === JSON.stringify(current.addresses)) return saved;
     const record: PeerRecord = { device: me, public_key: identity.public_key, ...current, updated_at: Math.max(Date.now(), (saved?.updated_at ?? 0) + 1), removed: false };
     save_roster([...roster.filter((peer) => peer.device !== me), record]);
     return record;
@@ -269,7 +284,12 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (device_id_of(record.public_key) !== record.device) continue;
       const current = peers.get(record.device);
       if (current && current.updated_at >= record.updated_at) continue;
-      peers.set(record.device, { ...record, addresses: Array.isArray(record.addresses) ? record.addresses.filter((address) => typeof address === "string") : [] });
+      // A kind this device does not know, such as one added later, is left off rather than kept.
+      const kept: PeerRecord = { ...record, addresses: Array.isArray(record.addresses) ? record.addresses.filter((address) => typeof address === "string") : [] };
+      const kind = kind_of(record.kind);
+      if (kind) kept.kind = kind;
+      else delete kept.kind;
+      peers.set(record.device, kept);
       changed = true;
     }
     if (!changed) return;
@@ -300,14 +320,14 @@ export function create_sync_peer(options: SyncPeerOptions) {
   function get_status(): SyncStatus {
     const peers: PeerStatus[] = active_peers().map((peer) => {
       const link = link_of(peer.device);
-      return { device: peer.device, name: peer.name, addresses: peer.addresses, state: link.state, last_synced_at: link.last_synced_at, error: link.error };
+      return { device: peer.device, name: peer.name, ...(kind_of(peer.kind) ? { kind: peer.kind! } : {}), addresses: peer.addresses, state: link.state, last_synced_at: link.last_synced_at, error: link.error };
     });
     const states = new Set(peers.map((peer) => peer.state));
     const state = peers.length === 0 ? "off" : states.has("syncing") ? "syncing" : states.has("idle") ? "idle" : states.has("failed") ? "failed" : "offline";
     const last_synced_at = peers.map((peer) => peer.last_synced_at).sort().at(-1) ?? "";
     const error = state === "idle" || state === "syncing" ? "" : (peers.find((peer) => peer.error)?.error ?? "");
     const pending_changes = engine.count_unsent_rows(database(), peers.map((peer) => peer.device));
-    return { state, device: me, name: options.device_name, addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views() };
+    return { state, device: me, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}), addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views() };
   }
 
   function set_link(device: string, changes: Partial<Link>): void {
@@ -492,7 +512,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const secret = random_secret();
     const expires_at = Date.now() + pairing_code_ms;
     pairing_secrets.set(secret, expires_at);
-    const code = encode_pairing_offer({ app: options.app, device: me, public_key: identity.public_key, name: options.device_name, addresses: reachable, secret });
+    const code = encode_pairing_offer({ app: options.app, device: me, public_key: identity.public_key, name: device_name(), addresses: reachable, secret });
     return { code, expires_at: new Date(expires_at).toISOString() };
   }
 
@@ -561,7 +581,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   async function sign_in_to_server(typed_address: string, credentials: ServerCredentials): Promise<SyncStatus> {
     if (!storage.write_server) throw new Error("This device cannot keep a server sign-in.");
     const address = server_address(typed_address);
-    const signed_in = await post_to_server(address, server_sign_in_path, { name: credentials.name, password: credentials.password, ...(credentials.code ? { code: credentials.code } : {}), device: options.device_name });
+    const signed_in = await post_to_server(address, server_sign_in_path, { name: credentials.name, password: credentials.password, ...(credentials.code ? { code: credentials.code } : {}), device: device_name() });
     const token = typeof signed_in.token === "string" ? signed_in.token : "";
     if (token === "") throw new Error(`The server at ${address} gave no token.`);
     await link_with_token(address, credentials.name.trim().toLowerCase(), token);
@@ -601,7 +621,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   async function start_server_sign_in(typed_address: string): Promise<ServerSignIn> {
     if (!storage.write_server) throw new Error("This device cannot keep a server sign-in.");
     const address = server_address(typed_address);
-    const started = await post_to_server(address, device_sign_in_start_path, { device: options.device_name });
+    const started = await post_to_server(address, device_sign_in_start_path, { device: device_name() });
     if (typeof started.poll !== "string" || typeof started.code !== "string" || typeof started.link !== "string") throw new Error(`The server at ${address} cannot sign a device in from the browser; update it.`);
     browser_sign_in?.stop.abort();
     const shown: ServerSignIn = { address, code: started.code, link: new URL(started.link, `${address}/`).href, expires_at: String(started.expires_at ?? ""), error: "" };
@@ -683,13 +703,57 @@ export function create_sync_peer(options: SyncPeerOptions) {
     sync_soon(device);
   }
 
-  // Remembers where a device found on the network by its libp2p peer ID is, when a device of the group has that ID;
-  // its first address is kept, as the node lists the most direct first.
+  // Devices found on the network outside the group, by libp2p peer ID: where they answer, when they were last found,
+  // and who they said they are at their hello path, asked once in a while.
+  const strangers = new Map<string, { address: string; found_at: number; hello: PeerHello | null; asked_at: number; asking: boolean }>();
+
+  // Remembers where a device found on the network by its libp2p peer ID is: a device of the group syncs there soon, and
+  // any other is asked who it is, to be offered for linking. Its first address is kept, as the node lists the most
+  // direct first.
   function found_peer(addresses: string[]): void {
     const id = addresses.map(peer_id_of).find((each) => each !== null);
     if (!id || addresses.length === 0) return;
     const known = roster.find((peer) => !peer.removed && peer.addresses.some((address) => peer_id_of(address) === id));
-    if (known) found_address(known.device, addresses[0]!);
+    if (known) return found_address(known.device, addresses[0]!);
+    const now = Date.now();
+    const stranger = strangers.get(id) ?? { address: addresses[0]!, found_at: now, hello: null, asked_at: 0, asking: false };
+    Object.assign(stranger, { address: addresses[0]!, found_at: now });
+    strangers.set(id, stranger);
+    if (stranger.asking || now - stranger.asked_at < found_name_ms) return;
+    stranger.asking = true;
+    void hello_at(stranger.address).then(
+      (record) => (stranger.hello = { app: options.app, device: record.device, public_key: record.public_key, name: record.name, ...(record.kind ? { kind: record.kind } : {}) }),
+      () => (stranger.hello = null),
+    ).finally(() => Object.assign(stranger, { asking: false, asked_at: Date.now() }));
+  }
+
+  // The devices found on the network lately that answered who they are and are neither this one nor in the group.
+  function list_found_devices(): FoundDevice[] {
+    const now = Date.now();
+    const found: FoundDevice[] = [];
+    for (const [id, stranger] of strangers) {
+      if (now - stranger.found_at > found_device_ms) {
+        strangers.delete(id);
+        continue;
+      }
+      const hello = stranger.hello;
+      if (!hello || hello.device === me || find_peer(hello.device)) continue;
+      found.push({ device: hello.device, name: hello.name, ...(hello.kind ? { kind: hello.kind } : {}), address: stranger.address });
+    }
+    return found.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // Gives this device a name of the user's choosing, which reaches the group with the next exchange.
+  function rename_device(name: string): SyncStatus {
+    const trimmed = name.trim();
+    if (trimmed === "") throw new Error("Enter a name for this device.");
+    if (trimmed.length > 64) throw new Error("A device's name can be at most 64 letters long.");
+    given_name = trimmed;
+    storage.write_name?.(trimmed);
+    my_record();
+    for (const peer of active_peers()) sync_soon(peer.device);
+    options.on_status?.(get_status());
+    return get_status();
   }
 
   // ── Linking ──────────────────────────────────────────────────────────────
@@ -793,7 +857,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (!my_answers.has(id)) {
       const once = one_time_key();
       my_answers.set(id, { once, accepted: false, done: false });
-      put_link({ ...entry, answers: { ...entry.answers, [me]: { by: me, device_key: identity.public_key, name: options.device_name, one_time: once.public_key } } });
+      put_link({ ...entry, answers: { ...entry.answers, [me]: { by: me, device_key: identity.public_key, name: device_name(), one_time: once.public_key } } });
     }
     return get_status();
   }
@@ -836,7 +900,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const hello = (await response.json().catch(() => null)) as PeerHello | null;
     if (!response.ok || !hello || typeof hello.public_key !== "string" || device_id_of(hello.public_key) !== hello.device) throw new PeerRefused(`${address} is not a device of an X-app`);
     if (hello.app !== options.app) throw new PeerRefused(`${address} is ${hello.app}, not this app`);
-    return { device: hello.device, public_key: hello.public_key, name: hello.name, addresses: [normalise_address(address)], updated_at: 0, removed: false };
+    const kind = kind_of(hello.kind);
+    return { device: hello.device, public_key: hello.public_key, name: String(hello.name), ...(kind ? { kind } : {}), addresses: [normalise_address(address)], updated_at: 0, removed: false };
   }
 
   // On the new device: asks to join through the member at the address, then asks after the request every second or so,
@@ -955,7 +1020,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   }
 
   function hello(): PeerHello {
-    return { app: options.app, device: me, public_key: identity.public_key, name: options.device_name };
+    return { app: options.app, device: me, public_key: identity.public_key, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}) };
   }
 
   // ── Answering another device ─────────────────────────────────────────────
@@ -1169,7 +1234,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, hello, found_address, found_peer, answer };
+  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, hello, found_address, found_peer, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -1189,5 +1254,7 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     answer_link: peer.answer_link,
     accept_link: peer.accept_link,
     cancel_link: peer.cancel_link,
+    list_found_devices: peer.list_found_devices,
+    rename_device: peer.rename_device,
   };
 }

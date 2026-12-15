@@ -13,6 +13,8 @@ interface SavedPeers {
   identity?: PeerIdentity;
   peers?: PeerRecord[];
   server?: SavedServer | null;
+  // The name the user gave this device.
+  name?: string;
 }
 
 export function local_sync_storage({ key, back_up_before_replace }: LocalSyncStorageOptions): PeerStorage {
@@ -32,6 +34,8 @@ export function local_sync_storage({ key, back_up_before_replace }: LocalSyncSto
     write_identity: (identity) => write({ identity }),
     read_peers: () => (Array.isArray(read().peers) ? read().peers! : []),
     write_peers: (peers) => write({ peers }),
+    read_name: () => (typeof read().name === "string" ? read().name! : null),
+    write_name: (name) => write({ name }),
     read_server: () => read().server ?? null,
     write_server: (server) => write({ server }),
     back_up_before_replace,

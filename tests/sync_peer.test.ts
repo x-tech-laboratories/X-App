@@ -24,7 +24,10 @@ function memory_storage(back_up = vi.fn()): PeerStorage & Required<Pick<PeerStor
   let identity: PeerIdentity | null = null;
   let peers: PeerRecord[] = [];
   let server: SavedServer | null = null;
+  let name: string | null = null;
   return {
+    read_name: () => name,
+    write_name: (written) => void (name = written),
     read_server: () => server,
     write_server: (written) => void (server = written),
     read_identity: () => identity,
@@ -584,5 +587,93 @@ describe("linking a device with matching codes", () => {
     await expect(phone.peer.start_linking("https://other.lan:3920")).rejects.toThrow("not this app");
     await expect(phone.peer.start_linking("https://nowhere.lan:3920")).rejects.toThrow("nothing answers");
     void other;
+  });
+});
+
+describe("a device's name and kind", () => {
+  it("keeps the name the user gave it, says it at the hello path, and passes it on to the group with its kind", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { device_kind: "computer" });
+    const laptop = device(network, "Laptop", null, { device_kind: "phone" });
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    expect(desktop.peer.get_status().peers).toMatchObject([{ name: "Laptop", kind: "phone" }]);
+    expect(laptop.peer.get_status()).toMatchObject({ kind: "phone", peers: [{ name: "Desktop", kind: "computer" }] });
+
+    expect(() => laptop.peer.rename_device("   ")).toThrow("Enter a name");
+    expect(laptop.peer.rename_device("  Kitchen tablet ").name).toBe("Kitchen tablet");
+    expect(laptop.storage.read_name!()).toBe("Kitchen tablet");
+    expect(laptop.peer.hello()).toMatchObject({ name: "Kitchen tablet", kind: "phone" });
+    await laptop.peer.sync_now();
+    expect(desktop.peer.get_status().peers).toMatchObject([{ name: "Kitchen tablet", kind: "phone" }]);
+
+    // The name outlives the app: a peer started again on the same storage keeps it.
+    const again = create_sync_peer({ app: "x-test", engine, database: () => laptop.database, storage: laptop.storage, device_name: "Laptop", fetch: network.fetch });
+    expect(again.get_status().name).toBe("Kitchen tablet");
+  });
+
+  it("drops a kind it does not know from another device's entry", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { device_kind: "toaster" as never });
+    const laptop = device(network, "Laptop", null);
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    expect(laptop.peer.get_status().peers[0]).not.toHaveProperty("kind");
+  });
+});
+
+describe("devices found on the network", () => {
+  // Answers hello calls to each device's libp2p address, as the node would; a device is reached by its peer ID.
+  function peer_network(devices: Map<string, SyncPeer>, asked: string[]): SyncPeerOptions["peer_fetch"] {
+    return async (address, path) => {
+      asked.push(address);
+      const target = devices.get(address.split("/p2p/").at(-1)!);
+      if (!target) throw new Error("dial failed");
+      if (path !== "sync/peer/hello") throw new Error(`unexpected ${path}`);
+      return new Response(JSON.stringify(target.hello()), { status: 200 });
+    };
+  }
+
+  it("lists the app's devices found outside the group by the name they give, and not the group's own", async () => {
+    const network = new Network();
+    const by_id = new Map<string, SyncPeer>();
+    const asked: string[] = [];
+    const extra = { peer_fetch: peer_network(by_id, asked), found_name_ms: 60_000 };
+    const laptop = device(network, "Laptop", "https://laptop.lan:3920/", extra);
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { ...extra, device_kind: "computer" });
+    const server = device(network, "Home server", null, { ...extra, device_kind: "always_on" });
+    const other = device(network, "Other app", null, { ...extra, app: "x-other" });
+    by_id.set("12D3KooWDesk", desktop.peer);
+    by_id.set("12D3KooWServ", server.peer);
+    by_id.set("12D3KooWOther", other.peer);
+    const desk_address = "/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk";
+
+    laptop.peer.found_peer([desk_address, "/ip4/192.168.1.5/udp/23928/webrtc-direct/p2p/12D3KooWDesk"]);
+    laptop.peer.found_peer(["/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ"]);
+    laptop.peer.found_peer(["/ip4/192.168.1.11/tcp/23928/p2p/12D3KooWOther"]);
+    laptop.peer.found_peer(["/ip4/192.168.1.12/tcp/23928/p2p/12D3KooWGone"]);
+    await vi.waitFor(() => expect(sync_device_methods(laptop.peer).list_found_devices()).toHaveLength(2));
+    expect(laptop.peer.list_found_devices()).toEqual([
+      { device: desktop.peer.device, name: "Desktop", kind: "computer", address: desk_address },
+      { device: server.peer.device, name: "Home server", kind: "always_on", address: "/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ" },
+    ]);
+
+    // Found again soon after, a device's name is not asked for again.
+    laptop.peer.found_peer([desk_address]);
+    expect(asked.filter((address) => address === desk_address)).toHaveLength(1);
+
+    // Once in the group, it is no longer offered.
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    expect(laptop.peer.list_found_devices().map((found) => found.name)).toEqual(["Home server"]);
+  });
+
+  it("stops offering a device not found again for a while", async () => {
+    const network = new Network();
+    const by_id = new Map<string, SyncPeer>();
+    const laptop = device(network, "Laptop", null, { peer_fetch: peer_network(by_id, []), found_device_ms: 300 });
+    const desktop = device(network, "Desktop", null);
+    by_id.set("12D3KooWDesk", desktop.peer);
+    laptop.peer.found_peer(["/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk"]);
+    await vi.waitFor(() => expect(laptop.peer.list_found_devices()).toHaveLength(1), { interval: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(laptop.peer.list_found_devices()).toEqual([]);
   });
 });

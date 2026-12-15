@@ -109,6 +109,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     storage: file_sync_storage({ file: join(profile, "sync-peers.json"), back_up_before_replace: opened.back_up }),
     ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} on ${hostname()}`,
+    device_kind: "computer",
     addresses: () => listening.addresses(),
     peer_fetch: (address, path, init) => listening.fetch(address, path, init),
     on_remote_change: () => {

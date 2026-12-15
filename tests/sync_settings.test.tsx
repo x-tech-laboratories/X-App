@@ -31,6 +31,8 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     answer_link: async () => status(),
     accept_link: async () => status(),
     cancel_link: async () => status(),
+    list_found_devices: async () => [],
+    rename_device: async () => status(),
     ...overrides,
   };
 }
