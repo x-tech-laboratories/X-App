@@ -148,6 +148,14 @@ export function peer_id_of(address: string): string | null {
   return match ? match[1]! : null;
 }
 
+// The ports a daemon's sync may listen on: the upper half of IANA's registered (user) ports, clear of the well-known
+// and dynamic ranges and of the low registered ports other programs commonly take, as Syncthing's 22000 is.
+export const sync_port_range = { lowest: 10000, highest: 32767 } as const;
+
+export function is_sync_port(port: number): boolean {
+  return Number.isInteger(port) && port >= sync_port_range.lowest && port <= sync_port_range.highest;
+}
+
 export const sync_peer_path = "sync/peer";
 export const peer_device_header = "x-sync-device";
 // Sent only while pairing, when the other device does not know this one's key yet.

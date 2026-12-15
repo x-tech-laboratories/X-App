@@ -176,6 +176,23 @@ separate server rather than any reachable peer), rolling our own transport, and 
 libp2p only for discovery.
 
 
+## Sync ports sit from 10000 to 32767, and can be changed
+
+Decided 2026-12-14 (the user's choice).
+
+Each app's sync port, which its daemon's libp2p node listens on (TCP for daemons, UDP for phones over WebRTC-Direct),
+is picked from 10000 to 32767: the upper half of IANA's registered (user) ports, clear of the well-known ports, of the
+dynamic ports from 49152 and of the low registered ports other programs often take, as Syncthing's 22000 is.
+`define_app` refuses a `ports.peer` outside that range. The port can be changed: in Settings (Port, under "Let other
+devices connect"), or for a whole install by `<PREFIX>_PEER_PORT`, such as from a NixOS module that also opens it in
+the firewall. A firewall on the computer must let TCP and UDP in on it, which Settings says next to the port.
+
+The apps move their ports up by 20000, keeping them apart: X-Tasks 23928, X-Chat 23926, X-Control 23933, X-Dev 23934,
+X-Backups 27711, X-Nix 27721, X-Budget 27741, X-Stream 27791, X-Monitor 28081.
+
+**Why.** On a phone test the computer's firewall dropped every connection from the phone, and the first port tried
+was already held by a running copy of the app. A known range with a stated rule keeps ports apart and easy to open.
+
 ## Sync only between devices on the same data layout
 
 Decided 2026-12-14 (the user's choice). Devices sync only when every feature's layout version (its migration count)

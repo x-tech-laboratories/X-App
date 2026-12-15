@@ -29,7 +29,7 @@ describe("x-app-new", () => {
     expect(manifest.dependencies["@x-tech-laboratories/x-app"]).toMatch(/^\^\d+\.\d+\.\d+$/);
     expect(Object.keys(manifest.scripts)).toEqual(expect.arrayContaining(["dev:server", "dev:web", "dev", "build", "start", "test", "coverage", "lint"]));
     expect(files["src/app.ts"]).toContain('env_prefix: "X_MEDIA_NOTES"');
-    expect(files["src/app.ts"]).toContain("ports: { server: 7790, peer: 7791 }");
+    expect(files["src/app.ts"]).toContain("ports: { server: 7790, peer: 27791 }");
     expect(files["config/tsconfig.base.json"]).toContain("@x-tech-laboratories/x-app/config/tsconfig/base.json");
     expect(files["nix/flake.nix"]).toContain("x-app.lib.desktop_package pkgs app");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-ci@main");

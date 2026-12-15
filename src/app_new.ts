@@ -155,7 +155,7 @@ export const app = define_app({
   data_name: "notes",
   database_file: "${names.short}.db",
   backup_prefix: "${names.short}",
-  ports: { server: ${options.port}, peer: ${options.port + 1} },
+  ports: { server: ${options.port}, peer: ${20000 + ((options.port + 1) % 10000)} },
   server_example: "https://${names.short}.example.org",
   features: [notes_feature],
 });

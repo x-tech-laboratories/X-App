@@ -6,7 +6,7 @@
 
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { asks_for_code, format_device_id, server_address, type FoundServer, type LinkView, type PeerListening, type ServerSignIn, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
+import { asks_for_code, format_device_id, server_address, sync_port_range, type FoundServer, type LinkView, type PeerListening, type ServerSignIn, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_error } from "../errors.ts";
 import { StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
@@ -401,16 +401,17 @@ export function PeerListeningSettings({ listening }: { listening: PeerListeningC
   }
 
   if (!state) return null;
-  const reached = state.on && state.addresses.length > 0 ? `Paired devices reach this one at ${state.addresses.join(", ")}.` : "Lets paired devices on your networks reach this one over https, so they sync without a server between them.";
-  // The other device asks to trust this one's self-signed certificate once; its fingerprint there should match this one.
+  const reached = state.on && state.addresses.length > 0 ? `Paired devices reach this one at ${state.addresses.join(", ")}.` : "Lets your other devices reach this one directly, so they sync without a server between them.";
   const hint = state.peer_id ? `${reached} Its device ID is ${state.peer_id}.` : reached;
+  // A firewall that drops connections from the network is the usual reason a phone finds this computer yet cannot link.
+  const port_hint = `Other devices connect on TCP and UDP ${state.port}; a firewall on this computer must let both in. Pick a port from ${sync_port_range.lowest} to ${sync_port_range.highest}.`;
   return (
     <>
       <SettingRow label="Let other devices connect" hint={state.error ? `The port could not be opened: ${state.error}` : hint} as_label>
         <Switch label="Let other devices connect" checked={state.on} on_change={(on) => change(on)} />
       </SettingRow>
-      <SettingRow label="Port" hint="The port other devices connect to." as_label>
-        <input type="number" min={1} max={65535} value={port} onChange={(event) => set_port(event.currentTarget.value)} onBlur={() => state.on && Number(port) !== state.port && void change(true)} />
+      <SettingRow label="Port" hint={port_hint} as_label>
+        <input type="number" min={1024} max={65535} value={port} onChange={(event) => set_port(event.currentTarget.value)} onBlur={() => state.on && Number(port) !== state.port && void change(true)} />
       </SettingRow>
     </>
   );

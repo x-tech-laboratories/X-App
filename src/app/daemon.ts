@@ -338,9 +338,16 @@ export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env,
   }
   // A run on another database has a socket of its own.
   const socket_path = env[`${app.env_prefix}_SOCKET`] || daemon_socket_path({ app: app.id, data_file: database_path });
+  // The sync port until the user picks another in Settings, such as one a NixOS module opened in the firewall.
+  const peer_port_text = env[`${app.env_prefix}_PEER_PORT`];
+  const peer_port = peer_port_text ? Number(peer_port_text) : undefined;
+  if (peer_port !== undefined && !(Number.isInteger(peer_port) && peer_port > 0 && peer_port < 65536)) {
+    console.error(`${app.id} daemon: ${app.env_prefix}_PEER_PORT must be a port number`);
+    process.exit(2);
+  }
 
   try {
-    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
+    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(peer_port !== undefined ? { default_peer_port: peer_port } : {}), ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
     // Another daemon on this database got there first, which is all that was asked for.
     if (!daemon) process.exit(0);
     console.log(`${app.id} daemon on ${socket_path}, using ${database_path}`);

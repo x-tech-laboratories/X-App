@@ -113,7 +113,8 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
     get_peer_listening,
     set_peer_listening: async (on, port) => {
       const next: SavedListening = { on, port: port ?? read_saved().port };
-      if (!Number.isInteger(next.port) || next.port < 1 || next.port > 65535) throw new Error("the port must be a whole number from 1 to 65535");
+      // Below 1024 a port needs root, so only the registered and dynamic ports may be picked; the default sits in sync_port_range.
+      if (!Number.isInteger(next.port) || next.port < 1024 || next.port > 65535) throw new Error("the port must be a whole number from 1024 to 65535");
       mkdirSync(dirname(options.file), { recursive: true });
       writeFileSync(options.file, JSON.stringify(next, null, 2));
       await apply();

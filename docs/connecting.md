@@ -119,6 +119,8 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   which keeps a reservation on a linked always-on daemon. A relayed connection is upgraded to a direct one where a hole
   can be punched (DCUtR), and UPnP opens a router port where the router allows it. Every stream is Noise-encrypted end to
   end and every call inside is sealed with the device keys, so a relay reads nothing.
+- **Port.** Each app's sync port is from 10000 to 32767 (`sync_port_range`), changed in Settings or by
+  `<PREFIX>_PEER_PORT`; the computer's firewall must let TCP and UDP in on it.
 - **Protocol.** The same sealed calls as before (`GET sync/peer/hello`, `POST sync/peer`), each a stream on
   `/x-app/<app>/sync/1.0.0` carrying a length-prefixed head and body each way.
 - **Web UIs are separate.** How a UI reaches its daemon (Electron's preload, the phone's bridge, or https to a headless

@@ -23,7 +23,7 @@ import { create_settings_store, read_setting, settings_of, write_setting, type S
 import { in_transaction, migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { create_sync_engine, type SyncedTable } from "../sync_engine.ts";
 import { backup_method_names } from "../backups.ts";
-import { peer_listening_method_names, sync_device_method_names, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
+import { is_sync_port, peer_listening_method_names, sync_device_method_names, sync_port_range, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
 import { remote_access_method_names, type RemoteAccessMethods } from "../remote_access_protocol.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { OutsideSites } from "./outside_fetch.ts";
@@ -279,6 +279,11 @@ export interface AppBridges<Methods extends Record<keyof Methods, (...args: neve
 
 export function define_app<const Features extends readonly Feature[]>(options: AppOptions<Features>) {
   type Methods = AppMethods<Features>;
+
+  // A daemon's sync listens on the app's peer port unless its user picks another, so the default sits in the range.
+  if (!is_sync_port(options.ports.peer)) {
+    throw new Error(`${options.name}'s sync port ${options.ports.peer} must be from ${sync_port_range.lowest} to ${sync_port_range.highest}.`);
+  }
 
   // ── Settings ─────────────────────────────────────────────────────────
 

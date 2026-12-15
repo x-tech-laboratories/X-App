@@ -68,7 +68,7 @@ describe("keep_listening_for_peers", () => {
     const state = await control.methods.set_peer_listening(true);
     expect(state.error).toContain("EADDRINUSE");
     expect(start_node).toHaveBeenLastCalledWith(expect.objectContaining({ port: null }));
-    await expect(control.methods.set_peer_listening(true, 70000)).rejects.toThrow("1 to 65535");
+    await expect(control.methods.set_peer_listening(true, 70000)).rejects.toThrow("1024 to 65535");
     writeFileSync(file, "not json");
     expect(control.methods.get_peer_listening()).toMatchObject({ on: true, port: 3920 });
   });
