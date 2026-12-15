@@ -776,7 +776,13 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (stranger.asking || now - stranger.asked_at < found_name_ms) return;
     stranger.asking = true;
     void hello_at(stranger.address).then(
-      (record) => (stranger.hello = { app: options.app, device: record.device, public_key: record.public_key, name: record.name, ...(record.kind ? { kind: record.kind } : {}) }),
+      (record) => {
+        stranger.hello = { app: options.app, device: record.device, public_key: record.public_key, name: record.name, ...(record.kind ? { kind: record.kind } : {}) };
+        // A group member whose saved addresses carry no network ID, such as one linked before devices synced over
+        // libp2p, is known again by the key it answers with, so an upgraded group finds itself.
+        const member = find_peer(record.device);
+        if (member && !member.removed && member.public_key === record.public_key) found_address(member.device, stranger.address);
+      },
       () => (stranger.hello = null),
     ).finally(() => Object.assign(stranger, { asking: false, asked_at: Date.now() }));
   }

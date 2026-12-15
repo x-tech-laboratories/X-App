@@ -668,6 +668,33 @@ describe("devices found on the network", () => {
     expect(laptop.peer.list_found_devices().map((found) => found.name)).toEqual(["Home server"]);
   });
 
+  it("finds a member linked over https again once it only answers over libp2p, as after the upgrade", async () => {
+    const network = new Network();
+    const by_id = new Map<string, SyncPeer>();
+    const peer_fetch = async (address: string, path: string, init: RequestInit) => {
+      const target = by_id.get(address.split("/p2p/").at(-1)!);
+      if (!target) throw new Error("dial failed");
+      if (path === "sync/peer/hello") return new Response(JSON.stringify(target.hello()), { status: 200 });
+      const headers = init.headers as Record<string, string>;
+      const reply = await target.answer({ device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init.body as Uint8Array) });
+      return new Response(reply.body as BodyInit, { status: reply.status });
+    };
+    const laptop = device(network, "Laptop", "https://laptop.lan:3920/", { peer_fetch });
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { peer_fetch });
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    // The desktop now answers only on its libp2p address, which the laptop's saved record doesn't hold.
+    network.down.add("https://desktop.lan:3920");
+    by_id.set("12D3KooWDesk", desktop.peer);
+    desktop.database.prepare("INSERT INTO covers VALUES ('c9', 'after-upgrade')").run();
+    laptop.peer.found_peer(["/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk"]);
+    await vi.waitFor(async () => {
+      await laptop.peer.sync_now();
+      expect(laptop.database.prepare("SELECT file FROM covers WHERE id = 'c9'").all()).toEqual([{ file: "after-upgrade" }]);
+    }, { interval: 20 });
+    expect(laptop.peer.list_found_devices()).toEqual([]);
+  });
+
   it("stops offering a device not found again for a while", async () => {
     const network = new Network();
     const by_id = new Map<string, SyncPeer>();
