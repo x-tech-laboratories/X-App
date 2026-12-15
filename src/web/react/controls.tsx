@@ -801,6 +801,7 @@ export function TreePicker<Item extends TreeItem>({
                 if (can_pick(row)) pick(row.item.id);
               }}
             >
+              {checked_ids && <input type="checkbox" className="menu-check" checked={checked_ids.includes(row.item.id)} readOnly tabIndex={-1} aria-hidden="true" />}
               {name_of(row.item)}
             </li>
           ))}
