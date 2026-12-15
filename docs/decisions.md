@@ -362,3 +362,24 @@ the entity layer.
 **Ruled out.** Building the `tracker/*` modules as planned. Consolidating first on the low-code path, which would hold
 the split back until the entity layer reaches stored tags, images and merging. Catalogue clients as packages of their
 own, since each serves only one app.
+
+## An entity generates its Drizzle table
+
+In an app that already uses Drizzle (X-Fitness, X-Dev, X-Control, X-Media-Tracker, X-Music), the entity owns the schema:
+`drizzle_table(entity)` generates the Drizzle table, and drizzle-kit generating no change proves the two match. The
+user's choice, over keeping hand-written Drizzle tables beside the entity.
+
+**Why.** One definition per table, so the form, the table and the schema cannot drift apart.
+
+## A record table's rows open their form in a dialog
+
+Record tables (`SpecRecords`) show rows as read-only text; clicking a row, or Add, opens the entity's form in a dialog,
+or the app's own dialog with `dialog`. Rows are not edited in place, except a switch column, which ticks in place. The
+user's choice on X-Budget's transactions, over editing every cell in place.
+
+**Why.** A row stays readable and sortable as text, and one form serves adding and editing.
+
+## A page title stands alone
+
+A page's title has no section name under it ("Workouts" under Exercises). The sidebar already says where the page
+sits. The user's choice, on X-Fitness.
