@@ -543,6 +543,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const [measured, set_measured] = useState<Record<string, number>>({});
   const [row_dragging, set_row_dragging] = useState(false);
   const [row_drop, set_row_drop] = useState<{ id: string; placement: DropPlacement } | null>(null);
+  const [tile_drop, set_tile_drop] = useState<{ key: string; placement: DropPlacement } | null>(null);
   const [group_drop, set_group_drop] = useState<string | null>(null);
   const last_selected = useRef<string | null>(null);
   const manual = props.manual_sorting === true;
@@ -1502,7 +1503,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         </span>
       </span>
     ));
-    return (
+    const media = (
       <MediaTile
         key={key}
         title={first ? first.cell(row) : key}
@@ -1515,6 +1516,57 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         {...(grid?.lead ? { lead: grid.lead(row, index) } : {})}
         actions={grid?.actions ? grid.actions(row) : actions_cell?.cell(row)}
       />
+    );
+    if (!reorders) return media;
+    // A tile the table reorders: dragged onto another, or moved a place with Alt and an arrow key.
+    const drop_here = tile_drop?.key === key ? tile_drop.placement : null;
+    const placement_of = (event: DragEvent<HTMLDivElement>): DropPlacement => {
+      const box = event.currentTarget.getBoundingClientRect();
+      const along = shown_view === "cards" ? (box.height > 0 ? (event.clientY - box.top) / box.height : 0.5) : (box.width > 0 ? (event.clientX - box.left) / box.width : 0.5);
+      return along < 0.5 ? "before" : "after";
+    };
+    const end = () => {
+      set_row_dragging(false);
+      dragged_row.current = null;
+      set_tile_drop(null);
+    };
+    return (
+      <div
+        key={key}
+        className={cx("tile-slot", drop_here && `drop-${drop_here}`)}
+        data-row-key={key}
+        draggable
+        onDragStart={(event) => {
+          set_row_dragging(true);
+          dragged_row.current = { row };
+          if (event.dataTransfer && event.dataTransfer.types.length === 0) event.dataTransfer.setData("text/plain", key);
+        }}
+        onDragEnd={end}
+        onDragOver={(event) => {
+          const moving = dragged_row.current?.row;
+          if (moving === undefined || moving === row || !same_parent(moving, row)) return;
+          event.preventDefault();
+          const placement = placement_of(event);
+          if (drop_here !== placement) set_tile_drop({ key, placement });
+        }}
+        onDragLeave={() => { if (tile_drop?.key === key) set_tile_drop(null); }}
+        onDrop={(event) => {
+          event.preventDefault();
+          reorder(row, placement_of(event));
+          end();
+        }}
+        onKeyDown={(event) => {
+          if (!event.altKey) return;
+          const step = event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : 0;
+          if (step === 0) return;
+          event.preventDefault();
+          const siblings = siblings_of(parent_of.get(row) ?? null);
+          const at = siblings.indexOf(row) + step;
+          if (at >= 0 && at < siblings.length) place(row, at);
+        }}
+      >
+        {media}
+      </div>
     );
   }
 

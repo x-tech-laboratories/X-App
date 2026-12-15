@@ -1242,3 +1242,19 @@ describe("searchable columns", () => {
     await waitFor(() => expect([...container.querySelectorAll("tbody tr")].map((row) => row.querySelector("td")!.textContent)).toEqual(["Cats"]));
   });
 });
+
+describe("reordering tiles", () => {
+  it("moves a tile a place with Alt and an arrow, and drops a dragged tile after the one it lands on", () => {
+    const on_reorder = vi.fn();
+    const { container } = render(<DataTable caption="Tasks" columns={columns} rows={tasks} row_key={(row) => row.id} remember={false} grid={{ view: "grid" }} on_reorder={on_reorder} />);
+    const slots = container.querySelectorAll<HTMLElement>(".tile-slot");
+    expect(slots).toHaveLength(tasks.length);
+    fireEvent.keyDown(slots[0]!.querySelector("a")!, { key: "ArrowRight", altKey: true });
+    expect(on_reorder).toHaveBeenLastCalledWith([tasks[1], tasks[0], ...tasks.slice(2)], null);
+
+    fireEvent.dragStart(slots[0]!);
+    fireEvent.dragOver(slots[2]!);
+    fireEvent.drop(slots[2]!);
+    expect(on_reorder).toHaveBeenLastCalledWith([tasks[1], tasks[2], tasks[0], ...tasks.slice(3)], null);
+  });
+});
