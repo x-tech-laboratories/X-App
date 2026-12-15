@@ -229,7 +229,9 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
 3. **One Sync section and the first start.** `SyncSettings` takes on the layout described above (status, devices,
    server, Link a device, and Advanced folded). The first start asks where the data lives and the device's name.
    Connections leaves the Settings page, though the code stays until phase 4.
-4. **No remote control.** `daemon_router` sends every call to the local daemon. `connections`, the remote side of
+4. **No remote control.** This waits until every app has moved to libp2p sync and no app still needs Connections
+   to reach another daemon's data; until then Connections stays, folded under Daemon settings.
+   `daemon_router` sends every call to the local daemon. `connections`, the remote side of
    `daemon_link`, `desktop: "portal"`, `phone: "portal"` and `offers_local` go away. A device's saved remote daemon
    becomes its server sign-in. The thin client (b11) keeps a pinned host and a small slice of `daemon_link`, offered
    only on the first start under Advanced.

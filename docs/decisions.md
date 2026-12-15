@@ -437,3 +437,12 @@ Avatars, covers, thumbnails and every other picture are rounded rectangles or sq
 rounded square, its first letter on a quiet square when it has no picture. Small status dots and colour swatches are not
 pictures and stay round. The user's rule, 2026-12-14 (Halon 0.50.3); `picture_column`'s shapes are `avatar` and
 `thumbnail`.
+
+## Connections stays until the last app has moved
+
+Connections keeps working, folded under Daemon settings, while the X-apps move to libp2p sync one at a time. Phase 4
+removes it in one release once no app needs it. The user's choice, 2026-12-14.
+
+**Why.** Apps such as X-Control, X-Backups and X-Nix reach a server's data through Connections today and keep no copy
+of their own. Removing Connections in the libp2p release would stop them working until each gets a local copy and the
+requests feature (phases 5 and 6).
