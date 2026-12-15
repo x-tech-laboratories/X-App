@@ -92,3 +92,41 @@ const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFracti
 export function compact_count(count: number): string {
   return compact.format(count);
 }
+
+// ── Relative times read back ─────────────────────────────────────────────────
+
+const unit_seconds: [RegExp, number][] = [
+  [/^(s|secs?|seconds?)$/, 1],
+  [/^(m|mins?|minutes?)$/, 60],
+  [/^(h|hrs?|hours?)$/, 3600],
+  [/^(d|days?)$/, 86_400],
+  [/^(w|wks?|weeks?)$/, 604_800],
+  [/^(mo|mos|months?)$/, 2_629_746],
+  [/^(y|yrs?|years?)$/, 31_557_600],
+];
+
+function seconds_of_unit(unit: string): number | undefined {
+  const bare = unit.toLowerCase().replace(/\.$/, "");
+  return unit_seconds.find(([pattern]) => pattern.test(bare))?.[1];
+}
+
+// The age in seconds a relative time names, such as "3 weeks ago", "Streamed 9 hours ago", "a month ago", "yesterday"
+// or Intl's "3 wk. ago", so items that only have such text can be sorted; a time to come, "in 2 days", is negative. Months
+// are 30.44 days and years 365.25. Undefined for text it cannot read.
+export function age_of_relative(text: string): number | undefined {
+  const words = text.trim().toLowerCase();
+  if (/\b(just now|now|today)\b/.test(words)) return 0;
+  if (/\byesterday\b/.test(words)) return 86_400;
+  if (/\btomorrow\b/.test(words)) return -86_400;
+  const last = /\blast (\w+)\b/.exec(words);
+  if (last) {
+    const unit = seconds_of_unit(last[1]!);
+    if (unit !== undefined) return unit;
+  }
+  const match = /(?:\b(in)\s+)?\b(\d+(?:[.,]\d+)?|an?|one)\s*([a-z]+\.?)(?:\s+(ago))?/.exec(words);
+  if (!match || (!match[1] && !match[4])) return undefined;
+  const unit = seconds_of_unit(match[3]!);
+  if (unit === undefined) return undefined;
+  const amount = /^\d/.test(match[2]!) ? Number(match[2]!.replace(",", ".")) : 1;
+  return (match[1] ? -1 : 1) * amount * unit;
+}
