@@ -105,3 +105,18 @@ describe("a daemon's libp2p node", () => {
     expect(await response.text()).toContain("nothing answers GET nowhere");
   }, 30_000);
 });
+
+describe("a daemon's node on a port that is taken", () => {
+  it("fails to start and leaves nothing bound, so the port is free once the other program lets it go", async () => {
+    const { createServer } = await import("node:net");
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
+    const port = (holder.address() as { port: number }).port;
+    const options = { app: "x-test", key_file: join(folder(), "key"), port, host: "127.0.0.1", answerer: { hello: () => ({ app: "x-test", device: "D", public_key: "K", name: "D" }), answer: async () => ({ status: 200, body: "" }) }, local_discovery: false, open_router_port: false };
+    await expect(start_daemon_node(options)).rejects.toThrow("EADDRINUSE");
+    await new Promise<void>((resolve) => holder.close(() => resolve()));
+    const node = await start_daemon_node(options);
+    nodes.push(node);
+    expect(node.addresses().some((address) => address.includes(`/udp/${port}/`))).toBe(true);
+  }, 30_000);
+});

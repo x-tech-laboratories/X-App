@@ -7,7 +7,9 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { createSocket } from "node:dgram";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname } from "node:path";
 
 import { autoNAT } from "@libp2p/autonat";
@@ -72,16 +74,35 @@ function is_reachable_elsewhere(address: string): boolean {
   return !/^\/ip4\/127\.|^\/ip6\/::1\/|^\/ip6\/fe80/i.test(address);
 }
 
+// Throws when another program holds the port on TCP or UDP. libp2p does not release a WebRTC-Direct UDP port it opened
+// when another of its listeners fails, so the port is checked before the node opens anything.
+async function check_port_free(host: string, port: number): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(port, host, () => server.close(() => resolve()));
+  });
+  await new Promise<void>((resolve, reject) => {
+    const socket = createSocket("udp4");
+    socket.once("error", (error) => (socket.close(), reject(error)));
+    socket.bind(port, host, () => socket.close(() => resolve()));
+  });
+}
+
 export async function start_daemon_node(options: DaemonNodeOptions): Promise<DaemonNode> {
   const privateKey = await read_or_make_node_key(options.key_file);
   const host = options.host ?? "0.0.0.0";
+  if (options.port !== null && options.port !== 0) await check_port_free(host, options.port);
   const listen = options.port === null ? [] : [
     `/ip4/${host}/tcp/${options.port}`,
     `/ip4/${host}/udp/${options.port}/webrtc-direct`,
     ...(options.host === undefined ? [`/ip6/::/tcp/${options.port}`, `/ip6/::/udp/${options.port}/webrtc-direct`] : []),
   ];
   const local_discovery = options.local_discovery !== false;
+  // Made stopped and then started, so a listen that fails (a port another program holds) stops whatever the node had
+  // opened already, rather than leaving its other sockets bound.
   const node: Libp2p = await createLibp2p({
+    start: false,
     privateKey,
     addresses: { listen },
     transports: [tcp(), webRTCDirect(), circuitRelayTransport()],
@@ -98,6 +119,12 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
       ...(options.port !== null && options.open_router_port !== false ? { upnp: uPnPNAT() } : {}),
     },
   });
+  try {
+    await node.start();
+  } catch (error) {
+    await Promise.resolve(node.stop()).catch(() => {});
+    throw error;
+  }
   if (options.on_found) {
     const on_found = options.on_found;
     node.addEventListener("peer:discovery", (event) => {
