@@ -285,3 +285,11 @@ test("shows a device that wants to link, and compares codes on a click", async (
   expect(screen.getByText("Phone wants to link")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Link to your devices" })).toBeNull();
 });
+
+test("shows a link answered on the other device without any change to the data, reading the status again every two seconds", async () => {
+  let current: SyncStatus = { ...off, links: [{ id: "l1", role: "new", name: "Desktop", state: "waiting", code: null, expires_at: "", error: "" }] };
+  render(<SyncSettings device={device_with(() => current)} />);
+  await screen.findByText("Linking to Desktop");
+  current = { ...current, links: [{ id: "l1", role: "new", name: "Desktop", state: "comparing", code: { emoji: ["🐼"], numbers: [1234, 5678, 9012] }, expires_at: "", error: "" }] };
+  await waitFor(() => screen.getByRole("button", { name: "They match" }), { timeout: 3000 });
+});

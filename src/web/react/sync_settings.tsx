@@ -71,10 +71,17 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
   const [code, set_code] = useState("");
   const [busy, set_busy] = useState(false);
 
+  // Read again on every change of the data, and every two seconds besides, since a link request answered on another
+  // device or a sync finishing changes the status without changing the data.
   useEffect(() => {
-    const read = () => void device.get_sync_status().then(set_status);
+    const read = () => void device.get_sync_status().then(set_status, () => {});
     read();
-    return subscribe?.(read);
+    const timer = setInterval(read, SYNC_STATUS_POLL_MS);
+    const unsubscribe = subscribe?.(read);
+    return () => {
+      clearInterval(timer);
+      unsubscribe?.();
+    };
   }, [device, subscribe]);
 
   async function show_code(): Promise<void> {
