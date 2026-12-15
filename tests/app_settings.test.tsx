@@ -124,7 +124,7 @@ describe("app settings", () => {
     expect(folded.contains(talks_to)).toBe(true);
     expect(folded.textContent).toContain("This window talks to");
     expect(folded.textContent).toContain("Running");
-    expect(screen.getByRole("button", { name: "Use another daemon…" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Use another daemon…" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("switch", { name: "Keep running in the background" }));
     fireEvent.click(screen.getByRole("button", { name: "Quit completely" }));
 
