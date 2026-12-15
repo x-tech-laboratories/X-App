@@ -551,12 +551,26 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(fake.quit).toHaveBeenCalled();
   });
 
-  it("says why it could not start when the daemon would not", async () => {
+  it("keeps the window open when the daemon would not start, saying why on the screen it shows instead", async () => {
     const fake = fake_electron();
     const daemon = fake_daemon();
     daemon.start_daemon.mockRejectedValue(new Error("no socket"));
 
     run(fake, daemon);
+    await until(() => fake.handlers.size > 0);
+    const status = (await fake.handlers.get("x_sample_desktop:get_daemon_status")!(from_page())) as { result: { kind: string; answering: boolean; error: string } };
+
+    expect(status.result).toMatchObject({ kind: "local", answering: false, error: expect.stringContaining("no socket") });
+    expect(fake.exit).not.toHaveBeenCalled();
+    expect(fake.error_box).not.toHaveBeenCalled();
+  });
+
+  it("says why it could not start when the daemon would not and no window opens", async () => {
+    const fake = fake_electron();
+    const daemon = fake_daemon();
+    daemon.start_daemon.mockRejectedValue(new Error("no socket"));
+
+    run(fake, daemon, { argv: ["--hidden"] });
     await until(() => fake.exit.mock.calls.length > 0);
 
     expect(fake.error_box).toHaveBeenCalledWith("X-Sample could not start", expect.stringContaining("no socket"));
@@ -711,7 +725,11 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
     const withdrawn: string[] = [];
     run_with_tables(fake, fake_daemon({ show_tray_icon: false, keep_running_in_background: true, start_at_login: true, notify_done: true }), { show_notice: (notice) => void shown.push(notice.title), withdraw_notice: (key) => void withdrawn.push(key) });
     await until(() => fake.handlers.size > 0);
-    const added = (await fake.handlers.get("x_sample_connections:add_connection")!(from_page(), `http://127.0.0.1:${port}`, { name: "root", password: "a long enough password" })) as { result: { connections: { id: string; kind: string }[] } };
+    // The other daemon serves its web UI with a certificate it made itself, which this test trusts by not checking it.
+    const checking = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+    quitters.push(() => void (checking === undefined ? delete process.env.NODE_TLS_REJECT_UNAUTHORIZED : (process.env.NODE_TLS_REJECT_UNAUTHORIZED = checking)));
+    const added = (await fake.handlers.get("x_sample_connections:add_connection")!(from_page(), `https://127.0.0.1:${port}`, { name: "", password: "a long enough password" })) as { result: { connections: { id: string; kind: string }[] } };
     const id = added.result.connections.find((each) => each.kind === "remote")!.id;
     await fake.handlers.get("x_sample_connections:choose_connection")!(from_page(), id);
 

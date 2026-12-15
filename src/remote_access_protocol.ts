@@ -1,6 +1,7 @@
-// "Let other devices connect" for a desktop daemon's own calls: its network address, off unless turned on, behind the
-// sign-in, so a phone, a browser or another computer's desktop app can work on this computer, such as on files only it
-// holds. It is apart from sync's own listening, which lets paired devices sync with it.
+// "Let other web UIs reach this daemon": a desktop daemon's own web UI and calls on the network, off unless turned on,
+// behind the owner password and always over https, so a browser, the phone app or another computer's desktop app can
+// work on this computer, such as on files only it holds. The certificate is the daemon's own unless the user gives
+// one. It is apart from sync, which runs between daemons on libp2p and shares no address, port or password with it.
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -9,12 +10,12 @@ export interface RemoteAccessSettings {
   // The address to listen on, such as 0.0.0.0 for every network or a VPN's own address.
   host: string;
   port: number;
-  // The https certificate and key files; both empty for plain http, which only a VPN or a reverse proxy should carry.
+  // The user's own https certificate and key files; both empty for the daemon's own self-signed one.
   certificate_file: string;
   key_file: string;
 }
 
-// Off, on every network, at the port given, such as the app's web server's, over plain http.
+// Off, on every network, at the port given, such as the app's web server's, with the daemon's own certificate.
 export function remote_access_defaults(port: number): RemoteAccessSettings {
   return { enabled: false, host: "0.0.0.0", port, certificate_file: "", key_file: "" };
 }
@@ -54,6 +55,9 @@ export interface RemoteAccessStatus {
   listening: string;
   // Why it is not listening though turned on; "" otherwise.
   problem: string;
+  // The SHA-256 fingerprint of the certificate it serves, for a browser or phone to check on first use; "" before one
+  // was made or read.
+  fingerprint?: string;
 }
 
 // Answered only over the daemon's own socket, so only this computer's user changes who may connect.

@@ -1,3 +1,4 @@
+import { fetch_own_daemon } from "../src/test_helpers.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -365,14 +366,14 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
 
     expect((await remote("set_remote_access", [{ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" }])).problem).toBe("Set the owner password first, so a device can sign in.");
     const status = await remote("set_remote_password", [admin_password]);
-    expect(status).toMatchObject({ has_password: true, listening: `http://127.0.0.1:${port}`, problem: "" });
+    expect(status).toMatchObject({ has_password: true, listening: `https://127.0.0.1:${port}`, problem: "" });
     expect(statSync(join(folder, "remote-admins")).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(folder, "remote-admins"), "utf8")).not.toContain(admin_password);
 
     const base = status.listening;
-    const login = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: admin_password, device: "phone" }) });
+    const login = await fetch_own_daemon(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: admin_password, device: "phone" }) });
     const { token } = (await login.json()) as { token: string };
-    const call = (path: string, args: unknown[] = []) => fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(args) });
+    const call = (path: string, args: unknown[] = []) => fetch_own_daemon(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(args) });
 
     expect((await call("/api/call/add_note", ["From the phone"])).status).toBe(200);
     expect(await (await call("/api/jobs/start_job", ["echo"])).json()).toBe("started echo");
@@ -386,7 +387,7 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
 
     const off = await remote("set_remote_access", [{ enabled: false, host: "127.0.0.1", port, certificate_file: "", key_file: "" }]);
     expect(off.listening).toBe("");
-    await expect(fetch(`${base}/api/host/get_host_abilities`)).rejects.toThrow();
+    await expect(fetch_own_daemon(`${base}/api/host/get_host_abilities`)).rejects.toThrow();
   });
 
   it("listens again after a restart, as it was left", async () => {
@@ -397,7 +398,7 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
     await daemon!.shut_down();
 
     await start();
-    expect(((await call_daemon(socket_path, "/api/remote/get_remote_access")) as { listening: string }).listening).toBe(`http://127.0.0.1:${port}`);
+    expect(((await call_daemon(socket_path, "/api/remote/get_remote_access")) as { listening: string }).listening).toBe(`https://127.0.0.1:${port}`);
   });
 
   it("moves the accounts an older version kept in the data's own file into a file of their own, after a backup", async () => {

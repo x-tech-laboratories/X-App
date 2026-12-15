@@ -12,6 +12,7 @@ import { create_accounts_client, type Me } from "../../web/accounts.ts";
 import { AccountView } from "../../web/react/accounts.tsx";
 import { SyncCertificatePrompt } from "../../web/react/certificates.tsx";
 import { ConnectionSettings } from "../../web/react/connections.tsx";
+import { NoDaemon, use_daemon_answering } from "../../web/react/daemon_settings.tsx";
 import { PageHeading } from "../../web/react/layout.tsx";
 import { Shell, use_route, type ShellSection, type ShellView } from "../../web/react/shell.tsx";
 import { DeviceLinkPrompt, keep_link_code } from "../../web/react/link_device.tsx";
@@ -20,7 +21,7 @@ import { SyncButton } from "../../web/react/sync_settings.tsx";
 import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
 import type { App } from "../define.ts";
 import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
-import type { PageApi } from "../protocol.ts";
+import type { DaemonStatus, PageApi } from "../protocol.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { apply_density, read_density } from "./density.tsx";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_data, use_settings } from "./page.ts";
@@ -218,7 +219,25 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
 // ── App ──────────────────────────────────────────────────────────────────────
 
 // A browser reaches the server's data, so it signs in; the desktop and phone apps keep their own and sign in only to sync.
+// Whether the daemon serving this page still answers, asked by the cheapest route it has.
+const ping_own_daemon = (): Promise<boolean> => fetch("api/theme", { cache: "no-store" }).then((reply) => reply.ok, () => false);
+
 function BrowserApp({ pages }: { pages: AppPages }) {
+  const { answering, retry } = use_daemon_answering(ping_own_daemon);
+  if (!answering) {
+    return (
+      <NoDaemon
+        title={`${location.hostname} isn't answering`}
+        text={`This page comes from the ${pages.app.name} daemon at this address, and it stopped answering. It may be restarting. Trying again every 10 seconds.`}
+        where={location.origin}
+        buttons={<button type="button" className="accent solid" onClick={retry}>Try again</button>}
+      />
+    );
+  }
+  return <SignedInBrowserApp pages={pages} />;
+}
+
+function SignedInBrowserApp({ pages }: { pages: AppPages }) {
   const { account, refresh, sign_out } = use_account(accounts);
   // What the server lets this viewer reach is read again once they are signed in, as it was read before.
   const [reach_read, set_reach_read] = useState<string | null>(null);
@@ -245,13 +264,41 @@ function FirstConnection({ pages }: { pages: AppPages }) {
   const { app } = pages;
   return (
     <Shell brand={app.name} brand_icon={pages.brand_icon ?? "icon.svg"} theme={theme_choice(local_theme_storage(`${app.id}-theme`))}>
-      <PageHeading title={`Connect to ${app.name}`} subtitle={`Add the computer this phone works on, with its address and an admin's name and password. Turn on Let other devices connect in its Settings first.`} />
-      <ConnectionSettings client={connections!} certificates={certificates} placeholder={app.server_example} />
+      <PageHeading title={`Connect to ${app.name}`} subtitle={`Use the ${app.name} daemon this phone works on, with its https address and owner password. Turn on Let other web UIs reach this daemon in its Daemon settings first.`} />
+      <ConnectionSettings client={connections!} certificates={certificates} placeholder={app.server_example} data_name={app.data_name} here="app" />
     </Shell>
   );
 }
 
 // A device that syncs asks to trust its server's certificate whenever sync fails over it.
+// The desktop window's daemon, read once as the window opens; a window whose own daemon does not answer shows Daemon
+// settings by itself, with Start it and Try again.
+function DesktopDaemonGate({ pages, children }: { pages: AppPages; children: React.ReactNode }) {
+  const { desktop, connections, certificates } = page();
+  const [status, set_status] = useState<DaemonStatus | null>(null);
+  const [busy, set_busy] = useState(false);
+  const read = (): Promise<void> => desktop!.get_daemon_status().then(set_status, () => undefined);
+  useEffect(() => void read(), []);
+  if (!status || status.kind !== "local" || status.answering) return <>{children}</>;
+  const start = (): void => {
+    set_busy(true);
+    void desktop!.start_own_daemon().then((next) => (set_status(next), next.answering && location.reload()), () => undefined).finally(() => set_busy(false));
+  };
+  const again = (): void => void desktop!.get_daemon_status().then((next) => (set_status(next), next.answering && location.reload()));
+  return (
+    <NoDaemon
+      title={`${pages.app.name}'s daemon isn't running`}
+      text={`This window shows your ${pages.app.data_name} through the daemon on this computer. It may have stopped, or failed to start.`}
+      where={status.where}
+      error={status.error}
+      buttons={<><button type="button" className="accent solid" disabled={busy} onClick={start}>{busy ? "Starting…" : "Start it"}</button><button type="button" disabled={busy} onClick={again}>Try again</button></>}
+      {...(connections ? { connections } : {})}
+      {...(certificates ? { certificates } : {})}
+      data_name={pages.app.data_name}
+    />
+  );
+}
+
 function DeviceApp({ pages }: { pages: AppPages }) {
   const { certificates, connections, device, host } = page();
   const portal = host === "android" && pages.app.phone === "portal" && connections !== undefined;
@@ -261,10 +308,12 @@ function DeviceApp({ pages }: { pages: AppPages }) {
   }, [portal, connections]);
   if (has_host === null) return null;
   if (!has_host) return <FirstConnection pages={pages} />;
-  return <>
+  const shown = <>
     {device && certificates && <SyncCertificatePrompt device={device} certificates={certificates} subscribe={(listener) => data_watch.subscribe(listener)} />}
     <Pages pages={pages} account={null} />
   </>;
+  // A desktop app built before Daemon settings answers no status, so its window opens as before.
+  return host === "desktop" && typeof page().desktop?.get_daemon_status === "function" ? <DesktopDaemonGate pages={pages}>{shown}</DesktopDaemonGate> : shown;
 }
 
 export function AppView({ pages }: { pages: AppPages }) {

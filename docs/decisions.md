@@ -459,3 +459,20 @@ device may reach the same machine at other addresses.
 automatically; the user knows where it is.
 
 **Ruled out.** Sending the list to the group, and replacing automatic finding instead of adding to it.
+
+## Daemon settings: how a web UI reaches its daemon, https only
+
+Decided 2026-12-14 (the user's choice). Connections and Other devices become Daemon settings, folded at the end of
+Settings: which daemon this window talks to (this computer's own at its socket, or another at its https address, with
+Use another daemon… and Use this computer's own) and whether other web UIs may reach this daemon. A daemon serves its web
+UI over https only: with the user's own certificate, or else one it makes itself, whose fingerprint Daemon settings shows
+with Copy, and which a browser or the phone app trusts on first use ("Trust this daemon?") and remembers. When a window's
+daemon does not answer, the window shows Daemon settings by itself (Start it, Try again, Connect to another daemon…), and
+a page served by a daemon that stopped answering says so and tries again every 10 seconds. While another daemon's data is
+shown, a notice at the top of Settings says whose, with the way back. On a phone, Daemon settings shows what the app
+talks to and, where it keeps no data, Use another daemon…. None of this touches sync between daemons.
+
+**Why.** Most people never change which daemon a window talks to, so it no longer sits beside Sync; plain http sent the
+owner password as it is.
+
+**Ruled out.** Keeping a plain-http option for a VPN or a reverse proxy.

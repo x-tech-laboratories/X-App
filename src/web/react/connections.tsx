@@ -1,10 +1,11 @@
-// The Connections section of a desktop or phone app's settings, like Deluge's connection manager: every daemon the app
-// can talk to, the one it talks to now marked Connected, Connect to switch, Rename and Remove for daemons on other
-// hosts, and a form to add one by its address, name and password (and the code when asked). It pairs with `connections`.
+// Which other daemons a desktop or phone app can talk to, under Daemon settings: each daemon on another host saved
+// here with Connect, Rename and Remove, and "Use another daemon…", a dialog asking for its https address and owner
+// password (and the code when asked), offering to trust a daemon's own certificate on first use. This is how a web UI
+// reaches a daemon, apart from sync between daemons. It pairs with `connections`.
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { connection_address, type ConnectionClient, type ConnectionSummary, type ConnectionsView } from "../../connection_protocol.ts";
+import { connection_address, LOCAL_CONNECTION_ID, type ConnectionClient, type ConnectionSummary, type ConnectionsView } from "../../connection_protocol.ts";
 import { asks_for_code } from "../../connection_protocol.ts";
 import { describe_call_error } from "../errors.ts";
 import { StatusPill } from "./badges.tsx";
@@ -20,49 +21,26 @@ export interface ConnectionSettingsProps {
   subscribe?: (listener: () => void) => () => void;
   // An example daemon address.
   placeholder?: string;
-  // Asks to trust a daemon's certificate this device refuses, such as a self-signed one, and adds it again once trusted.
+  // Asks to trust a daemon's certificate this device refuses, such as its own self-signed one, and connects again once trusted.
   certificates?: CertificateClient;
+  // What the data is called, such as "tasks"; "data" unless set.
+  data_name?: string;
+  // What this app is, such as "window" or "app", for the words.
+  here?: "window" | "app";
 }
 
 function fail(error: unknown): void {
   toast(describe_call_error(error), { tone: "bad" });
 }
 
-export function ConnectionSettings({ client, subscribe, placeholder = "https://home.example.org", certificates }: ConnectionSettingsProps) {
+export function ConnectionSettings({ client, subscribe, placeholder = "https://home.example.org:7760", certificates, data_name = "data", here = "window" }: ConnectionSettingsProps) {
   const [view, set_view] = useState<ConnectionsView | null>(null);
-  const [address, set_address] = useState("");
-  const [name, set_name] = useState("");
-  const [password, set_password] = useState("");
-  const [code, set_code] = useState("");
-  const [asks_code, set_asks_code] = useState(false);
-  const [label, set_label] = useState("");
-  const [busy, set_busy] = useState(false);
 
   useEffect(() => {
     const read = () => void client.list_connections().then(set_view, fail);
     read();
     return subscribe?.(read);
   }, [client, subscribe]);
-
-  async function add(): Promise<void> {
-    set_busy(true);
-    try {
-      set_view(await client.add_connection(address, { name, password, ...(asks_code ? { code } : {}) }, label));
-      toast(`Added ${label.trim() || address.trim()}.`, { tone: "good" });
-      set_address("");
-      set_name("");
-      set_password("");
-      set_code("");
-      set_label("");
-      set_asks_code(false);
-    } catch (error) {
-      if (asks_for_code(error) && !asks_code) set_asks_code(true);
-      else if (certificates && await trust_offered(address, certificates)) return void add();
-      else fail(error);
-    } finally {
-      set_busy(false);
-    }
-  }
 
   function choose(connection: ConnectionSummary): void {
     void client.choose_connection(connection.id).then((next) => {
@@ -74,7 +52,7 @@ export function ConnectionSettings({ client, subscribe, placeholder = "https://h
   function remove(connection: ConnectionSummary): void {
     confirm_dialog({
       title: `Remove ${connection.name}?`,
-      message: `This device forgets the daemon at ${connection.address} and gives back its sign-in. The daemon and its data stay as they are.`,
+      message: `This ${here} forgets the daemon at ${connection.address} and gives back its sign-in. The daemon and its ${data_name} stay as they are.`,
       confirm_label: "Remove",
       danger: true,
       run: () => client.remove_connection(connection.id).then(set_view, fail),
@@ -85,44 +63,29 @@ export function ConnectionSettings({ client, subscribe, placeholder = "https://h
     open_dialog((close) => <RenameDialog connection={connection} on_close={close} on_rename={(next) => client.rename_connection(connection.id, next).then(set_view)} />);
   }
 
+  function use_another(): void {
+    open_dialog((close) => <AddDaemonDialog client={client} placeholder={placeholder} data_name={data_name} here={here} {...(certificates ? { certificates } : {})} on_close={close} on_view={set_view} />);
+  }
+
   if (!view) return null;
+  const others = view.connections.filter((connection) => connection.kind === "remote");
 
   return (
     <>
-      {view.connections.length === 0 && <SettingRow label="No daemon yet" hint="Add the daemon this app connects to below.">{null}</SettingRow>}
-      {view.connections.map((connection) => (
-        <SettingRow key={connection.id} label={connection.name} hint={connection.kind === "local" ? "The daemon on this computer" : `${connection.user} at ${connection.address}`}>
-          {connection.id === view.current
-            ? <StatusPill tone="good" label="Connected" />
-            : <button type="button" onClick={() => choose(connection)}>Connect</button>}
-          {connection.kind === "remote" && <>
+      {others.map((connection) => (
+        <SettingRow key={connection.id} label={connection.name} hint={connection.address}>
+          <span className="inline-row" style={{ justifyContent: "flex-end" }}>
+            {connection.id === view.current
+              ? <StatusPill tone="good" label="Connected" />
+              : <button type="button" onClick={() => choose(connection)}>Connect</button>}
             <button type="button" onClick={() => rename(connection)}>Rename</button>
             <button type="button" className="danger" onClick={() => remove(connection)}>Remove</button>
-          </>}
+          </span>
         </SettingRow>
       ))}
-      <form onSubmit={(event: FormEvent) => { event.preventDefault(); void add(); }}>
-        <SettingRow label="Daemon address" as_label>
-          <input type="text" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder={placeholder} value={address} onChange={(event) => set_address(event.currentTarget.value)} />
-        </SettingRow>
-        <SettingRow label="User name" as_label>
-          <input type="text" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={name} onChange={(event) => set_name(event.currentTarget.value)} />
-        </SettingRow>
-        <SettingRow label="Password" as_label>
-          <input type="password" name="password" autoComplete="current-password" value={password} onChange={(event) => set_password(event.currentTarget.value)} />
-        </SettingRow>
-        {asks_code && (
-          <SettingRow label="Code from your authenticator app, or a recovery code" as_label>
-            <input type="text" name="one-time-code" autoComplete="one-time-code" inputMode="numeric" autoFocus value={code} onChange={(event) => set_code(event.currentTarget.value)} />
-          </SettingRow>
-        )}
-        <SettingRow label="Name" hint="Its host unless you name it." as_label>
-          <input type="text" value={label} onChange={(event) => set_label(event.currentTarget.value)} />
-        </SettingRow>
-        <SettingRow label="Add a daemon" hint="Signs this device in to it with a token of its own.">
-          <button type="submit" disabled={busy || address.trim() === "" || name.trim() === ""}>Add daemon</button>
-        </SettingRow>
-      </form>
+      <SettingRow label="Use another daemon" hint={`Show another daemon's ${data_name} in this ${here}, such as one on a computer that's always on. You need its https address and owner password.`}>
+        <button type="button" onClick={use_another}>Use another daemon…</button>
+      </SettingRow>
     </>
   );
 }
@@ -135,7 +98,75 @@ async function trust_offered(typed: string, certificates: CertificateClient): Pr
   } catch {
     return false;
   }
-  return offer_certificate_trust(address, certificates);
+  return offer_certificate_trust(address, certificates, { daemon: true });
+}
+
+interface AddDaemonDialogProps {
+  client: ConnectionClient;
+  placeholder?: string;
+  certificates?: CertificateClient;
+  data_name?: string;
+  here?: "window" | "app";
+  on_close: () => void;
+  on_view?: (view: ConnectionsView) => void;
+}
+
+// "Use another daemon…": its https address and owner password, then this window works on it.
+export function AddDaemonDialog({ client, placeholder = "https://home.example.org:7760", certificates, data_name = "data", here = "window", on_close, on_view }: AddDaemonDialogProps) {
+  const [address, set_address] = useState("");
+  const [password, set_password] = useState("");
+  const [code, set_code] = useState("");
+  const [asks_code, set_asks_code] = useState(false);
+  const [busy, set_busy] = useState(false);
+  const ids = { address: useId(), password: useId(), code: useId() };
+
+  async function connect(is_retry = false): Promise<void> {
+    set_busy(true);
+    try {
+      const before = await client.list_connections();
+      const added = await client.add_connection(address, { name: "", password, ...(asks_code ? { code } : {}) });
+      const fresh = added.connections.find((each) => each.kind === "remote" && !before.connections.some((old) => old.id === each.id))
+        ?? added.connections.find((each) => each.kind === "remote" && each.address === connection_address(address));
+      const view = fresh && added.current !== fresh.id ? await client.choose_connection(fresh.id) : added;
+      on_view?.(view);
+      on_close();
+    } catch (error) {
+      if (asks_for_code(error) && !asks_code) set_asks_code(true);
+      else if (!is_retry && certificates && (await trust_offered(address, certificates))) return void (await connect(true));
+      else fail(error);
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title="Use another daemon"
+      subtitle={`This ${here} then shows that daemon's ${data_name} instead of its own. Sync carries on as before.`}
+      on_close={on_close}
+      form={{ on_submit: () => void connect(), submit_label: "Connect", submit_disabled: busy || address.trim() === "" || password === "" }}
+      buttons={<button type="button" onClick={on_close}>Cancel</button>}
+    >
+      <div className="form-rows">
+        <FormRow label="Address" id={ids.address} hint="Its https address, shown in its own Daemon settings.">
+          <input id={ids.address} type="text" inputMode="url" autoCapitalize="none" spellCheck={false} autoFocus placeholder={placeholder} value={address} onChange={(event) => set_address(event.currentTarget.value)} />
+        </FormRow>
+        <FormRow label="Owner password" id={ids.password}>
+          <input id={ids.password} type="password" autoComplete="current-password" value={password} onChange={(event) => set_password(event.currentTarget.value)} />
+        </FormRow>
+        {asks_code && (
+          <FormRow label="Code from your authenticator app, or a recovery code" id={ids.code}>
+            <input id={ids.code} type="text" autoComplete="one-time-code" inputMode="numeric" autoFocus value={code} onChange={(event) => set_code(event.currentTarget.value)} />
+          </FormRow>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+// Back to this computer's own daemon, from another one.
+export function use_own_daemon(client: ConnectionClient): Promise<ConnectionsView> {
+  return client.choose_connection(LOCAL_CONNECTION_ID);
 }
 
 function RenameDialog({ connection, on_close, on_rename }: { connection: ConnectionSummary; on_close: () => void; on_rename: (name: string) => Promise<unknown> }) {

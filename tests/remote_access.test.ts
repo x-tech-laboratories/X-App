@@ -1,6 +1,9 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { get } from "node:https";
+import { X509Certificate } from "node:crypto";
 
 import fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,6 +16,19 @@ import { free_port } from "../src/test_helpers.ts";
 const password = "a long enough password";
 let remote: RemoteAccess | null = null;
 
+// GETs over https from a daemon whose certificate signs itself, as a browser does once the user trusted it; answers the
+// body and the fingerprint the daemon showed.
+function fetch_own(url: string): Promise<{ json: unknown; fingerprint: string }> {
+  return new Promise((resolve, reject) => {
+    get(url, { rejectUnauthorized: false }, (response) => {
+      const peer = (response.socket as import("node:tls").TLSSocket).getPeerCertificate(true);
+      let body = "";
+      response.on("data", (chunk) => (body += chunk));
+      response.on("end", () => resolve({ json: JSON.parse(body), fingerprint: new X509Certificate(peer.raw).fingerprint256 }));
+    }).on("error", reject);
+  });
+}
+
 afterEach(async () => {
   await remote?.stop();
 });
@@ -24,8 +40,8 @@ function setup() {
     profile,
     default_port: 7790,
     build: async (owner: OwnerPassword, https) => {
-      const server = fastify();
-      server.get("/admins", async () => ({ matches: verify_password(password, owner.hash), identity: owner.identity, https: https !== undefined }));
+      const server = fastify({ https });
+      server.get("/admins", async () => ({ matches: verify_password(password, owner.hash), identity: owner.identity }));
       return server;
     },
   });
@@ -40,18 +56,24 @@ describe("letting other devices connect", () => {
     expect(remote.methods.get_remote_access()).toMatchObject({ settings: { enabled: false, port: 7790 }, listening: "" });
     const without_password = await remote.methods.set_remote_access({ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" });
     expect(without_password).toMatchObject({ has_password: false, listening: "", problem: "Set the owner password first, so a device can sign in." });
-    await expect(fetch(`http://127.0.0.1:${port}/admins`)).rejects.toThrow();
+    await expect(fetch_own(`https://127.0.0.1:${port}/admins`)).rejects.toThrow();
   });
 
-  it("builds its server with the owner password it keeps, and stops when turned off", async () => {
-    const { remote } = setup();
+  it("builds its server over https with a certificate of its own and the owner password it keeps, and stops when turned off", async () => {
+    const { remote, profile } = setup();
     const port = await free_port();
     await remote.methods.set_remote_access({ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" });
-    expect((await remote.methods.set_remote_password(password)).has_password).toBe(true);
+    const status = await remote.methods.set_remote_password(password);
+    expect(status).toMatchObject({ has_password: true, listening: `https://127.0.0.1:${port}`, fingerprint: expect.stringMatching(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/) });
 
-    expect(await (await fetch(`http://127.0.0.1:${port}/admins`)).json()).toEqual({ matches: true, identity: "admin", https: false });
+    const answer = await fetch_own(`https://127.0.0.1:${port}/admins`);
+    expect(answer).toEqual({ json: { matches: true, identity: "admin" }, fingerprint: status.fingerprint });
+    // The same certificate is kept across restarts, so a browser that trusted it keeps trusting it.
+    await remote.restart();
+    expect(remote.methods.get_remote_access().fingerprint).toBe(status.fingerprint);
+    expect(statSync(join(profile, "web-ui.key")).mode & 0o777).toBe(0o600);
     expect((await remote.methods.set_remote_access({ enabled: false, host: "127.0.0.1", port, certificate_file: "", key_file: "" })).listening).toBe("");
-    await expect(fetch(`http://127.0.0.1:${port}/admins`)).rejects.toThrow();
+    await expect(fetch_own(`https://127.0.0.1:${port}/admins`)).rejects.toThrow();
   });
 
   it("refuses short passwords", async () => {
@@ -68,7 +90,7 @@ describe("letting other devices connect", () => {
 
     await remote.methods.set_remote_access({ enabled: true, host: "127.0.0.1", port, certificate_file: "", key_file: "" });
 
-    expect(await (await fetch(`http://127.0.0.1:${port}/admins`)).json()).toEqual({ matches: true, identity: "root", https: false });
+    expect((await fetch_own(`https://127.0.0.1:${port}/admins`)).json).toEqual({ matches: true, identity: "root" });
   });
 
   it("says why it cannot listen, such as a missing certificate file", async () => {

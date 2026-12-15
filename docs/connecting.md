@@ -138,7 +138,9 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
 - **Protocol.** The same sealed calls as before (`GET sync/peer/hello`, `POST sync/peer`), each a stream on
   `/x-app/<app>/sync/1.0.0` carrying a length-prefixed head and body each way.
 - **Web UIs are separate.** How a UI reaches its daemon (Electron's preload, the phone's bridge, or https to a headless
-  daemon's web UI) has nothing to do with this; the two share no ports or credentials.
+  daemon's web UI) has nothing to do with this; the two share no ports or credentials. That side lives in Daemon
+  settings: which daemon a window talks to, and "Let other web UIs reach this daemon", always https, with the daemon's
+  own certificate trusted on first use by its fingerprint.
 
 ## Work only one machine can do
 

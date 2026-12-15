@@ -198,6 +198,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     ? create_remote_access({
         profile,
         default_port: app.ports.server,
+        certificate_name: `${app.name} on ${hostname()}`,
         build: (password, https) =>
           build_server(app, {
             database: opened.database,
@@ -209,7 +210,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
             services: services_now,
             files,
             ...(options.routes ? { routes: options.routes } : {}),
-            ...(https ? { https } : {}),
+            https,
           }),
       })
     : null;
