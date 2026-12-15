@@ -1,5 +1,5 @@
 name: X-app release
-description: Publishes a push to main as the latest GitHub release, named v<version>.<run> so each one reads as newer to Obtainium, with every package the run's app-android and app-linux jobs kept (the APK, the AppImage and the Flatpak bundle).
+description: Publishes a push to main as the latest GitHub release, named v<version>.<run> so each one reads as newer to Obtainium, with every package the run's app-android and app-linux jobs kept (the APK, the AppImage and the Flatpak bundle), and notes made from the Conventional Commit subjects since the previous release.
 
 inputs:
   github-token:
@@ -10,6 +10,8 @@ runs:
   using: composite
   steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
     - uses: actions/download-artifact@v4
       with:
         path: packages
@@ -29,5 +31,8 @@ runs:
           echo "::error::No packages to publish; the release needs the app-android or app-linux job's artifact."
           exit 1
         fi
+        previous="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+        git rev-parse -q --verify "$previous^{commit}" >/dev/null 2>&1 || previous=""
+        "$GITHUB_ACTION_PATH/release_notes.sh" "$previous" "$GITHUB_SHA" > notes.md
         gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-          --title "$name $version (build $GITHUB_RUN_NUMBER)" --generate-notes
+          --title "$name $version (build $GITHUB_RUN_NUMBER)" --notes-file notes.md
