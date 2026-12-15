@@ -858,6 +858,25 @@ describe("grouping by a tree column", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Categories: top level" }));
     expect(lines()).toEqual(["# Breakfast1", "Eggs", "# Protein3", "Chicken", "Eggs", "Tofu", "# None1", "Apple"]);
   });
+
+  it("in the grid, makes a folding card per top level with a folding heading inside it for each deeper level", () => {
+    const { container } = render(<DataTable caption="Foods" columns={food_columns} rows={foods} row_key={(food) => food.id} remember={false} group_by="categories" grid={{ view: "grid" }} />);
+    const cards = () => [...container.querySelectorAll("section.panel")].map((card) => [
+      card.querySelector("h3")!.textContent,
+      ...[...card.querySelectorAll("h4, .media-tile strong, .media-tile .media-title")].map((each) => (each.tagName === "H4" ? `# ${each.textContent}` : each.textContent)),
+    ]);
+    expect(cards().map((card) => card[0])).toEqual(["Breakfast1", "Protein3", "None1"]);
+    expect(container.querySelectorAll("section.panel h4")).toHaveLength(2);
+
+    const protein = container.querySelectorAll("section.panel")[1]!;
+    fireEvent.click(within(protein as HTMLElement).getAllByRole("button", { name: "Fold" })[1]!);
+    expect(within(protein as HTMLElement).getByRole("button", { name: "Open" })).toBeTruthy();
+    expect(within(protein as HTMLElement).queryByText("Eggs")).toBeNull();
+
+    fireEvent.click(within(protein as HTMLElement).getAllByRole("button", { name: "Fold" })[0]!);
+    expect(protein.classList.contains("folded")).toBe(true);
+    expect(protein.querySelectorAll("h4")).toHaveLength(0);
+  });
 });
 
 describe("wrap class", () => {

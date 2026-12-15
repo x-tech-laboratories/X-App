@@ -321,6 +321,14 @@ app sets the default with `grid.labels` and the user's choice is remembered. An 
 **Why.** Exercises drew its own grid with its own toolbar, so search, filters and grouping vanished in grid mode. One
 table with two views keeps the controls the same and leaves the app only data: the picture, the link and the menu.
 
+**Groups as cards.** Grouped tiles sit in one card per group. Grouped by a tree column, each top-level group is a card
+that folds, and its deeper levels are folding headings inside it, so tiles keep their width at every depth. The user's
+choice, 2026-12-14, over cards nested in cards (each level narrows the tiles) and flat cards titled with full paths.
+
+**Flat cards.** Cards, panels, tiles and tables lie flat, bounded by their hairline border alone; only what floats over
+the page (menus, dialogs, toasts) keeps a shadow. The user's choice, 2026-12-14 (Halon 0.50.1): the hairline already
+separates them, and dropping the shadow lightens rendering on weak GPUs such as the PinePhone and Glass.
+
 ## A record table's words come from its entity's names
 
 An entity has a name on screen and its plural, `label` and `plural_label` ("Grocery item", "Grocery items"), the plural
