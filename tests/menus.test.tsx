@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { item_after_key, item_starting_with, type MenuItem } from "../src/web/menus.ts";
 import { ContextMenu, ContextMenus, MenuList, Popover, open_context_menu } from "../src/web/react/menus.tsx";
+import { MenuButton } from "../src/web/react/menu_button.tsx";
 
 afterEach(cleanup);
 
@@ -203,4 +204,21 @@ describe("popover keys", () => {
     fireEvent.keyDown(popover, { key: "Escape" });
     expect(on_close).toHaveBeenCalled();
   });
+});
+
+it("a text MenuButton shows its words and a caret, and ticked items carry a checkbox", () => {
+  render(
+    <>
+      <MenuButton label="Groups" text="Science, Music" items={[{ label: "Science", checked: true, keep_open: true, run: () => {} }, { label: "Cooking", checked: false, keep_open: true, run: () => {} }, { label: "New group…", run: () => {} }]} />
+      <ContextMenus />
+    </>,
+  );
+  const button = screen.getByRole("button", { name: "Groups" });
+  expect(button.textContent).toBe("Science, Music ▾");
+  expect(button.classList.contains("icon")).toBe(false);
+  fireEvent.click(button);
+  const boxes = document.querySelectorAll<HTMLInputElement>(".menu-item input.menu-check");
+  expect([...boxes].map((box) => box.checked)).toEqual([true, false]);
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Cooking" }));
+  expect(document.querySelectorAll<HTMLInputElement>(".menu-item input.menu-check")[1]!.checked).toBe(true);
 });

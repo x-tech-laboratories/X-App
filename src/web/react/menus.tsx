@@ -161,6 +161,7 @@ export function MenuList({ items, on_close }: MenuListProps) {
               item.run();
             }}
           >
+            {item.checked !== undefined && !item.radio && <input type="checkbox" className="menu-check" checked={Boolean(is_checked(item))} readOnly tabIndex={-1} aria-hidden="true" />}
             <span className="menu-label">{item.label}</span>
             {item.hint && <span className="menu-hint">{item.hint}</span>}
           </button>

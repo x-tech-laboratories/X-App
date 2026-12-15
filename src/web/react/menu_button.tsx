@@ -9,10 +9,13 @@ interface MenuButtonProps {
   items: MenuItem[] | (() => MenuItem[]);
   // What the button shows, the three dots unless told otherwise.
   glyph?: ReactNode;
+  // Words shown on a plain button with a caret after them, such as the groups a channel is in, in place of the glyph's
+  // square icon button; the label still names it to screen readers.
+  text?: ReactNode;
   class_name?: string;
 }
 
-export function MenuButton({ label, items, glyph = "⋮", class_name }: MenuButtonProps) {
+export function MenuButton({ label, items, glyph = "⋮", text, class_name }: MenuButtonProps) {
   const [open, set_open] = useState(false);
 
   function open_menu(event: MouseEvent<HTMLButtonElement>): void {
@@ -24,6 +27,13 @@ export function MenuButton({ label, items, glyph = "⋮", class_name }: MenuButt
     open_context_menu({ clientX: box.left, clientY: box.bottom, preventDefault: () => {} }, typeof items === "function" ? items() : items, () => set_open(false));
   }
 
+  if (text !== undefined) {
+    return (
+      <button type="button" className={class_name ? `menu-trigger-text ${class_name}` : "menu-trigger-text"} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={open_menu}>
+        {text} <span className="caret" aria-hidden="true">▾</span>
+      </button>
+    );
+  }
   return (
     <button type="button" className={class_name ? `icon menu-trigger ${class_name}` : "icon menu-trigger"} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={open_menu}>
       {glyph}
