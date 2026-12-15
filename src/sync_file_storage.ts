@@ -6,7 +6,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import type { PeerIdentity, PeerRecord, PeerStorage, SavedServer } from "./sync_protocol.ts";
+import type { DeviceAddresses, PeerIdentity, PeerRecord, PeerStorage, SavedServer } from "./sync_protocol.ts";
 
 // ── Storage ──────────────────────────────────────────────────────────────────
 
@@ -23,6 +23,8 @@ interface SavedPeers {
   server?: SavedServer | null;
   // The name the user gave this device.
   name?: string;
+  // The addresses the user gave each device, by device id.
+  device_addresses?: Record<string, DeviceAddresses>;
 }
 
 // A missing or unreadable file reads as no keys and no devices yet.
@@ -50,6 +52,11 @@ export function file_sync_storage({ file, back_up_before_replace }: FileSyncStor
     write_peers: (peers) => write({ peers }),
     read_name: () => (typeof read_saved(file).name === "string" ? read_saved(file).name! : null),
     write_name: (name) => write({ name }),
+    read_device_addresses: () => {
+      const book = read_saved(file).device_addresses;
+      return book && typeof book === "object" ? book : {};
+    },
+    write_device_addresses: (device_addresses) => write({ device_addresses }),
     read_server: () => read_saved(file).server ?? null,
     write_server: (server) => write({ server }),
     back_up_before_replace,

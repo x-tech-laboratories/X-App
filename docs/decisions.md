@@ -446,3 +446,16 @@ removes it in one release once no app needs it. The user's choice, 2026-12-14.
 **Why.** Apps such as X-Control, X-Backups and X-Nix reach a server's data through Connections today and keep no copy
 of their own. Removing Connections in the libp2p release would stop them working until each gets a local copy and the
 requests feature (phases 5 and 6).
+
+## A device's addresses are tried in order, then it is found automatically
+
+Decided 2026-12-14 (the user's choice). As in Syncthing, a device can be given a list of addresses on another device:
+IP addresses, names with a port, or libp2p addresses, tried from the top, LAN first and then a VPN, say. Finding it
+automatically, by mDNS and the addresses the group passes on, is on by default and tried after the list; turned off,
+only the list is tried. The list belongs to the device that keeps it and is never passed on to the group, since another
+device may reach the same machine at other addresses.
+
+**Why.** A home server reached over a VPN, or a laptop behind a router mDNS does not cross, cannot be found
+automatically; the user knows where it is.
+
+**Ruled out.** Sending the list to the group, and replacing automatic finding instead of adding to it.

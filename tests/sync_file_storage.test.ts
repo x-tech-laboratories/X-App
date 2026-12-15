@@ -37,6 +37,9 @@ describe("file_sync_storage", () => {
     storage.write_identity(identity);
     storage.write_name!("Kitchen laptop");
     expect(file_sync_storage({ file, back_up_before_replace: () => {} }).read_name!()).toBe("Kitchen laptop");
+    expect(storage.read_device_addresses!()).toEqual({});
+    storage.write_device_addresses!({ OTHER: { addresses: ["192.168.1.10"], find_automatically: false } });
+    expect(file_sync_storage({ file, back_up_before_replace: () => {} }).read_device_addresses!()).toEqual({ OTHER: { addresses: ["192.168.1.10"], find_automatically: false } });
     expect(storage.read_identity()).toEqual(identity);
   });
 

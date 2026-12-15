@@ -122,6 +122,11 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   reached again with no one typing an address. A phone, whose page cannot send mDNS, finds daemons through Android's
   NsdManager, on the `_<app>-sync._udp` service each daemon also announces with its WebRTC-Direct address. Every address a
   device has is tried in turn.
+- **Addresses you give a device.** As in Syncthing, Edit… in a device's ⋯ menu takes a list of addresses tried in order
+  from the top (an IP address, IP:port, a name and port, or a libp2p address; without a port the app's sync port is used,
+  and the device's peer ID is added), and "Also find it automatically", on by default, tries the found and announced
+  addresses after them. The list is this device's own preference and never travels to the group. The device's row says
+  which address reached it ("192.168.1.10 · 1st address", "found automatically") or that none of its addresses answered.
 - **Hard networks.** Any daemon that can be reached relays for devices that cannot (Circuit Relay v2), such as a phone,
   which keeps a reservation on a linked always-on daemon. A relayed connection is upgraded to a direct one where a hole
   can be punched (DCUtR), and UPnP opens a router port where the router allows it. Every stream is Noise-encrypted end to

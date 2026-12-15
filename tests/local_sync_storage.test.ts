@@ -20,6 +20,8 @@ test("a phone keeps its keys and paired devices under its key in local storage",
   expect(storage.read_name!()).toBeNull();
   storage.write_name!("Pixel 8");
   expect(storage.read_name!()).toBe("Pixel 8");
+  storage.write_device_addresses!({ OTHER: { addresses: ["home.example.org:23928"], find_automatically: true } });
+  expect(storage.read_device_addresses!()).toEqual({ OTHER: { addresses: ["home.example.org:23928"], find_automatically: true } });
 
   localStorage.setItem("x-tasks-sync-peers", "not json");
   expect(storage.read_peers()).toEqual([]);

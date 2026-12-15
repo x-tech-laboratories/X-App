@@ -142,7 +142,7 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   // finds daemons and servers on the network.
   const mesh = phone_mesh({ app: app.id, peer: () => sync, ...(options.peer_listener ? { plugin: options.peer_listener } : {}) });
   const sync = create_sync_peer({
-    app: app.id, require_peer_schema: app.require_peer_schema === true, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, device_kind: "phone", on_remote_change: announce,
+    app: app.id, require_peer_schema: app.require_peer_schema === true, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, device_kind: "phone", sync_port: app.ports.peer, on_remote_change: announce,
     addresses: () => mesh.addresses(), found_servers: () => mesh.found_servers(), peer_fetch: (address, path, init) => mesh.fetch(address, path, init),
     ...(synced ? { files: { store: synced, referenced: app.synced_files!.referenced } } : {}),
   });

@@ -8,14 +8,14 @@
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { address_host, format_device_id, is_peer_address, is_relayed_address, peer_id_of, server_address, sync_port_range, type DeviceKind, type FoundDevice, type InviteView, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
+import { address_host, format_device_id, is_peer_address, is_relayed_address, peer_id_of, read_typed_address, server_address, typed_address_text, sync_port_range, type DeviceKind, type FoundDevice, type InviteView, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_error } from "../errors.ts";
 import { Badge, StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
 import { Switch } from "./controls.tsx";
 import { CopyButton } from "./copy_button.tsx";
 import { confirm_dialog, Dialog, open_dialog } from "./dialog.tsx";
-import { FormGroup, FormRow, SettingRow } from "./layout.tsx";
+import { FormGroup, FormRow, RowActions, SettingRow } from "./layout.tsx";
 import { MenuButton } from "./menu_button.tsx";
 import { use_media_query } from "./phone.ts";
 import { toast } from "./toasts.tsx";
@@ -82,8 +82,27 @@ function KindBadge({ kind }: { kind: DeviceKind | undefined }) {
   return <Badge {...(kind === "always_on" ? { tone: "info" as const } : {})}>{kind_text[kind]}</Badge>;
 }
 
-function PeerRow({ peer, peers, on_remove }: { peer: PeerStatus; peers: PeerStatus[]; on_remove: () => void }) {
-  const reached = reached_text(peer, peers);
+const ordinals = ["1st", "2nd", "3rd"];
+
+// "1st", "2nd", "3rd", "4th" … for a place in a list counted from 1.
+export function ordinal(place: number): string {
+  return ordinals[place - 1] ?? `${place}th`;
+}
+
+// Which address reached a device, in words: its host and its place in the user's list, or "found automatically"; or,
+// while none of the user's addresses answers, how many were tried.
+export function reached_detail(peer: PeerStatus, peers: PeerStatus[]): string {
+  const list = peer.address_list ?? [];
+  if ((peer.state === "offline" || peer.state === "failed") && list.length > 0) {
+    return list.length === 1 ? "Couldn't reach its address" : `Couldn't reach any of its ${list.length} addresses`;
+  }
+  if (!peer.reached) return reached_text(peer, peers);
+  const where = is_relayed_address(peer.reached.address) ? reached_text({ addresses: [peer.reached.address] }, peers) : address_host(peer.reached.address);
+  return `${where} · ${peer.reached.rank === null ? "found automatically" : `${ordinal(peer.reached.rank + 1)} address`}`;
+}
+
+function PeerRow({ peer, peers, on_edit, on_remove }: { peer: PeerStatus; peers: PeerStatus[]; on_edit: () => void; on_remove: () => void }) {
+  const reached = reached_detail(peer, peers);
   const synced = peer.last_synced_at ? `last synced ${synced_ago(peer.last_synced_at)}` : "not synced yet";
   const detail = [reached, synced, peer.error].filter(Boolean).join(" · ");
   const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} /></span>;
@@ -91,7 +110,7 @@ function PeerRow({ peer, peers, on_remove }: { peer: PeerStatus; peers: PeerStat
     <SettingRow label={label} hint={detail.charAt(0).toUpperCase() + detail.slice(1)}>
       <Controls>
         <StatusPill tone={tones[peer.state]} busy={peer.state === "syncing"} label={state_text[peer.state]} />
-        <MenuButton label={`More for ${peer.name}`} glyph="⋯" items={[{ label: "Remove", danger: true, run: on_remove }]} />
+        <MenuButton label={`More for ${peer.name}`} glyph="⋯" items={[{ label: "Edit…", run: on_edit }, { label: "Remove", danger: true, run: on_remove }]} />
       </Controls>
     </SettingRow>
   );
@@ -151,7 +170,7 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
       <SettingRow label={<strong>Your devices</strong>} hint={has_peers ? undefined : "No other devices yet. Open this app on another computer, phone or server and press Link a device on either one."}>
         <button type="button" className="accent" onClick={link_a_device}>Link a device</button>
       </SettingRow>
-      {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} peers={status.peers} on_remove={() => remove(peer)} />)}
+      {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} peers={status.peers} on_edit={() => open_dialog((close) => <DeviceDialog device={device} peer={peer} on_close={close} on_status={set_status} />)} on_remove={() => remove(peer)} />)}
       <FormGroup summary="Advanced">
         {extra}
         <SettingRow label="Device ID" hint={format_device_id(status.device)}>
@@ -159,6 +178,115 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
         </SettingRow>
       </FormGroup>
     </>
+  );
+}
+
+// ── Another device's addresses ───────────────────────────────────────────────
+
+// An address may break after a colon or a slash on a narrow screen, and nowhere else.
+function breakable(text: string): ReactNode {
+  return text.split(/(?<=[:/])/).map((part, index) => <span key={index}>{index > 0 && <wbr />}{part}</span>);
+}
+
+const rank_style = { display: "inline-grid", placeItems: "center", flex: "none", width: "1.5em", height: "1.5em", borderRadius: "50%", background: "var(--surface-secondary)", color: "var(--text-secondary)", fontSize: "var(--text-caption)", fontWeight: 600 } as const;
+const two_columns = { gridTemplateColumns: "minmax(0, 1fr) auto" } as const;
+
+// A device's addresses, tried in order from the top, and whether it is also found automatically, as Syncthing lets a
+// device be given; they stay on this device.
+function DeviceDialog({ device, peer, on_close, on_status }: { device: SyncDeviceClient; peer: PeerStatus; on_close: () => void; on_status: (status: SyncStatus) => void }) {
+  const [addresses, set_addresses] = useState(peer.address_list ?? []);
+  const [automatic, set_automatic] = useState(peer.find_automatically !== false);
+  const [typed, set_typed] = useState("");
+  const [problem, set_problem] = useState("");
+  const [busy, set_busy] = useState(false);
+  const id = useId();
+  const reached_rank = peer.reached?.rank ?? null;
+
+  function add(): void {
+    try {
+      read_typed_address(typed);
+      const text = typed.trim();
+      if (addresses.includes(text)) throw new Error(`${text} is in the list already.`);
+      set_addresses([...addresses, text]);
+      set_typed("");
+      set_problem("");
+    } catch (error) {
+      set_problem(error_text(error));
+    }
+  }
+
+  function move(from: number, to: number): void {
+    const next = [...addresses];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved!);
+    set_addresses(next);
+  }
+
+  async function save(): Promise<void> {
+    set_busy(true);
+    try {
+      on_status(await device.set_device_addresses(peer.device, addresses, automatic));
+      on_close();
+    } catch (error) {
+      toast(error_text(error), { tone: "bad" });
+    } finally {
+      set_busy(false);
+    }
+  }
+
+  const subtitle = [peer.kind ? kind_text[peer.kind] : "", `Device ID ${format_device_id(peer.device)}`].filter(Boolean).join(" · ");
+  const automatic_label = addresses.length === 0 ? "Find it automatically" : "Also find it automatically";
+  return (
+    <Dialog title={peer.name} subtitle={subtitle} on_close={on_close} form={{ on_submit: () => void save(), submit_label: "Save", submit_disabled: busy }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
+      <h3 className="settings-heading">Addresses</h3>
+      <p className="setting-hint">Tried in order, from the top. The arrows change the order.</p>
+      {addresses.length === 0
+        ? <p className="setting-hint">No addresses set. It's found automatically, below.</p>
+        : (
+          <ol style={{ listStyle: "none", margin: "var(--space-3) 0 0", padding: 0, borderTop: "var(--border-width) solid var(--border-default)" }}>
+            {addresses.map((address, index) => {
+              let kind = "";
+              try {
+                kind = typed_address_text[read_typed_address(address).kind];
+              } catch {
+                kind = "Not an address";
+              }
+              return (
+                <li key={address} className="setting-row" style={two_columns}>
+                  <span className="setting-text">
+                    <span className="setting-label" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-3)" }}>
+                      <span style={rank_style} aria-label={`${ordinal(index + 1)} address`}>{index + 1}</span>
+                      <span className="path" style={{ fontFamily: "var(--font-family-monospace)", overflowWrap: "normal" }}>{breakable(address)}</span>
+                      {reached_rank === index && peer.address_list?.[index] === address && <Badge tone="good">Reached last</Badge>}
+                    </span>
+                    <span className="setting-hint">{kind}</span>
+                  </span>
+                  <RowActions index={index} count={addresses.length} on_move={move} on_remove={() => set_addresses(addresses.filter((each) => each !== address))} remove_label={`Remove ${address}`} />
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      <div className="setting-row" style={{ gridTemplateColumns: "minmax(0, 1fr)", alignItems: "start" }}>
+        <span className="setting-text">
+          <label className="setting-label" htmlFor={id}>Add an address</label>
+          <span className="setting-hint">An IP address, a name such as host.example.org:23928, or a libp2p address. Without a port, this app's sync port is used.</span>
+        </span>
+        <span style={{ display: "grid", gap: "var(--space-2)" }}>
+          <span style={{ display: "flex", gap: "var(--space-3)", minWidth: 0 }}>
+            <input id={id} type="text" spellCheck={false} autoCapitalize="none" placeholder="192.168.1.20" value={typed} aria-invalid={problem ? true : undefined}
+              style={{ flex: "1 1 auto", minWidth: 0, ...(problem ? { borderColor: "var(--status-danger)", boxShadow: "0 0 0 1px var(--status-danger)" } : {}) }}
+              onChange={(event) => (set_typed(event.currentTarget.value), set_problem(""))}
+              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); add(); } }} />
+            <button type="button" style={{ flex: "none" }} disabled={typed.trim() === ""} onClick={add}>Add</button>
+          </span>
+          {problem && <span className="field-error tone-bad small" role="alert">{problem}</span>}
+        </span>
+      </div>
+      <SettingRow label={automatic_label} hint={addresses.length === 0 ? "Looks for it on this network, and asks your other devices where they last reached it." : "Tried after the addresses above: looks for it on this network, and asks your other devices."} as_label class_name="device-automatic">
+        <Switch label={automatic_label} checked={automatic} on_change={set_automatic} />
+      </SettingRow>
+    </Dialog>
   );
 }
 

@@ -8,7 +8,7 @@ import type { PeerListening, PeerListeningClient, PeerStatus, SyncDeviceClient, 
 import { SyncCertificatePrompt } from "../src/web/react/certificates.tsx";
 import { Dialogs } from "../src/web/react/dialog.tsx";
 import { ContextMenus } from "../src/web/react/menus.tsx";
-import { PeerListeningSettings, reached_text, SyncButton, SyncSettings, synced_ago } from "../src/web/react/sync_settings.tsx";
+import { PeerListeningSettings, reached_detail, reached_text, SyncButton, SyncSettings, synced_ago } from "../src/web/react/sync_settings.tsx";
 import { Toasts } from "../src/web/react/toasts.tsx";
 
 afterEach(cleanup);
@@ -36,6 +36,7 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     rename_device: async () => status(),
     invite_device: async () => status(),
     answer_invite: async () => status(),
+    set_device_addresses: async () => status(),
     ...overrides,
   };
 }
@@ -318,4 +319,37 @@ test("turns letting other devices connect on, shows where they reach it, moves t
   fireEvent.blur(screen.getByRole("spinbutton"));
   await waitFor(() => screen.getByText("Other devices cannot connect: permission denied"));
   expect(calls).toEqual([[true, 23928], [true, 80]]);
+});
+
+test("says which of a device's addresses reached it, or that none did", () => {
+  const server: PeerStatus = { ...desktop, name: "Home server", address_list: ["192.168.1.10", "home.example.org"], reached: { address: "/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ", rank: 0 } };
+  expect(reached_detail(server, [server])).toBe("192.168.1.10 · 1st address");
+  expect(reached_detail({ ...server, reached: { address: "/dns/home.example.org/tcp/23928/p2p/12D3KooWServ", rank: 1 } }, [server])).toBe("home.example.org · 2nd address");
+  expect(reached_detail({ ...server, address_list: [], reached: { address: "/ip4/192.168.1.23/tcp/23928/p2p/12D3KooWServ", rank: null } }, [server])).toBe("192.168.1.23 · found automatically");
+  expect(reached_detail({ ...server, state: "offline" }, [server])).toBe("Couldn't reach any of its 2 addresses");
+});
+
+test("edits a device's addresses from its ⋯ menu: adds, refuses a bad one, reorders, removes and turns finding it off", async () => {
+  const server: PeerStatus = { ...desktop, name: "Home server", kind: "always_on", address_list: ["192.168.1.10"], find_automatically: true, reached: { address: "/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ", rank: 0 } };
+  const saved: [string, string[], boolean][] = [];
+  const device = device_with(() => ({ ...off, state: "idle", peers: [server] }), { set_device_addresses: async (id, addresses, automatic) => (saved.push([id, addresses, automatic]), { ...off, state: "idle", peers: [server] }) });
+  render(<><SyncSettings device={device} /><Dialogs /><ContextMenus /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "More for Home server" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
+  await screen.findByText("Addresses");
+  screen.getByText("Reached last");
+  screen.getByText("IP address, on this app's sync port");
+  const field = screen.getByLabelText("Add an address");
+  fireEvent.change(field, { target: { value: "192.168.1.300" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  screen.getByText("192.168.1.300 isn't an IP address: each of its four numbers goes up to 255.");
+  fireEvent.change(field, { target: { value: "home.example.org:23928" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  screen.getByText("Name and port");
+  fireEvent.click(screen.getAllByRole("button", { name: "Move up" })[1]!);
+  fireEvent.click(screen.getByRole("button", { name: "Remove 192.168.1.10" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Also find it automatically" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saved).toEqual([[desktop.device, ["home.example.org:23928"], false]]));
 });
