@@ -78,6 +78,13 @@ export interface TableGrid<Row> {
   on_open?: (row: Row) => void;
   // The buttons in a tile's corner, such as a menu; the actions column's buttons when not given.
   actions?: (row: Row) => ReactNode;
+  // Text over the picture's corner, such as a video's length; a faded tile, such as a video already watched; a line
+  // after the values, such as how far in a video was left; and what comes before the picture, such as a place in a
+  // playlist, handed the row's place among the tiles shown.
+  corner?: (row: Row) => ReactNode;
+  dimmed?: (row: Row) => boolean;
+  below?: (row: Row) => ReactNode;
+  lead?: (row: Row, index: number) => ReactNode;
   size?: MediaGridSize;
   // Whether each value under the tile's title starts with its column's name, "Equipment Barbell", or shows alone, until
   // the user ticks Show labels in the Columns menu; either way they run on one after another, parted by a dot, over two
@@ -1398,7 +1405,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   );
 
   // Each row as a tile: the first shown column's cell is its title and the others' its lines, under the group headings.
-  function tile(row: Row, key: string): ReactNode {
+  function tile(row: Row, key: string, index: number): ReactNode {
     const [first, ...rest] = shown.filter((column) => column_id(column) !== "actions");
     const actions_cell = shown.find((column) => column_id(column) === "actions");
     const filled = (column: TableColumn<Row>) => column.tile !== false && (column.text ? column.text(row) !== "" : true);
@@ -1418,7 +1425,10 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         href={grid?.href?.(row) ?? "#"}
         on_open={grid?.on_open ? () => grid.on_open!(row) : undefined}
         image={grid?.image?.(row)}
-        lines={facts.length ? [<span className="media-facts">{facts}</span>] : []}
+        lines={[...(facts.length ? [<span className="media-facts">{facts}</span>] : []), grid?.below?.(row)]}
+        corner={grid?.corner?.(row)}
+        dimmed={grid?.dimmed?.(row) ?? false}
+        {...(grid?.lead ? { lead: grid.lead(row, index) } : {})}
         actions={grid?.actions ? grid.actions(row) : actions_cell?.cell(row)}
       />
     );
@@ -1426,11 +1436,12 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   function grid_sections(): ReactNode {
     const sections: { group?: RowGroup<Row>; tiles: ReactNode[] }[] = [];
+    let shown_tiles = 0;
     for (const line of lines) {
       if (line.kind === "group") sections.push({ group: line.group, tiles: [] });
       else if (line.row.depth === 0) {
         if (sections.length === 0) sections.push({ tiles: [] });
-        sections.at(-1)!.tiles.push(tile(line.row.original, line.key));
+        sections.at(-1)!.tiles.push(tile(line.row.original, line.key, shown_tiles++));
       }
     }
     return sections.map((section, index) => section.group

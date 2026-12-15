@@ -158,7 +158,7 @@ export interface LookupField<R, Result = unknown> extends FieldBase<R> {
 // record as their second argument, such as the units a food defines for a portion's Measured in.
 export type ColumnSpec<Row> =
   | ((Omit<TextField<Row>, "hint" | "hidden"> | Omit<DateField<Row>, "hint" | "hidden"> | Omit<NumberSpec<Row>, "hint" | "hidden"> | Omit<ChoiceField<Row>, "hint" | "hidden"> | Omit<SwitchSpec<Row>, "hint" | "hidden">) & { id?: string; width?: number; card_label?: false; align?: "left" | "right" })
-  | { kind: "computed"; id?: string; label: string; text: (row: Row) => string; width?: number; card_label?: false; align?: "left" | "right" };
+  | { kind: "computed"; id?: string; label: string; text: (row: Row) => string; width?: number; card_label?: false; align?: "left" | "right"; tree_paths?: (row: Row) => string[][] };
 
 // The record's list of sub-rows as a form table: + adds one, × removes one, grips move them. A row too rich for a line
 // opens row_form in a dialog from its Edit button, and + opens it for a new one.
@@ -647,6 +647,7 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
           width: column.width,
           card_label: column.card_label,
           align: column.align,
+          ...(column.kind === "computed" && column.tree_paths ? { tree_paths: column.tree_paths } : {}),
           cell,
           text,
           sort: (row) => {

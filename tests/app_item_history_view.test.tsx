@@ -38,6 +38,14 @@ function page_with_history() {
 // ============================================================================
 
 describe("history on the page", () => {
+  it("titles the page History, or the app's own name for it", async () => {
+    page_with_history();
+    const { rerender } = render(<HistoryView />);
+    expect(await screen.findByRole("heading", { name: "History" })).toBeTruthy();
+    rerender(<HistoryView title="Playlist history" />);
+    expect(screen.getByRole("heading", { name: "Playlist history" })).toBeTruthy();
+  });
+
   it("lists the latest changes and brings a deleted item back after asking", async () => {
     const calls = page_with_history();
     render(<><HistoryView subtitle="Every recipe's changes." /><Dialogs /><Toasts /></>);

@@ -814,6 +814,15 @@ describe("the grid view", () => {
     expect(line()).toBe("2");
   });
 
+  it("passes a tile its corner, fading, line below and lead", () => {
+    render(<DataTable caption="Tasks" columns={columns.slice(0, 1)} rows={tasks} remember={false} grid={{ view: "grid", corner: (task) => `${task.id}!`, dimmed: (task) => task.id === "a", below: (task) => <progress aria-label={`${task.title} progress`} />, lead: (_task, index) => index + 1 }} />);
+    const tiles = screen.getAllByRole("listitem");
+    expect(tiles.map((tile) => tile.querySelector(".media-corner")!.textContent)).toEqual(["b!", "a!", "c!"]);
+    expect(tiles.map((tile) => tile.querySelector(".media-lead")!.textContent)).toEqual(["1", "2", "3"]);
+    expect(tiles[1]!.className).toContain("media-dimmed");
+    expect(within(tiles[0]!).getByRole("progressbar", { name: "Bake progress" })).toBeTruthy();
+  });
+
   it("puts the tiles under the Group headings", () => {
     render(<DataTable caption="Tasks" columns={columns} rows={tasks} remember={false} group_by="size" grid={{ view: "grid" }} />);
     expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["22", "None1"]);
