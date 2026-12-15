@@ -10,6 +10,7 @@ import { browser_storage, read_pref, write_pref } from "../prefs.ts";
 import { clamp_width, column_id, compare_values, move_column, ordered_columns, sort_after_click, sorting_list, type Sorting, type SortValue } from "../tables.ts";
 import { placement_at, type DropPlacement } from "../tree.ts";
 import { virtual_window } from "../virtual.ts";
+import { use_reveal } from "./reveal.ts";
 import { SearchBox, Segmented } from "./controls.tsx";
 import { CloseIcon, DeleteIcon, DragIcon, Icon } from "./icons.tsx";
 import { Section } from "./layout.tsx";
@@ -129,6 +130,9 @@ export interface DataTableProps<Row> {
   // remembers without app code; false keeps nothing, for a table whose layout the app sets each time, with a comment saying why.
   remember?: string | false;
   virtual?: TableVirtual;
+  // Draws the rows or tiles a page at a time, the next page as the end nears, while search, filters, sorting and
+  // grouping still cover every row; a remembered table also returns to where the reader was in the tab's session.
+  lazy?: boolean;
   // Lets the last column on show take the room the others' fixed widths leave.
   fill_last_column?: boolean;
   // Classes added to the .table-wrap, such as Halon's scroll or sticky-head.
@@ -535,7 +539,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   // The sorting, filters, grouping and hidden columns the table keeps itself while the app leaves them to it.
   const sorts_itself = !manual && !props.on_sort && !props.on_sorting_change;
-  const remembered = use_remembered_layout(props.remember === false || form ? null : props.remember ?? caption ?? null);
+  const remember_name = props.remember === false || form ? null : props.remember ?? caption ?? null;
+  const remembered = use_remembered_layout(remember_name);
   const [own_sorting, set_own_sorting] = useState<Sorting[]>(() => remembered.saved.sorting ?? sorting_list(props.sorting));
   const [own_filters, set_own_filters] = useState<Record<string, string>>({});
   const [own_search, set_own_search] = useState("");
@@ -1139,6 +1144,13 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const folds_itself = !groups && Boolean(own_groups?.some((group) => group.depth !== undefined));
   const folded_set = folds_itself ? new Set(own_folded) : collapsed_group_set;
   const lines = shown_groups ? grouped_lines(shown_groups, folded_set) : table.getRowModel().rows.map(row_line);
+  const lazy = Boolean(props.lazy) && !props.virtual && !form;
+  const scroll_key = lazy && remember_name ? `x-app.table-scroll.${remember_name}` : null;
+  const saved_scroll = useMemo(() => read_scroll(scroll_key), [scroll_key]);
+  const reveal = use_reveal(lazy_page, saved_scroll ? { initial_count: saved_scroll.count } : {});
+  const shown_lines = lazy ? lines.slice(0, reveal.shown_count) : lines;
+  const lazy_box = useRef<HTMLSpanElement>(null);
+  use_scroll_memory(scroll_key, lazy_box, saved_scroll, reveal.shown_count, lines.length > 0);
   const visible_row_keys = useMemo(() => lines.flatMap((line) => (line.kind === "row" ? [line.key] : [])), [lines]);
   const all_selected = has_selection && visible_row_keys.length > 0 && visible_row_keys.every((key) => selected_set.has(key));
   const some_selected = has_selection && !all_selected && visible_row_keys.some((key) => selected_set.has(key));
@@ -1331,7 +1343,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     );
   }
 
-  const drawn = windowed ? lines.slice(windowed.start, windowed.end) : lines;
+  const drawn = windowed ? lines.slice(windowed.start, windowed.end) : shown_lines;
   const fills_by_fixed = fill_last && shown.slice(0, -1).every((column) => width_of(column) !== undefined);
 
   const filtered_column = open_filter ? by_id.get(open_filter.id) : undefined;
@@ -1440,7 +1452,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     interface Part { group?: RowGroup<Row>; tiles: ReactNode[] }
     const cards: { group?: RowGroup<Row>; parts: Part[] }[] = [];
     let shown_tiles = 0;
-    for (const line of lines) {
+    for (const line of shown_lines) {
       if (line.kind === "group") {
         if (line.group.depth && cards.length > 0) cards.at(-1)!.parts.push({ group: line.group, tiles: [] });
         else cards.push({ group: line.group, parts: [{ tiles: [] }] });
@@ -1475,7 +1487,9 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       : <MediaGrid key={index} label={caption} size={grid?.size}>{card.parts[0]!.tiles}</MediaGrid>);
   }
 
-  const body = shown_view === "grid" ? <div className={cx("stack", props.wrap_class)}>{grid_sections()}</div> : table_wrap;
+  const more = shown_lines.length < lines.length ? <div ref={reveal.more_ref} className="table-more" aria-hidden="true" /> : null;
+  const lazy_end = lazy ? <>{more}<span ref={lazy_box} hidden /></> : null;
+  const body = shown_view === "grid" ? <div className={cx("stack", props.wrap_class)}>{grid_sections()}{lazy_end}</div> : lazy_end ? <>{table_wrap}{lazy_end}</> : table_wrap;
 
   return (
     <>
@@ -1664,4 +1678,64 @@ export function Pager({ page, has_more, go }: { page: number; has_more: boolean;
       <button disabled={!has_more} onClick={() => go(page + 1)}>Older →</button>
     </nav>
   );
+}
+
+// ── Lazy drawing and the scroll kept for the tab ─────────────────────────────
+
+// How many lines a lazy table draws at a time, about two screenfuls of rows.
+const lazy_page = 60;
+
+interface SavedScroll { top: number; count: number }
+
+function read_scroll(key: string | null): SavedScroll | null {
+  if (!key || typeof sessionStorage === "undefined") return null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? "null") as SavedScroll | null;
+    return saved && typeof saved.top === "number" && typeof saved.count === "number" ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+// The nearest box that scrolls the table, or the page.
+function scroller_of(element: HTMLElement | null): HTMLElement {
+  for (let at = element?.parentElement ?? null; at; at = at.parentElement) {
+    const overflow = getComputedStyle(at).overflowY;
+    if ((overflow === "auto" || overflow === "scroll") && at.scrollHeight > at.clientHeight) return at;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+}
+
+// Keeps where the reader was in the tab's session, with how many lines were drawn, and goes back there once the rows
+// have come.
+function use_scroll_memory(key: string | null, box: RefObject<HTMLElement | null>, saved: SavedScroll | null, count: number, has_rows: boolean): void {
+  const restored = useRef(false);
+  const count_now = useRef(count);
+  count_now.current = count;
+  useLayoutEffect(() => {
+    if (!key || restored.current || !has_rows) return;
+    restored.current = true;
+    if (saved) scroller_of(box.current).scrollTop = saved.top;
+  }, [key, has_rows]);
+  useEffect(() => {
+    if (!key) return;
+    const scroller = scroller_of(box.current);
+    const target: HTMLElement | Window = scroller === document.scrollingElement ? window : scroller;
+    let frame = 0;
+    const save = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        try {
+          sessionStorage.setItem(key, JSON.stringify({ top: scroller.scrollTop, count: count_now.current }));
+        } catch {
+          // A tab that cannot store keeps no place.
+        }
+      });
+    };
+    target.addEventListener("scroll", save, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      target.removeEventListener("scroll", save);
+    };
+  }, [key]);
 }

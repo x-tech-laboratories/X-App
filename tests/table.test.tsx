@@ -3,7 +3,7 @@ import "../src/web/react/test_stubs.ts";
 
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DataTable, use_table_layout, type RowGroup, type Sorting, type TableColumn, type TableLayoutValue } from "../src/web/react/table.tsx";
 import { move_column, ordered_columns, sort_after_click, sorted_rows, sorted_tree, type SortableColumn } from "../src/web/tables.ts";
@@ -1127,5 +1127,43 @@ describe("remembered layout", () => {
 
     expect(on_sorting_change).toHaveBeenCalledWith([{ key: "Title", descending: false }]);
     expect(localStorage.getItem("x-app.table.Chores")).toBeNull();
+  });
+});
+
+describe("lazy", () => {
+  interface Item { id: number; name: string }
+  const many: Item[] = Array.from({ length: 150 }, (_, index) => ({ id: index, name: `Item ${index + 1}` }));
+  const item_columns: TableColumn<Item>[] = [{ label: "Name", cell: (item) => item.name, text: (item) => item.name }];
+  let reveal_more: () => void = () => {};
+  beforeEach(() => {
+    sessionStorage.clear();
+    globalThis.IntersectionObserver = class {
+      constructor(callback: IntersectionObserverCallback) {
+        reveal_more = () => act(() => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver;
+  });
+
+  it("draws rows a page at a time in both views while search still covers every row", () => {
+    const { container } = render(<DataTable caption="Items" columns={item_columns} rows={many} row_key={(item) => item.id} remember={false} lazy search grid={{}} />);
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(60);
+    reveal_more();
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(120);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
+    expect(container.querySelectorAll(".media-tile")).toHaveLength(120);
+
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Item 150" } });
+    return waitFor(() => expect([...container.querySelectorAll(".media-tile")].map((tile) => tile.textContent)).toEqual([expect.stringContaining("Item 150")]));
+  });
+
+  it("returns to the place kept for the tab under its remember name, with as many rows drawn", () => {
+    sessionStorage.setItem("x-app.table-scroll.items", JSON.stringify({ top: 900, count: 120 }));
+    const { container } = render(<DataTable columns={item_columns} rows={many} row_key={(item) => item.id} remember="items" lazy />);
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(120);
+    expect(document.documentElement.scrollTop).toBe(900);
   });
 });
