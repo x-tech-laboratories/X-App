@@ -12,7 +12,7 @@ import { placement_at, type DropPlacement } from "../tree.ts";
 import { virtual_window } from "../virtual.ts";
 import { use_reveal } from "./reveal.ts";
 import { SearchBox, Segmented } from "./controls.tsx";
-import { CloseIcon, DeleteIcon, DragIcon, Icon } from "./icons.tsx";
+import { CloseIcon, DeleteIcon, DragIcon, FoldIcon, Icon } from "./icons.tsx";
 import { Section } from "./layout.tsx";
 import { Avatar, Cover, MediaGrid, MediaTile, type MediaGridSize } from "./media.tsx";
 import { ContextMenu, Popover } from "./menus.tsx";
@@ -462,7 +462,7 @@ function TableRowView<Row>(props: TableRowProps<Row>) {
               {grip_button}
               {count > 0 ? (
                 <button type="button" className="icon tree-toggle" aria-expanded={props.open} aria-label={props.open ? "Collapse" : "Expand"} onClick={(event) => { event.stopPropagation(); events.current.toggle(id, props.open); }}>
-                  {props.open ? "▾" : "▸"}
+                  <FoldIcon open={props.open} />
                 </button>
               ) : <span className="tree-spacer" />}
               {column.cell(original)}
@@ -1352,7 +1352,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
               aria-label={is_collapsed ? "Expand" : "Collapse"}
               onClick={() => toggle_group(group.key)}
             >
-              {is_collapsed ? "▸" : "▾"}
+              <FoldIcon open={!is_collapsed} />
             </button>
           )}
           {group.label}
@@ -1592,7 +1592,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       const fold = fold_of(group);
       return (
         <div className="panel-head" style={{ borderTop: "var(--border-width) solid var(--border-default)", paddingTop: "var(--space-4)", paddingInlineStart: `${(group.depth! - 1) * 1.5}em`, justifyContent: "flex-start" }}>
-          {fold && <button type="button" className="tree-toggle" aria-expanded={fold.open} aria-label={fold.open ? "Fold" : "Open"} onClick={fold.on_toggle}>{fold.open ? "▾" : "▸"}</button>}
+          {fold && <button type="button" className="tree-toggle" aria-expanded={fold.open} aria-label={fold.open ? "Fold" : "Open"} onClick={fold.on_toggle}><FoldIcon open={fold.open} /></button>}
           <h4>{group.label}</h4>
         </div>
       );

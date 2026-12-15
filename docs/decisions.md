@@ -514,3 +514,9 @@ A menu item that ticks on and off, such as a group a channel is in or a column i
 its words, ticked or not, so what is picked shows at once and the menu says several may be picked. A `MenuButton` can
 show words and a caret in place of its ⋮, for a picker such as a channel's groups. The user's choice, 2026-12-15, over
 a tick beside picked items only.
+
+## Every fold is a chevron
+
+Everything that folds (cards, trees, sidebars, table rows and group headings, grid group cards) shows a chevron, pointing
+down while open and right while folded, drawn by `FoldIcon` from the icon set X-App already uses, in place of the ▸/▾
+triangles. A menu button's caret is a different control and stays. The user's choice, 2026-12-15.

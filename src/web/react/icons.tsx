@@ -140,3 +140,8 @@ export const SunIcon = material("light_mode");
 export const MoonIcon = material("dark_mode");
 export const SystemThemeIcon = material("desktop_windows");
 export const StreakIcon = material("local_fire_department");
+
+// The chevron on everything that folds: pointing down while open, right while folded.
+export function FoldIcon({ open }: { open: boolean }) {
+  return <Icon icon={open ? ChevronDownIcon : ChevronRightIcon} />;
+}
