@@ -47,7 +47,8 @@ import { file_sync_storage } from "../sync_file_storage.ts";
 import { read_server_theme, type ServerTheme } from "../web/theme.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
 import { announce_server, sign_in_address_of } from "../sync_peer_discovery.ts";
-import { data_change_of, type DataChange } from "../sync_protocol.ts";
+import { data_change_of, type DataChange, type PeerListeningMethods } from "../sync_protocol.ts";
+import { keep_listening_for_peers, type PeerListeningControl } from "../sync_peer_listening.ts";
 import { route_of, type App, type HostKind } from "./define.ts";
 import { call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
 import { notice_event, notice_withdrawn_event, type AppNotice } from "./protocol.ts";
@@ -239,6 +240,8 @@ export interface ServerOptions {
   // The server's copy as a sync peer, which other devices pair with and send their sealed changes to; a daemon other
   // devices connect to leaves it out, as sync listens apart.
   sync?: SyncPeer;
+  // "Let other devices connect" and its port, which the owner may change from the web UI.
+  peer_listening?: PeerListeningMethods;
   // Every page's event stream, also told when another device's changes arrived.
   changes: EventStream;
   // The server's own backups.
@@ -389,6 +392,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
         register_sync_peer_routes(api, options.sync);
         register_call_table(api, "/sync", sync_device_methods(options.sync), { is_read_only: app.is_read_only });
       }
+      if (options.peer_listening) register_call_table(api, "/peer_listening", options.peer_listening, { is_read_only: app.is_read_only });
     },
     { prefix: "/api" },
   );
@@ -409,6 +413,9 @@ interface ServerConfig {
   plugins_folder?: string;
   // Where other devices reach this server's sync, such as "https://budget.example.org/api/"; none unless set.
   sync_address?: string;
+  // The port this daemon's libp2p node listens on for other devices, TCP and UDP; the app's sync port unless set, or
+  // <PREFIX>_PEER_PORT.
+  sync_port?: number;
   // Whether a server with a sync_address announces itself on the local network, so devices there offer it at sign-in.
   announce_on_network?: boolean;
   // How long a session lasts unticked and with "Keep me signed in", in seconds.
@@ -521,7 +528,14 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   // The app's synced files, such as covers, kept beside the data.
   const files = app.synced_files ? folder_file_store(join(dirname(database_path), app.synced_files.folder)) : null;
 
-  const sync = app.sync === false ? null : create_sync_peer({
+  // A headless daemon is one more peer, its libp2p node listening for the app's other devices as a desktop's does.
+  const env_port = Number((options.env ?? process.env)[`${app.env_prefix}_PEER_PORT`] ?? NaN);
+  const listening: PeerListeningControl | null = app.sync === false ? null : keep_listening_for_peers({
+    peer: (): SyncPeer => sync!, app: app.id, file: join(dirname(database_path), "sync-listening.json"),
+    default_port: config.sync_port ?? (Number.isInteger(env_port) ? env_port : app.ports.peer),
+  });
+
+  const sync: SyncPeer | null = app.sync === false ? null : create_sync_peer({
     app: app.id,
     require_peer_schema: app.require_peer_schema === true,
     engine: app.sync_engine,
@@ -529,7 +543,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     storage: file_sync_storage({ file: join(dirname(database_path), "sync-peers.json"), back_up_before_replace: opened.back_up }),
     ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} server on ${hostname()}`,
-    addresses: () => (config.sync_address ? [config.sync_address] : []),
+    addresses: () => [...(listening?.addresses() ?? []), ...(config.sync_address ? [config.sync_address] : [])],
+    peer_fetch: (address, path, init) => listening!.fetch(address, path, init),
     on_remote_change: () => {
       changes.announce_change();
       services.after_remote_change?.();
@@ -539,6 +554,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const server = await build_server(app, {
     database: opened.database, accounts, web_folder: server_config.web_folder, changes, backup_methods: opened.backup_methods, services: () => services,
     ...(sync ? { sync } : {}),
+    ...(listening ? { peer_listening: listening.methods } : {}),
     ...(options.routes ? { routes: options.routes } : {}),
     ...(oidc_settings ? { oidc: new OidcClient(oidc_settings) } : {}),
     password_sign_in,
@@ -552,6 +568,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   });
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
+  await listening?.start();
   sync?.start();
   const announcement = sync && config.sync_address && config.announce_on_network !== false
     ? (options.announce ?? announce_server)({ app: app.id, name: `${app.name} server on ${hostname()}`, address: sign_in_address_of(config.sync_address), port: server_config.port })
@@ -603,6 +620,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
       stop_watching();
       announcement?.stop();
       sync?.stop();
+      await listening?.stop();
       sides.close_all();
       opened.close();
       accounts_database.close();

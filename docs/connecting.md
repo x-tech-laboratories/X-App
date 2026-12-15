@@ -120,7 +120,9 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   can be punched (DCUtR), and UPnP opens a router port where the router allows it. Every stream is Noise-encrypted end to
   end and every call inside is sealed with the device keys, so a relay reads nothing.
 - **Port.** Each app's sync port is from 10000 to 32767 (`sync_port_range`), changed in Settings or by
-  `<PREFIX>_PEER_PORT`; the computer's firewall must let TCP and UDP in on it.
+  `<PREFIX>_PEER_PORT`; the computer's firewall must let TCP and UDP in on it. A headless daemon (the NixOS service)
+  runs the same node: its port is `sync_port` in its config or the module's `syncPort`, which `openFirewall` opens on
+  TCP and UDP. It is one more peer, as a Syncthing install on a home server is.
 - **Protocol.** The same sealed calls as before (`GET sync/peer/hello`, `POST sync/peer`), each a stream on
   `/x-app/<app>/sync/1.0.0` carrying a length-prefixed head and body each way.
 - **Web UIs are separate.** How a UI reaches its daemon (Electron's preload, the phone's bridge, or https to a headless

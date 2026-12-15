@@ -6,7 +6,7 @@
 #     description = "Budgets, monthly transactions and reports, synced through your own server";
 #     module_description = "a web app for budgets and monthly transactions that its devices sync with";
 #     desktop_comment = "Budgets, monthly transactions and reports";
-#     port = 7740; database_file = "budget.db"; sync_example = "https://budget.example.org/api/";
+#     port = 7740; sync_port = 27741; database_file = "budget.db"; sync_example = "https://budget.example.org/api/";
 #   };
 #
 # An app may also give git_dependencies, each lock entry fetched over https, such as
@@ -335,10 +335,17 @@ in
           description = "Announce the server over mDNS on the local network once syncAddress is set, so devices there offer it when signing in.";
         };
 
+        syncPort = mkOption {
+          type = types.nullOr types.port;
+          default = app.sync_port or null;
+          example = 23928;
+          description = "Port this daemon's sync listens on for your other devices: TCP for computers, UDP for phones. Pick one from 10000 to 32767; the app's own sync port unless set.";
+        };
+
         openFirewall = mkOption {
           type = types.bool;
           default = false;
-          description = "Open the port in the firewall.";
+          description = "Open the port in the firewall, and the sync port on TCP and UDP when one is set.";
         };
 
         notifyChannels = mkOption {
@@ -458,6 +465,7 @@ in
             "${app.env_prefix}_HOST" = cfg.host;
             "${app.env_prefix}_PORT" = toString cfg.port;
           }
+          // lib.optionalAttrs (cfg.syncPort != null) { "${app.env_prefix}_PEER_PORT" = toString cfg.syncPort; }
           // lib.optionalAttrs (cfg.adminsFile != null) { "${app.env_prefix}_PASSWORD_HASH_FILE" = "%d/admins"; }
           // lib.optionalAttrs (cfg.oidc.issuer != null) {
             "${app.env_prefix}_OIDC_ISSUER" = cfg.oidc.issuer;
@@ -519,7 +527,8 @@ in
           );
         };
 
-        networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ cfg.port ];
+        networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall ([ cfg.port ] ++ lib.optional (cfg.syncPort != null) cfg.syncPort);
+        networking.firewall.allowedUDPPorts = mkIf (cfg.openFirewall && cfg.syncPort != null) [ cfg.syncPort ];
       };
     };
 
