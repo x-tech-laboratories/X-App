@@ -821,6 +821,36 @@ describe("the grid view", () => {
   });
 });
 
+describe("grouping by a tree column", () => {
+  interface Food { id: string; name: string; places: string[][] }
+  const foods: Food[] = [
+    { id: "c", name: "Chicken", places: [["Protein", "Meat"]] },
+    { id: "e", name: "Eggs", places: [["Protein", "Dairy"], ["Breakfast"]] },
+    { id: "t", name: "Tofu", places: [["Protein"]] },
+    { id: "a", name: "Apple", places: [] },
+  ];
+  const food_columns: TableColumn<Food>[] = [
+    { label: "Name", cell: (food) => food.name, sort: (food) => food.name },
+    { label: "Categories", id: "categories", cell: (food) => food.places.map((path) => path.join(" › ")).join(", "), tree_paths: (food) => food.places },
+  ];
+  const lines = () => [...document.querySelectorAll("tbody tr")].map((row) => row.classList.contains("group-row") ? `# ${row.textContent!.replace(/[▾▸]/g, "")}` : within(row as HTMLElement).getAllByRole("cell")[0]!.textContent);
+
+  it("nests a heading for each level, counting the rows below it, a row under each of its places, and folds a level away", () => {
+    render(<DataTable caption="Foods" columns={food_columns} rows={foods} row_key={(food) => food.id} remember={false} group_by="categories" />);
+    expect(lines()).toEqual(["# Breakfast1", "Eggs", "# Protein3", "Tofu", "# Dairy1", "Eggs", "# Meat1", "Chicken", "# None1", "Apple"]);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Collapse" })[1]!);
+    expect(lines()).toEqual(["# Breakfast1", "Eggs", "# Protein3", "# None1", "Apple"]);
+  });
+
+  it("groups down to a chosen level, such as the top level only", () => {
+    render(<DataTable caption="Foods" columns={food_columns} rows={foods} row_key={(food) => food.id} remember={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Group" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Categories: top level" }));
+    expect(lines()).toEqual(["# Breakfast1", "Eggs", "# Protein3", "Chicken", "Eggs", "Tofu", "# None1", "Apple"]);
+  });
+});
+
 describe("wrap class", () => {
   it("adds the app's classes to the table's wrapper, such as Halon's scroll", () => {
     const { container } = render(<DataTable columns={columns} rows={[]} wrap_class="scroll sticky-head" />);
