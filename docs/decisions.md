@@ -383,3 +383,10 @@ user's choice on X-Budget's transactions, over editing every cell in place.
 
 A page's title has no section name under it ("Workouts" under Exercises). The sidebar already says where the page
 sits. The user's choice, on X-Fitness.
+
+## Pictures are never circles
+
+Avatars, covers, thumbnails and every other picture are rounded rectangles or squares, never circles. An avatar is a
+rounded square, its first letter on a quiet square when it has no picture. Small status dots and colour swatches are not
+pictures and stay round. The user's rule, 2026-12-14 (Halon 0.50.3); `picture_column`'s shapes are `avatar` and
+`thumbnail`.

@@ -29,7 +29,7 @@ export interface SidebarTag {
   name: string;
   color: string | null;
   icon: string | null;
-  // A small round picture in place of the colour dot, such as a channel's avatar; its first letter while it has none.
+  // A small square picture in place of the colour dot, such as a channel's avatar; its first letter while it has none.
   picture?: string | null;
   position: number;
   is_rule?: boolean;

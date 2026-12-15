@@ -1811,13 +1811,13 @@ export interface PictureColumnOptions<Row> {
   id?: string;
   // The row's picture: null when it has none, undefined while it is still being found.
   src: (row: Row) => string | null | undefined;
-  // A round avatar (the name's first letter when there is no picture), or a wide thumbnail.
-  shape?: "round" | "thumbnail";
+  // A square avatar (the name's first letter when there is no picture), or a wide thumbnail. Pictures are never circles.
+  shape?: "avatar" | "thumbnail";
   // The name an avatar takes its letter from.
   name?: (row: Row) => string;
 }
 
-// A small picture in each row: a round avatar such as a channel's, or a thumbnail such as a video's. The grid takes it
+// A small picture in each row: a square avatar such as a channel's, or a thumbnail such as a video's. The grid takes it
 // as each tile's picture unless the grid names its own.
 export function picture_column<Row>({ label, id, src, shape = "thumbnail", name }: PictureColumnOptions<Row>): TableColumn<Row> {
   return {
@@ -1825,10 +1825,10 @@ export function picture_column<Row>({ label, id, src, shape = "thumbnail", name 
     id: id ?? "picture",
     header: <span className="visually-hidden">{label}</span>,
     class: "picture-col",
-    width: shape === "round" ? 40 : 64,
+    width: shape === "avatar" ? 40 : 64,
     min_width: 32,
     card_label: false,
     picture: src,
-    cell: (row) => (shape === "round" ? <Avatar src={src(row)} name={name?.(row) ?? ""} size="small" /> : <Cover src={src(row)} aspect="16 / 9" size="small" />),
+    cell: (row) => (shape === "avatar" ? <Avatar src={src(row)} name={name?.(row) ?? ""} size="small" /> : <Cover src={src(row)} aspect="16 / 9" size="small" />),
   };
 }

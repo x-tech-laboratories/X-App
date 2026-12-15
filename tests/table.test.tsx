@@ -1205,7 +1205,7 @@ describe("picture columns", () => {
   interface Channel { id: string; name: string; avatar: string | null }
   const channels: Channel[] = [{ id: "c1", name: "Cooking", avatar: "data:image/png;base64,AAAA" }, { id: "c2", name: "Tech", avatar: null }];
   const channel_columns: TableColumn<Channel>[] = [
-    picture_column<Channel>({ label: "Avatar", src: (row) => row.avatar, shape: "round", name: (row) => row.name }),
+    picture_column<Channel>({ label: "Avatar", src: (row) => row.avatar, shape: "avatar", name: (row) => row.name }),
     { label: "Name", cell: (row) => row.name },
   ];
 

@@ -15,7 +15,7 @@ interface AvatarProps {
   size?: "small" | "medium" | "large";
 }
 
-// A round picture of a person or channel, or the first letter of its name when there is none.
+// A picture of a person or channel in a rounded square, or the first letter of its name when there is none.
 export function Avatar({ src, name, size = "medium" }: AvatarProps) {
   const avatar_class = `avatar avatar-${size}`;
   if (src) return <img className={avatar_class} src={src} alt="" loading="lazy" />;
