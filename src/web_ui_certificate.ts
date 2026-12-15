@@ -12,8 +12,27 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { hostname, networkInterfaces } from "node:os";
 import { dirname } from "node:path";
 import { webcrypto } from "node:crypto";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
-import * as x509 from "@peculiar/x509";
+import type * as X509 from "@peculiar/x509";
+
+// The certificate library from where js-libp2p's WebRTC transport finds it. Each copy of @peculiar/x509 registers its
+// algorithms in one shared tsyringe container, so when an app's install keeps two copies (one under X-App, one under
+// @libp2p/webrtc) a certificate is built with one copy's classes and written with the other's, and fails with "Cannot get
+// schema for 'AlgorithmIdentifier'". Using the transport's copy keeps it to one. X-App's own copy when that fails.
+let x509_module: Promise<typeof X509> | null = null;
+function load_x509(): Promise<typeof X509> {
+  x509_module ??= (async () => {
+    try {
+      const webrtc = createRequire(import.meta.url).resolve("@libp2p/webrtc");
+      return (await import(pathToFileURL(createRequire(webrtc).resolve("@peculiar/x509")).href)) as typeof X509;
+    } catch {
+      return import("@peculiar/x509");
+    }
+  })();
+  return x509_module;
+}
 
 // ── Certificate ──────────────────────────────────────────────────────────────
 
@@ -46,7 +65,8 @@ export async function make_web_ui_certificate(name: string, names = names_of_thi
   const until = new Date(now);
   until.setFullYear(until.getFullYear() + valid_years);
   const keys = await crypto.subtle.generateKey(signing, true, ["sign", "verify"]);
-  const alt: x509.JsonGeneralNames = [...names.dns.map((value) => ({ type: "dns" as const, value })), ...names.ip.map((value) => ({ type: "ip" as const, value }))];
+  const x509 = await load_x509();
+  const alt: X509.JsonGeneralNames = [...names.dns.map((value) => ({ type: "dns" as const, value })), ...names.ip.map((value) => ({ type: "ip" as const, value }))];
   const made = await x509.X509CertificateGenerator.createSelfSigned(
     { name: [{ CN: [name] }], notBefore: now, notAfter: until, signingAlgorithm: signing, keys, extensions: [new x509.SubjectAlternativeNameExtension(alt)] },
     crypto,
