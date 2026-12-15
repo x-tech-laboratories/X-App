@@ -89,6 +89,8 @@ new device is in.
    started. A device in a group of its own refuses an invite, and the device inviting says to remove its devices on it
    first; two groups that both have devices never merge. An invite runs out after ten minutes like a request, and a
    device takes one invite at a time from the same device, refusing another within a minute.
+   A phone announces nothing, so a daemon lists it among the devices found once the phone has connected to it, at its
+   relayed address through that daemon, until the connection closes; a desktop can then invite a phone too.
 3. **The prompt.** Every linked device that is open hears of the request through the waiting calls it already holds to
    other members, and shows "Pixel wants to link" in its Sync section. Anyone can start from either side.
 4. **The codes.** When a linked device opens the prompt, it sends its own one-time key; the new device then reveals the
