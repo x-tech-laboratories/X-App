@@ -36,6 +36,10 @@ export interface TableColumn<Row> {
   sortable?: boolean;
   // The words the cell shows, which the column's own filter searches and its groups are named by; the cell or sort value when it is text or a number.
   text?: (row: Row) => string;
+  // The row's places in a tree, such as its categories, each the path of names from the top. Group by this column then
+  // gives each level its own heading, nested and folding, and offers grouping down to a chosen level, such as the top
+  // level only; a row with several places shows under each.
+  tree_paths?: (row: Row) => string[][];
   // Set false to leave out the column's own text filter or its Group by choice.
   filterable?: boolean;
   groupable?: boolean;
@@ -89,6 +93,10 @@ export interface RowGroup<Row> {
   label: ReactNode;
   rows: Row[];
   class_name?: string;
+  // A heading's place in a tree of headings: its level from 0 and its parent's key, so it sits indented under its parent
+  // and folds away with it.
+  depth?: number;
+  parent?: string;
 }
 
 // Draws only the rows in view; the table's .table-wrap scrolls, so the app gives it a height.
@@ -525,6 +533,9 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const [own_filters, set_own_filters] = useState<Record<string, string>>({});
   const [own_search, set_own_search] = useState("");
   const [own_group_by, set_own_group_by] = useState<string | null>(() => remembered.saved.group_by !== undefined ? remembered.saved.group_by : props.group_by ?? null);
+  // How many levels of a tree column's grouping show, all of them when null; and the headings the user folded.
+  const [group_levels, set_group_levels] = useState<number | null>(() => remembered.saved.group_levels ?? null);
+  const [own_folded, set_own_folded] = useState<string[]>([]);
   const [group_menu, set_group_menu] = useState<{ x: number; y: number } | null>(null);
   const group_by = groups ? null : props.on_group_by_change ? props.group_by ?? null : own_group_by;
   const [own_hidden, set_own_hidden] = useState<string[]>(() => remembered.saved.hidden_columns ?? props.hidden_columns ?? []);
@@ -772,11 +783,16 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   const group_choices = groups || form ? [] : columns.filter((column) => column.groupable !== false && text_values.get(column_id(column)));
 
-  function choose_group(id: string | null): void {
+  function choose_group(id: string | null, levels: number | null = null): void {
     set_own_group_by(id);
-    if (!props.on_group_by_change) remembered.keep({ group_by: id });
+    set_group_levels(levels);
+    set_own_folded([]);
+    if (!props.on_group_by_change) remembered.keep({ group_by: id, group_levels: levels });
     props.on_group_by_change?.(id);
   }
+
+  // The deepest place a tree column holds, so Group offers each level above it.
+  const tree_depths = useMemo(() => new Map(columns.filter((column) => column.tree_paths).map((column) => [column_id(column), Math.max(0, ...data.flatMap((row) => column.tree_paths!(row).map((path) => path.length)))])), [columns, data]);
 
   function open_group_menu(event: MouseEvent<HTMLElement>): void {
     const button = event.currentTarget.getBoundingClientRect();
@@ -785,12 +801,26 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
 
   const group_items = [
     { label: "None", checked: group_by === null, radio: true, run: () => choose_group(null) },
-    ...group_choices.map((column) => ({ label: column.label, checked: group_by === column_id(column), radio: true, run: () => choose_group(column_id(column)) })),
+    ...group_choices.flatMap((column) => {
+      const id = column_id(column);
+      const depth = tree_depths.get(id) ?? 0;
+      return [
+        { label: column.label, checked: group_by === id && group_levels === null, radio: true, run: () => choose_group(id) },
+        ...Array.from({ length: Math.max(0, depth - 1) }, (_, index) => index + 1).map((levels) => ({
+          label: `${column.label}: ${levels === 1 ? "top level" : `${levels} levels`}`,
+          checked: group_by === id && group_levels === levels,
+          radio: true,
+          run: () => choose_group(id, levels),
+        })),
+      ];
+    }),
   ];
 
   // The rows under a heading for each of the grouping column's words, the headings in the column's order and empty words last.
   const own_groups = useMemo((): RowGroup<Row>[] | undefined => {
     const text = group_by === null ? undefined : text_values.get(group_by);
+    const tree = group_by === null ? undefined : by_id.get(group_by)?.tree_paths;
+    if (!groups && tree) return tree_groups(data, tree, group_levels, sorting.find((key) => key.key === group_by)?.descending ?? false);
     if (groups || group_by === null || !text) return undefined;
     const by_words = new Map<string, Row[]>();
     for (const row of data) {
@@ -805,7 +835,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       .map(([words, members]) => ({ words, members, order: words === "" ? null : value ? value(members[0]!) : words }))
       .sort((first, second) => compare_values(first.order, second.order, down))
       .map(({ words, members }) => ({ key: words, label: <>{words === "" ? "None" : words}<span className="group-count">{members.length}</span></>, rows: members }));
-  }, [groups, group_by, text_values, sort_values, data, sorting.map((key) => `${key.key} ${key.descending}`).join("\n")]);
+  }, [groups, group_by, group_levels, by_id, text_values, sort_values, data, sorting.map((key) => `${key.key} ${key.descending}`).join("\n")]);
 
   // ── Hiding ──
 
@@ -1068,26 +1098,40 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const row_line = (row: TanstackRow<Features, Row>): Line<Row> => ({ kind: "row", row, key: row_key ? String(row_key(row.original)) : row.id });
   const collapsed_group_set = useMemo(() => (props.collapsed_groups ? new Set(props.collapsed_groups) : null), [props.collapsed_groups]);
 
-  // Each group's heading and then its rows, which keep the order of the sorted whole, so each group is sorted on its own.
-  function grouped_lines(groups: RowGroup<Row>[]): Line<Row>[] {
-    const group_of = new Map<Row, number>();
-    groups.forEach((group, index) => group.rows.forEach((row) => { if (!group_of.has(row)) group_of.set(row, index); }));
-    const rows_by_group = groups.map((): TanstackRow<Features, Row>[] => []);
-    let current = 0;
+  // Each group's heading and then its rows, which keep the order of the sorted whole, so each group is sorted on its own;
+  // a row in several groups shows under each. A folded heading hides its rows and the headings nested under it.
+  function grouped_lines(groups: RowGroup<Row>[], folded: Set<string> | null): Line<Row>[] {
+    const blocks = new Map<Row, TanstackRow<Features, Row>[]>();
+    const order = new Map<Row, number>();
+    let current: TanstackRow<Features, Row>[] = [];
     for (const row of table.getRowModel().rows) {
-      if (row.depth === 0) current = group_of.get(row.original) ?? current;
-      rows_by_group[current]!.push(row);
+      if (row.depth === 0) {
+        current = [];
+        blocks.set(row.original, current);
+        order.set(row.original, order.size);
+      }
+      current.push(row);
     }
-    // A group the filter emptied loses its heading, while one that was empty all along keeps it.
-    return groups.flatMap((group, index) => {
-      if (rows_by_group[index]!.length === 0 && group.rows.length > 0) return [];
-      if (collapsed_group_set?.has(group.key)) return [{ kind: "group" as const, group }];
-      return [{ kind: "group" as const, group }, ...rows_by_group[index]!.map(row_line)];
+    const parent_of = new Map(groups.map((group) => [group.key, group.parent]));
+    const hidden_by_fold = (group: RowGroup<Row>): boolean => {
+      for (let parent = group.parent; parent !== undefined; parent = parent_of.get(parent)) if (folded?.has(parent)) return true;
+      return false;
+    };
+    return groups.flatMap((group) => {
+      if (hidden_by_fold(group)) return [];
+      const members = group.rows.filter((row) => blocks.has(row)).sort((first, second) => order.get(first)! - order.get(second)!);
+      // A group the filter emptied loses its heading, while one that was empty all along keeps it.
+      if (members.length === 0 && group.rows.length > 0) return [];
+      if (folded?.has(group.key)) return [{ kind: "group" as const, group }];
+      return [{ kind: "group" as const, group }, ...members.flatMap((row) => blocks.get(row)!.map(row_line))];
     });
   }
 
   const shown_groups = groups ?? own_groups;
-  const lines = shown_groups ? grouped_lines(shown_groups) : table.getRowModel().rows.map(row_line);
+  // The table folds its own tree headings itself; an app's groups fold as the app says.
+  const folds_itself = !groups && Boolean(own_groups?.some((group) => group.depth !== undefined));
+  const folded_set = folds_itself ? new Set(own_folded) : collapsed_group_set;
+  const lines = shown_groups ? grouped_lines(shown_groups, folded_set) : table.getRowModel().rows.map(row_line);
   const visible_row_keys = useMemo(() => lines.flatMap((line) => (line.kind === "row" ? [line.key] : [])), [lines]);
   const all_selected = has_selection && visible_row_keys.length > 0 && visible_row_keys.every((key) => selected_set.has(key));
   const some_selected = has_selection && !all_selected && visible_row_keys.some((key) => selected_set.has(key));
@@ -1222,6 +1266,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   }
 
   function toggle_group(key: string): void {
+    if (folds_itself) return set_own_folded((current) => (current.includes(key) ? current.filter((each) => each !== key) : [...current, key]));
     const current = props.collapsed_groups ?? [];
     const next = current.includes(key) ? current.filter((each) => each !== key) : [...current, key];
     props.on_collapsed_groups_change?.(next);
@@ -1230,7 +1275,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   function draw_line(line: Line<Row>) {
     if (line.kind === "row") return body_row(line.row, line.key);
     const group = line.group;
-    const is_collapsed = Boolean(collapsed_group_set?.has(group.key));
+    const is_collapsed = Boolean(folded_set?.has(group.key));
     const can_drop_here = Boolean(props.on_group_drop) && (props.can_drop_on_group ? props.can_drop_on_group(group) : row_dragging);
     const class_name = ["group-row", group.class_name, group_drop === group.key && "drop-inside"].filter(Boolean).join(" ");
     return (
@@ -1261,8 +1306,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
             : undefined
         }
       >
-        <th scope="colgroup" colSpan={total_cols}>
-          {props.on_collapsed_groups_change && (
+        <th scope="colgroup" colSpan={total_cols} style={group.depth ? { paddingInlineStart: `calc(var(--space-4) + ${group.depth} * 1.5em)` } : undefined}>
+          {(props.on_collapsed_groups_change || folds_itself) && (
             <button
               type="button"
               className="icon tree-toggle"
@@ -1410,6 +1455,47 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   );
 }
 
+// The headings of a tree column's grouping: one per place, nested under its parent and counting every row below it,
+// down to levels when given; rows with no place go under None at the end.
+function tree_groups<Row>(rows: Row[], paths_of: (row: Row) => string[][], levels: number | null, descending: boolean): RowGroup<Row>[] {
+  interface Node { path: string[]; own: Row[]; all: Set<Row>; children: Map<string, Node> }
+  const node = (path: string[]): Node => ({ path, own: [], all: new Set(), children: new Map() });
+  const root = node([]);
+  const none: Row[] = [];
+  for (const row of rows) {
+    const paths = paths_of(row).map((path) => (levels === null ? path : path.slice(0, levels))).filter((path) => path.length > 0);
+    if (paths.length === 0) none.push(row);
+    for (const path of paths) {
+      let at = root;
+      for (const name of path) {
+        let next = at.children.get(name);
+        if (!next) at.children.set(name, (next = node([...at.path, name])));
+        next.all.add(row);
+        at = next;
+      }
+      if (!at.own.includes(row)) at.own.push(row);
+    }
+  }
+  const key_of = (path: string[]) => path.join("\u0000");
+  const out: RowGroup<Row>[] = [];
+  const walk = (at: Node, depth: number) => {
+    const children = [...at.children.values()].sort((first, second) => compare_values(first.path.at(-1)!, second.path.at(-1)!, descending));
+    for (const child of children) {
+      out.push({
+        key: key_of(child.path),
+        label: <>{child.path.at(-1)}<span className="group-count">{child.all.size}</span></>,
+        rows: child.own,
+        depth,
+        ...(depth > 0 ? { parent: key_of(at.path) } : {}),
+      });
+      walk(child, depth + 1);
+    }
+  };
+  walk(root, 0);
+  if (none.length > 0) out.push({ key: "\u0000none", label: <>None<span className="group-count">{none.length}</span></>, rows: none, depth: 0 });
+  return out;
+}
+
 const view_choices: { value: TableView; label: string }[] = [
   { value: "table", label: "Table" },
   { value: "grid", label: "Grid" },
@@ -1426,6 +1512,7 @@ export interface RememberedLayout {
   group_by?: string | null;
   view?: TableView;
   labels?: boolean;
+  group_levels?: number | null;
 }
 
 const is_strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((each) => typeof each === "string");
@@ -1440,7 +1527,8 @@ export function is_remembered_layout(value: unknown): value is RememberedLayout 
     && (layout.hidden_columns === undefined || is_strings(layout.hidden_columns))
     && (layout.group_by === undefined || layout.group_by === null || typeof layout.group_by === "string")
     && (layout.view === undefined || layout.view === "table" || layout.view === "grid")
-    && (layout.labels === undefined || typeof layout.labels === "boolean");
+    && (layout.labels === undefined || typeof layout.labels === "boolean")
+    && (layout.group_levels === undefined || layout.group_levels === null || typeof layout.group_levels === "number");
 }
 
 // What was kept under the name when the table first drew, and a keep that adds a change to it; nothing is kept without a name.

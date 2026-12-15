@@ -291,6 +291,13 @@ Halon draws the row with `.table-bar` and `.table-bar-end`.
 `.table-block` holds the row and the table with `--space-6` between them, and a page head keeps `--space-6` above what
 follows. The user's choice, 2026-12-14, after the title looked scrunched against the row.
 
+## Grouping by a tree column nests its headings by level
+
+Group by a column whose values sit in a tree, such as categories, gives each level its own heading, indented under its
+parent and folding on its own, with each heading counting every row below it; a row in several places shows under each.
+Group also offers grouping down to a level, such as the top level only (Protein and None, not Meat). The user's choices,
+2026-12-15, after the foods and recipes lost their own category grouping to the table's.
+
 ## A record table shows an empty value as a dash, and deletes with the red bin
 
 A record table's empty cell shows "—", and its row's delete button is the red bin, named Delete, as in every menu. Only a
