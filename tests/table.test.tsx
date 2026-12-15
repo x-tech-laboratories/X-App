@@ -1232,3 +1232,13 @@ describe("the cards view", () => {
     expect(container.querySelector(".media-rows")).toBeNull();
   });
 });
+
+describe("searchable columns", () => {
+  it("keeps the search box out of a column set searchable false", async () => {
+    interface Video { id: string; title: string; note: string }
+    const videos: Video[] = [{ id: "1", title: "Bread", note: "about cats" }, { id: "2", title: "Cats", note: "" }];
+    const { container } = render(<DataTable caption="Videos" columns={[{ label: "Title", cell: (row: Video) => row.title }, { label: "Note", cell: (row: Video) => row.note, searchable: false }]} rows={videos} row_key={(row) => row.id} remember={false} search />);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "cats" } });
+    await waitFor(() => expect([...container.querySelectorAll("tbody tr")].map((row) => row.querySelector("td")!.textContent)).toEqual(["Cats"]));
+  });
+});

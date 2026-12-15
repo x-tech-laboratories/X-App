@@ -43,6 +43,8 @@ export interface TableColumn<Row> {
   tree_paths?: (row: Row) => string[][];
   // Set false to leave out the column's own text filter or its Group by choice.
   filterable?: boolean;
+  // Set false to keep the search box from looking in this column, such as a long description or a count.
+  searchable?: boolean;
   groupable?: boolean;
   class?: string;
   // The width it starts at and the narrowest and widest a drag may make it, in pixels.
@@ -610,11 +612,12 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       return words.trim() && text ? [{ text, words }] : [];
     });
     // The search box's words may each sit in a different column, so a row is searched as all its columns' text.
-    const texts = [...text_values.values()].filter((text): text is (row: Row) => string => text !== undefined);
+    const searched = new Set(columns.filter((column) => column.searchable !== false).map(column_id));
+    const texts = [...text_values.entries()].flatMap(([id, text]) => (text && searched.has(id) ? [text] : []));
     if (own_search.trim()) typed.push({ text: (row: Row) => texts.map((text) => text(row)).join("\n"), words: own_search });
     if (typed.length === 0) return row_passes;
     return (row: Row) => (!row_passes || row_passes(row)) && typed.every(({ text, words }) => holds_words(text(row), words));
-  }, [own_filters, own_search, text_values, row_passes]);
+  }, [own_filters, own_search, text_values, row_passes, columns]);
 
   const { data, children_of } = useMemo(() => {
     if (!passes) return { data: rows, children_of: get_children };
