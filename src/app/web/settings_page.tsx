@@ -89,7 +89,7 @@ export interface AppChrome {
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.
 export interface AppPages {
-  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop">>;
+  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme">>;
   pages: readonly AppPage[];
   general_settings?: (props: PageSettingsProps) => SettingsSection[];
   // Categories of the app's own after General, for settings that belong to no one page, such as an assistant's.
@@ -231,7 +231,7 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
   if (notice_switches) sections.push({ id: "notices", heading: "Notifications", hint: `What this phone tells you of from the ${name} it works on.`, content: <NoticeSwitches app={app} switches={notice_switches} /> });
   if (local_mcp) sections.push({ id: "mcp", heading: "MCP server", hint: `Let AI assistants such as Claude Code reach this computer's ${data_name} without the server.`, content: <LocalMcpSettings device={local_mcp} name={name} /> });
   if (device && (!on_server || is_admin)) {
-    sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
+    sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} link_scheme={app.link_scheme ?? app.id} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
   }
   if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
   sections.push({ id: "settings-file", heading: "Import and export", hint: `Take ${name}'s settings to another device, or bring them back.`, content: <SettingsFile app_id={app.id} secrets={pages.exports_secrets === true} /> });
