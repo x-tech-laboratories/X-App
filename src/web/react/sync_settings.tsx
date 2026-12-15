@@ -296,7 +296,7 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
   }
 
   return (
-    <Dialog title="Link a device" subtitle="Pick one of your devices. Both then show a code to compare." on_close={on_close} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
+    <Dialog title="Link a device" subtitle="Pick one of your devices. Both then show a code to compare." on_close={on_close} form={{ on_submit: () => void ask(address_of(address)), submit_label: "Ask to link", submit_disabled: busy || address.trim() === "" }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
       <h3 className="settings-heading">Found on this network</h3>
       {found.length === 0
         ? <p className="muted">Looking for devices… A device shows here once it runs this app on the same network and lets other devices connect.</p>
@@ -315,16 +315,11 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
           </ul>
         )}
       <FormGroup summary="Enter an address or device ID instead">
-        <form onSubmit={(event) => (event.preventDefault(), void ask(address_of(address)))}>
-          <div className="form-rows">
-            <FormRow label="Address or device ID" id={id} hint="The address the other device shows under Advanced, or the device ID of one found on this network.">
-              <input id={id} type="text" autoCapitalize="none" spellCheck={false} placeholder="/ip4/192.168.1.5/tcp/23928/p2p/12D3KooW…" value={address} onChange={(event) => set_address(event.currentTarget.value)} />
-            </FormRow>
-          </div>
-          <div className="inline-row" style={{ justifyContent: "flex-end" }}>
-            <button type="submit" className="accent solid" disabled={busy || address.trim() === ""}>Ask to link</button>
-          </div>
-        </form>
+        <div className="form-rows">
+          <FormRow label="Address or device ID" id={id} hint="Shown under Advanced on the other device.">
+            <input id={id} type="text" autoCapitalize="none" spellCheck={false} placeholder="/ip4/192.168.1.5/tcp/23928/p2p/12D3KooW…" value={address} onChange={(event) => set_address(event.currentTarget.value)} />
+          </FormRow>
+        </div>
       </FormGroup>
     </Dialog>
   );

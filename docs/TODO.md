@@ -14,6 +14,9 @@ Found when Halon 0.5 and X-Libs 0.11 were compared with the X-Tasks look at 9d52
 
 ## Candidates for the next X-App and Halon round
 
+- For Halon, from the Sync section (`web/react/sync_settings`): a setting row with several controls at its end (on a phone
+  under its text), a marked row inside a card for a request that wants an answer, and a large code of emoji to compare.
+  The section draws these with `.inline-row`, `.picked` and a few inline styles until Halon has rules for them.
 - From CODEX (2026-12-09): `DataTable` layout that also keeps grouping. `use_table_layout`'s `TableLayoutValue` saves
   sorting, column order, widths and hidden columns, but not `group_by` or `collapsed_groups`, so CODEX's Bindings table
   (`src/web/bindings/BindingsTable.tsx`) keeps them beside the layout in its own pref. Also from it: a row tint by tone
