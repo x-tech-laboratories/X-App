@@ -1167,3 +1167,36 @@ describe("lazy", () => {
     expect(document.documentElement.scrollTop).toBe(900);
   });
 });
+
+describe("the keyboard walk of a tree", () => {
+  interface Node { id: string; name: string; children?: Node[] }
+  const tree: Node[] = [
+    { id: "a", name: "Alpha", children: [{ id: "a1", name: "Alpha one" }, { id: "a2", name: "Alpha two" }] },
+    { id: "b", name: "Beta" },
+  ];
+  const node_columns: TableColumn<Node>[] = [{ label: "Name", cell: (node) => node.name }];
+  const names = () => [...document.querySelectorAll("tbody tr")].map((row) => row.textContent!.replace(/[▾▸]/g, "").replace(/\d+$/, "").trim());
+  const focused = () => (document.activeElement as HTMLElement).textContent!.replace(/[▾▸]/g, "").replace(/\d+$/, "").trim();
+
+  it("moves with Up and Down, opens and steps in with Right, and folds and steps out with Left", () => {
+    render(<DataTable columns={node_columns} rows={tree} row_key={(node) => node.id} get_children={(node) => node.children} remember={false} />);
+    const rows = document.querySelectorAll<HTMLElement>("tbody tr");
+    expect(rows[0]!.tabIndex).toBe(0);
+    expect(rows[1]!.tabIndex).toBe(-1);
+    rows[0]!.focus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(names()).toEqual(["Alpha", "Alpha one", "Alpha two", "Beta"]);
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(focused()).toBe("Alpha one");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(focused()).toBe("Alpha two");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(focused()).toBe("Alpha");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(names()).toEqual(["Alpha", "Beta"]);
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(focused()).toBe("Beta");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(focused()).toBe("Alpha");
+  });
+});

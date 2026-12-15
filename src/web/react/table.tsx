@@ -385,6 +385,8 @@ interface TableRowProps<Row> {
   selected: boolean | undefined;
   tab_index: number | undefined;
   keyed: boolean;
+  // The row's place in the table's own keyboard walk, when the table walks its tree itself.
+  nav?: string;
   draggable: boolean;
   // The grip's label, such as "Move tortilla", for a row moved only by its grip.
   grip: string | undefined;
@@ -420,6 +422,7 @@ function TableRowView<Row>(props: TableRowProps<Row>) {
         style={props.style}
         data-row-key={props.keyed || grip !== undefined ? props.row_key : undefined}
         tabIndex={props.tab_index}
+        data-nav={props.nav}
         aria-selected={props.selected}
         draggable={props.draggable || undefined}
         onDragStart={drags ? (event) => events.current.drag_start(original, id, event) : undefined}
@@ -548,6 +551,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   // How many levels of a tree column's grouping show, all of them when null; and the headings the user folded.
   const [group_levels, set_group_levels] = useState<number | null>(() => remembered.saved.group_levels ?? null);
   const [own_folded, set_own_folded] = useState<string[]>([]);
+  const [own_nav, set_own_nav] = useState<string | null>(null);
   const [group_menu, set_group_menu] = useState<{ x: number; y: number } | null>(null);
   const group_by = groups ? null : props.on_group_by_change ? props.group_by ?? null : own_group_by;
   const [own_hidden, set_own_hidden] = useState<string[]>(() => remembered.saved.hidden_columns ?? props.hidden_columns ?? []);
@@ -1097,7 +1101,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
         title={props.row_title?.(original)}
         style={props.row_style?.(original)}
         selected={is_selected}
-        tab_index={keyed ? (props.active_row !== undefined && String(props.active_row) === key ? 0 : -1) : undefined}
+        tab_index={keyed ? (props.active_row !== undefined && String(props.active_row) === key ? 0 : -1) : walks ? nav_tab_index(`r:${row.id}`) : undefined}
+        nav={walks ? `r:${row.id}` : undefined}
         keyed={keyed}
         draggable={Boolean(props.on_row_drag_start) && !grips}
         grip={grips ? `Move ${props.row_label ? props.row_label(original) : "row"}` : undefined}
@@ -1301,6 +1306,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       <tr
         key={`group ${group.key}`}
         className={class_name}
+        data-nav={walks ? `g:${group.key}` : undefined}
+        tabIndex={walks ? nav_tab_index(`g:${group.key}`) : undefined}
         onDragOver={
           props.on_group_drop
             ? (event) => {
@@ -1344,6 +1351,59 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   }
 
   const drawn = windowed ? lines.slice(windowed.start, windowed.end) : shown_lines;
+
+  // ── The table's own keyboard walk ──
+  // A tree or folding groups the app does not drive by keyboard: Up and Down move between rows and headings, Home and
+  // End to the ends, Right opens a row or heading (or steps into it when open), Left folds it (or steps out to its
+  // parent), and Enter folds or opens a heading.
+  const walks = !form && props.on_row_key_down === undefined && (Boolean(props.get_children) || Boolean(props.on_collapsed_groups_change) || folds_itself);
+  const first_line = drawn[0];
+  const first_nav_key = first_line ? (first_line.kind === "row" ? `r:${first_line.row.id}` : `g:${first_line.group.key}`) : null;
+  const nav_tab_index = (nav: string) => (nav === (own_nav ?? first_nav_key) ? 0 : -1);
+
+  function walk_key(event: KeyboardEvent<HTMLTableSectionElement>): void {
+    const here = event.target as HTMLElement;
+    const nav = here.dataset?.nav;
+    if (!nav || here.tagName !== "TR") return;
+    const all = [...event.currentTarget.querySelectorAll<HTMLElement>(":scope > tr[data-nav]")];
+    const index = all.indexOf(here);
+    const go = (target: HTMLElement | undefined) => {
+      if (!target) return;
+      set_own_nav(target.dataset.nav!);
+      target.focus();
+    };
+    const by_nav = (key: string) => all.find((each) => each.dataset.nav === key);
+    const is_row = nav.startsWith("r:");
+    const id = nav.slice(2);
+    const row = is_row ? table.getRowModel().rowsById[id] : undefined;
+    const group = is_row ? undefined : shown_groups?.find((each) => each.key === id);
+    const open = row ? row.getIsExpanded() : group ? !folded_set?.has(group.key) : false;
+    const can_open = row ? row.getCanExpand() : Boolean(group);
+    const handled = () => event.preventDefault();
+    switch (event.key) {
+      case "ArrowDown": handled(); return go(all[index + 1]);
+      case "ArrowUp": handled(); return go(all[index - 1]);
+      case "Home": handled(); return go(all[0]);
+      case "End": handled(); return go(all.at(-1));
+      case "ArrowRight":
+        handled();
+        if (!can_open) return;
+        if (!open) return row ? toggle_row(row.id, false) : toggle_group(group!.key);
+        return go(all[index + 1]);
+      case "ArrowLeft": {
+        handled();
+        if (can_open && open) return row ? toggle_row(row.id, true) : toggle_group(group!.key);
+        const parent = row?.getParentRow();
+        if (parent) return go(by_nav(`r:${parent.id}`));
+        if (group?.parent !== undefined) return go(by_nav(`g:${group.parent}`));
+        if (row && shown_groups) for (let at = index - 1; at >= 0; at--) if (all[at]!.dataset.nav!.startsWith("g:")) return go(all[at]);
+        return;
+      }
+      case "Enter":
+        if (group) { handled(); toggle_group(group.key); }
+        return;
+    }
+  }
   const fills_by_fixed = fill_last && shown.slice(0, -1).every((column) => width_of(column) !== undefined);
 
   const filtered_column = open_filter ? by_id.get(open_filter.id) : undefined;
@@ -1405,6 +1465,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
             </tr>
           </thead>
           <tbody
+            onKeyDown={walks ? walk_key : undefined}
             onFocus={() => { rows_focused.current = true; }}
             onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) rows_focused.current = false; }}
           >
