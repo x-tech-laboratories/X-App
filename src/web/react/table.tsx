@@ -3,7 +3,7 @@
 // only where they show, and cards on phones. Sorting, filtering by typed text, grouping by a column and hiding columns work
 // on their own unless the app takes them over.
 
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
 import { columnOrderingFeature, columnVisibilityFeature, createExpandedRowModel, createSortedRowModel, rowExpandingFeature, rowSortingFeature, tableFeatures, useTable, type ColumnDef, type ExpandedState, type Row as TanstackRow, type RowData } from "@tanstack/react-table";
 import { cx } from "../dom.ts";
 import { browser_storage, read_pref, write_pref } from "../prefs.ts";
@@ -1434,19 +1434,45 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     );
   }
 
+  // One card per top-level group; a tree's deeper levels are folding headings inside their top-level card, so tiles keep
+  // their width at every depth.
   function grid_sections(): ReactNode {
-    const sections: { group?: RowGroup<Row>; tiles: ReactNode[] }[] = [];
+    interface Part { group?: RowGroup<Row>; tiles: ReactNode[] }
+    const cards: { group?: RowGroup<Row>; parts: Part[] }[] = [];
     let shown_tiles = 0;
     for (const line of lines) {
-      if (line.kind === "group") sections.push({ group: line.group, tiles: [] });
-      else if (line.row.depth === 0) {
-        if (sections.length === 0) sections.push({ tiles: [] });
-        sections.at(-1)!.tiles.push(tile(line.row.original, line.key, shown_tiles++));
+      if (line.kind === "group") {
+        if (line.group.depth && cards.length > 0) cards.at(-1)!.parts.push({ group: line.group, tiles: [] });
+        else cards.push({ group: line.group, parts: [{ tiles: [] }] });
+      } else if (line.row.depth === 0) {
+        if (cards.length === 0) cards.push({ parts: [{ tiles: [] }] });
+        cards.at(-1)!.parts.at(-1)!.tiles.push(tile(line.row.original, line.key, shown_tiles++));
       }
     }
-    return sections.map((section, index) => section.group
-      ? <Section key={section.group.key} level={3} title={section.group.label}><MediaGrid label={typeof section.group.label === "string" ? section.group.label : undefined} size={grid?.size}>{section.tiles}</MediaGrid></Section>
-      : <MediaGrid key={index} label={caption} size={grid?.size}>{section.tiles}</MediaGrid>);
+    const folds = Boolean(props.on_collapsed_groups_change) || folds_itself;
+    const fold_of = (group: RowGroup<Row>) => (folds ? { open: !folded_set?.has(group.key), on_toggle: () => toggle_group(group.key) } : undefined);
+    const tiles_of = (part: Part, label: string | undefined) => (part.tiles.length > 0 ? <MediaGrid label={label} size={grid?.size}>{part.tiles}</MediaGrid> : null);
+    const sub_heading = (group: RowGroup<Row>) => {
+      const fold = fold_of(group);
+      return (
+        <div className="panel-head" style={{ borderTop: "var(--border-width) solid var(--border-default)", paddingTop: "var(--space-4)", paddingInlineStart: `${(group.depth! - 1) * 1.5}em`, justifyContent: "flex-start" }}>
+          {fold && <button type="button" className="tree-toggle" aria-expanded={fold.open} aria-label={fold.open ? "Fold" : "Open"} onClick={fold.on_toggle}>{fold.open ? "▾" : "▸"}</button>}
+          <h4>{group.label}</h4>
+        </div>
+      );
+    };
+    return cards.map((card, index) => card.group
+      ? (
+        <Section key={card.group.key} level={3} title={card.group.label} fold={fold_of(card.group)}>
+          {card.parts.map((part, at) => (
+            <Fragment key={part.group?.key ?? at}>
+              {part.group && sub_heading(part.group)}
+              {tiles_of(part, typeof card.group!.label === "string" ? card.group!.label : undefined)}
+            </Fragment>
+          ))}
+        </Section>
+      )
+      : <MediaGrid key={index} label={caption} size={grid?.size}>{card.parts[0]!.tiles}</MediaGrid>);
   }
 
   const body = shown_view === "grid" ? <div className={cx("stack", props.wrap_class)}>{grid_sections()}</div> : table_wrap;
