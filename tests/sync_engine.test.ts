@@ -362,3 +362,34 @@ describe("sync engine changed tables", () => {
     expect(engine.changed_tables_since(database, changed.up_to_seq).tables).toEqual(["settings"]);
   });
 });
+
+describe("sync engine tables WITHOUT ROWID", () => {
+  function open_bare(): SqlDatabase {
+    const database = new DatabaseSync(":memory:");
+    database.exec("PRAGMA foreign_keys = ON");
+    migrate(database, [
+      `CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID;
+       CREATE TABLE items (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, seen_here INTEGER) WITHOUT ROWID;
+       CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID`,
+    ]);
+    engine.install(database);
+    return database;
+  }
+
+  it("carries edits and deletes, and removes rows left pointing at a deleted row", () => {
+    const phone = open_bare();
+    const desktop = open_bare();
+    phone.exec("INSERT INTO lists VALUES ('l1', 'Push day'); INSERT INTO items (id, list_id, title) VALUES ('i1', 'l1', 'Bench')");
+    push(phone, desktop);
+    phone.exec("UPDATE items SET done = 1 WHERE id = 'i1'");
+    push(phone, desktop);
+    expect(rows(desktop, "SELECT id, done FROM items")).toEqual([{ id: "i1", done: 1 }]);
+
+    desktop.exec("INSERT INTO items (id, list_id, title) VALUES ('i2', 'l1', 'Squat')");
+    phone.exec("DELETE FROM lists WHERE id = 'l1'");
+    push(phone, desktop);
+    push(desktop, phone);
+    expect(rows(desktop, "SELECT * FROM items")).toEqual([]);
+    expect(rows(phone, "SELECT * FROM items")).toEqual([]);
+  });
+});
