@@ -2,6 +2,7 @@
 // The `x-app-android [app folder]` command: an app's Android project, made and kept up to date from X-App, so no app
 // keeps Capacitor's generated project by hand. It adds the project from Capacitor's template when the app has none,
 // applies X-App's release settings (the version CI gives each build, and signing when the release key is present),
+// lets the main activity open the app's links (such as a computer's code for a phone),
 // draws the launcher icons from `resources/icon.svg`, and syncs the built page and plugins into it. Run it after the
 // Android page is built, since Capacitor copies that page in.
 
@@ -63,6 +64,41 @@ export function apply_network_security(app_folder: string): boolean {
   return changed;
 }
 
+// ── Links ────────────────────────────────────────────────────────────────────
+
+// The app's links, such as x-tasks://link?a=… from a computer's code for a phone, open the app: the scheme is the app's
+// name in lower case, as its id is, such as "x-tasks" for X-Tasks.
+export function link_scheme_of(app_name: string): string {
+  return app_name.trim().toLowerCase().replace(/\s+/g, "-");
+}
+
+export function link_intent_filter(scheme: string): string {
+  return `            <!-- The app's links, such as a computer's code for a phone scanned with the camera (X-App). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${scheme}" />
+            </intent-filter>
+`;
+}
+
+// Lets the main activity open the app's links, once, and says whether it changed the manifest.
+export function apply_link_scheme(app_folder: string): boolean {
+  const config = JSON.parse(readFileSync(join(app_folder, "capacitor.config.json"), "utf8")) as { appName?: string };
+  if (!config.appName) return false;
+  const scheme = link_scheme_of(config.appName);
+  const manifest_file = join(app_folder, "android", "app", "src", "main", "AndroidManifest.xml");
+  const manifest = readFileSync(manifest_file, "utf8");
+  if (manifest.includes(`android:scheme="${scheme}"`)) return false;
+  const activity = manifest.indexOf(".MainActivity");
+  const end = activity === -1 ? -1 : manifest.indexOf("</activity>", activity);
+  if (end === -1) return false;
+  const line_start = manifest.lastIndexOf("\n", end) + 1;
+  writeFileSync(manifest_file, manifest.slice(0, line_start) + link_intent_filter(scheme) + manifest.slice(line_start));
+  return true;
+}
+
 // ── Command ──────────────────────────────────────────────────────────────────
 
 // Runs one Capacitor command in the app's folder, failing loudly; tests swap it for a recorder.
@@ -83,6 +119,7 @@ export function prepare_android(app_folder: string, run: RunCapacitor = run_capa
   }
   if (apply_release_settings(app_folder)) done.push("Applied X-App's release settings");
   if (apply_network_security(app_folder)) done.push("Allowed plain http only to the phone itself");
+  if (apply_link_scheme(app_folder)) done.push("Let the app open its links");
   done.push(`Drew ${write_app_icons(app_folder).length} icons`);
   run(app_folder, ["sync", "android"]);
   done.push("Synced the page and plugins into the Android project");

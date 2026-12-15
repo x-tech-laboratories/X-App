@@ -15,6 +15,10 @@ import type { SyncFileStore } from "../../sync_files.ts";
 import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/sqlite_wasm.ts";
 import { local_sync_storage } from "../../web/sync_storage.ts";
 import { tidy_database, tidy_every_ms, type SqlDatabase } from "../../sql.ts";
+import { describe_error } from "../../web/errors.ts";
+import { plain_words } from "../../sync_protocol.ts";
+import { toast } from "../../web/react/toasts.tsx";
+import { follow_device_link } from "../links.ts";
 import type { App } from "../define.ts";
 import type { DataChange, PageApi } from "../protocol.ts";
 
@@ -24,6 +28,10 @@ import type { DataChange, PageApi } from "../protocol.ts";
 export interface PhoneLifecycle {
   addListener(event: "pause", listener: () => void): unknown;
   addListener(event: "resume", listener: () => void): unknown;
+  // A link in the app's scheme opened the app, such as a computer's code for a phone scanned with the camera.
+  addListener(event: "appUrlOpen", listener: (event: { url: string }) => void): unknown;
+  // The link that started the app, when one did.
+  getLaunchUrl?: () => Promise<{ url: string } | undefined>;
 }
 
 // What the app's own work on the phone is given, such as reminders it hands Android ahead of time.
@@ -172,7 +180,24 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   });
   sync.start();
   // An app built before the plugin was there still syncs; it only finds no devices on the network by itself.
-  void mesh.start().catch(() => {});
+  const mesh_started = mesh.start().catch(() => {});
+
+  // A computer's code for a phone, scanned with the camera, opens the app on a link holding the computer's addresses:
+  // the phone asks to link with it, or invites it from a group, and Sync shows the codes to compare.
+  const scheme = app.link_scheme ?? app.id;
+  const follow_link = async (url: string): Promise<void> => {
+    await mesh_started;
+    const followed = await follow_device_link(scheme, url, {
+      in_group: () => sync.get_status().peers.length > 0,
+      start_linking: sync.start_linking,
+      invite_device: sync.invite_device,
+    });
+    if (!followed) return;
+    if (typeof location !== "undefined") location.hash = "#/settings";
+    if (!followed.linked) toast(`Couldn't link: ${plain_words(describe_error(followed.error))}`, { tone: "bad" });
+  };
+  lifecycle.addListener("appUrlOpen", (event) => void follow_link(event.url));
+  void lifecycle.getLaunchUrl?.().then((launch) => (launch?.url ? follow_link(launch.url) : undefined), () => {});
 
   return {
     host: "android",

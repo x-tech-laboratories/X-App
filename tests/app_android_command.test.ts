@@ -90,3 +90,20 @@ test("a new project allows plain http only to the phone itself, once", () => {
   expect(readFileSync(join(main, "AndroidManifest.xml"), "utf8")).toContain('<application\n        android:networkSecurityConfig="@xml/network_security_config"');
   expect(prepare_android(app, fake_capacitor([]))).not.toContain("Allowed plain http only to the phone itself");
 });
+
+test("the main activity opens the app's links, in the scheme named after the app, once", () => {
+  const app = android_app();
+  const with_activity = stock_manifest.replace("    </application>", '        <activity\n            android:name=".MainActivity">\n            <intent-filter>\n                <action android:name="android.intent.action.MAIN" />\n            </intent-filter>\n        </activity>\n    </application>');
+  const capacitor = (app_folder: string, args: string[]) => {
+    fake_capacitor([])(app_folder, args);
+    if (args[0] === "add") writeFileSync(join(app_folder, "android", "app", "src", "main", "AndroidManifest.xml"), with_activity);
+  };
+
+  expect(prepare_android(app, capacitor)).toContain("Let the app open its links");
+  expect(prepare_android(app, capacitor)).not.toContain("Let the app open its links");
+
+  const manifest = readFileSync(join(app, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
+  expect(manifest.split('<data android:scheme="x-notes" />')).toHaveLength(2);
+  expect(manifest.indexOf('android:scheme="x-notes"')).toBeLessThan(manifest.indexOf("</activity>"));
+  expect(manifest).toContain("android.intent.category.BROWSABLE");
+});

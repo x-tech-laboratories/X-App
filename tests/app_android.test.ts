@@ -6,6 +6,9 @@ import type { FileStore } from "../src/web/sqlite_wasm.ts";
 import { define_app } from "../src/app/define.ts";
 import { sample_app, sample_app_options } from "./app/sample_app.ts";
 
+const shown = vi.hoisted(() => ({ toasts: [] as string[] }));
+vi.mock("../src/web/react/toasts.tsx", () => ({ toast: (message: string) => (shown.toasts.push(message), () => {}) }));
+
 // ============================================================================
 // Helpers
 // ============================================================================
@@ -36,13 +39,15 @@ function fake_folder(): BackupFolderPlugin {
   };
 }
 
-// The phone's comings and goings, set off by the test.
-function fake_lifecycle(): PhoneLifecycle & { fire: (event: "pause" | "resume") => void } {
-  const listeners = new Map<string, () => void>();
+// The phone's comings and goings, and links that open the app, set off by the test.
+type FakeLifecycle = PhoneLifecycle & { fire: (event: "pause" | "resume" | "appUrlOpen", data?: { url: string }) => void };
+function fake_lifecycle(launch_url?: string): FakeLifecycle {
+  const listeners = new Map<string, (data?: { url: string }) => void>();
   return {
-    addListener: (event: string, listener: () => void) => void listeners.set(event, listener),
-    fire: (event) => listeners.get(event)?.(),
-  } as PhoneLifecycle & { fire: (event: "pause" | "resume") => void };
+    addListener: (event: string, listener: (data?: { url: string }) => void) => void listeners.set(event, listener),
+    fire: (event, data) => listeners.get(event)?.(data),
+    ...(launch_url ? { getLaunchUrl: async () => ({ url: launch_url }) } : {}),
+  } as FakeLifecycle;
 }
 
 // ============================================================================
@@ -96,6 +101,27 @@ describe("phone host", { timeout: 30_000 }, () => {
     expect(await api.backup_folder!.choose()).toBe("Documents");
     expect(await api.device!.get_sync_status()).toMatchObject({ peers: [] });
     expect(await api.backups!.get_backup_schedule()).toEqual({ automatic: true, to_keep: 14 });
+  });
+
+  it("asks to link with the computer whose code the camera scanned, at the addresses its link holds", async () => {
+    shown.toasts.length = 0;
+    const lifecycle = fake_lifecycle();
+    await android_api(sample_app, { files: memory_files(), folder: fake_folder(), lifecycle });
+    const address = "/ip4/192.168.1.5/udp/23928/webrtc-direct/certhash/uEiHash/p2p/12D3KooWDesk";
+
+    lifecycle.fire("appUrlOpen", { url: "https://example.org/" });
+    lifecycle.fire("appUrlOpen", { url: `x-sample://link?a=${encodeURIComponent(address)}` });
+
+    // Nothing answers in a test, so the request goes nowhere; the phone says so in plain words, with no multiaddr.
+    await vi.waitFor(() => expect(shown.toasts).toEqual([expect.stringContaining("Couldn't link: nothing answers at 192.168.1.5:23928")]));
+    expect(shown.toasts[0]).not.toMatch(/\/ip4\/|\/p2p\//);
+  });
+
+  it("follows the link that started the app", async () => {
+    shown.toasts.length = 0;
+    await android_api(sample_app, { files: memory_files(), folder: fake_folder(), lifecycle: fake_lifecycle(`x-sample://link?a=${encodeURIComponent("/ip4/10.0.0.2/udp/23928/webrtc-direct/certhash/uEiHash/p2p/12D3KooWDesk")}`) });
+
+    await vi.waitFor(() => expect(shown.toasts).toEqual([expect.stringContaining("Couldn't link: nothing answers at 10.0.0.2:23928")]));
   });
 
   it("tells the page when another device's changes arrive", async () => {
