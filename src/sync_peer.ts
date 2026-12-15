@@ -28,6 +28,8 @@ import {
   type PeerStorage,
   type DeviceKind,
   type FoundDevice,
+  type InviteFrom,
+  type InviteView,
   type FoundServer,
   kind_of,
   type LinkAnswer,
@@ -90,6 +92,10 @@ export interface SyncPeerOptions {
   // long its name, asked at its hello path, is kept before it is asked again.
   found_device_ms?: number;
   found_name_ms?: number;
+  // How long a link request or an invite waits; ten minutes unless set.
+  link_ms?: number;
+  // How soon after an invite the same device may send this one another, so no device can flood another's settings.
+  invite_gap_ms?: number;
   // How far apart two devices' clocks may be before their calls are refused as stale.
   clock_skew_ms?: number;
   // Refuse a device that does not say which migration steps it has run, as one older than the schema check, such as
@@ -144,10 +150,12 @@ const server_sign_out_path = "/api/logout";
 const server_pairing_path = "/api/sync/create_pairing_code";
 const server_removal_path = "/api/sync/remove_device";
 // How long a link request waits, and how many wait on one device at a time.
-const link_ms = 10 * 60_000;
+const default_link_ms = 10 * 60_000;
 const most_link_requests = 8;
+// What a device in a group of its own answers an invite with, which the device inviting turns into its own words.
+const in_a_group_text = "this device is linked with other devices of its own";
 // Calls a device not in the group yet may make, sealed with the key it sends along.
-const unpaired_calls = new Set<PeerCallName>(["pair", "link_request", "link_poll"]);
+const unpaired_calls = new Set<PeerCallName>(["pair", "link_request", "link_poll", "invite"]);
 const device_sign_in_start_path = "/api/login/device/start";
 const device_sign_in_poll_path = "/api/login/device/poll";
 
@@ -218,6 +226,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
   const addresses = () => (options.addresses?.() ?? []).map(normalise_address);
 
   const found_device_ms = options.found_device_ms ?? 10 * 60_000;
+  const link_ms = options.link_ms ?? default_link_ms;
+  const invite_gap_ms = options.invite_gap_ms ?? 60_000;
   const found_name_ms = options.found_name_ms ?? 5 * 60_000;
 
   const identity: PeerIdentity = storage.read_identity() ?? create_identity();
@@ -327,7 +337,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const last_synced_at = peers.map((peer) => peer.last_synced_at).sort().at(-1) ?? "";
     const error = state === "idle" || state === "syncing" ? "" : (peers.find((peer) => peer.error)?.error ?? "");
     const pending_changes = engine.count_unsent_rows(database(), peers.map((peer) => peer.device));
-    return { state, device: me, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}), addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views() };
+    return { state, device: me, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}), addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views(), invites: invite_views() };
   }
 
   function set_link(device: string, changes: Partial<Link>): void {
@@ -910,18 +920,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (active_peers().length > 0) throw new Error("this device is in a group already; remove its devices first to join another");
     // A daemon's libp2p address is reached as it is; over https a desktop answers at its own root and a server under
     // /api/, so both are tried, as typed first.
-    const typed = is_peer_address(address.trim()) ? null : server_address(address);
-    let contact: PeerRecord | null = null;
-    let first_failure: unknown = null;
-    for (const candidate of typed === null ? [address.trim()] : [`${typed}/`, `${typed}/api/`]) {
-      try {
-        contact = await hello_at(candidate);
-        break;
-      } catch (error) {
-        first_failure ??= error;
-      }
-    }
-    if (!contact) throw first_failure;
+    const contact = await contact_at(address);
     if (contact.device === me) throw new Error("that address is this device's own");
     my_request?.stop.abort();
     const id = random_secret();
@@ -1019,6 +1018,99 @@ export function create_sync_peer(options: SyncPeerOptions) {
     return views;
   }
 
+  // ── Invites ──────────────────────────────────────────────────────────────
+
+  // Invites this device sent, waiting for the device invited to ask to link, and invites it received, by id.
+  const sent_invites = new Map<string, { id: string; to: PeerRecord; expires_at: number }>();
+  const received_invites = new Map<string, { id: string; from: PeerRecord; expires_at: number }>();
+  // When each device last invited this one, for the rate limit.
+  const last_invited = new Map<string, number>();
+
+  function forget_expired_invites(): void {
+    const now = Date.now();
+    for (const [id, sent] of sent_invites) if (sent.expires_at < now || find_peer(sent.to.device)) sent_invites.delete(id);
+    for (const [id, received] of received_invites) if (received.expires_at < now || find_peer(received.from.device)) received_invites.delete(id);
+    for (const [device, at] of last_invited) if (now - at > Math.max(invite_gap_ms, link_ms)) last_invited.delete(device);
+  }
+
+  function invite_views(): InviteView[] {
+    forget_expired_invites();
+    const view = (id: string, role: InviteView["role"], other: PeerRecord, expires_at: number): InviteView =>
+      ({ id, role, name: other.name, ...(other.kind ? { kind: other.kind } : {}), expires_at: new Date(expires_at).toISOString() });
+    return [
+      ...[...received_invites.values()].map((each) => view(each.id, "received", each.from, each.expires_at)),
+      ...[...sent_invites.values()].map((each) => view(each.id, "sent", each.to, each.expires_at)),
+    ];
+  }
+
+  // Who answers at a typed address: a libp2p address as it is, an https one at its root or under /api/.
+  async function contact_at(address: string): Promise<PeerRecord> {
+    const typed = is_peer_address(address.trim()) ? null : server_address(address);
+    let first_failure: unknown = null;
+    for (const candidate of typed === null ? [address.trim()] : [`${typed}/`, `${typed}/api/`]) {
+      try {
+        return await hello_at(candidate);
+      } catch (error) {
+        first_failure ??= error;
+      }
+    }
+    throw first_failure;
+  }
+
+  function invite_from(): InviteFrom {
+    return { ...hello(), addresses: addresses() };
+  }
+
+  // Invites a device found outside the group to ask to link with this one; it grants that device nothing.
+  async function invite_device(address: string): Promise<SyncStatus> {
+    const contact = await contact_at(address);
+    if (contact.device === me) throw new Error("that address is this device's own");
+    if (find_peer(contact.device)) throw new Error(`${contact.name} is in your devices already`);
+    const id = random_secret();
+    try {
+      await call(contact, "invite", { id, from: invite_from() }, { pairing: true });
+    } catch (error) {
+      if (error instanceof PeerRefused && error.message.includes(in_a_group_text)) {
+        throw new Error(`${contact.name} is linked with other devices of its own. Remove its devices on it first, then invite it again.`);
+      }
+      throw error;
+    }
+    sent_invites.set(id, { id, to: contact, expires_at: Date.now() + link_ms });
+    options.on_status?.(get_status());
+    return get_status();
+  }
+
+  // Link asks to link with the device that sent the invite, at each address it gave until one answers; false ignores
+  // an invite received or takes back one sent, telling the other device either way.
+  async function answer_invite(id: string, accept: boolean): Promise<SyncStatus> {
+    forget_expired_invites();
+    const received = received_invites.get(id);
+    const sent = sent_invites.get(id);
+    if (!received && !sent) throw new Error("that invite ran out or was taken back");
+    if (!accept) {
+      received_invites.delete(id);
+      sent_invites.delete(id);
+      const other = received?.from ?? sent!.to;
+      void call(other, "invite", { id, from: invite_from(), cancelled: true }, { pairing: true }).catch(() => {});
+      options.on_status?.(get_status());
+      return get_status();
+    }
+    if (!received) throw new Error("only the device invited can answer an invite");
+    let failure: unknown = new Error(`${received.from.name} gave no address to reach it at`);
+    for (const address of received.from.addresses) {
+      try {
+        const status = await start_linking(address);
+        received_invites.delete(id);
+        options.on_status?.(get_status());
+        return { ...status, invites: invite_views() };
+      } catch (error) {
+        failure = error;
+        if (!(error instanceof PeerOffline)) break;
+      }
+    }
+    throw failure;
+  }
+
   function hello(): PeerHello {
     return { app: options.app, device: me, public_key: identity.public_key, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}) };
   }
@@ -1109,6 +1201,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
         new_device: { ...entry.new_device, name: String(entry.new_device.name).slice(0, 120), addresses: [], updated_at: 0, removed: false },
         expires_at: Math.min(Number(entry.expires_at) || 0, Date.now() + link_ms),
       };
+      for (const [id, sent] of sent_invites) if (sent.to.device === from.device) sent_invites.delete(id);
       put_link(kept);
       return { result: { entry: kept } };
     },
@@ -1124,6 +1217,41 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (args.cancelled === true) next.cancelled = true;
       if (JSON.stringify(next) !== JSON.stringify(entry)) put_link(next);
       return { result: { entry: board.get(entry.id) ?? null } };
+    },
+
+    // An invite grants nothing: it is kept to show, and the device invited may answer it by asking to link.
+    invite: async (args: PeerCalls["invite"]["args"], from) => {
+      const sender = args.from;
+      if (typeof args.id !== "string" || sender?.device !== from.device || sender.public_key !== from.key || sender.app !== options.app) {
+        throw new CallRefused("an invite names the device that sealed it");
+      }
+      forget_expired_invites();
+      if (args.cancelled === true) {
+        if (received_invites.get(args.id)?.from.device === from.device) received_invites.delete(args.id);
+        if (sent_invites.get(args.id)?.to.device === from.device) sent_invites.delete(args.id);
+        options.on_status?.(get_status());
+        return { result: { kept: false } };
+      }
+      if (find_peer(from.device)) throw new CallRefused("that device is in the group already");
+      if (active_peers().length > 0) throw new CallRefused(`${in_a_group_text}; remove them on it first to link it with another group`);
+      const now = Date.now();
+      const last = last_invited.get(from.device);
+      if (last !== undefined && now - last < invite_gap_ms) throw new CallRefused("it was invited by this device a moment ago; try again in a minute");
+      if (received_invites.size >= most_link_requests) throw new CallRefused("too many invites are waiting on it; try again in a few minutes");
+      last_invited.set(from.device, now);
+      for (const [id, each] of received_invites) if (each.from.device === from.device) received_invites.delete(id);
+      const usable = (Array.isArray(sender.addresses) ? sender.addresses : []).filter((address): address is string => {
+        try {
+          return typeof address === "string" && Boolean(normalise_address(address));
+        } catch {
+          return false;
+        }
+      });
+      const kind = kind_of(sender.kind);
+      const record: PeerRecord = { device: from.device, public_key: from.key, name: String(sender.name).slice(0, 120), ...(kind ? { kind } : {}), addresses: usable, updated_at: 0, removed: false };
+      received_invites.set(args.id, { id: args.id, from: record, expires_at: now + link_ms });
+      options.on_status?.(get_status());
+      return { result: { kept: true } };
     },
 
     file_put: async (args: PeerCalls["file_put"]["args"], _from, bytes) => {
@@ -1234,7 +1362,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, hello, found_address, found_peer, answer };
+  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, hello, found_address, found_peer, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -1256,5 +1384,7 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     cancel_link: peer.cancel_link,
     list_found_devices: peer.list_found_devices,
     rename_device: peer.rename_device,
+    invite_device: peer.invite_device,
+    answer_invite: peer.answer_invite,
   };
 }

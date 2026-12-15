@@ -34,6 +34,8 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     cancel_link: async () => status(),
     list_found_devices: async () => [],
     rename_device: async () => status(),
+    invite_device: async () => status(),
+    answer_invite: async () => status(),
     ...overrides,
   };
 }
@@ -138,12 +140,54 @@ test("links a device found on this network with a click, or one typed by its dev
   await waitFor(() => expect(asked.at(-1)).toBe("/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar"));
 });
 
-test("on a device already in a group, Link a device says to ask from the new device", async () => {
-  let looked = 0;
-  render(<><SyncSettings device={device_with(() => ({ ...off, state: "idle", peers: [desktop] }), { list_found_devices: async () => (looked++, []) })} /><Dialogs /></>);
+test("on a device already in a group, Link a device invites a found device or a typed one", async () => {
+  const found = [{ device: "PHONE234567ABCDE", name: "Pixel 8", kind: "phone" as const, address: "/ip4/192.168.1.23/tcp/23928/p2p/12D3KooWPixel" }];
+  const invited: string[] = [];
+  const linked: string[] = [];
+  const device = device_with(() => ({ ...off, state: "idle", peers: [desktop] }), {
+    list_found_devices: async () => found,
+    invite_device: async (address) => (invited.push(address), { ...off, state: "idle", peers: [desktop] }),
+    start_linking: async (address) => (linked.push(address), off),
+  });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
   fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
-  await screen.findByText(/Open this app on the new device and press Link a device there/);
-  expect(looked).toBe(0);
+  await screen.findByText("Pick the device to invite. It then asks to join your devices, and both show a code to compare.");
+  fireEvent.click(await screen.findByRole("button", { name: /Pixel 8.*Invite/ }));
+  await waitFor(() => expect(invited).toEqual([found[0]!.address]));
+
+  fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
+  fireEvent.click(await screen.findByText("Enter an address or device ID instead"));
+  fireEvent.change(screen.getByLabelText("Address or device ID"), { target: { value: "/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar" } });
+  fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+  await waitFor(() => expect(invited.at(-1)).toBe("/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar"));
+  expect(linked).toEqual([]);
+});
+
+test("shows an invite received with Link and Ignore, and an invite sent with Cancel", async () => {
+  let status: SyncStatus = { ...off, invites: [{ id: "i1", role: "received", name: "Workstation", kind: "computer", expires_at: "" }] };
+  const answers: [string, boolean][] = [];
+  const device = device_with(() => status, {
+    answer_invite: async (id, accept) => (answers.push([id, accept]), (status = { ...off, invites: [], links: accept ? [{ id: "r1", role: "new", name: "Workstation", state: "waiting", code: null, expires_at: "", error: "" }] : [] }), status),
+  });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
+  const row = await screen.findByText("Workstation asks you to link with it");
+  screen.getByText("Link asks to join its devices, and both then show a code to compare. Only link if it is yours.");
+  expect(row.compareDocumentPosition(screen.getByText("Your devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  screen.getByRole("button", { name: "Ignore" });
+  fireEvent.click(screen.getByRole("button", { name: "Link" }));
+  await screen.findByText("Asking Workstation");
+  expect(answers).toEqual([["i1", true]]);
+
+  cleanup();
+  status = { ...off, state: "idle", peers: [desktop], invites: [{ id: "i2", role: "sent", name: "Pixel 8", kind: "phone", expires_at: "" }] };
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+  await screen.findByText("Waiting for Pixel 8 to answer");
+  screen.getByText(/Pixel 8 shows your invite under Sync/);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(answers).toEqual([["i1", true], ["i2", false]]));
+  await waitFor(() => expect(screen.queryByText("Waiting for Pixel 8 to answer")).toBeNull());
 });
 
 test("asks through the device it picked, shows the same code, and accepts when they match", async () => {

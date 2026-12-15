@@ -677,3 +677,97 @@ describe("devices found on the network", () => {
     expect(laptop.peer.list_found_devices()).toEqual([]);
   });
 });
+
+describe("inviting a device to link", () => {
+  async function settle(...devices: Device[]): Promise<void> {
+    for (let round = 0; round < 3; round++) {
+      for (const each of devices) await each.peer.sync_now();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  }
+
+  async function group_of_two(network: Network, extra: Partial<SyncPeerOptions> = {}) {
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { link_poll_ms: 5, ...extra });
+    const laptop = device(network, "Laptop", null, { link_poll_ms: 5 });
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    return { desktop, laptop };
+  }
+
+  it("lets a device of a group invite one outside it, which links back and joins the group once both accept", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await group_of_two(network);
+    const phone = device(network, "Phone", "https://phone.lan:3920/", { link_poll_ms: 5, device_kind: "phone" });
+
+    const sent = await sync_device_methods(desktop.peer).invite_device("https://phone.lan:3920");
+    expect(sent.invites).toMatchObject([{ role: "sent", name: "Phone", kind: "phone" }]);
+    const [received] = phone.peer.get_status().invites!;
+    expect(received).toMatchObject({ role: "received", name: "Desktop" });
+    // The invite grants nothing: the phone is in no group, and the desktop's group has not changed.
+    expect(phone.peer.get_status().peers).toEqual([]);
+    expect(desktop.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Laptop"]);
+
+    const asking = await phone.peer.answer_invite(received!.id, true);
+    expect(asking.invites).toEqual([]);
+    expect(asking.links).toMatchObject([{ role: "new", name: "Desktop", state: "waiting" }]);
+    // The request came back, so the desktop shows it as any other, and no longer waits on the invite.
+    const request = desktop.peer.get_status().links![0]!;
+    expect(request).toMatchObject({ role: "linked", name: "Phone", state: "waiting" });
+    expect(desktop.peer.get_status().invites).toEqual([]);
+
+    desktop.peer.answer_link(request.id);
+    await vi.waitFor(() => expect(phone.peer.get_status().links![0]!.code).not.toBeNull());
+    expect(phone.peer.get_status().links![0]!.code).toEqual(desktop.peer.get_status().links![0]!.code);
+    phone.peer.accept_link(request.id);
+    desktop.peer.accept_link(request.id);
+    await vi.waitFor(async () => {
+      await settle(laptop, desktop);
+      expect(phone.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Laptop"]);
+      expect(laptop.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Phone"]);
+    });
+  });
+
+  it("is refused by a device in a group of its own, in plain words on the side inviting", async () => {
+    const network = new Network();
+    const { desktop } = await group_of_two(network);
+    const phone = device(network, "Phone", "https://phone.lan:3920/");
+    const tablet = device(network, "Tablet", null);
+    await tablet.peer.pair_device(phone.peer.create_pairing_code().code);
+
+    await expect(desktop.peer.invite_device("https://phone.lan:3920")).rejects.toThrow("Phone is linked with other devices of its own. Remove its devices on it first, then invite it again.");
+    expect(phone.peer.get_status().invites).toEqual([]);
+    expect(desktop.peer.get_status().invites).toEqual([]);
+  });
+
+  it("lets an invite run out, and either side take it back", async () => {
+    const network = new Network();
+    const { desktop } = await group_of_two(network, { link_ms: 300, invite_gap_ms: 0 });
+    const phone = device(network, "Phone", "https://phone.lan:3920/", { link_ms: 300, invite_gap_ms: 0 });
+
+    await desktop.peer.invite_device("https://phone.lan:3920");
+    expect(phone.peer.get_status().invites).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(phone.peer.get_status().invites).toEqual([]);
+    expect(desktop.peer.get_status().invites).toEqual([]);
+    await expect(phone.peer.answer_invite("gone", true)).rejects.toThrow("ran out");
+
+    const { invites } = await desktop.peer.invite_device("https://phone.lan:3920");
+    await phone.peer.answer_invite(phone.peer.get_status().invites![0]!.id, false);
+    await vi.waitFor(() => expect(desktop.peer.get_status().invites).toEqual([]));
+    void invites;
+
+    const again = await desktop.peer.invite_device("https://phone.lan:3920");
+    await desktop.peer.answer_invite(again.invites![0]!.id, false);
+    await vi.waitFor(() => expect(phone.peer.get_status().invites).toEqual([]));
+  });
+
+  it("takes one invite at a time from the same device, refusing more until a minute has passed", async () => {
+    const network = new Network();
+    const { desktop } = await group_of_two(network);
+    const phone = device(network, "Phone", "https://phone.lan:3920/");
+
+    await desktop.peer.invite_device("https://phone.lan:3920");
+    await expect(desktop.peer.invite_device("https://phone.lan:3920")).rejects.toThrow("invited by this device a moment ago");
+    expect(phone.peer.get_status().invites).toHaveLength(1);
+    expect(desktop.peer.get_status().invites).toHaveLength(1);
+  });
+});

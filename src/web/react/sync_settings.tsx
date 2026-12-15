@@ -8,7 +8,7 @@
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
-import { address_host, format_device_id, is_peer_address, is_relayed_address, peer_id_of, server_address, sync_port_range, type DeviceKind, type FoundDevice, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
+import { address_host, format_device_id, is_peer_address, is_relayed_address, peer_id_of, server_address, sync_port_range, type DeviceKind, type FoundDevice, type InviteView, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_error } from "../errors.ts";
 import { Badge, StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
@@ -146,6 +146,7 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
           <button type="button" onClick={() => open_dialog((close) => <RenameDialog device={device} name={status.name} on_close={close} on_status={set_status} />)}>Rename</button>
         </Controls>
       </SettingRow>
+      {(status.invites ?? []).map((invite) => <InviteRow key={invite.id} invite={invite} device={device} on_status={set_status} />)}
       {links.map((link) => <LinkRow key={link.id} link={link} device={device} on_status={set_status} />)}
       <SettingRow label={<strong>Your devices</strong>} hint={has_peers ? undefined : "No other devices yet. Open this app on another computer, phone or server and press Link a device on either one."}>
         <button type="button" className="accent" onClick={link_a_device}>Link a device</button>
@@ -236,13 +237,39 @@ function LinkRow({ link, device, on_status }: { link: LinkView; device: SyncDevi
   );
 }
 
+// An invite sent to a device outside the group, waiting for it to ask back, or one received, to Link or Ignore.
+function InviteRow({ invite, device, on_status }: { invite: InviteView; device: SyncDeviceClient; on_status: (status: SyncStatus) => void }) {
+  const [busy, set_busy] = useState(false);
+  const run = (accept: boolean) => {
+    set_busy(true);
+    void device.answer_invite(invite.id, accept).then(on_status, (error: unknown) => toast(error_text(error), { tone: "bad" })).finally(() => set_busy(false));
+  };
+  const received = invite.role === "received";
+  return (
+    <div className="picked" style={{ paddingInline: "var(--space-4)", marginBlock: "var(--space-2)", borderRadius: "var(--radius-default)" }}>
+      <SettingRow
+        label={received ? `${invite.name} asks you to link with it` : `Waiting for ${invite.name} to answer`}
+        hint={received
+          ? "Link asks to join its devices, and both then show a code to compare. Only link if it is yours."
+          : `${invite.name} shows your invite under Sync. Once it answers, both show a code to compare. The invite lasts 10 minutes.`}
+      >
+        <Controls>
+          {received && <button type="button" className="accent" disabled={busy} onClick={() => run(true)}>Link</button>}
+          <button type="button" disabled={busy} onClick={() => run(false)}>{received ? "Ignore" : "Cancel"}</button>
+        </Controls>
+      </SettingRow>
+    </div>
+  );
+}
+
 const FOUND_DEVICES_POLL_MS = 1500;
 
 // A device ID or libp2p peer ID as typed, without the dashes and spaces it is shown with.
 const bare_id = (typed: string) => typed.replace(/[\s-]+/g, "").toUpperCase();
 
 // The devices found on this network that are not linked yet, each asked to link with a click, and a field for an
-// address or a device ID found on the network. A device already in a group is the one asked: the new device asks.
+// address or a device ID found on the network. A device already in a group invites the one picked instead, which then
+// asks to link back; the invite grants nothing.
 function LinkDialog({ device, in_group, certificates, on_close, on_status }: { device: SyncDeviceClient; in_group: boolean; certificates: CertificateClient | undefined; on_close: () => void; on_status: (status: SyncStatus) => void }) {
   const [address, set_address] = useState("");
   const [busy, set_busy] = useState(false);
@@ -250,12 +277,11 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
   const id = useId();
 
   useEffect(() => {
-    if (in_group) return;
     const read = () => void device.list_found_devices().then(set_found, () => {});
     read();
     const timer = setInterval(read, FOUND_DEVICES_POLL_MS);
     return () => clearInterval(timer);
-  }, [device, in_group]);
+  }, [device]);
 
   // A device ID or peer ID of a device found on the network stands for its address.
   function address_of(typed: string): string {
@@ -277,7 +303,7 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
   async function ask(target: string, is_retry = false): Promise<void> {
     set_busy(true);
     try {
-      on_status(await device.start_linking(target));
+      on_status(await (in_group ? device.invite_device(target) : device.start_linking(target)));
       on_close();
     } catch (error) {
       if (!is_retry && (await trusted_after_review(target))) return void (await ask(target, true));
@@ -287,16 +313,8 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
     }
   }
 
-  if (in_group) {
-    return (
-      <Dialog title="Link a device" subtitle="Open this app on the new device and press Link a device there. This device then shows its request, with a code to compare." on_close={on_close} buttons={<button type="button" className="accent solid" onClick={on_close}>OK</button>}>
-        <p className="muted">The new device finds this one on the network, or can be given its address from Advanced.</p>
-      </Dialog>
-    );
-  }
-
   return (
-    <Dialog title="Link a device" subtitle="Pick one of your devices. Both then show a code to compare." on_close={on_close} form={{ on_submit: () => void ask(address_of(address)), submit_label: "Ask to link", submit_disabled: busy || address.trim() === "" }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
+    <Dialog title="Link a device" subtitle={in_group ? "Pick the device to invite. It then asks to join your devices, and both show a code to compare." : "Pick one of your devices. Both then show a code to compare."} on_close={on_close} form={{ on_submit: () => void ask(address_of(address)), submit_label: in_group ? "Invite" : "Ask to link", submit_disabled: busy || address.trim() === "" }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
       <h3 className="settings-heading">Found on this network</h3>
       {found.length === 0
         ? <p className="muted">Looking for devices… A device shows here once it runs this app on the same network and lets other devices connect.</p>
@@ -309,6 +327,7 @@ function LinkDialog({ device, in_group, certificates, on_close, on_status }: { d
                     <span className="setting-label">{each.name}</span>
                     <span className="setting-hint">{[each.kind ? kind_text[each.kind] : "", address_host(each.address)].filter(Boolean).join(" · ")}</span>
                   </span>
+                  {in_group && <span className="tone-info">Invite</span>}
                 </button>
               </li>
             ))}

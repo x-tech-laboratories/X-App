@@ -232,6 +232,24 @@ export interface PeerCalls {
   // after the request, which carries what it adds and answers what the group added.
   link_request: { args: { entry: LinkEntry }; result: { entry: LinkEntry } };
   link_poll: { args: { id: string; reveal?: LinkReveal; new_proof?: string; cancelled?: boolean }; result: { entry: LinkEntry | null } };
+  // From a device of a group to one it found outside it: an invitation to ask to link, which grants nothing; the
+  // device invited answers by sending an ordinary link request back. Either side ends an invite with `cancelled`.
+  invite: { args: { id: string; from: InviteFrom; cancelled?: boolean }; result: { kept: boolean } };
+}
+
+// Who sends an invite, and where the device invited reaches it to ask to link.
+export interface InviteFrom extends PeerHello {
+  addresses: string[];
+}
+
+// An invite as the page shows it: one this device sent and waits on, or one it received and may answer.
+export interface InviteView {
+  id: string;
+  role: "sent" | "received";
+  // The other device's name.
+  name: string;
+  kind?: DeviceKind;
+  expires_at: string;
 }
 
 // ── Linking ──────────────────────────────────────────────────────────────────
@@ -389,6 +407,8 @@ export interface SyncStatus {
   server_sign_in?: ServerSignIn | null;
   // Links this device started, and requests from devices waiting to join the group.
   links?: LinkView[];
+  // Invites this device sent to a device outside the group, and invites it received from a device of another one.
+  invites?: InviteView[];
 }
 
 // ── Device calls ─────────────────────────────────────────────────────────────
@@ -421,6 +441,12 @@ export interface SyncDeviceMethods {
   cancel_link: (id: string) => SyncStatus;
   // Devices of this app on the local network that are not in the group, by name, to offer for linking.
   list_found_devices: () => FoundDevice[];
+  // Invites the device answering at the address, found outside the group, to ask to link with this one; the invite
+  // grants nothing, and that device shows it with Link and Ignore. Refused when that device is in a group of its own.
+  invite_device: (address: string) => Promise<SyncStatus>;
+  // Answers an invite this device received: Link asks to link with the device that sent it, as start_linking does;
+  // false ignores it. On an invite this device sent, false takes it back.
+  answer_invite: (id: string, accept: boolean) => Promise<SyncStatus>;
   // Gives this device the name the others list it by; kept on this device and passed on to the group.
   rename_device: (name: string) => SyncStatus;
 }
@@ -442,6 +468,8 @@ export const sync_device_method_names = [
   "cancel_link",
   "list_found_devices",
   "rename_device",
+  "invite_device",
+  "answer_invite",
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];
 
 // The same calls as the page makes them, each answered later, as a bridge's client gives them.
