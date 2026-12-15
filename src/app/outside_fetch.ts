@@ -37,10 +37,55 @@ export interface OutsideRequest {
 export const outside_route = "/outside";
 export const outside_path = "api/outside";
 
-// The site's own status and headers travel in these, so they are never taken for the server's own.
+// The site's own status travels in these, so it is never taken for the server's own. Its headers travel in a frame at
+// the start of the body, never as a header of their own: a site's headers run to kilobytes, past what a proxy in front
+// of the server (nginx's 4 to 8 KB) takes in the header block.
 export const status_header = "x-outside-status";
 export const status_text_header = "x-outside-status-text";
-export const headers_header = "x-outside-headers";
+
+// The headers' frame: their JSON's length in 4 bytes, big-endian, then the JSON.
+export function headers_frame(headers: HeaderList): Uint8Array {
+  const json = new TextEncoder().encode(JSON.stringify(headers));
+  const frame = new Uint8Array(4 + json.length);
+  new DataView(frame.buffer).setUint32(0, json.length);
+  frame.set(json, 4);
+  return frame;
+}
+
+// The headers' frame read off the start of a body, and the rest of the body streaming on behind it.
+export async function read_headers_frame(body: ReadableStream<Uint8Array>): Promise<{ headers: HeaderList; rest: ReadableStream<Uint8Array> }> {
+  const reader = body.getReader();
+  let held = new Uint8Array(0);
+  const take = async (length: number): Promise<void> => {
+    while (held.length < length) {
+      const { done, value } = await reader.read();
+      if (done) throw new TypeError("The server's answer ended before the site's headers.");
+      const next = new Uint8Array(held.length + value.length);
+      next.set(held);
+      next.set(value, held.length);
+      held = next;
+    }
+  };
+  await take(4);
+  const length = new DataView(held.buffer, held.byteOffset, 4).getUint32(0);
+  await take(4 + length);
+  const headers = JSON.parse(new TextDecoder().decode(held.subarray(4, 4 + length))) as HeaderList;
+  const left = held.subarray(4 + length);
+  const rest = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (left.length > 0) controller.enqueue(left);
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return { headers, rest };
+}
 
 export const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
@@ -96,10 +141,13 @@ export function web_outside_fetch(post: typeof fetch = (input, init) => fetch(in
     const status = response.headers.get(status_header);
     if (status === null) throw new TypeError((await response.text()) || `The server refused the request (${response.status}).`);
     const site_status = Number(status);
-    return new Response(NULL_BODY_STATUSES.has(site_status) ? null : response.body, {
+    if (!response.body) throw new TypeError("The server's answer had no body to carry the site's headers.");
+    const { headers: site_headers, rest } = await read_headers_frame(response.body);
+    if (NULL_BODY_STATUSES.has(site_status)) await rest.cancel();
+    return new Response(NULL_BODY_STATUSES.has(site_status) ? null : rest, {
       status: site_status,
       statusText: decodeURIComponent(response.headers.get(status_text_header) ?? ""),
-      headers: JSON.parse(decodeURIComponent(response.headers.get(headers_header) ?? "%5B%5D")) as HeaderList,
+      headers: site_headers,
     });
   };
 }
