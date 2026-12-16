@@ -81,12 +81,13 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           PR: ${{ steps.update.outputs.pull-request-number }}
         run: |
+          # Only the checks main's ruleset requires decide; an app's other jobs, failing or not, never hold the update back.
           head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
           for _ in $(seq 30); do
             sleep 10
-            [ "$(gh pr checks "$PR" --json name --jq length 2>/dev/null || echo 0)" -gt 0 ] && break
+            [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" -gt 0 ] && break
           done
-          gh pr checks "$PR" --watch --fail-fast --interval 60 > /dev/null || { echo "CI failed on the update: $(gh pr view "$PR" --json url --jq .url)"; exit 1; }
+          gh pr checks "$PR" --required --watch --fail-fast --interval 60 > /dev/null || { echo "CI failed on the update: $(gh pr view "$PR" --json url --jq .url)"; exit 1; }
           # A merge queue picks the method and refuses --delete-branch, so there the update joins the queue as it stands.
           if [ "$(gh api "repos/$GH_REPO/rules/branches/main" --jq '[.[] | select(.type == "merge_queue")] | length')" -gt 0 ]; then
             gh pr merge "$PR" --auto --match-head-commit "$head"
