@@ -546,3 +546,12 @@ from a folder, a file, a web address and a shared X-Tech catalogue, and an added
 devices. The plugins an app ships stay built in but not baked in: each is its own package loaded the same way, with no
 app code reaching into it. In X-Monitor the check types are the plugins and the monitors are items made from them on
 its own page. The user's choices, 2026-12-15.
+
+## @peculiar/x509 is a peer dependency, so every app has one copy
+
+X-App makes certificates with @peculiar/x509, and @libp2p/webrtc uses it too. Both copies register their ASN.1
+schemas in one shared container, so two copies in an app's node_modules break certificate generation ("Cannot get
+schema for 'AlgorithmIdentifier' target") and the daemon doesn't start. electron-builder's older @peculiar/asn1-schema
+could make npm nest a copy under X-App, which every app then fixed by adding @peculiar/x509 itself. X-App now lists it
+as a peer dependency instead: npm installs peers at the app's own top level, so the one copy is guaranteed without the
+app naming it. An app that already depends on it directly may keep or drop that line.
