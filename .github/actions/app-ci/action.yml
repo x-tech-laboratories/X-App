@@ -1,10 +1,13 @@
 name: X-app CI
-description: Builds an X-app, checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks.
+description: Builds an X-app, runs X-App's change checks on a pull request, checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks.
 
 runs:
   using: composite
   steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        # The change checks read every commit since the base branch.
+        fetch-depth: 0
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
         node-version: 24
@@ -13,6 +16,15 @@ runs:
       shell: bash
       env:
         ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    # A pull request's commits, secrets, leftovers, comments, coverage floor, wrapped imports and licences; skipped with a notice on an X-App too old to read config/vitest.config.ts.
+    - if: github.event_name == 'pull_request'
+      run: |
+        if npx --no-install x-app-check --help | grep -q -- --json; then
+          npx --no-install x-app-check --base "origin/$GITHUB_BASE_REF"
+        else
+          echo "::notice::Change checks skipped: update @x-tech-laboratories/x-app to run them"
+        fi
+      shell: bash
     - run: npm run build
       shell: bash
     - run: npm run coverage

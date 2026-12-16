@@ -47,6 +47,14 @@ describe("the commits check", () => {
     expect(check_commits([{ sha: "c".repeat(40), message: "fix: lanes\n\nCo-Authored-By: Claude" }], false).findings).toEqual(["ccccccc mentions AI outside the trailer"]);
   });
 
+  it("asks no trailer of a bot's commits, and reads CLAUDE.md as a file name", () => {
+    const bump = { sha: "f".repeat(40), author: "dependabot[bot]", message: "build(deps): bump yaml from 2.8.0 to 2.9.1\n\nSigned-off-by: dependabot[bot] <support@github.com>" };
+    expect(check_commits([bump], true).outcome).toBe("passed");
+    expect(check_commits([{ ...bump, author: "Example User" }], true).findings).toEqual(["fffffff has no Assisted-by trailer"]);
+    expect(check_commits([{ ...good, message: "fix: restore CLAUDE.md as a link to AGENTS.md\n\nAssisted-by: Claude Code" }], true).outcome).toBe("passed");
+    expect(check_commits([{ ...good, message: "fix: lanes\n\nAssisted-by: Claude Code\nCo-authored-by: Claude <noreply@anthropic.com>" }], true).findings).toEqual(["aaaaaaa mentions AI outside the trailer"]);
+  });
+
   it("names a commit whose subject holds a secret by its sha alone, never repeating the subject", () => {
     const result = check_commits([{ sha: "9".repeat(40), message: `rotated ${token}` }], false);
     expect(result.findings).toEqual(["9999999's subject is not a Conventional Commit"]);
@@ -165,7 +173,7 @@ describe("the coverage check", () => {
     expect(check_coverage(config(60), config(55)).findings).toEqual(["the lines floor went from 60 to 55"]);
     expect(check_coverage(config(60), "coverage: {}").findings).toContain("the lines floor went from 60 to nothing");
     expect(check_coverage(config(60), config(60, 'exclude: ["src/daemon/**"], ')).findings).toEqual(['"src/daemon/**" was newly left out of coverage']);
-    expect(check_coverage(config(60), null).findings).toEqual(["vitest.config.ts was deleted"]);
+    expect(check_coverage(config(60), null).findings).toEqual(["the vitest config was deleted"]);
     expect(check_coverage(null, config(60)).outcome).toBe("passed");
     expect(check_coverage(null, null).outcome).toBe("skipped");
   });

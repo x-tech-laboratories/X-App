@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { run_program } from "./agent/programs.ts";
-import { new_dependencies, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
+import { new_dependencies, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
 
 // ── Git ──────────────────────────────────────────────────────────────────────
 
@@ -83,14 +83,14 @@ export async function read_changed_files(folder: string, base: string, working_t
 
 // The commits since the base, merges left out, oldest last as git lists them.
 export async function read_commits(folder: string, base: string): Promise<Commit[]> {
-  const log = await git(["log", "--no-merges", "--format=%H%x00%B%x1e", `${base}..HEAD`], folder);
+  const log = await git(["log", "--no-merges", "--format=%H%x00%an%x00%B%x1e", `${base}..HEAD`], folder);
   return log
     .split("\x1e")
     .map((entry) => entry.trim())
     .filter(Boolean)
     .map((entry) => {
-      const [sha = "", message = ""] = entry.split("\x00");
-      return { sha, message: message.trim() };
+      const [sha = "", author = "", message = ""] = entry.split("\x00");
+      return { sha, author, message: message.trim() };
     });
 }
 
@@ -112,6 +112,21 @@ function parse_or_null(text: string | null): Manifest | null {
   }
 }
 
+// Where an app keeps its vitest config, as the standard lays it out, then where X-App and older apps keep it.
+export const vitest_config_paths = ["config/vitest.config.ts", "vitest.config.ts"];
+
+// The vitest config before and after, each from the first of those places that holds one, so a config moved into config/ still compares.
+async function read_vitest_config(folder: string, base: string, after: (path: string) => Promise<string | null>): Promise<BeforeAndAfter> {
+  const first = async (read: (path: string) => Promise<string | null>) => {
+    for (const path of vitest_config_paths) {
+      const text = await read(path);
+      if (text !== null) return text;
+    }
+    return null;
+  };
+  return { before: await first((path) => file_at(folder, base, path)), after: await first(after) };
+}
+
 // The whole change since the base, as the change checks take it, with the base resolved to its commit.
 export async function read_change(folder: string, base: string, options: ReadChangeOptions = {}): Promise<Change> {
   const working_tree = options.working_tree ?? false;
@@ -125,7 +140,7 @@ export async function read_change(folder: string, base: string, options: ReadCha
     files: await read_changed_files(folder, base, working_tree),
     commits: await read_commits(folder, base),
     package_json,
-    vitest_config: { before: await file_at(folder, base, "vitest.config.ts"), after: await after("vitest.config.ts") },
+    vitest_config: await read_vitest_config(folder, base, after),
     licences: Object.fromEntries(added.map((name) => [name, installed_licence(folder, name)])),
   };
 }
