@@ -150,10 +150,11 @@ enforced, ➖ not yet.
 | `data/read-only-naming` | a call that only reads is named `list_`, `get_`, `search_`, `lookup_` or `export_` | C | each read-named call runs on a seeded store with arguments generated from its `api_spec` schema (fast-check); the store's contents and the change events must be unchanged | ➖ |
 | `data/synced-tables` | every table syncs, device-only settings listed | C | `synced_tables` covers every schema table not in `local_keys`/`local_columns`; every synced table has a primary key | ➖ |
 | `sync/own-sync` | no own sync, no CRDT, no file-sync of the database | L, T | `no-restricted-imports` of CRDT libraries and PouchDB; `define_app` has `sync` on unless waived | ➖ |
-| `sync/peer-port` | sync port from 10000 to 32767 | C | `ports.peer` in range | ➖ |
+| `sync/peer-port` | sync port from 10000 to 32767 | C | `ports.peer` in range | ✅ |
 | `security/tls-checks` | never turn certificate checks off | L | `x-app/no-insecure-tls`: `rejectUnauthorized: false`, `NODE_TLS_REJECT_UNAUTHORIZED`, `strictSSL: false` | ➖ |
+| `security/secret-settings` | settings holding another service's key are marked secret | C | a setting named or drawn like a credential carries `secret: true` | ✅ |
 | `security/secrets-from-files` | a channel's password is read from a file | T | `config.example.json` keys for secrets end in `_file` | ➖ |
-| `security/export-leaves-out-secrets` | exports and API answers leave out keys | C | settings holding planted secrets are exported and fetched through the API; the planted values must not appear | ➖ |
+| `security/export-leaves-out-secrets` | exports and API answers leave out keys | C | settings holding planted secrets are exported and fetched through the API; the planted values must not appear | ✅ |
 
 ### Security
 
@@ -172,11 +173,11 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
-| `api/spec-described` | every call described in plain words, each argument with a schema | C | every method's description and argument schemas are non-empty (existence is already a compile error) | ✅ partly |
+| `api/spec-described` | every call described in plain words, each argument with a schema | C | every method's description and argument schemas are non-empty (existence is already a compile error) | ✅ |
 | `api/served` | `POST /api/call/<method>`, `/api/openapi.json`, `/api/mcp` | C | the server started with Fastify's `inject`: OpenAPI is valid 3.1 and lists every call; MCP lists every call but `page_only` ones | ➖ |
 | `api/page-only` | `page_only` refused for every token | C | each `page_only` call made with a bearer token is refused | ➖ |
 | `items/calls` | the four item calls, and `get_item_texts` when a kind has text | C | the methods exist; their answers on the seeded store have the shape the standard gives (`snippet` ≤ 200 characters, text ≤ 256 KB, `is_truncated`, `format` plain or markdown) | ➖ |
-| `items/link-scheme` | links are `x-<app>://<kind>/<id>` | C | `link_scheme` is `x-<id>`; every item's `link` parses to its kind and id | ➖ |
+| `items/link-scheme` | links are `x-<app>://<kind>/<id>` | C | `link_scheme` is `x-<id>`; every item's `link` parses to its kind and id | ✅ |
 | `accounts/words` | "Sign in", "Sign out", never "Log in" | L | `x-app/sign-in-words` over JSX text and string literals in `src/web` | ➖ |
 | `accounts/no-users` | no users, roles or Users page | L | `x-app/no-user-roles` (warning): tables or calls named `users`, `roles` | ➖ |
 
