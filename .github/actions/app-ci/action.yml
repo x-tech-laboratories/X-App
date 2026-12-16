@@ -24,6 +24,9 @@ runs:
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
+    # Built before the change checks, whose lint check loads X-App's oxlint plugin from dist/.
+    - run: npm run build
+      shell: bash
     # A pull request's commits, secrets, leftovers, comments, coverage floor, wrapped imports, licences and advisories, also written to the run's summary; skipped with a notice on an X-App too old to read config/vitest.config.ts.
     - if: github.event_name == 'pull_request'
       run: |
@@ -33,8 +36,6 @@ runs:
         else
           echo "::notice::Change checks skipped: update @x-tech-laboratories/x-app to run them"
         fi
-      shell: bash
-    - run: npm run build
       shell: bash
     - run: npm run coverage
       shell: bash

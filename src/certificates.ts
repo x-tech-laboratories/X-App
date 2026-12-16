@@ -103,6 +103,7 @@ export function check_certificate(url: string, options: CheckOptions = {}): Prom
   const authorities = options.authorities ?? [...tls.getCACertificates("bundled"), ...tls.getCACertificates("system")];
 
   return new Promise((resolve) => {
+    // oxlint-disable-next-line x-app/no-insecure-tls -- reads the certificate to check it; nothing is sent
     const socket = tls.connect({ host, port: Number(parsed.port || 443), servername: isIP(host) ? undefined : host, ca: authorities, rejectUnauthorized: false });
     socket.setTimeout(options.timeout_ms ?? DEFAULT_TIMEOUT_MS, () => socket.destroy());
     socket.once("error", () => resolve(null));

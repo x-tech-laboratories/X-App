@@ -6,6 +6,8 @@
   },
   "overrides": [
     // X-App's own modules under src/server, src/agent and src/shared are the shared code, not an app's daemon.
-    { "files": ["**/src/**"], "rules": { "no-restricted-imports": "off" } }
+    { "files": ["**/src/**"], "rules": { "no-restricted-imports": "off" } },
+    // X-App's page code is where Halon's theme is applied and followed, which an app must leave to it.
+    { "files": ["**/src/web/**"], "rules": { "x-app/no-own-theme": "off" } }
   ]
 }

@@ -457,7 +457,8 @@ export function format_lint_baseline(lint: LintBaseline, tree?: LintBaseline): s
 }
 
 // Fails on any error, on warnings beyond the baseline, on a baseline above what is left, and on a baseline that grew from the base.
-export function check_lint(findings: readonly LintFinding[], before: LintBaseline | null, after: LintBaseline | null, gate: BaselineSection = "lint"): GateResult {
+// A change that brings rules in may baseline rules the base's baseline did not hold; any other growth fails.
+export function check_lint(findings: readonly LintFinding[], before: LintBaseline | null, after: LintBaseline | null, gate: BaselineSection = "lint", brings_rules = false): GateResult {
   const failing = findings.filter((each) => each.severity === "error").map((each) => `${each.file}:${each.line} breaks ${each.rule}, which no baseline excuses`);
   if (after === null) {
     if (failing.length) return { gate, outcome: "failed", findings: failing };
@@ -476,7 +477,8 @@ export function check_lint(findings: readonly LintFinding[], before: LintBaselin
       const count = counts[rule]?.[file] ?? 0;
       if (count < allowed) failing.push(`${file} is down to ${count} ${rule} finding${count === 1 ? "" : "s"} from ${allowed}; lower ${lint_baseline_path} with x-app-check --write-baseline`);
       const old_allowed = before?.[rule]?.[file];
-      if (before !== null && allowed > (old_allowed ?? 0)) failing.push(`${lint_baseline_path} lets ${file} grow from ${old_allowed ?? 0} to ${allowed} ${rule} findings; the baseline only falls`);
+      const new_rule = brings_rules && before !== null && !(rule in before);
+      if (before !== null && !new_rule && allowed > (old_allowed ?? 0)) failing.push(`${lint_baseline_path} lets ${file} grow from ${old_allowed ?? 0} to ${allowed} ${rule} findings; the baseline only falls`);
     }
   }
   return verdict(gate, failing);
@@ -490,6 +492,13 @@ function parse_manifest(text: string | null): Manifest | null {
   return text === null ? null : (JSON.parse(text) as Manifest);
 }
 
+// Whether the change brings rules in: it changes the lint config or the preset, or the X-App it builds on.
+export function brings_rules(change: Change): boolean {
+  if (change.files.some((file) => [".oxlintrc.json", "config/oxlint.json", "src/oxlint_plugin.ts", "src/tree_checks.ts"].includes(file.path))) return true;
+  const version = (text: string | null) => parse_manifest(text)?.dependencies?.["@x-tech-laboratories/x-app"];
+  return version(change.package_json.before) !== version(change.package_json.after);
+}
+
 // The checks X-App carries, by name.
 export const builtin_checks: Record<string, ChangeCheck> = {
   commits: (change, options) => check_commits(change.commits, needs_trailer(change.repository, options), options),
@@ -500,8 +509,8 @@ export const builtin_checks: Record<string, ChangeCheck> = {
   "x-app": (change, options) => check_x_app(change.files, is_wrapping_repository(change.repository, options), options),
   dependencies: (change, options) => check_dependencies(parse_manifest(change.package_json.before), parse_manifest(change.package_json.after), (name) => change.licences[name] ?? null, options),
   advisories: async (change) => (change.advisories ? check_advisories(await change.advisories()) : skipped("advisories", "the change carries no way to read advisories")),
-  lint: async (change) => (change.lint ? check_lint(await change.lint(), parse_lint_baseline(change.lint_baseline?.before ?? null), parse_lint_baseline(change.lint_baseline?.after ?? null)) : skipped("lint", "the repository has no oxlint installed")),
-  tree: async (change) => (change.tree ? check_lint(await change.tree(), parse_lint_baseline(change.lint_baseline?.before ?? null, "tree"), parse_lint_baseline(change.lint_baseline?.after ?? null, "tree"), "tree") : skipped("tree", "the change carries no checkout to read")),
+  lint: async (change) => (change.lint ? check_lint(await change.lint(), parse_lint_baseline(change.lint_baseline?.before ?? null), parse_lint_baseline(change.lint_baseline?.after ?? null), "lint", brings_rules(change)) : skipped("lint", "the repository has no oxlint installed")),
+  tree: async (change) => (change.tree ? check_lint(await change.tree(), parse_lint_baseline(change.lint_baseline?.before ?? null, "tree"), parse_lint_baseline(change.lint_baseline?.after ?? null, "tree"), "tree", brings_rules(change)) : skipped("tree", "the change carries no checkout to read")),
 };
 
 export interface CheckRegistry {

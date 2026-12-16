@@ -106,10 +106,10 @@ enforced, ➖ not yet.
 | `code/import-type` | type-only imports use `import type` | L | `typescript/consistent-type-imports` (and `verbatimModuleSyntax`) | ✅ |
 | `code/snake-case` | snake_case functions, variables, files; PascalCase types and components | L | `x-app/naming` plugin rule; file names in T | ➖ |
 | `code/no-default-export-widget` | widgets are named exports | L | `import/no-default-export` on `src/**/*.tsx`, config files exempt | ✅ |
-| `code/no-ui-classes` | components are functions | L | `x-app/no-class-component`: no class extending `Component`/`PureComponent` | ➖ |
+| `code/no-ui-classes` | components are functions | L | `x-app/no-class-component`: no class extending `Component`/`PureComponent` | ✅ plugin |
 | `code/esm-only` | no `"type": "commonjs"` | T | `package.json` | ✅ |
 | `code/one-line-comments` | comments are one plain line | D | existing `comments` check | ✅ (not run) |
-| `code/todo-names-issue` | a `TODO` names its issue | L, D | `x-app/todo-issue` tree-wide; existing `leftovers` on the diff | ✅ diff (not run) |
+| `code/todo-names-issue` | a `TODO` names its issue | L, D | `x-app/todo-issue` tree-wide; existing `leftovers` on the diff | ✅ plugin and diff |
 | `code/no-debug-leftovers` | — | L, D | `no-console` (allowing `console.error`/`warn` in servers), `no-debugger` | ✅ diff (not run) |
 | `code/no-secrets` | secrets never in the repo or config examples | D, T | existing `secrets` check; T scans `config.example.json` for values in keys named like `password`, `token`, `secret` | ✅ diff (not run) |
 | `code/commits` | Conventional Commits, `Assisted-by` | D | existing `commits` check, plus the PR title from the event payload | ✅ (not run) |
@@ -145,13 +145,13 @@ enforced, ➖ not yet.
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
-| `data/no-autoincrement` | ids every device can make | L, C | `x-app/no-autoincrement` in `schema.ts`; C reads each table's columns and refuses an auto-incrementing key | ➖ |
+| `data/no-autoincrement` | ids every device can make | L, C | `x-app/no-autoincrement` in `schema.ts`; C reads each table's columns and refuses an auto-incrementing key | ✅ plugin |
 | `data/released-migrations` | a released migration is never edited | D | a change that edits or deletes a migration file present at the last release tag fails | ➖ |
 | `data/read-only-naming` | a call that only reads is named `list_`, `get_`, `search_`, `lookup_` or `export_` | C | each read-named call runs on a seeded store with arguments generated from its `api_spec` schema (fast-check); the store's contents and the change events must be unchanged | ➖ |
 | `data/synced-tables` | every table syncs, device-only settings listed | C | `synced_tables` covers every schema table not in `local_keys`/`local_columns`; every synced table has a primary key | ➖ |
 | `sync/own-sync` | no own sync, no CRDT, no file-sync of the database | L, T | `no-restricted-imports` of CRDT libraries and PouchDB; `define_app` has `sync` on unless waived | ➖ |
 | `sync/peer-port` | sync port from 10000 to 32767 | C | `ports.peer` in range | ✅ |
-| `security/tls-checks` | never turn certificate checks off | L | `x-app/no-insecure-tls`: `rejectUnauthorized: false`, `NODE_TLS_REJECT_UNAUTHORIZED`, `strictSSL: false` | ➖ |
+| `security/tls-checks` | never turn certificate checks off | L | `x-app/no-insecure-tls`: `rejectUnauthorized: false`, `NODE_TLS_REJECT_UNAUTHORIZED`, `strictSSL: false` | ✅ plugin |
 | `security/secret-settings` | settings holding another service's key are marked secret | C | a setting named or drawn like a credential carries `secret: true` | ✅ |
 | `security/secrets-from-files` | a channel's password is read from a file | T | `config.example.json` keys for secrets end in `_file` | ➖ |
 | `security/export-leaves-out-secrets` | exports and API answers leave out keys | C | settings holding planted secrets are exported and fetched through the API; the planted values must not appear | ✅ |
@@ -178,7 +178,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `api/page-only` | `page_only` refused for every token | C | each `page_only` call made with a bearer token is refused | ➖ |
 | `items/calls` | the four item calls, and `get_item_texts` when a kind has text | C | the methods exist; their answers on the seeded store have the shape the standard gives (`snippet` ≤ 200 characters, text ≤ 256 KB, `is_truncated`, `format` plain or markdown) | ➖ |
 | `items/link-scheme` | links are `x-<app>://<kind>/<id>` | C | `link_scheme` is `x-<id>`; every item's `link` parses to its kind and id | ✅ |
-| `accounts/words` | "Sign in", "Sign out", never "Log in" | L | `x-app/sign-in-words` over JSX text and string literals in `src/web` | ➖ |
+| `accounts/words` | "Sign in", "Sign out", never "Log in" | L | `x-app/sign-in-words` over JSX text and string literals in `src/web` | ✅ plugin |
 | `accounts/no-users` | no users, roles or Users page | L | `x-app/no-user-roles` (warning): tables or calls named `users`, `roles` | ➖ |
 
 ### Settings, history, import and export, plugins, notifications
@@ -200,8 +200,8 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
 | `tests/coverage-floor` | the floor only rises, nothing excluded | D, T | existing `coverage` check; T: `thresholds` with `autoUpdate`, `reporter: ['text']`, no `exclude` | ✅ diff (not run) |
-| `tests/jsdom-line` | a rendered test starts with the jsdom line | L | `x-app/jsdom-pragma` on `tests/**/*.test.tsx` | ➖ |
-| `tests/query-by-role` | queries by role and text, never by class | L | `x-app/no-class-query`: `querySelector('.…')`, `getElementsByClassName`, `container.querySelector` in tests | ➖ |
+| `tests/jsdom-line` | a rendered test starts with the jsdom line | L | `x-app/jsdom-pragma` on `tests/**/*.test.tsx` | ✅ plugin |
+| `tests/query-by-role` | queries by role and text, never by class | L | `x-app/no-class-query`: `querySelector('.…')`, `getElementsByClassName`, `container.querySelector` in tests | ✅ plugin |
 | `tests/no-network` | tests use no network | L | `x-app/no-network-in-tests`: `fetch`/`http.request` to a host other than localhost (warning) | ➖ |
 | `tests/follow-behaviour` | a change to behaviour changes a test | D | a change touching `src/` and no `tests/` file is a warning | ➖ |
 | `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ✅ |
@@ -220,7 +220,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `style/flat-cards` | cards are flat: a hairline border, never a shadow | T | no `box-shadow` other than `none` in CSS under `src/` | ✅ |
 | `style/no-circular-pictures` | no circular pictures | T | no `border-radius` of `50%` or of hundreds of pixels in CSS under `src/` | ✅ |
 | `style/halon-once` | Halon imported once | T | one import each of `halon-tokens.css` and `halon.css` | ➖ |
-| `style/no-theme-switch` | no own theme switch | L | `x-app/no-own-theme`: writes to `data-theme`, `color-scheme` or `prefers-color-scheme` listeners in `src/web` | ➖ |
+| `style/no-theme-switch` | no own theme switch | L | `x-app/no-own-theme`: writes to `data-theme`, `color-scheme` or `prefers-color-scheme` listeners in `src/web` | ✅ plugin |
 | `brand/name` | `X-<Word>`, `x-<word>` for packages | T | package name and `define_app`'s `name` | ➖ |
 | `brand/icon` | the hexagon, the viewBox, a title, one colour | T | `resources/icon.svg` parsed: `viewBox="0 0 64 64"`, the hexagon path exactly, `<title>` equal to the app's name, fill `#0088ff` only, no `text`, gradient or filter | ✅ |
 | `brand/icon-generated` | every size generated from the SVG | T | `x-app-icons --check` regenerates into a temporary folder and compares | ➖ |
@@ -248,7 +248,8 @@ Each step is one X-App pull request and one GitHub issue in X-App; apps pick it 
 3. **The `x-app` oxlint plugin.** `src/oxlint_plugin.ts` with `naming`, `todo-issue`, `no-class-component`,
    `web-imports-types-only`, `no-autoincrement`, `no-insecure-tls`, `sign-in-words`, `jsdom-pragma`, `no-class-query`,
    `no-network-in-tests`, `no-own-theme`, `no-literal-jsx-text`; each rule with a test in `tests/oxlint_plugin.test.ts`
-   on fixtures that pass and fail.
+   on fixtures that pass and fail. The first eight are in; `naming`, `web-imports-types-only`, `no-network-in-tests` and
+   `no-literal-jsx-text` follow.
 4. **Tree checks.** `x-app-check --tree` runs the T rules over the checkout, waivers included. The checks are plain
    functions on file texts, tested like the diff checks.
 5. **New diff checks.** `data/released-migrations`, `tests/follow-behaviour` (warning), the PR title, and a baseline
