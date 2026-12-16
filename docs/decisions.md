@@ -520,3 +520,11 @@ a tick beside picked items only.
 Everything that folds (cards, trees, sidebars, table rows and group headings, grid group cards) shows a chevron, pointing
 down while open and right while folded, drawn by `FoldIcon` from the icon set X-App already uses, in place of the ▸/▾
 triangles. A menu button's caret is a different control and stays. The user's choice, 2026-12-15.
+
+## A number or date column filters by a list of ranges
+
+A column with `ranges` filters by a short list picked one at a time, like any other menu: Any, the app's ranges (Under
+10K, Over 1M; Today, This week), the ranges the user kept, and Custom… last, which asks for From and To only when exact
+bounds are wanted and keeps them under a name when one is given, remembered with the table's layout. It filters on the
+column's sort value while the cells keep their friendly text. The user's choice, 2026-12-15, over a From/to form with
+chips ("clunky"), one typed field, or a slider.

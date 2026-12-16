@@ -1258,3 +1258,38 @@ describe("reordering tiles", () => {
     expect(on_reorder).toHaveBeenLastCalledWith([tasks[1], tasks[2], tasks[0], ...tasks.slice(3)], null);
   });
 });
+
+describe("range filters", () => {
+  interface Video { id: string; title: string; views: number }
+  const videos: Video[] = [{ id: "a", title: "Small", views: 900 }, { id: "b", title: "Middle", views: 50_000 }, { id: "c", title: "Big", views: 2_000_000 }];
+  const video_columns: TableColumn<Video>[] = [
+    { label: "Title", cell: (row) => row.title },
+    { label: "Views", id: "views", cell: (row) => `${row.views} views`, sort: (row) => row.views, ranges: [{ label: "Under 10K", to: 9_999 }, { label: "Over 1M", from: 1_000_000 }] },
+  ];
+  const titles = () => [...document.querySelectorAll("tbody tr")].map((row) => row.querySelector("td")!.textContent);
+  beforeEach(() => window.localStorage.clear());
+
+  it("picks a range from the list, and keeps a named custom range in the list for next time", () => {
+    const { unmount } = render(<DataTable columns={video_columns} rows={videos} row_key={(row) => row.id} remember="videos" />);
+    fireEvent.click(screen.getByRole("button", { name: /Filter by Views/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Over 1M" }));
+    expect(titles()).toEqual(["Big"]);
+
+    // A click soon after the popover closed counts as the one that closed it.
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 1000);
+    fireEvent.click(screen.getByRole("button", { name: /Filter by Views/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Custom…" }));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "10000" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "100000" } });
+    fireEvent.change(screen.getByLabelText("Name to keep it under"), { target: { value: "Mid-size" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(titles()).toEqual(["Middle"]);
+    unmount();
+
+    render(<DataTable columns={video_columns} rows={videos} row_key={(row) => row.id} remember="videos" />);
+    fireEvent.click(screen.getByRole("button", { name: /Filter by Views/ }));
+    expect(screen.getByRole("menuitemradio", { name: "Mid-size" })).toBeTruthy();
+    vi.restoreAllMocks();
+  });
+});
