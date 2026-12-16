@@ -24,7 +24,7 @@ if (typeof window !== "undefined") {
   shown_popovers.textContent = "[popover][data-shown] { display: block !important; }";
   document.head.append(shown_popovers);
 
-  // Media queries all say no and scrolling does nothing, since jsdom lays nothing out.
+  // Media queries all say no and scrolling does nothing, since jsdom lays nothing out (jsdom 31.3 and later answer media queries themselves).
   window.matchMedia ??= (query: string) =>
     ({ matches: false, media: query, onchange: null, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false }) as MediaQueryList;
 
