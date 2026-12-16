@@ -45,3 +45,22 @@ jobs:
         run: node src/release_notes.ts publish 0.100.0
         env:
           GH_TOKEN: ${{ github.token }}
+      # Each app's flake lock follows each release at once, through the org's automation app, its daily run kept as a backstop.
+      - if: steps.version.outputs.new == 'true' && vars.X_APPS_BOT_ID != ''
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.X_APPS_BOT_ID }}
+          private-key: ${{ secrets.X_APPS_BOT_KEY }}
+          owner: ${{ github.repository_owner }}
+      - if: steps.bot.outputs.token != ''
+        name: Start every app's flake lock update
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: |
+          for repository in $(gh api --paginate /installation/repositories --jq '.repositories[] | select(.archived | not) | .full_name'); do
+            [ "$repository" = "$GITHUB_REPOSITORY" ] && continue
+            if gh api "repos/$repository/contents/.github/workflows/nix-lock-update.yml" --silent 2> /dev/null; then
+              gh workflow run nix-lock-update.yml --repo "$repository" && echo "Started $repository's lock update" || echo "::warning::Could not start $repository's lock update"
+            fi
+          done
