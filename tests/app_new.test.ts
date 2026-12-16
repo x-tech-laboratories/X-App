@@ -38,6 +38,7 @@ describe("x-app-new", () => {
     expect(files["AGENTS.md"]).toContain("wherever\n  X-Media-Notes could use it");
     expect(JSON.parse(files[".oxlintrc.json"]!)).toEqual({ extends: ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"] });
     expect(JSON.parse(files["config/conformance-baseline.json"]!)).toEqual({ lint: {} });
+    expect(files["tests/conformance.test.ts"]).toContain("expect(conformance_findings(app)).toEqual([]);");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-android@main");
     expect(files[".github/workflows/ci.yml"]).toContain("release: push");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-linux@main");

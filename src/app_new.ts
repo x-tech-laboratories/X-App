@@ -670,6 +670,20 @@ const oxlintrc_json = `{
 }
 `;
 
+// X-App's conformance checks on the app's own description, which find nothing in an app that meets the standard.
+const conformance_test_ts = `import { describe, expect, it } from "vitest";
+
+import { conformance_findings } from "@x-tech-laboratories/x-app/app/conformance";
+
+import { app } from "../src/app.ts";
+
+describe("the Application Standard", () => {
+  it("finds nothing in the app's description", () => {
+    expect(conformance_findings(app)).toEqual([]);
+  });
+});
+`;
+
 // Every file the app starts with, by path.
 export function new_app_files(options: NewAppOptions): Record<string, string> {
   const names = names_of(options.name);
@@ -685,6 +699,7 @@ export function new_app_files(options: NewAppOptions): Record<string, string> {
     "tests/app.test.ts": test_ts,
     ".oxlintrc.json": oxlintrc_json,
     "config/conformance-baseline.json": '{\n  "lint": {}\n}\n',
+    "tests/conformance.test.ts": conformance_test_ts,
     ...config_files(names, options),
     ...nix_files(names, options),
     ...github_files(options),
