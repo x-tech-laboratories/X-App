@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 function fill(password: string) {
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: password } });
-  fireEvent.submit(screen.getByRole("button", { name: "Log in" }).closest("form")!);
+  fireEvent.submit(screen.getByRole("button", { name: "Sign in" }).closest("form")!);
 }
 
 test("the login form asks only for the owner's password and says when it signed in", async () => {
@@ -23,7 +23,7 @@ test("the login form asks only for the owner's password and says when it signed 
 
   await waitFor(() => expect(signed_in).toBe(true));
   expect(tries).toEqual(["right"]);
-  expect(document.title).toBe("Log in · X-Test");
+  expect(document.title).toBe("Sign in · X-Test");
 });
 
 test("the login form says why signing in failed", async () => {
@@ -46,7 +46,7 @@ test("the session opens once the check answers, and a LoginNeeded asks for a log
 
   await waitFor(() => expect(seen.at(-1)).toEqual({ state: "open" }));
   await act(async () => {
-    window.dispatchEvent(Object.assign(new Event("unhandledrejection", { cancelable: true }), { reason: new LoginNeeded("Log in first.") }));
+    window.dispatchEvent(Object.assign(new Event("unhandledrejection", { cancelable: true }), { reason: new LoginNeeded("Sign in first.") }));
   });
 
   expect(seen.at(-1)).toEqual({ state: "login" });
@@ -54,7 +54,7 @@ test("the session opens once the check answers, and a LoginNeeded asks for a log
 
 test("a check that needs a login starts at the login", async () => {
   const seen: Session[] = [];
-  render(<SessionProbe check={async () => { throw new LoginNeeded("Log in first."); }} seen={seen} />);
+  render(<SessionProbe check={async () => { throw new LoginNeeded("Sign in first."); }} seen={seen} />);
 
   await waitFor(() => expect(seen.at(-1)).toEqual({ state: "login" }));
 });
