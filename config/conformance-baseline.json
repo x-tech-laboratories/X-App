@@ -92,6 +92,30 @@
     },
     "unicorn(no-useless-spread)": {
       "tests/web_audio_engine.test.ts": 1
+    },
+    "x-app(no-class-query)": {
+      "tests/badges.test.tsx": 2,
+      "tests/board.test.tsx": 3,
+      "tests/charts.test.tsx": 6,
+      "tests/chip_field.test.tsx": 6,
+      "tests/controls.test.tsx": 5,
+      "tests/dialog.test.tsx": 1,
+      "tests/drag.test.ts": 2,
+      "tests/facet_pane.test.tsx": 1,
+      "tests/flow_map.test.tsx": 5,
+      "tests/layout.test.tsx": 2,
+      "tests/login.test.tsx": 2,
+      "tests/media.test.tsx": 7,
+      "tests/menus.test.tsx": 2,
+      "tests/search_dialog.test.tsx": 2,
+      "tests/setting_rows.test.tsx": 1,
+      "tests/shell.test.tsx": 12,
+      "tests/table.test.tsx": 32,
+      "tests/tag_sidebar.test.tsx": 3,
+      "tests/tree_widget.test.tsx": 4
+    },
+    "x-app(sign-in-words)": {
+      "src/web/react/login.tsx": 2
     }
   },
   "tree": {}

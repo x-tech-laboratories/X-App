@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   advisories_of,
   check_advisories,
+  brings_rules,
   check_lint,
   count_lint,
   format_lint_baseline,
@@ -342,6 +343,16 @@ describe("the lint check", () => {
       "config/conformance-baseline.json lets src/a.ts grow from 1 to 2 import(extensions) findings; the baseline only falls",
     ]);
     expect(check_lint(findings, null, baseline).outcome).toBe("passed");
+  });
+
+  it("lets a change that brings rules in baseline a rule the base's baseline did not hold, and nothing else", () => {
+    const baseline = count_lint(findings);
+    expect(check_lint(findings, { "import(extensions)": { "src/a.ts": 1 } }, baseline, "lint", true).findings).toEqual(["config/conformance-baseline.json lets src/a.ts grow from 1 to 2 import(extensions) findings; the baseline only falls"]);
+    const change = (paths: string[], before: string, after: string) => ({ files: paths.map((path) => ({ path, status: "modified" as const, added: [] })), package_json: { before, after } }) as unknown as Change;
+    const on = (version: string) => JSON.stringify({ dependencies: { "@x-tech-laboratories/x-app": version } });
+    expect(brings_rules(change([".oxlintrc.json"], on("^1.0.0"), on("^1.0.0")))).toBe(true);
+    expect(brings_rules(change(["package.json"], on("^1.0.0"), on("^1.1.0")))).toBe(true);
+    expect(brings_rules(change(["src/a.ts"], on("^1.0.0"), on("^1.0.0")))).toBe(false);
   });
 
   it("fails on any error, baseline or not, and is skipped without a baseline", () => {
