@@ -65,11 +65,81 @@ Ruled out: labels above controls, a grid of equal-share fields, and placeholders
   what they are leaves its label off (`card_label: false`). Scrolling sideways was ruled out.
 - **A rich sub-row** (such as an exercise in a session) is a table row that opens its own form in a dialog, from its
   Edit button and from +.
+- **One control row above the table.** The left side acts on the data: Add first, then the search box, the app's own
+  actions (`tools`) and Clear filters. The right side changes only how all of it shows: the app's view controls
+  (`view_tools`), Table / Grid / Cards, then Group and Columns. No icons in the Actions column's header. A page title sits
+  as far above the row as the row sits above its table (`--space-6`). `toolbar={false}` only for a small table set in a
+  page, with a comment; a form table's row holds only Add.
+- **Record tables** show rows as read-only text; clicking a row, or Add, opens the entity's form in a dialog. Only a
+  switch column ticks in place. An empty cell shows "—". A record's delete is the red bin, named Delete; only a form table
+  keeps the ×, named Remove, since it takes a row out of the list being edited.
+- **Words from the entity.** A record table's caption, Add label and empty text come from its entity's `label` and
+  `plural_label` ("Grocery items", "Add grocery item", "No grocery items yet").
+- **Grouping by a tree column** nests a heading per level, each indented under its parent, folding on its own and
+  counting every row below it; Group also offers grouping down to a level.
+- **Keyboard.** A tree or folding groups are walked by keyboard: Up and Down move between rows, Right unfolds or steps
+  into a row's children, Left folds or steps out to its parent, Home and End go to the ends, Enter opens the row.
+- **Search columns.** The search box searches every shown column except one set `searchable: false`.
+- **Range filters.** A number or date column with `ranges` filters by a short list picked one at a time: Any, the app's
+  ranges (Under 10K; This week), the ranges the user kept, and Custom… last, which asks for From and To and keeps them
+  under a name when one is given, remembered with the table's layout. It filters on the sort value while cells keep their
+  friendly text. Ruled out: a From/To form with chips, one typed field, a slider.
+- **Rows that arrive in pieces** draw as they are reached (`lazy`), and the table keeps its scroll place per tab. There is
+  no "Loading more… 120 of 770" line: an app keeps such rows on the device after the first fetch, and later fetches add
+  rows quietly.
+
+## Grid and Cards
+
+A table's grid and cards are other views of the same rows and keep every control the table has (search, filters,
+Group, Columns), with Sort standing in for the headings.
+
+- **Grid**: each row a tile. The first shown column is its title, the other shown columns run on under it parted by a
+  bold dot, two lines at most; Show labels in Columns names each value by its column. `tile: false` keeps a column off.
+- **Cards** (opt-in, `grid.cards`): each row a wide card, its picture on the left and its words on the right, for any
+  rows with pictures, such as search results or a playlist. Named Cards, not List, which X-Tasks' task list takes.
+- **Pictures** come from the table's `picture_column`, shaped `avatar` (a small rounded square) or `thumbnail`.
+- **Lead**: a tile's number, such as its place in a playlist, sits in quiet grey before its title (before the picture in
+  Cards), never as a badge over the picture.
+- **Groups as cards**: grouped tiles sit in one card per group; grouped by a tree column, each top-level group is a card
+  that folds, its deeper levels folding headings inside it, so tiles keep their width at every depth.
+- **Reordering**: where the order is the user's, tiles are dragged, or moved with Alt and an arrow key.
+
+## Menus and folds
+
+- **Ticking items carry a checkbox.** A menu or picker item that ticks on and off (a column in Columns, a group a channel
+  is in, a tag in the tag list) shows a checkbox before its words on every item, ticked or not, so several may be picked
+  and what is picked shows at once.
+- **Menu buttons** show ⋮, or words and a caret when they pick something. The menu hangs from its button and follows it
+  while open, right-aligned when the button sits at the right.
+- **Every fold is a chevron** (`FoldIcon`), down while open and right while folded: cards, trees, sidebars, table rows,
+  group headings and grid group cards. A folded panel hides all but its head.
+
+## Pages
+
+- **A page title stands alone**, with no section name under it; the sidebar already says where the page sits.
+- **A link in a page or panel title** looks like the title, the accent only on hover and focus.
+- **A sidebar's foot action**, such as New group, is a centred ghost button under a hairline across the sidebar.
+- **Surfaces lie flat**: cards, panels, tiles and tables have a hairline border and no shadow; only menus, dialogs,
+  popovers and toasts float with one.
+
+## Plugins
+
+- **One Plugins page** in every app with plugins, drawn by X-App after the app's own pages: one table of every plugin,
+  searched and grouped by the kinds the app declares, with its kind, source (Built in or Added), version, state and On
+  switch, and Add plugin… (a `.zip` file or an https web address) among its tools.
+- **A plugin opens in a dialog**, not a side pane: its details, On switch, settings and, when added, Remove, closed with
+  Done.
+- **Encapsulated**: a plugin's settings and controls live only in its dialog, never on the app's own pages or in
+  Settings.
+- **Types, not instances**: where users make many things of one type (X-Monitor's checks), the type is the plugin and the
+  things are items on the app's own page.
 
 ## Pickers
 
 - **Tags**: the chosen tags are coloured chips inside one field box that is also the search. Each chip shows its whole
   path parted by chevrons, the parents fainter. Typing opens the tag tree with ticks and New tag.
+- **Pictures are never circles**: avatars, covers and thumbnails are rounded squares or rectangles; an avatar without a
+  picture is its first letter on a quiet rounded square. Status dots and colour swatches stay round.
 - **Pictures**: a 112px square tile at the column's end. Empty, an add-photo icon with "Choose a picture or drop one
   here"; with a picture, Choose another (an open folder) and Remove at its bottom centre, shown on hover or focus and
   always on a touch screen. A dialog to choose the picture appears only when there are several sources.
