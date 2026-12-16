@@ -11,12 +11,12 @@ import { parseArgs } from "node:util";
 
 import { run_program } from "./agent/programs.ts";
 import { count_lint, create_check_registry, format_lint_baseline, lint_baseline_path, type ChangeCheckOptions, type CheckRegistry, type GateResult } from "./change_checks.ts";
-import { read_change, run_lint } from "./change_checks_git.ts";
+import { read_change, run_lint, run_tree } from "./change_checks_git.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
 // The checks run when none are named.
-export const default_checks = ["commits", "secrets", "leftovers", "comments", "coverage", "x-app", "dependencies", "advisories", "lint"];
+export const default_checks = ["commits", "secrets", "leftovers", "comments", "coverage", "x-app", "dependencies", "advisories", "lint", "tree"];
 
 export interface CheckCommandContext {
   cwd: string;
@@ -36,8 +36,8 @@ function usage(command_name: string, defaults: readonly string[], names: string[
 
 Runs the change checks on what changed since the base (the branch point from origin/main unless given) and fails
 when any check fails, printing each check's findings, or with --json one JSON object of the base, the repository and
-each check's gate, outcome and findings. --write-baseline writes the lint warnings found now to
-config/conformance-baseline.json and runs nothing else. With no checks named it runs: ${defaults.join(", ")}.
+each check's gate, outcome and findings. --write-baseline writes the lint warnings and tree findings found
+now to config/conformance-baseline.json and runs nothing else. With no checks named it runs: ${defaults.join(", ")}.
 Checks: ${names.join(", ")}.
 Settings come from the "x-app-check" key of package.json as it was at the base, so a change cannot loosen its own checks.`;
 }
@@ -101,8 +101,9 @@ export async function run_check_command(args: string[], context: CheckCommandCon
   if (values["write-baseline"]) {
     try {
       const findings = await run_lint(context.cwd);
+      const tree = await run_tree(context.cwd);
       mkdirSync(join(context.cwd, "config"), { recursive: true });
-      writeFileSync(join(context.cwd, lint_baseline_path), format_lint_baseline(count_lint(findings)));
+      writeFileSync(join(context.cwd, lint_baseline_path), format_lint_baseline(count_lint(findings), count_lint(tree)));
       const errors = findings.filter((each) => each.severity === "error").length;
       context.out.write(`Wrote ${lint_baseline_path}${errors ? `; ${errors} lint error${errors === 1 ? "" : "s"} must still be fixed, since no baseline excuses one` : ""}\n`);
       return 0;

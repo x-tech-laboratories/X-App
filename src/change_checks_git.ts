@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { run_program } from "./agent/programs.ts";
+import { tree_findings } from "./tree_checks.ts";
 import { new_dependencies, advisories_of, lint_baseline_path, type Advisory, type LintFinding, type AdvisoryReports, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
 
 // ── Git ──────────────────────────────────────────────────────────────────────
@@ -186,6 +187,14 @@ export async function run_lint(folder: string): Promise<LintFinding[]> {
   return (report.diagnostics ?? []).map((each) => ({ rule: each.code ?? "unknown", file: each.filename ?? "", line: each.labels?.[0]?.span?.line ?? 0, severity: each.severity === "error" ? "error" : "warning" }));
 }
 
+// ── Tree ─────────────────────────────────────────────────────────────────────
+
+// The tree checks' findings on the checkout's tracked files as they are on disk.
+export async function run_tree(folder: string): Promise<LintFinding[]> {
+  const paths = (await git(["ls-files"], folder)).split("\n").filter(Boolean);
+  return tree_findings({ paths, read: (path) => file_on_disk(folder, path) });
+}
+
 // The whole change since the base, as the change checks take it, with the base resolved to its commit.
 export async function read_change(folder: string, base: string, options: ReadChangeOptions = {}): Promise<Change> {
   const working_tree = options.working_tree ?? false;
@@ -204,5 +213,6 @@ export async function read_change(folder: string, base: string, options: ReadCha
     ...(existsSync(join(folder, "package-lock.json")) ? { advisories: () => read_advisories(folder, base) } : {}),
     lint_baseline: { before: await file_at(folder, base, lint_baseline_path), after: await after(lint_baseline_path) },
     ...(existsSync(join(folder, "node_modules", ".bin", "oxlint")) ? { lint: () => run_lint(folder) } : {}),
+    tree: () => run_tree(folder),
   };
 }

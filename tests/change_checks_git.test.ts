@@ -157,7 +157,8 @@ exit 1
     git("commit", "-q", "-m", "chore: baseline");
     const change = await read_change(folder, base);
     expect(change.lint_baseline!.before).toBeNull();
-    expect(JSON.parse(change.lint_baseline!.after!)).toEqual({ lint: { "eslint(no-console)": { "a.ts": 1 }, unknown: { "": 1 } } });
+    expect(JSON.parse(change.lint_baseline!.after!)).toMatchObject({ lint: { "eslint(no-console)": { "a.ts": 1 }, unknown: { "": 1 } }, tree: { "code/esm-only": { "package.json": 1 } } });
+    expect((await change.tree!()).map((each) => each.rule)).toContain("code/licence");
     expect((await change.lint!()).length).toBe(3);
     writeFileSync(join(bin, "oxlint"), "#!/bin/sh\necho broken >&2\nexit 2\n");
     await expect(run_lint(folder)).rejects.toThrow("oxlint gave no report: broken");

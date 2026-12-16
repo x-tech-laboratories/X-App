@@ -107,13 +107,13 @@ enforced, ➖ not yet.
 | `code/snake-case` | snake_case functions, variables, files; PascalCase types and components | L | `x-app/naming` plugin rule; file names in T | ➖ |
 | `code/no-default-export-widget` | widgets are named exports | L | `import/no-default-export` on `src/**/*.tsx`, config files exempt | ✅ |
 | `code/no-ui-classes` | components are functions | L | `x-app/no-class-component`: no class extending `Component`/`PureComponent` | ➖ |
-| `code/esm-only` | no `"type": "commonjs"` | T | `package.json` | ➖ |
+| `code/esm-only` | no `"type": "commonjs"` | T | `package.json` | ✅ |
 | `code/one-line-comments` | comments are one plain line | D | existing `comments` check | ✅ (not run) |
 | `code/todo-names-issue` | a `TODO` names its issue | L, D | `x-app/todo-issue` tree-wide; existing `leftovers` on the diff | ✅ diff (not run) |
 | `code/no-debug-leftovers` | — | L, D | `no-console` (allowing `console.error`/`warn` in servers), `no-debugger` | ✅ diff (not run) |
 | `code/no-secrets` | secrets never in the repo or config examples | D, T | existing `secrets` check; T scans `config.example.json` for values in keys named like `password`, `token`, `secret` | ✅ diff (not run) |
 | `code/commits` | Conventional Commits, `Assisted-by` | D | existing `commits` check, plus the PR title from the event payload | ✅ (not run) |
-| `code/licence` | GPL-3.0-or-later in `package.json` and `LICENSE` | T | field, and `LICENSE` matches the GPL-3 text | ➖ |
+| `code/licence` | GPL-3.0-or-later in `package.json` and `LICENSE` | T | field, and `LICENSE` matches the GPL-3 text | ✅ |
 | `code/oxlint-override-reason` | an override has a one-line reason | T | every rule in `.oxlintrc.json` turned off or down has a comment on its line | ➖ |
 
 ### Shared code and libraries
@@ -131,11 +131,11 @@ enforced, ➖ not yet.
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
-| `stack/versions` | Node 24, TypeScript 7, React 19, Vite 8, Fastify 5 | T | `engines` and the ranges in `package.json` | ➖ (met everywhere) |
+| `stack/versions` | Node 24, TypeScript 7, React 19, Vite 8, Fastify 5 | T | `engines` and the ranges in `package.json` | ✅ |
 | `stack/dev-dependencies` | vitest, coverage-v8, oxlint, typescript; jsdom and Testing Library with widgets | T | `devDependencies`, the latter when `tests/**/*.test.tsx` exist | ➖ |
-| `layout/files` | the reference layout | T | `src/app.ts` with `define_app`, `src/server/main.ts`, `src/web/{index.html,main.tsx,app.css}`, `tests/`, `docs/`, `nix/{app.nix,flake.nix,flake.lock,shell.nix}`, `config.example.json`; desktop adds `src/daemon|main|preload` and `config/electron.vite.config.ts`; Android adds `capacitor.config.json`, `config/vite.android.config.ts` and an ignored `android/` | ➖ |
-| `layout/config-folder` | tool configs live in `config/` | T | no `vite.config.*`, `vitest.config.*`, `electron.vite.config.*` or `tsconfig.*.json` at the root; root `tsconfig.json` holds `references` only | ➖ |
-| `layout/scripts` | script names and commands | T | `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage`, `lint`, and `db:generate` where there is a Drizzle schema, each with the standard command | ➖ (names met everywhere) |
+| `layout/files` | the reference layout | T | `src/app.ts` with `define_app`, `src/server/main.ts`, `src/web/{index.html,main.tsx,app.css}`, `tests/`, `docs/`, `nix/{app.nix,flake.nix,flake.lock,shell.nix}`, `config.example.json`; desktop adds `src/daemon|main|preload` and `config/electron.vite.config.ts`; Android adds `capacitor.config.json`, `config/vite.android.config.ts` and an ignored `android/` | ✅ |
+| `layout/config-folder` | tool configs live in `config/` | T | no `vite.config.*`, `vitest.config.*`, `electron.vite.config.*` or `tsconfig.*.json` at the root; root `tsconfig.json` holds `references` only | ✅ |
+| `layout/scripts` | script names and commands | T | `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage`, `lint`, and `db:generate` where there is a Drizzle schema, each with the standard command | ✅ |
 | `layout/nix-matches-app` | — (one fact in two places) | T | `nix/app.nix`'s `port`, `sync_port`, `env_prefix`, `database_file` and `name` equal `define_app`'s; read by evaluating `app.ts` in the conformance suite, or by `nix eval` | ➖ |
 | `layout/shared-is-portable` | `src/shared` imports nothing from the DOM or `node:` | L | `no-restricted-imports` of `node:*` and `no-restricted-globals` of `window`/`document` under `src/shared` | ✅ |
 | `layout/page-bundle` | the page imports only types from stores | L | `x-app/web-imports-types-only`: under `src/web`, an import from `src/shared/**` other than the calls file is `import type` | ➖ |
@@ -204,11 +204,11 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `tests/query-by-role` | queries by role and text, never by class | L | `x-app/no-class-query`: `querySelector('.…')`, `getElementsByClassName`, `container.querySelector` in tests | ➖ |
 | `tests/no-network` | tests use no network | L | `x-app/no-network-in-tests`: `fetch`/`http.request` to a host other than localhost (warning) | ➖ |
 | `tests/follow-behaviour` | a change to behaviour changes a test | D | a change touching `src/` and no `tests/` file is a warning | ➖ |
-| `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ➖ (met everywhere) |
-| `ci/dependabot` | weekly npm, `x-tech` and `npm` groups, cooldown exempt; auto-merge workflow | T | `.github/dependabot.yml` and `dependabot-auto-merge.yml` | ➖ (met everywhere) |
+| `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ✅ |
+| `ci/dependabot` | weekly npm, `x-tech` and `npm` groups, cooldown exempt; auto-merge workflow | T | `.github/dependabot.yml` and `dependabot-auto-merge.yml` | ✅ |
 | `ci/ruleset` | "Protect main", required `ci` and `nix`, not strict, squash merge queue, auto-merge | O | rulesets and repository settings through the API | ➖ |
 | `delivery/release` | every push to `main` releases `v<version>.<run>` with each target's packages | O | the latest release's name and assets | ➖ |
-| `tracking/files` | no `CHANGELOG.md`; `ROADMAP.md` has no checkboxes; no to-do files | T | file names and checkbox lines | ➖ (met everywhere) |
+| `tracking/files` | no `CHANGELOG.md`; `ROADMAP.md` has no checkboxes; no to-do files | T | file names and checkbox lines | ✅ |
 | `tracking/labels` | default labels plus `chore` and `security` | O | labels through the API | ➖ |
 | `docs/pages` | docs on GitHub Pages | O | Pages is on and its site answers | ➖ |
 
@@ -216,11 +216,13 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
-| `style/tokens-only` | `app.css` holds layout only and uses tokens | T | CSS under `src/web` holds no hex, `rgb()`, `hsl()` or named colours outside `var()` fallbacks, and no `font-family` other than a token | ➖ |
+| `style/tokens-only` | `app.css` holds layout only and uses tokens | T | CSS under `src/web` holds no hex, `rgb()`, `hsl()` or named colours outside `var()` fallbacks, and no `font-family` other than a token | ✅ |
+| `style/flat-cards` | cards are flat: a hairline border, never a shadow | T | no `box-shadow` other than `none` in CSS under `src/` | ✅ |
+| `style/no-circular-pictures` | no circular pictures | T | no `border-radius` of `50%` or of hundreds of pixels in CSS under `src/` | ✅ |
 | `style/halon-once` | Halon imported once | T | one import each of `halon-tokens.css` and `halon.css` | ➖ |
 | `style/no-theme-switch` | no own theme switch | L | `x-app/no-own-theme`: writes to `data-theme`, `color-scheme` or `prefers-color-scheme` listeners in `src/web` | ➖ |
 | `brand/name` | `X-<Word>`, `x-<word>` for packages | T | package name and `define_app`'s `name` | ➖ |
-| `brand/icon` | the hexagon, the viewBox, a title, one colour | T | `resources/icon.svg` parsed: `viewBox="0 0 64 64"`, the hexagon path exactly, `<title>` equal to the app's name, fill `#0088ff` only, no `text`, gradient or filter | ➖ (viewBox met everywhere) |
+| `brand/icon` | the hexagon, the viewBox, a title, one colour | T | `resources/icon.svg` parsed: `viewBox="0 0 64 64"`, the hexagon path exactly, `<title>` equal to the app's name, fill `#0088ff` only, no `text`, gradient or filter | ✅ |
 | `brand/icon-generated` | every size generated from the SVG | T | `x-app-icons --check` regenerates into a temporary folder and compares | ➖ |
 
 ### Left to people

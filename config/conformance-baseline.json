@@ -93,5 +93,6 @@
     "unicorn(no-useless-spread)": {
       "tests/web_audio_engine.test.ts": 1
     }
-  }
+  },
+  "tree": {}
 }
