@@ -2,13 +2,15 @@
 // and a settings section that turns each plugin on or off and edits its settings. A slot's contents are each kept behind
 // react-error-boundary, chosen because React still catches render errors only in a class, which this library does not write.
 
-import { Fragment, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { Fragment, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import type { PluginApi, PluginHost, PluginState, PluginStatus, SettingField, SettingValue } from "../../plugins.ts";
 import type { MenuItem } from "../menus.ts";
 import { StateBadge, type Tone } from "./badges.tsx";
 import { CommitInput, Select, Switch } from "./controls.tsx";
-import { SettingRow, SettingsGroup } from "./layout.tsx";
+import { Dialog } from "./dialog.tsx";
+import { PageHeading, SettingRow, SettingsGroup } from "./layout.tsx";
+import { DataTable, type TableColumn } from "./table.tsx";
 import { describe_keys, use_shortcuts } from "./shortcuts.ts";
 
 export type { Plugin, PluginApi, PluginHost, PluginStatus } from "../../plugins.ts";
@@ -123,4 +125,96 @@ function SettingControl({ field, value, on_change }: { field: SettingField; valu
     case "text":
       return <CommitInput type={field.secret ? "password" : "text"} autoComplete={field.secret ? "off" : undefined} value={String(value)} placeholder={field.placeholder} on_commit={(event) => on_change(event.currentTarget.value)} />;
   }
+}
+
+// ── Plugins page ─────────────────────────────────────────────────────────────
+
+const SOURCE_LABELS: Record<PluginStatus["source"], string> = { built_in: "Built in", added: "Added" };
+
+export interface PluginsPageProps<Api extends PluginApi> {
+  host: PluginHost<Api>;
+  // Removes an added plugin; Remove shows only when it is given.
+  on_remove?: (status: PluginStatus) => void | Promise<void>;
+  // Buttons beside the heading, such as Add plugin…
+  tools?: ReactNode;
+}
+
+// Every plugin the app has in one table, searchable and grouped by kind, each with its kind, where it came from, its
+// version and state and an on switch; a plugin opens in a dialog with its description, settings and Remove.
+export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools }: PluginsPageProps<Api>) {
+  const statuses = use_plugins(host);
+  const [open_id, set_open_id] = useState<string | null>(null);
+  const kinds = new Map(host.kinds().map((kind) => [kind.id, kind.label]));
+  const kind_of = (status: PluginStatus) => (status.manifest.kind ? kinds.get(status.manifest.kind) ?? status.manifest.kind : "Other");
+  const is_on = (status: PluginStatus) => status.state !== "off" && status.state !== "unsupported";
+  const toggle = (status: PluginStatus, on: boolean) => void (on ? host.enable(status.manifest.id) : host.disable(status.manifest.id));
+  const columns: TableColumn<PluginStatus>[] = [
+    {
+      label: "Plugin",
+      id: "name",
+      cell: (status) => (
+        <>
+          <strong>{status.manifest.name}</strong>
+          {status.manifest.description && <div className="muted small">{status.manifest.description}</div>}
+        </>
+      ),
+      text: (status) => `${status.manifest.name} ${status.manifest.description ?? ""}`,
+      sort: (status) => status.manifest.name.toLocaleLowerCase(),
+    },
+    { label: "Kind", id: "kind", cell: kind_of, text: kind_of, sort: kind_of },
+    { label: "Source", id: "source", cell: (status) => SOURCE_LABELS[status.source], text: (status) => SOURCE_LABELS[status.source] },
+    { label: "Version", id: "version", cell: (status) => status.manifest.version, searchable: false },
+    { label: "State", id: "state", cell: (status) => <StateBadge labels={STATE_LABELS} state={status.state} title={status.problem} />, text: (status) => STATE_LABELS[status.state][0] },
+    {
+      label: "On",
+      id: "on",
+      searchable: false,
+      cell: (status) => (
+        <span onClick={(event) => event.stopPropagation()}>
+          <Switch label={`Turn ${status.manifest.name} on`} checked={is_on(status)} disabled={status.state === "unsupported"} on_change={(on) => toggle(status, on)} />
+        </span>
+      ),
+    },
+  ];
+  const open = statuses.find((status) => status.manifest.id === open_id);
+  return (
+    <>
+      <PageHeading title="Plugins" actions={tools} />
+      <DataTable
+        caption="Plugins"
+        columns={columns}
+        rows={statuses}
+        row_key={(status) => status.manifest.id}
+        search
+        group_by={kinds.size > 0 ? "kind" : undefined}
+        on_row_click={(status) => set_open_id(status.manifest.id)}
+      />
+      {open && (
+        <Dialog
+          title={open.manifest.name}
+          subtitle={`${kind_of(open)} · ${SOURCE_LABELS[open.source]} · ${open.manifest.version} · ${open.manifest.id}`}
+          actions={<Switch label={`Turn ${open.manifest.name} on`} checked={is_on(open)} disabled={open.state === "unsupported"} on_change={(on) => toggle(open, on)} />}
+          on_close={() => set_open_id(null)}
+          buttons={
+            <>
+              {on_remove && open.source === "added" && <button type="button" className="danger" onClick={() => void Promise.resolve(on_remove(open)).then(() => set_open_id(null))}>Remove</button>}
+              <button type="button" className="primary" onClick={() => set_open_id(null)}>Done</button>
+            </>
+          }
+        >
+          {open.manifest.description && <p>{open.manifest.description}</p>}
+          {open.problem && <p className="muted">{open.problem}</p>}
+          {(open.manifest.settings ?? []).length > 0 && (
+            <SettingsGroup heading={null}>
+              {(open.manifest.settings ?? []).map((field) => (
+                <SettingRow key={field.key} label={field.label} hint={field.hint} as_label={field.type !== "choice"}>
+                  <SettingControl field={field} value={host.settings(open.manifest.id)[field.key] ?? field.default} on_change={(value) => void host.set_settings(open.manifest.id, { [field.key]: value })} />
+                </SettingRow>
+              ))}
+            </SettingsGroup>
+          )}
+        </Dialog>
+      )}
+    </>
+  );
 }

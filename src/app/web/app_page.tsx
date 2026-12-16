@@ -3,6 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { PluginsPage } from "../../web/react/plugins.tsx";
 import "@x-tech-laboratories/halon/halon-tokens.css";
 import "@x-tech-laboratories/halon/halon.css";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -317,7 +318,15 @@ function DeviceApp({ pages }: { pages: AppPages }) {
 }
 
 export function AppView({ pages }: { pages: AppPages }) {
-  return page().host === "web" ? <BrowserApp pages={pages} /> : <DeviceApp pages={pages} />;
+  const all = with_plugins_page(pages);
+  return page().host === "web" ? <BrowserApp pages={all} /> : <DeviceApp pages={all} />;
+}
+
+// An app with plugins gets X-App's Plugins page after its own pages.
+export function with_plugins_page(pages: AppPages): AppPages {
+  if (!pages.plugins || pages.pages.some((each) => each.id === "plugins")) return pages;
+  const plugins = pages.plugins;
+  return { ...pages, pages: [...pages.pages, { id: "plugins", label: "Plugins", view: () => <PluginsPage {...plugins} /> }] };
 }
 
 // ── Start ────────────────────────────────────────────────────────────────────

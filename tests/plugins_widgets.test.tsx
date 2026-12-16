@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { ComponentType } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { create_plugin_host, type Plugin } from "../src/plugins.ts";
-import { plugin_menu_items, PluginSettings, PluginSlot } from "../src/web/react/plugins.tsx";
+import { plugin_menu_items, PluginSettings, PluginSlot, PluginsPage } from "../src/web/react/plugins.tsx";
+import { setting_plugin_storage } from "../src/plugins.ts";
 
 interface Api {
   slots: { sidebar: ComponentType<{ title: string }> };
@@ -141,5 +142,44 @@ describe("one plugin alone", () => {
     expect(screen.queryByText("Plugin one")).toBeNull();
     expect(screen.getByText("From two")).toBeTruthy();
     expect(screen.queryByText("From one")).toBeNull();
+  });
+});
+
+describe("PluginsPage", () => {
+  it("lists every plugin grouped by kind with its source, version and state, and opens one in a dialog with its settings", async () => {
+    const host = create_plugin_host<Api>({ app, kinds: [{ id: "catalog", label: "Catalogues" }, { id: "importer", label: "Importers" }] });
+    await host.add(plugin("tmdb", { name: "TMDB", kind: "catalog", description: "Film details", settings: [{ key: "key", label: "API key", type: "text", default: "", secret: true }] }));
+    await host.add(plugin("trakt", { name: "Trakt", kind: "importer", enabled_by_default: false }));
+    await host.add(plugin("letterboxd", { name: "Letterboxd", kind: "importer" }), "added");
+    await host.start();
+    const removed = vi.fn();
+    render(<PluginsPage host={host} on_remove={removed} />);
+
+    const rows = [...document.querySelectorAll("tbody tr")].map((row) => row.textContent);
+    expect(rows[0]).toContain("Catalogues");
+    expect(rows.some((row) => row?.includes("Letterboxd") && row.includes("Added"))).toBe(true);
+    expect(rows.some((row) => row?.includes("Trakt") && row.includes("Off"))).toBe(true);
+
+    fireEvent.click(screen.getByText("TMDB"));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("Catalogues · Built in · 1.0.0 · tmdb");
+    expect(screen.getByLabelText("API key")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    fireEvent.click(screen.getByText("Letterboxd"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await act(async () => {});
+    expect(removed).toHaveBeenCalledWith(expect.objectContaining({ source: "added", manifest: expect.objectContaining({ id: "letterboxd" }) }));
+  });
+
+  it("keeps on/off and settings in a synced setting through setting_plugin_storage", async () => {
+    let stored: unknown = { trakt: { enabled: true } };
+    const host = create_plugin_host<Api>({ app, storage: setting_plugin_storage(() => stored, (records) => { stored = records; }) });
+    await host.add(plugin("trakt", { enabled_by_default: false }));
+    await host.start();
+    expect(host.list()[0]!.state).toBe("running");
+    await host.disable("trakt");
+    expect(stored).toEqual({ trakt: { enabled: false } });
   });
 });
