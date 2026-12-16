@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { create_check_registry } from "../src/change_checks.ts";
 import { default_checks, format_results, options_from_manifest, run_check_command } from "../src/change_checks_cli.ts";
-import { installed_licence, read_change, read_changed_files, read_commits, repository_of_remote } from "../src/change_checks_git.ts";
+import { audit_folder, installed_licence, read_advisories, read_change, read_changed_files, read_commits, repository_of_remote } from "../src/change_checks_git.ts";
 
 // A repository with one commit holding a.ts, a package.json and a vitest config.
 function make_repository(): { folder: string; base: string; git: (...args: string[]) => string } {
@@ -93,6 +93,45 @@ describe("reading a change from git", () => {
     git("rm", "-q", "config/vitest.config.ts");
     git("commit", "-q", "-m", "build: drop the vitest config");
     expect((await read_change(folder, base)).vitest_config).toEqual({ before: "thresholds: { lines: 80 }", after: null });
+  });
+
+  it("reads the advisories before and after from npm audit, the base's workspaces included", async () => {
+    const { folder, base, git } = make_repository();
+    const bin = mkdtempSync(join(tmpdir(), "x-libs-fake-npm-"));
+    // A stand-in npm: its report names ws when the lockfile mentions it, the workspace when it is there, and nothing for --omit=dev.
+    writeFileSync(join(bin, "npm"), `#!/bin/sh
+case "$*" in *--omit=dev*) echo '{"vulnerabilities":{}}'; exit 0;; esac
+if grep -q ws package-lock.json; then echo '{"vulnerabilities":{"ws":{"via":[{"source":1,"name":"ws","title":"ws is weak","url":"GHSA-1","severity":"high"}]}}}'; exit 1; fi
+if [ -f packages/agent/package.json ]; then echo '{"vulnerabilities":{}}'; exit 0; fi
+echo '{"error":{"summary":"no workspace"}}'; exit 1
+`);
+    chmodSync(join(bin, "npm"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      mkdirSync(join(folder, "packages", "agent"), { recursive: true });
+      writeFileSync(join(folder, "packages", "agent", "package.json"), "{}");
+      writeFileSync(join(folder, "package.json"), JSON.stringify({ workspaces: ["packages/agent", "plugins/*"] }));
+      writeFileSync(join(folder, "package-lock.json"), "{}");
+      git("add", ".");
+      git("commit", "-q", "-m", "build: lock");
+      const locked = git("rev-parse", "HEAD");
+      writeFileSync(join(folder, "package-lock.json"), '{"ws":1}');
+      git("add", ".");
+      git("commit", "-q", "-m", "build: add ws");
+
+      expect(await read_advisories(folder, locked)).toEqual({ before: [], after: [{ package: "ws", id: "GHSA-1", title: "ws is weak", severity: "high" }], shipped: [] });
+      expect((await read_advisories(folder, base)).before).toBeNull();
+      const change = await read_change(folder, locked);
+      expect((await change.advisories!()).after).toHaveLength(1);
+      git("rm", "-q", "packages/agent/package.json");
+      writeFileSync(join(folder, "package-lock.json"), "{}");
+      await expect(audit_folder(folder)).rejects.toThrow("npm audit failed: no workspace");
+      writeFileSync(join(bin, "npm"), "#!/bin/sh\necho oops >&2\nexit 1\n");
+      await expect(audit_folder(folder)).rejects.toThrow("npm audit gave no report: oops");
+    } finally {
+      process.env.PATH = path;
+    }
   });
 
   it("reads the repository from a GitHub remote over ssh or https", () => {

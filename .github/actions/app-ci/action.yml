@@ -1,5 +1,5 @@
 name: X-app CI
-description: Builds an X-app, refuses any known vulnerability in its dependencies, runs X-App's change checks on a pull request, checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks.
+description: Builds an X-app, runs X-App's change checks on a pull request (advisories included), checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks.
 
 runs:
   using: composite
@@ -16,14 +16,12 @@ runs:
       shell: bash
       env:
         ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-    # Any advisory against an installed package, of any severity and dev dependencies included, fails the run until it is resolved.
-    - run: npm audit --audit-level=low
-      shell: bash
-    # A pull request's commits, secrets, leftovers, comments, coverage floor, wrapped imports and licences; skipped with a notice on an X-App too old to read config/vitest.config.ts.
+    # A pull request's commits, secrets, leftovers, comments, coverage floor, wrapped imports, licences and advisories, also written to the run's summary; skipped with a notice on an X-App too old to read config/vitest.config.ts.
     - if: github.event_name == 'pull_request'
       run: |
         if npx --no-install x-app-check --help | grep -q -- --json; then
-          npx --no-install x-app-check --base "origin/$GITHUB_BASE_REF"
+          set -o pipefail
+          npx --no-install x-app-check --base "origin/$GITHUB_BASE_REF" | tee -a "$GITHUB_STEP_SUMMARY"
         else
           echo "::notice::Change checks skipped: update @x-tech-laboratories/x-app to run them"
         fi

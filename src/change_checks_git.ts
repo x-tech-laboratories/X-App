@@ -1,13 +1,15 @@
 // Reads a change for the change checks from git: the files changed since a base with the lines each added, the commits
-// since it, package.json and vitest.config.ts before and after, and the licence each new dependency declares as installed.
+// since it, package.json and vitest.config.ts before and after, the licence each new dependency declares as installed, and
+// the advisories npm audit reports against the lockfile before and after.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import { run_program } from "./agent/programs.ts";
-import { new_dependencies, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
+import { new_dependencies, advisories_of, type Advisory, type AdvisoryReports, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
 
 // ── Git ──────────────────────────────────────────────────────────────────────
 
@@ -127,6 +129,49 @@ async function read_vitest_config(folder: string, base: string, after: (path: st
   return { before: await first((path) => file_at(folder, base, path)), after: await first(after) };
 }
 
+// ── Advisories ───────────────────────────────────────────────────────────────
+
+// The advisories npm audit reports against the lockfile in a folder, from the registry; dev dependencies left out when asked.
+export async function audit_folder(folder: string, omit_dev = false): Promise<Advisory[]> {
+  const result = await run_program(["npm", "audit", "--package-lock-only", "--json", ...(omit_dev ? ["--omit=dev"] : [])], { cwd: folder, stdout: "keep", stderr: "keep" });
+  let report: unknown;
+  try {
+    report = JSON.parse(result.stdout);
+  } catch {
+    throw new Error(`npm audit gave no report: ${result.stderr.trim() || `exit ${result.exit_code}`}`);
+  }
+  const error = (report as { error?: { summary?: string } }).error;
+  if (error) throw new Error(`npm audit failed: ${error.summary ?? "no reason given"}`);
+  return advisories_of(report);
+}
+
+// The advisories against the base's lockfile, audited in a folder of its own holding the base's manifests; null where the base has no lockfile.
+async function audit_base(folder: string, base: string): Promise<Advisory[] | null> {
+  const lock = await file_at(folder, base, "package-lock.json");
+  const manifest = await file_at(folder, base, "package.json");
+  if (lock === null || manifest === null) return null;
+  const copy = mkdtempSync(join(tmpdir(), "x-app-check-audit-"));
+  try {
+    writeFileSync(join(copy, "package-lock.json"), lock);
+    writeFileSync(join(copy, "package.json"), manifest);
+    const workspaces = (parse_or_null(manifest) as { workspaces?: unknown } | null)?.workspaces;
+    for (const workspace of Array.isArray(workspaces) ? workspaces.filter((each): each is string => typeof each === "string" && !each.includes("*")) : []) {
+      const text = await file_at(folder, base, `${workspace}/package.json`);
+      if (text === null) continue;
+      mkdirSync(dirname(join(copy, workspace, "package.json")), { recursive: true });
+      writeFileSync(join(copy, workspace, "package.json"), text);
+    }
+    return await audit_folder(copy);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
+
+// The advisories before and after a change, read when the advisories check asks for them, since npm audit asks the registry.
+export async function read_advisories(folder: string, base: string): Promise<AdvisoryReports> {
+  return { before: await audit_base(folder, base), after: await audit_folder(folder), shipped: await audit_folder(folder, true) };
+}
+
 // The whole change since the base, as the change checks take it, with the base resolved to its commit.
 export async function read_change(folder: string, base: string, options: ReadChangeOptions = {}): Promise<Change> {
   const working_tree = options.working_tree ?? false;
@@ -142,5 +187,6 @@ export async function read_change(folder: string, base: string, options: ReadCha
     package_json,
     vitest_config: await read_vitest_config(folder, base, after),
     licences: Object.fromEntries(added.map((name) => [name, installed_licence(folder, name)])),
+    ...(existsSync(join(folder, "package-lock.json")) ? { advisories: () => read_advisories(folder, base) } : {}),
   };
 }

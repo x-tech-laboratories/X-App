@@ -1,7 +1,8 @@
 // Checks on a change, such as a pull request, that any repository's CI can run: its commit messages, secrets, debug
-// leftovers and long comments in the lines it added, its coverage floor, imports of libraries X-App wraps, and the
-// licences of new dependencies. Each check works on a change already described, so it runs anywhere and its tests need
-// no repository; `change_checks_git` reads a change from git and `x-app-check` runs the checks from a CI job.
+// leftovers and long comments in the lines it added, its coverage floor, imports of libraries X-App wraps, the licences
+// of new dependencies, and the npm advisories it brings in or ships. Each check works on a change already described, so
+// it runs anywhere and its tests need no repository; `change_checks_git` reads a change from git and `x-app-check` runs
+// the checks from a CI job.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -59,6 +60,28 @@ export interface Change {
   licences: Record<string, string | null>;
   // Other text the change hands on, such as a run's report, searched for secrets too.
   texts?: { name: string; text: string }[];
+  // Reads the advisories against the dependencies before and after the change; left out where none can be read.
+  advisories?: () => Promise<AdvisoryReports>;
+}
+
+export type Severity = "info" | "low" | "moderate" | "high" | "critical";
+
+// One published advisory against one package, as npm audit names it.
+export interface Advisory {
+  package: string;
+  // The advisory's address, such as https://github.com/advisories/GHSA-…, or its number where it has none.
+  id: string;
+  title: string;
+  severity: Severity;
+}
+
+export interface AdvisoryReports {
+  // Against the lockfile at the base, null where the base has none.
+  before: Advisory[] | null;
+  // Against the lockfile after the change, dev dependencies included.
+  after: Advisory[];
+  // Against the dependencies after the change that ship, dev dependencies left out.
+  shipped: Advisory[];
 }
 
 export interface ChangeCheckOptions {
@@ -351,6 +374,44 @@ export function check_dependencies(before: Manifest | null, after: Manifest | nu
   return { gate: "dependencies", outcome: "warning", findings: found.map((each) => each.line) };
 }
 
+// ── Advisories ───────────────────────────────────────────────────────────────
+
+const severities: readonly Severity[] = ["info", "low", "moderate", "high", "critical"];
+
+// The advisories in an `npm audit --json` report, one per package and advisory.
+export function advisories_of(report: unknown): Advisory[] {
+  const vulnerabilities = (report as { vulnerabilities?: Record<string, { via?: unknown[] }> } | null)?.vulnerabilities ?? {};
+  const found = new Map<string, Advisory>();
+  for (const entry of Object.values(vulnerabilities)) {
+    for (const via of entry.via ?? []) {
+      if (!via || typeof via !== "object") continue;
+      const { name, url, source, title, severity } = via as Record<string, unknown>;
+      if (typeof name !== "string" || !severities.includes(severity as Severity)) continue;
+      const id = typeof url === "string" && url ? url : String(source);
+      found.set(`${name} ${id}`, { package: name, id, title: typeof title === "string" ? title : "", severity: severity as Severity });
+    }
+  }
+  return [...found.values()].sort((a, b) => a.package.localeCompare(b.package) || a.id.localeCompare(b.id));
+}
+
+function describe_advisory(advisory: Advisory): string {
+  return `${advisory.package}: ${advisory.title || "an advisory"} (${advisory.severity}, ${advisory.id})`;
+}
+
+// Fails on an advisory the change brings in that its base lacked, and on a high or critical one in what ships; names the rest as a warning.
+export function check_advisories(reports: AdvisoryReports): GateResult {
+  const key = (advisory: Advisory) => `${advisory.package} ${advisory.id}`;
+  const old_keys = new Set((reports.before ?? []).map(key));
+  const added = reports.after.filter((advisory) => !old_keys.has(key(advisory)));
+  const added_keys = new Set(added.map(key));
+  const serious = reports.shipped.filter((advisory) => (advisory.severity === "high" || advisory.severity === "critical") && !added_keys.has(key(advisory)));
+  const failing = [...added.map((advisory) => `adds ${describe_advisory(advisory)}`), ...serious.map((advisory) => `ships ${describe_advisory(advisory)}`)];
+  if (failing.length) return { gate: "advisories", outcome: "failed", findings: failing };
+  const failing_keys = new Set(serious.map(key));
+  const rest = reports.after.filter((advisory) => !failing_keys.has(key(advisory)));
+  return verdict("advisories", rest.map((advisory) => `still has ${describe_advisory(advisory)}`), "warning");
+}
+
 // ── Registry ─────────────────────────────────────────────────────────────────
 
 export type ChangeCheck = (change: Change, options: ChangeCheckOptions) => GateResult | Promise<GateResult>;
@@ -368,6 +429,7 @@ export const builtin_checks: Record<string, ChangeCheck> = {
   coverage: (change) => check_coverage(change.vitest_config.before, change.vitest_config.after),
   "x-app": (change, options) => check_x_app(change.files, is_wrapping_repository(change.repository, options), options),
   dependencies: (change, options) => check_dependencies(parse_manifest(change.package_json.before), parse_manifest(change.package_json.after), (name) => change.licences[name] ?? null, options),
+  advisories: async (change) => (change.advisories ? check_advisories(await change.advisories()) : skipped("advisories", "the change carries no way to read advisories")),
 };
 
 export interface CheckRegistry {
