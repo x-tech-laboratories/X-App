@@ -27,6 +27,8 @@ import { is_sync_port, peer_listening_method_names, sync_device_method_names, sy
 import { remote_access_method_names, type RemoteAccessMethods } from "../remote_access_protocol.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { OutsideSites } from "./outside_fetch.ts";
+import type { PluginKind } from "../plugins.ts";
+import { added_plugin_files, added_plugins_key, plugin_installs_table, plugin_installs_table_name, plugins_key } from "./plugin_installs_table.ts";
 import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
 
 // ── Features ─────────────────────────────────────────────────────────────────
@@ -183,6 +185,10 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // the data still names, so sync sends those and forgets the rest. The page shows one with file_src(name), and the
   // services keep them through context.files.
   synced_files?: { folder: string; referenced: (database: SqlDatabase) => string[] };
+  // The kinds of plugins the app takes, such as title catalogues and importers. Given, the app gets X-App's Plugins
+  // page, the synced plugins and added_plugins settings, the plugin_installs host table, and synced files (a "files"
+  // folder unless it has its own) carrying the added plugins' zips to every device.
+  plugin_kinds?: readonly PluginKind[];
   // Keeps the light, dark or system theme as a synced setting, theme, so every device shows the one picked last;
   // otherwise each browser and window keeps its own.
   synced_theme?: boolean;
@@ -290,6 +296,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   const own_base_settings = {
     ...(options.history_days === undefined ? base_settings : { ...base_settings, history_days: { ...base_settings.history_days, default: options.history_days } }),
     ...(options.synced_theme ? { [theme_key]: { default: "system" } } : {}),
+    ...(options.plugin_kinds ? { [plugins_key]: { default: {} }, [added_plugins_key]: { default: {} } } : {}),
   };
   const settings_store: SettingsStore = create_settings_store([own_base_settings, options.settings ?? {}, ...options.features.map((feature) => feature.settings ?? {})], {
     app: { id: options.id, name: options.name },
@@ -480,6 +487,17 @@ export function define_app<const Features extends readonly Feature[]>(options: A
 
   // ── Bridges ──────────────────────────────────────────────────────────
 
+  // The app's host tables, and the added plugins' when it takes plugins.
+  const own_host_tables: Readonly<Record<string, HostTable>> = {
+    ...options.host_tables,
+    ...(options.plugin_kinds ? { [plugin_installs_table_name]: plugin_installs_table as unknown as HostTable } : {}),
+  };
+  // The app's synced files, carrying the added plugins' zips beside its own.
+  const own_files = options.synced_files;
+  const synced_files = options.plugin_kinds
+    ? { folder: own_files?.folder ?? "files", referenced: (database: SqlDatabase) => [...(own_files?.referenced(database) ?? []), ...added_plugin_files(database)] }
+    : own_files;
+
   const prefix = options.id.replaceAll("-", "_");
   const bridges: AppBridges<Methods> = {
     calls: define_bridge<Methods>(prefix, method_names as never),
@@ -503,12 +521,12 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     outside: define_bridge<OutsideMethods>(`${prefix}_outside`, ["outside_stream", "outside_stream_cancel"]),
     // Letting other devices reach this computer's daemon, answered over its socket alone.
     remote_access: define_bridge<RemoteAccessMethods>(`${prefix}_remote`, remote_access_method_names),
-    host_tables: Object.fromEntries(Object.entries(options.host_tables ?? {}).map(([name, table]) => [name, define_bridge(`${prefix}_${name}`, Object.keys(table.api) as never)])),
+    host_tables: Object.fromEntries(Object.entries(own_host_tables).map(([name, table]) => [name, define_bridge(`${prefix}_${name}`, Object.keys(table.api) as never)])),
   };
 
   // ── Host tables ──────────────────────────────────────────────────────
 
-  const host_tables: Readonly<Record<string, HostTable>> = options.host_tables ?? {};
+  const host_tables: Readonly<Record<string, HostTable>> = own_host_tables;
 
   // The tables a kind of host answers, and of those, the ones the network and MCP reach.
   function tables_on(kind: HostKind, from_network: boolean): string[] {
@@ -550,6 +568,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     adopt_backup_schedule,
     backup_methods,
     bridges,
+    ...(synced_files ? { synced_files } : {}),
     host_tables,
     tables_on,
     table_of_call,

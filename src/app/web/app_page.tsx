@@ -3,7 +3,8 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { PluginsPage } from "../../web/react/plugins.tsx";
+import { PluginsPage, type PluginsPageProps } from "../../web/react/plugins.tsx";
+import { plugin_installs_table_name, plugins_changed_event, type PluginInstallMethods } from "../plugin_installs_table.ts";
 import "@x-tech-laboratories/halon/halon-tokens.css";
 import "@x-tech-laboratories/halon/halon.css";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -326,7 +327,26 @@ export function AppView({ pages }: { pages: AppPages }) {
 export function with_plugins_page(pages: AppPages): AppPages {
   if (!pages.plugins || pages.pages.some((each) => each.id === "plugins")) return pages;
   const plugins = pages.plugins;
-  return { ...pages, pages: [...pages.pages, { id: "plugins", label: "Plugins", view: () => <PluginsPage {...plugins} /> }] };
+  return { ...pages, pages: [...pages.pages, { id: "plugins", label: "Plugins", view: () => <AppPluginsPage {...plugins} /> }] };
+}
+
+// A zip's bytes as base64, a piece at a time so a large one does not overflow the call's arguments.
+function base64_of(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
+// The Plugins page with Add plugin… and Remove through the host's plugin_installs table, where the host answers it,
+// and loaded again once a host's plugins changed, whether here or on another device.
+function AppPluginsPage(props: PluginsPageProps<any>) {
+  const installs = page().tables?.[plugin_installs_table_name] as unknown as Partial<PluginInstallMethods> | undefined;
+  useEffect(() => page().on_event?.(plugins_changed_event, () => window.location.reload()), []);
+  const on_add = props.on_add ?? (installs?.add_plugin_file && installs.add_plugin_from_url
+    ? { file: (bytes: Uint8Array, name: string) => installs.add_plugin_file!(name, base64_of(bytes)), url: (url: string) => installs.add_plugin_from_url!(url) }
+    : undefined);
+  const on_remove = props.on_remove ?? (installs?.remove_added_plugin ? (status: { manifest: { id: string } }) => installs.remove_added_plugin!(status.manifest.id) : undefined);
+  return <PluginsPage {...props} {...(on_add ? { on_add } : {})} {...(on_remove ? { on_remove } : {})} />;
 }
 
 // ── Start ────────────────────────────────────────────────────────────────────

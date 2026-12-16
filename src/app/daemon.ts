@@ -26,6 +26,7 @@ import { find_servers } from "../sync_peer_discovery.ts";
 import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
 import { mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
+import { with_plugin_installs } from "./plugin_installs.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import { register_synced_files } from "../server/synced_file_route.ts";
 import { notice_event, notice_withdrawn_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
@@ -310,6 +311,16 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       icon_path: options.icon_path ?? null,
       notify,
       withdraw,
+    });
+  }
+  if (app.plugin_kinds && files) {
+    services = await with_plugin_installs(services, {
+      database: opened.database, files, folder: join(profile, "plugins"),
+      wrote: () => {
+        app.record_writes(opened.database());
+        changes.announce_change();
+      },
+      emit: (event, data) => changes.send(JSON.stringify(data), { event }),
     });
   }
   // Devices signed in from elsewhere follow the restored data too.

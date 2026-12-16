@@ -50,7 +50,8 @@ import { announce_server, sign_in_address_of } from "../sync_peer_discovery.ts";
 import { data_change_of, type DataChange, type PeerListeningMethods } from "../sync_protocol.ts";
 import { keep_listening_for_peers, type PeerListeningControl } from "../sync_peer_listening.ts";
 import { route_of, type App, type HostKind } from "./define.ts";
-import { call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
+import { call_body_limit, call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
+import { with_plugin_installs } from "./plugin_installs.ts";
 import { notice_event, notice_withdrawn_event, type AppNotice } from "./protocol.ts";
 import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 
@@ -197,8 +198,7 @@ export function watch_outside_changes(database: () => SqlDatabase, on_change: ()
 
 // ── Calls ────────────────────────────────────────────────────────────────────
 
-// An import arrives as one call's argument.
-export const call_body_limit = 32 * 1024 * 1024;
+export { call_body_limit };
 
 // Turns a body into the call's arguments: a JSON list in order, or a JSON object by name.
 export function call_args(app: App, method: string, body: unknown): unknown[] {
@@ -527,6 +527,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   // whose server is the only copy keeps none.
   // The app's synced files, such as covers, kept beside the data.
   const files = app.synced_files ? folder_file_store(join(dirname(database_path), app.synced_files.folder)) : null;
+  // The config's plugins folder, or for an app that takes plugins, one beside the data that added plugins unpack into.
+  const plugins_folder = config.plugins_folder ? resolve(config.plugins_folder) : app.plugin_kinds ? join(dirname(database_path), "plugins") : null;
 
   // A headless daemon is one more peer, its libp2p node listening for the app's other devices as a desktop's does.
   const env_port = Number((options.env ?? process.env)[`${app.env_prefix}_PEER_PORT`] ?? NaN);
@@ -565,7 +567,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     ...(config.second_factor_required === true || config.second_factor_from ? { second_factor_required: true } : {}),
     ...(config.proxy_user_header ? { proxy: { header: config.proxy_user_header.toLowerCase(), trusted: new Set(config.trusted_proxies ?? ["127.0.0.1", "::1"]) } } : {}),
     theme: read_server_theme(config.theme),
-    plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
+    plugins_folder,
     files,
   });
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
@@ -590,7 +592,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
           declared_tokens = declare_tokens(from);
           accounts.set_declared_tokens(declared_tokens.filter((token) => token.signs_in));
         },
-        plugins_folder: config.plugins_folder ? resolve(config.plugins_folder) : null,
+        plugins_folder,
         files,
         declared_file: declared_file_of(app, options.env ?? process.env),
         announce: (client_id) => changes.announce_change(client_id),
@@ -612,6 +614,16 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
         withdraw: (key) => changes.send(JSON.stringify(key), { event: notice_withdrawn_event }),
       })
     : no_services;
+  if (app.plugin_kinds && files && plugins_folder) {
+    services = await with_plugin_installs(services, {
+      database: opened.database, files, folder: plugins_folder,
+      wrote: () => {
+        app.record_writes(opened.database());
+        changes.announce_change();
+      },
+      emit: (event, data) => changes.send(JSON.stringify(data), { event }),
+    });
+  }
   opened.on_restore({ before: () => services.before_restore?.(), after: () => services.after_restore?.() });
   console.info(`${app.name} is serving ${address}/`);
 
