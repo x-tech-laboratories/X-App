@@ -528,3 +528,9 @@ A column with `ranges` filters by a short list picked one at a time, like any ot
 bounds are wanted and keeps them under a name when one is given, remembered with the table's layout. It filters on the
 column's sort value while the cells keep their friendly text. The user's choice, 2026-12-15, over a From/to form with
 chips ("clunky"), one typed field, or a slider.
+
+## No "Loading more…" line on tables
+
+A table whose rows arrive in pieces, such as a channel's videos fetched page by page, shows no running "Loading
+more… 120 of 770" line. Apps keep such rows on the device after the first fetch, so later visits open the whole list
+at once; the first visit shows the usual loading state, and refreshes add rows quietly. The user's choice, 2026-12-15.
