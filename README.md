@@ -370,7 +370,10 @@ The rest of an app's files are short calls into X-App too:
   resolved by an update, an `overrides` entry in `package.json` that moves the package to a fixed version, or replacing
   the package.
 - **CI**: the app's `ci` job runs `x-tech-laboratories/X-App/.github/actions/app-ci@main`, its `nix` job
-  `app-nix@main` with the targets to build, and its Dependabot workflow `app-dependabot-auto-merge@main`. Every push to
+  `app-nix@main` with the targets to build, its Dependabot workflow `app-dependabot-auto-merge@main`, and its weekly
+  `x-app-upgrade.yml` workflow `app-upgrade-issue@main`, which keeps one "Update to X-App <version>" issue open while the
+  app is behind, holding `x-app-upgrade`'s notes, and closes it once the app catches up. `app-ci` writes the same notes
+  into each run's summary. Every push to
   `main` is a release: an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
   secrets, a desktop app's `linux` job runs `app-linux@main` for the AppImage and Flatpak bundle from
   `config/electron-builder.mjs`, and a `release` job after them runs `app-release@main`, which publishes them as the
