@@ -1,0 +1,11 @@
+{
+  "extends": ["./config/oxlint.json"],
+  "rules": {
+    // X-App is where the wrapped libraries are wrapped, so it imports them.
+    "no-restricted-imports": "off"
+  },
+  "overrides": [
+    // X-App's own modules under src/server, src/agent and src/shared are the shared code, not an app's daemon.
+    { "files": ["**/src/**"], "rules": { "no-restricted-imports": "off" } }
+  ]
+}
