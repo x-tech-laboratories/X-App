@@ -10,3 +10,8 @@
   before writing your own code: check the module table in the X-App README first.
 - A feature another app could use belongs in X-App, or Halon for styling, with tests and a README row. If that is out
   of reach, open an issue for it in X-App.
+
+## Releases
+
+- A change that deprecates something says so in its commit body as `Deprecated: <what>, use <instead>`, and a breaking
+  change marks its title with `!`, so the release notes and `x-app-upgrade` tell every app what to change.
