@@ -38,7 +38,19 @@ export interface PluginManifest {
   // Whether it starts before anyone turns it on; it does by default.
   enabled_by_default?: boolean;
   settings?: SettingField[];
+  // Which of the app's plugin kinds it is, by the kind's id, such as "title_catalog"; the Plugins page groups by it.
+  kind?: string;
 }
+
+// One kind of plugin an app takes, such as a title catalogue or an importer, named for the Plugins page.
+export interface PluginKind {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+// Where a plugin came from: shipped with the app, or added by its owner.
+export type PluginSource = "built_in" | "added";
 
 // What an app lets its plugins reach. Each map is keyed by name; the app writes its own.
 export interface PluginApi {
@@ -113,6 +125,7 @@ export type PluginState = "running" | "off" | "waiting" | "failed" | "unsupporte
 
 export interface PluginStatus {
   manifest: PluginManifest;
+  source: PluginSource;
   state: PluginState;
   // Why it is waiting, failed or unsupported.
   problem?: string;
@@ -138,11 +151,16 @@ export interface PluginHostOptions<Api extends PluginApi> {
   storage?: PluginStorage;
   // Told when a plugin fails to start or stop, or one of its hooks throws.
   on_error?: (plugin_id: string, error: unknown) => void;
+  // The kinds of plugin the app takes, for the Plugins page.
+  kinds?: PluginKind[];
 }
 
 export interface PluginHost<Api extends PluginApi = PluginApi> {
   // Adds a plugin; once the host has started, it starts at once if it is on.
-  add(plugin: Plugin<Api>): Promise<void>;
+  // Built in unless said otherwise.
+  add(plugin: Plugin<Api>, source?: PluginSource): Promise<void>;
+  // The kinds of plugin the app takes.
+  kinds(): PluginKind[];
   // Reads the storage and starts every plugin that is on and has what it requires.
   start(): Promise<void>;
   // Stops every plugin, the ones others require last.
@@ -169,6 +187,7 @@ export interface PluginHost<Api extends PluginApi = PluginApi> {
 
 interface Entry<Api extends PluginApi> {
   plugin: Plugin<Api>;
+  source: PluginSource;
   state: PluginState;
   problem?: string;
   enabled: boolean;
@@ -360,12 +379,15 @@ export function create_plugin_host<Api extends PluginApi = PluginApi>(options: P
   }
 
   return {
-    add: (plugin) => in_turn(async () => {
+    kinds: () => options.kinds ?? [],
+
+    add: (plugin, source = "built_in") => in_turn(async () => {
       if (entries.has(plugin.id)) throw new Error(`A plugin "${plugin.id}" is already installed.`);
       const problem = unsupported_because(plugin);
       const record = records[plugin.id];
       entries.set(plugin.id, {
         plugin,
+        source,
         state: problem ? "unsupported" : "off",
         problem,
         enabled: record?.enabled ?? plugin.enabled_by_default ?? true,
@@ -412,7 +434,7 @@ export function create_plugin_host<Api extends PluginApi = PluginApi>(options: P
       await settle();
     }),
 
-    list: () => [...entries.values()].map((entry) => ({ manifest: manifest_of(entry.plugin), state: entry.state, problem: entry.problem })),
+    list: () => [...entries.values()].map((entry) => ({ manifest: manifest_of(entry.plugin), source: entry.source, state: entry.state, problem: entry.problem })),
 
     call: async (name, ...args) => {
       await hooks.callHook(name, ...(args as unknown[]));
@@ -465,8 +487,8 @@ export function create_plugin_host<Api extends PluginApi = PluginApi>(options: P
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 function manifest_of(plugin: PluginManifest): PluginManifest {
-  const { id, name, version, description, app, app_versions, requires, enabled_by_default, settings } = plugin;
-  return { id, name, version, description, app, app_versions, requires, enabled_by_default, settings };
+  const { id, name, version, description, app, app_versions, requires, enabled_by_default, settings, kind } = plugin;
+  return { id, name, version, description, app, app_versions, requires, enabled_by_default, settings, kind };
 }
 
 // Whether a stored value still suits its field, so a changed manifest falls back to the default.
@@ -524,5 +546,17 @@ export function json_plugin_storage(store: { get(): string | null | undefined; s
       }
     },
     write: (records) => store.set(JSON.stringify(records)),
+  };
+}
+
+// Plugin records kept in one of the app's synced settings, such as "plugins", so on/off and settings reach every device
+// the owner uses; read and write are the app's setting calls.
+export function setting_plugin_storage(read: () => unknown | Promise<unknown>, write: (records: PluginRecords) => void | Promise<void>): PluginStorage {
+  return {
+    read: async () => {
+      const value = await read();
+      return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as PluginRecords) : undefined;
+    },
+    write,
   };
 }

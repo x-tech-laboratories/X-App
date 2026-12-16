@@ -3,6 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import type { PluginsPageProps } from "../../web/react/plugins.tsx";
 import type { PageDashboard } from "./page_dashboards.tsx";
 import { useEffect, useState } from "react";
 
@@ -91,6 +92,9 @@ export interface AppChrome {
 export interface AppPages {
   app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme">>;
   pages: readonly AppPage[];
+  // The app's plugins: given, a Plugins page joins the sidebar after the app's own pages, drawn by X-App from the host.
+  // oxlint-disable-next-line no-explicit-any -- each app types its host by its own plugin API.
+  plugins?: PluginsPageProps<any>;
   general_settings?: (props: PageSettingsProps) => SettingsSection[];
   // Categories of the app's own after General, for settings that belong to no one page, such as an assistant's.
   settings_categories?: (props: PageSettingsProps) => SettingsCategory[];

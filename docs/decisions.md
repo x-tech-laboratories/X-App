@@ -534,3 +534,15 @@ chips ("clunky"), one typed field, or a slider.
 A table whose rows arrive in pieces, such as a channel's videos fetched page by page, shows no running "Loading
 more… 120 of 770" line. Apps keep such rows on the device after the first fetch, so later visits open the whole list
 at once; the first visit shows the usual loading state, and refreshes add rows quietly. The user's choice, 2026-12-15.
+
+## One Plugins page in every app
+
+Every app with plugins gets X-App's Plugins page: all its plugins in one table, searched and grouped by the kinds the app
+takes (such as title catalogues and importers), each with its kind, where it came from (Built in or Added), version,
+state and on switch. A plugin opens in a dialog with its description, its settings and, when it was added, Remove.
+Plugins are fully encapsulated: their settings and controls live in the plugin, not scattered over the app's pages,
+and on/off and settings are kept in one synced setting so every device agrees, secrets hidden. Plugins can be added
+from a folder, a file, a web address and a shared X-Tech catalogue, and an added plugin is copied to the owner's other
+devices. The plugins an app ships stay built in but not baked in: each is its own package loaded the same way, with no
+app code reaching into it. In X-Monitor the check types are the plugins and the monitors are items made from them on
+its own page. The user's choices, 2026-12-15.
