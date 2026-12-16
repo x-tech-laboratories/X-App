@@ -43,9 +43,12 @@ jobs:
       GH_REPO: ${{ github.repository }}
       CI: ${{ inputs.ci }}
       CACHE: ${{ inputs.cache }}
+      # A step's condition cannot read a secret, so whether the app's key is set travels as this.
+      HAS_BOT_KEY: ${{ secrets.X_APPS_BOT_KEY != '' }}
     steps:
+      # An app id without its key falls back to the workflow token rather than failing the run.
       - id: app
-        if: inputs.app-id != ''
+        if: inputs.app-id != '' && env.HAS_BOT_KEY == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ inputs.app-id }}
