@@ -8,6 +8,8 @@ import { use_resource, type Resource } from "../../web/react/states.tsx";
 import { create_watch } from "../../web/watch.ts";
 import { is_read_only } from "../define.ts";
 import type { PageApi } from "../protocol.ts";
+import { setting_plugin_storage, type PluginStorage } from "../../plugins.ts";
+import { plugins_key } from "../plugin_installs_table.ts";
 
 // ── Api ──────────────────────────────────────────────────────────────────────
 
@@ -58,6 +60,21 @@ export function page(): PageApi {
 // Every data call, such as calls().get_settings().
 export function calls(): Client<AnyMethods> {
   return page().calls;
+}
+
+// The settings calls every app has.
+interface SettingCalls {
+  get_settings: () => Promise<unknown>;
+  set_setting: (key: string, value: unknown) => Promise<void>;
+}
+
+// The page's plugin host keeps on/off and each plugin's settings in the app's synced plugins setting, so every device
+// agrees; render_app starts a host given as the Plugins page's once these calls can be made.
+export function page_plugin_storage(): PluginStorage {
+  return setting_plugin_storage(
+    async () => ((await (calls() as unknown as SettingCalls).get_settings()) as Record<string, unknown>)[plugins_key],
+    async (records) => void (await (calls() as unknown as SettingCalls).set_setting(plugins_key, records)),
+  );
 }
 
 // One of the app's host tables, such as host_table("stages"), or null where the host does not answer it or does not
