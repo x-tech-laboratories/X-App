@@ -45,8 +45,8 @@
     "prepack": "npm run build"
   },
   "peerDependencies": {
-    "@capacitor/app": "^8.1.2",
-    "@capacitor/core": "^8.5.3",
+    "@capacitor/app": "^8.1.2 || ^9.0.2",
+    "@capacitor/core": "^8.5.3 || ^9.0.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.1",
     "@fastify/formbody": "^9.0.1",
@@ -185,8 +185,8 @@
     }
   },
   "devDependencies": {
-    "@capacitor/app": "^8.1.2",
-    "@capacitor/core": "^8.6.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.1",
     "@fastify/formbody": "^9.0.1",

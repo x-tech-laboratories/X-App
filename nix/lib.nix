@@ -63,11 +63,17 @@ let
       };
     };
 
-  # The build-tools the Android Gradle plugin asks for by default, and the SDK every shell starts from.
-  build_tools = "35.0.0";
+  # The default build-tools and SDKs of Capacitor 9 (Android Gradle plugin 9, SDK 37.0) and of Capacitor 8 (SDK 36).
+  build_tools = "36.0.0";
   android_sdk_options = {
-    platformVersions = [ "36" ];
-    buildToolsVersions = [ build_tools ];
+    platformVersions = [
+      "36"
+      "37.0"
+    ];
+    buildToolsVersions = [
+      "35.0.0"
+      build_tools
+    ];
   };
 
   # A shell with Node, a JDK and an Android SDK with these options, and the tools given.
