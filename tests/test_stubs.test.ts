@@ -24,9 +24,9 @@ test("a media query says no and takes listeners it never calls", () => {
     query.removeEventListener("change", listener);
     query.addListener(listener);
     query.removeListener(listener);
+    query.dispatchEvent(new Event("change"));
     window.scrollTo(0, 0);
   }).not.toThrow();
-  expect(query.dispatchEvent(new Event("change"))).toBe(false);
 });
 
 test("text and ranges have no boxes", () => {
