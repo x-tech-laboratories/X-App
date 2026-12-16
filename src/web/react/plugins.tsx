@@ -135,15 +135,62 @@ export interface PluginsPageProps<Api extends PluginApi> {
   host: PluginHost<Api>;
   // Removes an added plugin; Remove shows only when it is given.
   on_remove?: (status: PluginStatus) => void | Promise<void>;
-  // Buttons beside the heading, such as Add plugin…
+  // Buttons beside the heading.
   tools?: ReactNode;
+  // Adds a plugin from a picked zip or a web address; given, Add plugin… opens a dialog offering what is given.
+  on_add?: { file?: (bytes: Uint8Array, name: string) => Promise<unknown>; url?: (url: string) => Promise<unknown> };
+}
+
+// Picks a plugin's zip or takes its web address, showing why adding failed.
+function AddPluginDialog({ on_add, on_close }: { on_add: NonNullable<PluginsPageProps<PluginApi>["on_add"]>; on_close: () => void }) {
+  const [url, set_url] = useState("");
+  const [problem, set_problem] = useState<string | null>(null);
+  const [busy, set_busy] = useState(false);
+  async function run(work: () => Promise<unknown>): Promise<void> {
+    set_busy(true);
+    set_problem(null);
+    try {
+      await work();
+      on_close();
+    } catch (error) {
+      set_problem(error instanceof Error ? error.message : String(error));
+    } finally {
+      set_busy(false);
+    }
+  }
+  return (
+    <Dialog title="Add plugin" subtitle="A plugin is a .zip of its folder. It is added on every device you use." on_close={on_close} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
+      {on_add.file && (
+        <SettingRow label="From a file" hint="Pick the plugin's .zip.">
+          <input
+            type="file"
+            accept=".zip,application/zip"
+            aria-label="Plugin file"
+            disabled={busy}
+            onChange={(event) => {
+              const picked = event.currentTarget.files?.[0];
+              if (picked) void run(async () => on_add.file!(new Uint8Array(await picked.arrayBuffer()), picked.name));
+            }}
+          />
+        </SettingRow>
+      )}
+      {on_add.url && (
+        <form className="inline-row" onSubmit={(event) => { event.preventDefault(); if (url.trim()) void run(() => on_add.url!(url.trim())); }}>
+          <input aria-label="Plugin web address" type="url" placeholder="https://…/plugin.zip" value={url} onChange={(event) => set_url(event.target.value)} disabled={busy} style={{ flex: 1 }} />
+          <button type="submit" className="primary" disabled={busy || !url.trim()}>Add</button>
+        </form>
+      )}
+      {problem && <p className="error" role="alert">{problem}</p>}
+    </Dialog>
+  );
 }
 
 // Every plugin the app has in one table, searchable and grouped by kind, each with its kind, where it came from, its
 // version and state and an on switch; a plugin opens in a dialog with its description, settings and Remove.
-export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools }: PluginsPageProps<Api>) {
+export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_add }: PluginsPageProps<Api>) {
   const statuses = use_plugins(host);
   const [open_id, set_open_id] = useState<string | null>(null);
+  const [adding, set_adding] = useState(false);
   const kinds = new Map(host.kinds().map((kind) => [kind.id, kind.label]));
   const kind_of = (status: PluginStatus) => (status.manifest.kind ? kinds.get(status.manifest.kind) ?? status.manifest.kind : "Other");
   const is_on = (status: PluginStatus) => status.state !== "off" && status.state !== "unsupported";
@@ -179,7 +226,8 @@ export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools }: P
   const open = statuses.find((status) => status.manifest.id === open_id);
   return (
     <>
-      <PageHeading title="Plugins" actions={tools} />
+      <PageHeading title="Plugins" actions={<>{tools}{on_add && <button type="button" onClick={() => set_adding(true)}>Add plugin…</button>}</>} />
+      {adding && on_add && <AddPluginDialog on_add={on_add} on_close={() => set_adding(false)} />}
       <DataTable
         caption="Plugins"
         columns={columns}
