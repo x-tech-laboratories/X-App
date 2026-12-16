@@ -913,13 +913,15 @@ Actions job runs `npm ci` and `npm run build` with `fetch-depth: 0`, for the dat
 outcome and its findings one per line:
 
 ```sh
-npx x-app-check [--base <ref>] [--repository <owner/name>] [--working-tree] [check...]
+npx x-app-check [--base <ref>] [--repository <owner/name>] [--working-tree] [--json] [check...]
 ```
 
 With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app` and `dependencies`. The
 base is the branch point from `origin/main` unless given; the repository comes from `GITHUB_REPOSITORY` or the `origin`
-remote; `--working-tree` counts uncommitted and untracked files too. `dependencies` reads licences from `node_modules`,
-so it runs after `npm ci`. The rules default to X-Tech's and change under an `"x-app-check"` key in `package.json`,
+remote; `--working-tree` counts uncommitted and untracked files too; `--json` prints one object of the base, the
+repository and each check's gate, outcome and findings instead. `coverage` reads `config/vitest.config.ts`, or
+`vitest.config.ts` at the root. A bot's commits, such as Dependabot's, need no trailer. `dependencies` reads licences
+from `node_modules`, so it runs after `npm ci`. The rules default to X-Tech's and change under an `"x-app-check"` key in `package.json`,
 read as it was at the base so a change cannot loosen its own checks:
 
 ```json
@@ -933,23 +935,8 @@ read as it was at the base so a change cannot loosen its own checks:
 }
 ```
 
-A job in an app's `.github/workflows/ci.yml`:
-
-```yaml
-  change-checks:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npx x-app-check --base origin/${{ github.base_ref }}
-```
+The `app-ci` action runs it on every pull request, after `npm ci`, against the pull request's base branch. An app
+whose X-App predates `--json` gets a notice instead, until Dependabot updates it.
 
 An app with checks of its own, such as a firmware build, adds them to a registry and runs the same command from its
 own script:

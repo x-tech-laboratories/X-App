@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The `x-app-check [--base <ref>] [check...]` command: runs the change checks on what changed since a base, for a CI
+// The `x-app-check [--base <ref>] [--json] [check...]` command: runs the change checks on what changed since a base, for a CI
 // job on a pull request, printing each check's findings one per line and failing when any check fails. An app with
 // checks of its own calls `run_check_command` with its own registry.
 
@@ -30,10 +30,11 @@ export interface CheckCommandContext {
 }
 
 function usage(command_name: string, defaults: readonly string[], names: string[]): string {
-  return `Usage: ${command_name} [--base <ref>] [--repository <owner/name>] [--working-tree] [check...]
+  return `Usage: ${command_name} [--base <ref>] [--repository <owner/name>] [--working-tree] [--json] [check...]
 
 Runs the change checks on what changed since the base (the branch point from origin/main unless given) and fails
-when any check fails. With no checks named it runs: ${defaults.join(", ")}.
+when any check fails, printing each check's findings, or with --json one JSON object of the base, the repository and
+each check's gate, outcome and findings. With no checks named it runs: ${defaults.join(", ")}.
 Checks: ${names.join(", ")}.
 Settings come from the "x-app-check" key of package.json as it was at the base, so a change cannot loosen its own checks.`;
 }
@@ -79,7 +80,7 @@ export async function run_check_command(args: string[], context: CheckCommandCon
   const help = () => usage(command_name, defaults, registry.names());
   let parsed;
   try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { base: { type: "string" }, repository: { type: "string" }, "working-tree": { type: "boolean" }, help: { type: "boolean", short: "h" } } });
+    parsed = parseArgs({ args, allowPositionals: true, options: { base: { type: "string" }, repository: { type: "string" }, "working-tree": { type: "boolean" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
   } catch (error) {
     context.err.write(`${command_name}: ${error instanceof Error ? error.message : String(error)}\n\n${help()}\n`);
     return 2;
@@ -100,7 +101,7 @@ export async function run_check_command(args: string[], context: CheckCommandCon
     const change = await read_change(context.cwd, base, { working_tree: values["working-tree"] ?? false, ...(repository ? { repository } : {}) });
     const manifest_options = options_from_manifest(change.package_json.before ?? change.package_json.after);
     const results = await registry.run(positionals.length ? positionals : defaults, change, { ...manifest_options, ...context.options });
-    context.out.write(`${format_results(results)}\n`);
+    context.out.write(values.json ? `${JSON.stringify({ base: change.base, repository: change.repository, results })}\n` : `${format_results(results)}\n`);
     return results.some((result) => result.outcome === "failed") ? 1 : 0;
   } catch (error) {
     context.err.write(`${command_name}: ${error instanceof Error ? error.message : String(error)}\n`);

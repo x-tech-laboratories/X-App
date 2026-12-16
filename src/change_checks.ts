@@ -31,6 +31,13 @@ export interface ChangedFile {
 export interface Commit {
   sha: string;
   message: string;
+  // The author's name as git keeps it, such as "dependabot[bot]"; left out where it is not known.
+  author?: string;
+}
+
+// Whether a commit was written by a bot, such as Dependabot or a workflow, which carries no trailer of a tool's help.
+export function is_bot_commit(commit: Commit): boolean {
+  return commit.author?.endsWith("[bot]") ?? false;
 }
 
 // A file's text before and after the change, null where it does not exist.
@@ -74,7 +81,7 @@ export interface ChangeCheckOptions {
 export const x_tech_options: ChangeCheckOptions = {
   commit_trailer: "Assisted-by",
   trailer_organisations: ["x-tech-laboratories"],
-  ai_mention: /\b(claude|anthropic|co-authored-by|generated with|ai[- ]generated|chatgpt|copilot)\b/i,
+  ai_mention: /\b(claude(?!\.md\b)|anthropic|co-authored-by|generated with|ai[- ]generated|chatgpt|copilot)\b/i,
   wrapped_libraries: ["drizzle-orm", "@tanstack/react-table", "lucide-react", "marked", "dompurify", "@tiptap/", "fflate", "rrule", "frimousse", "squarify", "react-error-boundary", "es-module-lexer", "hookable", "parse-duration", "pretty-bytes", "emojibase", "emojibase-data", "@sqlite.org/sqlite-wasm", "@modelcontextprotocol/server", "@fastify/session", "nodemailer", "sshpk", "diff", "parse-diff"],
   wrapping_repositories: ["x-tech-laboratories/X-App"],
   allowed_licences: ["0BSD", "MIT", "MIT-0", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "Zlib", "Unlicense", "CC0-1.0", "CC-BY-3.0", "CC-BY-4.0", "BlueOak-1.0.0", "Python-2.0", "Artistic-2.0", "MPL-2.0", "LGPL-2.1-or-later", "LGPL-3.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later"],
@@ -125,7 +132,7 @@ export function needs_trailer(repository: string, options: Partial<ChangeCheckOp
   return commit_trailer !== null && trailer_organisations.some((organisation) => organisation.toLowerCase() === owner);
 }
 
-// Conventional Commits; the trailer where it is needed and nowhere else, and no AI mention outside it.
+// Conventional Commits; the trailer where it is needed, but on a bot's commits, and nowhere else; no AI mention outside it.
 export function check_commits(commits: readonly Commit[], trailer_needed: boolean, options: Partial<ChangeCheckOptions> = {}): GateResult {
   const { commit_trailer, trailer_organisations, ai_mention } = options_with_defaults(options);
   const trailer = commit_trailer === null ? null : new RegExp(`^${escape_pattern(commit_trailer)}: .+$`, "m");
@@ -135,7 +142,7 @@ export function check_commits(commits: readonly Commit[], trailer_needed: boolea
     const short = commit.sha.slice(0, 7);
     // A subject that holds a secret is left out of the finding, so the log never repeats it.
     if (!conventional.test(subject)) findings.push(secret_kind(subject) ? `${short}'s subject is not a Conventional Commit` : `${short} "${subject}" is not a Conventional Commit`);
-    if (trailer && trailer_needed && !trailer.test(commit.message)) findings.push(`${short} has no ${commit_trailer} trailer`);
+    if (trailer && trailer_needed && !is_bot_commit(commit) && !trailer.test(commit.message)) findings.push(`${short} has no ${commit_trailer} trailer`);
     if (trailer && !trailer_needed && trailer.test(commit.message)) findings.push(`${short} has an ${commit_trailer} trailer, which only ${trailer_organisations.join(" and ")} repositories carry`);
     const without_trailer = trailer ? commit.message.replace(new RegExp(trailer.source, "gm"), "") : commit.message;
     if (ai_mention?.test(without_trailer)) findings.push(`${short} mentions AI outside the trailer`);
@@ -299,7 +306,7 @@ function coverage_excludes(config: string): string[] {
 
 // A coverage floor lowered, or code newly left out of coverage, between the vitest config before and after.
 export function check_coverage(before: string | null, after: string | null): GateResult {
-  if (after === null) return before === null ? skipped("coverage", "the repository has no vitest.config.ts") : { gate: "coverage", outcome: "failed", findings: ["vitest.config.ts was deleted"] };
+  if (after === null) return before === null ? skipped("coverage", "the repository has no config/vitest.config.ts or vitest.config.ts") : { gate: "coverage", outcome: "failed", findings: ["the vitest config was deleted"] };
   if (before === null) return passed("coverage");
   const old_floor = read_thresholds(before);
   const new_floor = read_thresholds(after);

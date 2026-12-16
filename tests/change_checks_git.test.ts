@@ -44,7 +44,7 @@ describe("reading a change from git", () => {
       { path: "a.ts", status: "modified", added: [{ line: 2, text: "console.log(a);" }, { line: 3, text: "++ not a header" }], text: "const a = 1;\nconsole.log(a);\n++ not a header\nconst b = 2;\n" },
       { path: "gone.ts", status: "added", added: [{ line: 1, text: "x" }], text: "x\n" },
     ]);
-    expect(await read_commits(folder, base)).toEqual([{ sha: git("rev-parse", "HEAD"), message: "feat: log a\n\nAssisted-by: Claude Code" }]);
+    expect(await read_commits(folder, base)).toEqual([{ sha: git("rev-parse", "HEAD"), author: "Example User", message: "feat: log a\n\nAssisted-by: Claude Code" }]);
   });
 
   it("counts uncommitted and untracked files in a working tree, and deleted files without text", async () => {
@@ -82,6 +82,19 @@ describe("reading a change from git", () => {
     expect(installed_licence(folder, "bare")).toBeNull();
   });
 
+  it("reads the vitest config from config/ first, comparing it with the root one it moved from", async () => {
+    const { folder, base, git } = make_repository();
+    mkdirSync(join(folder, "config"));
+    git("mv", "vitest.config.ts", "config/vitest.config.ts");
+    writeFileSync(join(folder, "config", "vitest.config.ts"), "thresholds: { lines: 70 }");
+    git("add", ".");
+    git("commit", "-q", "-m", "build: move the vitest config");
+    expect((await read_change(folder, base)).vitest_config).toEqual({ before: "thresholds: { lines: 80 }", after: "thresholds: { lines: 70 }" });
+    git("rm", "-q", "config/vitest.config.ts");
+    git("commit", "-q", "-m", "build: drop the vitest config");
+    expect((await read_change(folder, base)).vitest_config).toEqual({ before: "thresholds: { lines: 80 }", after: null });
+  });
+
   it("reads the repository from a GitHub remote over ssh or https", () => {
     expect(repository_of_remote("git@github.com:x-tech-laboratories/X-Dev.git")).toBe("x-tech-laboratories/X-Dev");
     expect(repository_of_remote("https://github.com/x-tech-laboratories/X-Dev\n")).toBe("x-tech-laboratories/X-Dev");
@@ -117,6 +130,24 @@ describe("x-app-check", () => {
     expect(result.out).toContain("✗ leftovers: failed\n    b.ts:1 logs to the console\n");
     expect(result.out).toContain("✓ commits: passed");
     expect(result.out.split("\n").filter((line) => /^\S /.test(line)).length).toBe(default_checks.length);
+  });
+
+  it("prints one JSON object with --json", async () => {
+    const { folder, base, git } = make_repository();
+    writeFileSync(join(folder, "b.ts"), "debugger;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feat: b\n\nAssisted-by: Claude Code");
+
+    const result = await run(["--base", base, "--repository", "x-tech-laboratories/X-Example", "--json", "commits", "leftovers"], folder);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toEqual({
+      base,
+      repository: "x-tech-laboratories/X-Example",
+      results: [
+        { gate: "commits", outcome: "passed", findings: [] },
+        { gate: "leftovers", outcome: "failed", findings: ["b.ts:1 stops in the debugger"] },
+      ],
+    });
   });
 
   it("passes when only the named checks pass, and reads settings from package.json at the base", async () => {
