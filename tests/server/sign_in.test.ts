@@ -127,10 +127,10 @@ describe("token sign-in", () => {
   });
 
   it("answers in JSON and leaves pages alone when asked", async () => {
-    await build({ refusal: "json", refusal_text: "Log in first.", login_path: "/api/login" });
+    await build({ refusal: "json", refusal_text: "Sign in first.", login_path: "/api/login" });
     const call = await app.inject({ method: "GET", url: "/api/things" });
     expect(call.statusCode).toBe(401);
-    expect(call.json()).toEqual({ error: "Log in first." });
+    expect(call.json()).toEqual({ error: "Sign in first." });
   });
 });
 
@@ -138,7 +138,7 @@ describe("sign-in guard", () => {
   it("takes the app's own check and leaves pages open with no login path", async () => {
     app = fastify();
     await app.register(fastify_cookie);
-    register_sign_in_guard(app, { is_signed_in: (request) => request.headers["x-user"] === "ann", login_path: null, refusal: "json", refusal_text: "Log in first.", open_paths: ["/api/health"] });
+    register_sign_in_guard(app, { is_signed_in: (request) => request.headers["x-user"] === "ann", login_path: null, refusal: "json", refusal_text: "Sign in first.", open_paths: ["/api/health"] });
     app.get("/", async () => "page");
     app.get("/api/things", async () => []);
     app.get("/api/health", async () => ({ ok: true }));
@@ -146,7 +146,7 @@ describe("sign-in guard", () => {
     expect((await app.inject({ method: "GET", url: "/api/health" })).statusCode).toBe(200);
     const refused = await app.inject({ method: "GET", url: "/api/things" });
     expect(refused.statusCode).toBe(401);
-    expect(refused.json()).toEqual({ error: "Log in first." });
+    expect(refused.json()).toEqual({ error: "Sign in first." });
     expect((await app.inject({ method: "GET", url: "/api/things", headers: { "x-user": "ann" } })).statusCode).toBe(200);
   });
 });

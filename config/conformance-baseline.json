@@ -113,9 +113,6 @@
       "tests/table.test.tsx": 32,
       "tests/tag_sidebar.test.tsx": 3,
       "tests/tree_widget.test.tsx": 4
-    },
-    "x-app(sign-in-words)": {
-      "src/web/react/login.tsx": 2
     }
   },
   "tree": {}

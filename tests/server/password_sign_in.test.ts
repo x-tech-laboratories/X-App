@@ -37,7 +37,7 @@ describe("password sign-in", () => {
     const call = await app.inject({ method: "GET", url: "/api/things" });
 
     expect(call.statusCode).toBe(401);
-    expect(call.json()).toEqual({ error: "Log in first." });
+    expect(call.json()).toEqual({ error: "Sign in first." });
     expect((await app.inject({ method: "GET", url: "/api/health" })).statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/" })).statusCode).toBe(200);
   });
