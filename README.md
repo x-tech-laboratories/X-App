@@ -363,6 +363,11 @@ The rest of an app's files are short calls into X-App too:
 - **Android**: `npm run build:android` builds the phone's page and runs `x-app-android`, which makes or updates the
   Capacitor project in `android/`, so the app keeps only `capacitor.config.json` and leaves `android/` out of git.
   `x-app-android-key --org <org>` makes the organization's release key once and stores it as organization secrets every app signs with (without `--org`, one app's key as its repository's secrets).
+- **Security**: on a pull request, `app-ci`'s change checks include `advisories`, which fails when the pull request
+  brings in an npm advisory its base lacked, at any severity, or when a production dependency carries a high or critical
+  one, however old. The rest, dev-only or moderate, are listed as a warning in the run's summary. An advisory is
+  resolved by an update, an `overrides` entry in `package.json` that moves the package to a fixed version, or replacing
+  the package.
 - **CI**: the app's `ci` job runs `x-tech-laboratories/X-App/.github/actions/app-ci@main`, its `nix` job
   `app-nix@main` with the targets to build, and its Dependabot workflow `app-dependabot-auto-merge@main`. Every push to
   `main` is a release: an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
@@ -916,12 +921,14 @@ outcome and its findings one per line:
 npx x-app-check [--base <ref>] [--repository <owner/name>] [--working-tree] [--json] [check...]
 ```
 
-With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app` and `dependencies`. The
+With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app`, `dependencies` and
+`advisories`. The
 base is the branch point from `origin/main` unless given; the repository comes from `GITHUB_REPOSITORY` or the `origin`
 remote; `--working-tree` counts uncommitted and untracked files too; `--json` prints one object of the base, the
 repository and each check's gate, outcome and findings instead. `coverage` reads `config/vitest.config.ts`, or
 `vitest.config.ts` at the root. A bot's commits, such as Dependabot's, need no trailer. `dependencies` reads licences
-from `node_modules`, so it runs after `npm ci`. The rules default to X-Tech's and change under an `"x-app-check"` key in `package.json`,
+from `node_modules`, so it runs after `npm ci`. `advisories` runs `npm audit` against `package-lock.json` at the base
+and now, so it needs the registry. The rules default to X-Tech's and change under an `"x-app-check"` key in `package.json`,
 read as it was at the base so a change cannot loosen its own checks:
 
 ```json

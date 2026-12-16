@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  advisories_of,
+  check_advisories,
   check_comments,
   check_commits,
   check_coverage,
@@ -250,5 +252,54 @@ describe("the check registry", () => {
   it("fails the dependencies check on a package.json that is not JSON", async () => {
     const [result] = await create_check_registry().run(["dependencies"], change_of({ package_json: { before: null, after: "{" } }));
     expect(result!.outcome).toBe("failed");
+  });
+});
+
+// ============================================================================
+// Advisories
+// ============================================================================
+
+describe("the advisories check", () => {
+  const advisory = (name: string, id: string, severity: "moderate" | "high" | "critical") => ({ package: name, id, title: `${name} is weak`, severity });
+  const ws = advisory("ws", "GHSA-1", "high");
+  const glob = advisory("glob", "GHSA-2", "moderate");
+  const tar = advisory("tar", "GHSA-3", "critical");
+
+  it("reads each package's own advisories from an npm audit report, once each", () => {
+    const report = {
+      vulnerabilities: {
+        ws: { via: [{ source: 1, name: "ws", title: "ws is weak", url: "GHSA-1", severity: "high" }] },
+        tar: { via: [{ source: 3, name: "tar", title: "tar is weak", url: "", severity: "critical" }, "minipass"] },
+        "electron-builder": { via: ["tar", { source: 1, name: "ws", title: "ws is weak", url: "GHSA-1", severity: "high" }, { name: "odd", severity: "bad" }] },
+      },
+    };
+    expect(advisories_of(report)).toEqual([{ package: "tar", id: "3", title: "tar is weak", severity: "critical" }, { package: "ws", id: "GHSA-1", title: "ws is weak", severity: "high" }]);
+    expect(advisories_of(null)).toEqual([]);
+  });
+
+  it("fails on an advisory the change adds, whatever its severity", () => {
+    expect(check_advisories({ before: [ws], after: [ws, glob], shipped: [] }).findings).toEqual(["adds glob: glob is weak (moderate, GHSA-2)"]);
+    expect(check_advisories({ before: null, after: [glob], shipped: [] }).outcome).toBe("failed");
+  });
+
+  it("fails on a high or critical advisory in what ships, however old", () => {
+    const result = check_advisories({ before: [ws, tar, glob], after: [ws, tar, glob], shipped: [ws, glob] });
+    expect(result).toEqual({ gate: "advisories", outcome: "failed", findings: ["ships ws: ws is weak (high, GHSA-1)"] });
+  });
+
+  it("names the advisories it lets through as a warning, and passes with none", () => {
+    expect(check_advisories({ before: [tar, glob], after: [tar, glob], shipped: [glob] })).toEqual({
+      gate: "advisories",
+      outcome: "warning",
+      findings: ["still has tar: tar is weak (critical, GHSA-3)", "still has glob: glob is weak (moderate, GHSA-2)"],
+    });
+    expect(check_advisories({ before: [ws], after: [], shipped: [] }).outcome).toBe("passed");
+  });
+
+  it("runs from the registry with the change's reader, or is skipped without one", async () => {
+    const [read] = await create_check_registry().run(["advisories"], change_of({ advisories: async () => ({ before: [], after: [ws], shipped: [ws] }) }));
+    expect(read!.findings).toEqual(["adds ws: ws is weak (high, GHSA-1)"]);
+    const [none] = await create_check_registry().run(["advisories"], change_of({}));
+    expect(none!.outcome).toBe("skipped");
   });
 });

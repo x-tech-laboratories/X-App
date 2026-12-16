@@ -23,7 +23,9 @@ jobs:
       - run: npm ci
       - run: npm run build
       - if: github.event_name == 'pull_request'
-        run: node src/change_checks_cli.ts --base "origin/$GITHUB_BASE_REF"
+        run: |
+          set -o pipefail
+          node src/change_checks_cli.ts --base "origin/$GITHUB_BASE_REF" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: npm run coverage
       - run: git diff --exit-code vitest.config.ts
       - run: npm run lint

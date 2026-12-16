@@ -14,7 +14,7 @@ import { read_change } from "./change_checks_git.ts";
 // ── Options ──────────────────────────────────────────────────────────────────
 
 // The checks run when none are named.
-export const default_checks = ["commits", "secrets", "leftovers", "comments", "coverage", "x-app", "dependencies"];
+export const default_checks = ["commits", "secrets", "leftovers", "comments", "coverage", "x-app", "dependencies", "advisories"];
 
 export interface CheckCommandContext {
   cwd: string;

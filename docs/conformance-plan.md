@@ -155,6 +155,19 @@ enforced, ➖ not yet.
 | `security/secrets-from-files` | a channel's password is read from a file | T | `config.example.json` keys for secrets end in `_file` | ➖ |
 | `security/export-leaves-out-secrets` | exports and API answers leave out keys | C | settings holding planted secrets are exported and fetched through the API; the planted values must not appear | ➖ |
 
+### Security
+
+Security findings take no baseline. Dependency advisories block what a pull request adds and what ships at high or
+critical severity, and report the rest (the owner's choice of 2026-12-16).
+
+| Rule | Standard | Mech. | How | Today |
+| --- | --- | --- | --- | --- |
+| `security/dependency-advisories` | — (owner's rule, 2026-12-16) | D | the `advisories` check: `npm audit` at the base and now; fails on an advisory the change adds, at any severity, and on a high or critical one in production dependencies; warns on the rest | ✅ |
+| `security/advisory-follow-up` | — (owner's rule) | O | a weekly audit opens a `security` issue for each advisory left, and Dependabot security updates send the fixes | ➖ |
+| `security/code-scanning` | — (owner's rule) | O | CodeQL for JavaScript, TypeScript and Actions on every repository, its results required by "Protect main" | ➖ |
+| `security/secret-scanning` | secrets never in the repo | O, D | GitHub secret scanning with push protection; the `secrets` diff check | ✅ diff |
+| `security/dangerous-code` | — (owner's rule) | L | `no-eval`, `no-implied-eval`, `no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank` and `x-app/no-insecure-tls` as errors in the preset | ➖ |
+
 ### API, items and accounts
 
 | Rule | Standard | Mech. | How | Today |
