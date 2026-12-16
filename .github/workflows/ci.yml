@@ -21,6 +21,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Any advisory against an installed package, of any severity and dev dependencies included, fails the run until it is resolved.
+      - run: npm audit --audit-level=low
       - run: npm run build
       - if: github.event_name == 'pull_request'
         run: node src/change_checks_cli.ts --base "origin/$GITHUB_BASE_REF"

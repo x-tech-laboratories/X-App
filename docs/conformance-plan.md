@@ -155,6 +155,17 @@ enforced, ➖ not yet.
 | `security/secrets-from-files` | a channel's password is read from a file | T | `config.example.json` keys for secrets end in `_file` | ➖ |
 | `security/export-leaves-out-secrets` | exports and API answers leave out keys | C | settings holding planted secrets are exported and fetched through the API; the planted values must not appear | ➖ |
 
+### Security
+
+Security findings take no baseline: a repository with any open finding lands nothing until it is resolved.
+
+| Rule | Standard | Mech. | How | Today |
+| --- | --- | --- | --- | --- |
+| `security/dependency-advisories` | — (owner's rule, 2026-12-16) | CI | `npm audit --audit-level=low` in `app-ci` and X-App's CI: any advisory, any severity, dev dependencies included | ✅ |
+| `security/code-scanning` | — (owner's rule) | O | CodeQL for JavaScript, TypeScript and Actions on every repository, its results required by "Protect main" | ➖ |
+| `security/secret-scanning` | secrets never in the repo | O, D | GitHub secret scanning with push protection; the `secrets` diff check | ✅ diff |
+| `security/dangerous-code` | — (owner's rule) | L | `no-eval`, `no-implied-eval`, `no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank` and `x-app/no-insecure-tls` as errors in the preset | ➖ |
+
 ### API, items and accounts
 
 | Rule | Standard | Mech. | How | Today |

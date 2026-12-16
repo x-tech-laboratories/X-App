@@ -363,6 +363,9 @@ The rest of an app's files are short calls into X-App too:
 - **Android**: `npm run build:android` builds the phone's page and runs `x-app-android`, which makes or updates the
   Capacitor project in `android/`, so the app keeps only `capacitor.config.json` and leaves `android/` out of git.
   `x-app-android-key --org <org>` makes the organization's release key once and stores it as organization secrets every app signs with (without `--org`, one app's key as its repository's secrets).
+- **Security**: `app-ci` runs `npm audit --audit-level=low` after `npm ci`, so an advisory of any severity against any
+  installed package, dev dependencies included, fails the `ci` job, and nothing lands until it is resolved: by an update,
+  an `overrides` entry in `package.json` that moves the package to a fixed version, or replacing the package.
 - **CI**: the app's `ci` job runs `x-tech-laboratories/X-App/.github/actions/app-ci@main`, its `nix` job
   `app-nix@main` with the targets to build, and its Dependabot workflow `app-dependabot-auto-merge@main`. Every push to
   `main` is a release: an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
