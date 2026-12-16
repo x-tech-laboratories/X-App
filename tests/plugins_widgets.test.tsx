@@ -183,3 +183,31 @@ describe("PluginsPage", () => {
     expect(stored).toEqual({ trakt: { enabled: false } });
   });
 });
+
+describe("adding and removing plugins", () => {
+  it("Add plugin… takes a web address, shows why adding failed, and closes once it worked", async () => {
+    const host = create_plugin_host<Api>({ app });
+    await host.start();
+    const url = vi.fn().mockRejectedValueOnce(new Error("The zip has no package.json at its top.")).mockResolvedValueOnce(undefined);
+    render(<PluginsPage host={host} on_add={{ url }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add plugin…" }));
+    fireEvent.change(screen.getByLabelText("Plugin web address"), { target: { value: "https://example.org/p.zip" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toContain("no package.json");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    expect(url).toHaveBeenLastCalledWith("https://example.org/p.zip");
+    expect(screen.queryByLabelText("Plugin web address")).toBeNull();
+  });
+
+  it("host.remove stops a plugin and takes it out of the list", async () => {
+    const stopped = vi.fn();
+    const host = create_plugin_host<Api>({ app });
+    await host.add(plugin("added", { stop: stopped }), "added");
+    await host.start();
+    await host.remove("added");
+    expect(stopped).toHaveBeenCalled();
+    expect(host.list()).toEqual([]);
+  });
+});

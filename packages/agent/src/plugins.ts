@@ -161,6 +161,8 @@ export interface PluginHost<Api extends PluginApi = PluginApi> {
   add(plugin: Plugin<Api>, source?: PluginSource): Promise<void>;
   // The kinds of plugin the app takes.
   kinds(): PluginKind[];
+  // Stops a plugin and those that require it, and takes it out, such as one its owner removed.
+  remove(id: string): Promise<void>;
   // Reads the storage and starts every plugin that is on and has what it requires.
   start(): Promise<void>;
   // Stops every plugin, the ones others require last.
@@ -380,6 +382,17 @@ export function create_plugin_host<Api extends PluginApi = PluginApi>(options: P
 
   return {
     kinds: () => options.kinds ?? [],
+
+    remove: (id) => in_turn(async () => {
+      const entry = entries.get(id);
+      if (!entry) return;
+      await stop_with_dependents(entry);
+      entries.delete(id);
+      const { [id]: _gone, ...rest } = records;
+      records = rest;
+      await save();
+      await settle();
+    }),
 
     add: (plugin, source = "built_in") => in_turn(async () => {
       if (entries.has(plugin.id)) throw new Error(`A plugin "${plugin.id}" is already installed.`);
