@@ -75,6 +75,7 @@ from a folder with its own `package.json` that depends on the agent package alon
 | `app_android_key`                        | `x-app-android-key [app folder] [key folder]` or `x-app-android-key --org <org> [key folder]`: an Android release key, made once with keytool in `~/.local/share/<name>/signing` (or the given folder) and never replaced, and stored with gh as the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` secrets `app-android` signs with, handed over on stdin so nothing prints it. `--org` makes one key for every app, kept as organization secrets every repository reads; a repository's own secrets of those names win. Run it in the app's Android shell. |
 | `app_icons`                              | `x-app-icons [app folder]`: every icon an app ships generated from its `resources/icon.svg`, as the Design Guidelines ask: `resources/icon.png` for the desktop, the Android launcher icons at each density with an adaptive icon on white when there is an `android/` project, and `icon.svg`, `icon-192.png` and `icon-512.png` in `src/web/public` when there is one. Drawn with `@resvg/resvg-js`, an optional peer the app installs as a dev dependency. |
 | `change_checks`, `change_checks_git`, `change_checks_cli` | Checks on a change that any repository's CI runs, as `x-app-check` (see [Change checks](#change-checks)): `commits` (Conventional Commits, the `Assisted-by` trailer in the organisation's repositories and nowhere else, no AI mention outside it), `secrets` (keys and tokens in added lines, commit messages and added `.env` files, naming only the kind and place, never the value), `leftovers` (console logging, `debugger`, code commented out, a TODO without an issue), `comments` (a comment longer than one line, but for a file's overview), `coverage` (a floor lowered or code newly left out), `x-libs` (an import of a library X-App wraps) and `dependencies` (each new one named with its licence, failing a licence not allowed, read as SPDX by `spdx-satisfies`); each a pure function on a described `Change` giving `{ gate, outcome, findings }` with file:line, reading only the code around strings and regular expressions; `create_check_registry` for an app's own checks, `x_tech_options` the defaults, and `read_change` reading a change from git, its `base` resolved to a commit; `run_check_command` runs the command for an app with its own checks, defaults and name. |
+| `release_notes`, `upgrade_cli` | X-App's own release notes and `x-app-upgrade` (see [Keeping up with X-App](#keeping-up-with-x-app)): `notes_of` groups Conventional Commits under Breaking, Deprecated, Added, Fixed and Changed, `format_notes` and `parse_notes` write and read them as Markdown, `publish_missing_releases` makes a GitHub release `v<version>` for each version package.json held that has none, and `run_upgrade_command` prints the notes between an app's installed X-App and the latest from those releases. |
 | `certificates`, `certificate_protocol`, `electron/certificates` | Servers whose https certificate the device refuses, such as a home server's self-signed one: `check_certificate` reads the certificate and what is wrong with it (self-signed, unknown authority, wrong name, expired, not yet valid), `create_certificate_trust` keeps the ones the user trusts in a JSON file, each for its own host and exact fingerprint, re-checked before it is saved, and its `methods` are the page's calls; `trust_in_session` makes Chromium accept them in a session, the window's from the next start, and `trusting_fetch` sends the main process's requests, such as the sync client's, through a Chromium session made fresh each time the list changes, so a new choice holds at once; `use_in_node` also hands them to Node's own https, which then accepts a self-signed server whose name matches. |
 | `sync_file_storage`                      | `file_sync_storage({ file, back_up_before_replace })`: a sync peer's keys, paired devices and the name the user gave the device in a JSON file on Node, written only its owner can read (mode 0600, tightened on an existing file too), a missing or unreadable file read as none. |
 | `web/sync_storage`                       | `local_sync_storage({ key, back_up_before_replace })`: the same in a phone page's own local storage. `SyncDeviceMethods` and `sync_device_methods(peer)` in `sync_protocol` and `sync_peer` are the calls every app's bridge answers for its page. |
@@ -960,6 +961,23 @@ process.exit(await run_check_command(process.argv.slice(2), { cwd: process.cwd()
 
 `default_checks` are run when none are named and `command_name` heads the usage and errors. A check reads the base the
 command worked out from `change.base`, the commit `read_change` resolved, so the app never works it out itself.
+
+## Keeping up with X-App
+
+Every version of X-App that reaches `main` is a GitHub release `v<version>`, whose notes group the Conventional Commit
+titles since the version before it under Breaking, Deprecated, Added, Fixed and Changed: a `!` or a `BREAKING CHANGE:`
+footer is Breaking, and a `Deprecated: <what>, use <instead>` line in a commit's body is Deprecated. The Publish workflow
+makes any that are missing, from 0.100.0 on.
+
+`x-app-upgrade` prints every note between the X-App an app has installed and the latest, each line with its version:
+
+```sh
+npx x-app-upgrade [--from <version>] [--to <version>] [--json]
+```
+
+Whoever works on an app, person or agent, runs it first, updates to the latest X-App, then fixes what is Breaking,
+stops using what is Deprecated, adopts what is Added where the app could use it, and drops the app's own workarounds
+for what is Fixed. It reads GitHub's public API, sending `GITHUB_TOKEN` where set.
 
 ## Development
 
