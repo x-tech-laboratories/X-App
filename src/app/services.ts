@@ -84,6 +84,8 @@ export interface HostServices {
   // After every change the pages hear of, whoever made it: a call, a program, another device or the services
   // themselves, naming the synced tables written when that is known, such as to follow a setting.
   after_change?: (change: DataChange | null) => void;
+  // After the plugins folder changed, an added plugin unpacked or a removed one gone, so the services load theirs again.
+  plugins_changed?: () => void;
 }
 
 export type StartServices = (context: HostContext) => HostServices | Promise<HostServices>;

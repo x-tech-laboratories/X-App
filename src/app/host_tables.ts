@@ -48,6 +48,9 @@ function served_methods(services: () => HostServices, name: string, from_elsewhe
 
 // ── Routes ───────────────────────────────────────────────────────────────────
 
+// An import, or a plugin's zip, arrives as one call's argument.
+export const call_body_limit = 32 * 1024 * 1024;
+
 // Every host table this host answers, as POST <api>/<table>/<call> with the arguments as a JSON list or by name; an
 // admin's table refuses anyone else on the network, and a change is announced to every page but the one that made it.
 export function register_host_tables(api: FastifyInstance, app: App, reach: HostReach, services: () => HostServices, changes: EventStream): void {
@@ -56,7 +59,7 @@ export function register_host_tables(api: FastifyInstance, app: App, reach: Host
   for (const name of app.tables_on(reach.kind, reach.from_network)) {
     const table = app.host_tables[name]!;
     const params = table.api as Partial<Record<string, NamedParams>>;
-    api.post<{ Params: { method: string } }>(`/${name}/:method`, async (request, reply) => {
+    api.post<{ Params: { method: string } }>(`/${name}/:method`, { bodyLimit: call_body_limit }, async (request, reply) => {
       const { method } = request.params;
       if (!Object.hasOwn(table.api, method)) return send_text(reply, 404, `no call named ${method}`);
       if (reach.from_network && table.network !== "any" && !reach.is_admin(request)) return send_text(reply, 403, `${method} needs the owner.`);
