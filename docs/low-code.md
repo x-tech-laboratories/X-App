@@ -65,7 +65,7 @@ none of their own. The aim is less code overall, not a framework that holds ever
   as rules, saved views or category trees, needs a migration of the users' data and moves later.
 - **Integrations stay out of the core.** Clients of outside services (catalogues, backup tools, Bluetooth, registries)
   become their own packages under `packages/`, as the agent package is.
-- The candidates in [TODO](TODO.md) fold into the inventory as variants to compare.
+- X-App's open issues for shared pieces fold into the inventory as variants to compare.
 
 ### Example: a table column's filter
 
@@ -95,8 +95,8 @@ against it and move towards it, not the other way round.
 
 - When a consolidation compares variants of a UI piece, X-Tasks' design is the base unless another variant does
   something X-Tasks lacks; that behaviour is added in X-Tasks' style.
-- The look lives in Halon and X-App, not in X-Tasks, so every app gets it. The open X-Tasks look differences in
-  [TODO](TODO.md#x-tasks-look-differences-halon-and-x-app) are part of this.
+- The look lives in Halon and X-App, not in X-Tasks, so every app gets it. The open X-Tasks look differences
+  (an X-App issue) are part of this.
 - The checklist a generated view passes before it replaces a hand-written one starts with a side-by-side screenshot
   against the same view in X-Tasks, at desktop and phone width.
 

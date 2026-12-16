@@ -281,8 +281,8 @@ every app the best of each, keeps the code DRY and cuts bloat, where copying eac
 would only move the duplication there.
 
 **How.** [The inventory](low-code-inventory.md) groups the variants by capability and compares them. A capability moves
-in its merged form, with tests and a README row, and is done only when no app keeps a variant. X-App's `TODO.md`
-candidates fold into the inventory.
+in its merged form, with tests and a README row, and is done only when no app keeps a variant. X-App's open issues
+for shared pieces fold into the inventory.
 
 Where variants do the same job in ways that can live together, the merged version offers both, such as a column
 filter with a search box and a list of the column's values, from X-Nix and X-Tasks. Only designs that exclude each other

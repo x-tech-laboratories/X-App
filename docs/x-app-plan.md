@@ -108,8 +108,8 @@ When an app needs a hook that does not exist, X-App gains it; an app never forks
   and a README row, and every reusable style into Halon, then imports them. What only that app could ever use stays in
   the app.
 - Before an app adds a widget, it checks X-App; a near match is extended in X-App rather than copied.
-- The candidates already listed in `docs/TODO.md` move in when the app they come from adopts X-App, or sooner.
-- Two apps holding the same piece is a bug: whoever finds it moves it, or lists it in `docs/TODO.md`.
+- Shared pieces with an open X-App issue move in when the app they come from adopts X-App, or sooner.
+- Two apps holding the same piece is a bug: whoever finds it moves it, or opens an X-App issue for it.
 
 ## Steps
 

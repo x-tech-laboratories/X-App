@@ -4,8 +4,8 @@ Every capability the X-apps have grown in more than one form, or that another ap
 rather than by app, as [the plan](low-code.md#consolidate-and-distil-every-generic-feature) asks. Each row names the
 variants, where they live, what each brings, and the base to merge from. A row closes when no app keeps a variant.
 
-Paths are relative to each app's root (`src/` unless they say otherwise). "(TODO)" marks a capability already among the
-candidates in [TODO](TODO.md), whose entries fold in here. The comparison of each row's variants (behaviours used,
+Paths are relative to each app's root (`src/` unless they say otherwise). "(TODO)" marks a capability that already has an
+X-App issue, which folds in here. The comparison of each row's variants (behaviours used,
 lines, tests, phone layout, synced data, defects) is done when its consolidation starts.
 
 Surveyed 2026-12-13: X-Tasks, X-Budget, X-Chat, X-Mail, X-DE, X-Media-Tracker, X-Stream, X-Music, X-Monitor, X-Nix,
