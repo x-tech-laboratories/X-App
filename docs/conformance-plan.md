@@ -257,5 +257,4 @@ Each step is one X-App pull request and one GitHub issue in X-App; apps pick it 
   approval.
 * Whether `x-app-check` stays the one command for the tree and diff checks, or the tree checks become a command of
   their own.
-* Whether new rules land as baselined failures (proposed here) or as warnings for a set time.
 * Where the org audit's token lives and whether it may open issues, or only writes a report.
