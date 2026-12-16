@@ -15,7 +15,7 @@ import { SearchBox, Segmented } from "./controls.tsx";
 import { CloseIcon, DeleteIcon, DragIcon, FoldIcon, Icon } from "./icons.tsx";
 import { Section } from "./layout.tsx";
 import { Avatar, Cover, MediaGrid, MediaTile, type MediaGridSize } from "./media.tsx";
-import { ContextMenu, Popover } from "./menus.tsx";
+import { ContextMenu, MenuList, Popover } from "./menus.tsx";
 import { use_phone } from "./phone.ts";
 import { ResizeHandle } from "./split.tsx";
 
@@ -45,6 +45,11 @@ export interface TableColumn<Row> {
   filterable?: boolean;
   // Set false to keep the search box from looking in this column, such as a long description or a count.
   searchable?: boolean;
+  // Ranges the column's filter offers in place of a text search, over its sort value (a number, or a date as epoch
+  // seconds): a list picked one at a time, such as Under 10K or This week, with Custom… for exact bounds, which the
+  // user may name and keep for next time. range_input says how Custom… asks for a bound.
+  ranges?: TableRange[];
+  range_input?: "number" | "date";
   groupable?: boolean;
   class?: string;
   // The width it starts at and the narrowest and widest a drag may make it, in pixels.
@@ -69,6 +74,16 @@ export interface TableColumn<Row> {
   // nutrient's name and its unit.
   card_label?: false;
 }
+
+// A range a column's filter offers: rows whose value lies from `from` up to `to`, either left open; a function gives a
+// bound worked out when the filter runs, such as the start of this week.
+export interface TableRange {
+  label: string;
+  from?: number | (() => number);
+  to?: number | (() => number);
+}
+
+interface SavedRange { label: string; from?: number; to?: number }
 
 // Whether a table with a grid shows its rows as the table or as tiles.
 export type TableView = "table" | "grid" | "cards";
@@ -554,6 +569,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const remembered = use_remembered_layout(remember_name);
   const [own_sorting, set_own_sorting] = useState<Sorting[]>(() => remembered.saved.sorting ?? sorting_list(props.sorting));
   const [own_filters, set_own_filters] = useState<Record<string, string>>({});
+  const [own_ranges, set_own_ranges] = useState<Record<string, TableRange>>({});
+  const [saved_ranges, set_saved_ranges] = useState<Record<string, SavedRange[]>>(() => remembered.saved.saved_ranges ?? {});
   const [own_search, set_own_search] = useState("");
   const [own_group_by, set_own_group_by] = useState<string | null>(() => remembered.saved.group_by !== undefined ? remembered.saved.group_by : props.group_by ?? null);
   // How many levels of a tree column's grouping show, all of them when null; and the headings the user folded.
@@ -616,9 +633,20 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     const searched = new Set(columns.filter((column) => column.searchable !== false).map(column_id));
     const texts = [...text_values.entries()].flatMap(([id, text]) => (text && searched.has(id) ? [text] : []));
     if (own_search.trim()) typed.push({ text: (row: Row) => texts.map((text) => text(row)).join("\n"), words: own_search });
-    if (typed.length === 0) return row_passes;
-    return (row: Row) => (!row_passes || row_passes(row)) && typed.every(({ text, words }) => holds_words(text(row), words));
-  }, [own_filters, own_search, text_values, row_passes, columns]);
+    const ranged = Object.entries(own_ranges).flatMap(([id, range]) => {
+      const value = sort_values.get(id);
+      if (!value) return [];
+      const bound = (edge: TableRange["from"]) => (typeof edge === "function" ? edge() : edge);
+      const from = bound(range.from);
+      const to = bound(range.to);
+      return [(row: Row) => {
+        const of = value(row);
+        return typeof of === "number" && (from === undefined || of >= from) && (to === undefined || of <= to);
+      }];
+    });
+    if (typed.length === 0 && ranged.length === 0) return row_passes;
+    return (row: Row) => (!row_passes || row_passes(row)) && typed.every(({ text, words }) => holds_words(text(row), words)) && ranged.every((test) => test(row));
+  }, [own_filters, own_ranges, own_search, text_values, sort_values, row_passes, columns]);
 
   const { data, children_of } = useMemo(() => {
     if (!passes) return { data: rows, children_of: get_children };
@@ -753,23 +781,50 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     set_open_filter(null);
   }
 
-  // A column's own text filter, unless the app gives it one or it shows no words.
+  // A column's own text filter, unless the app gives it one or it shows no words; a column with ranges picks one of them.
   function own_filter(column: TableColumn<Row>): ((close: () => void) => ReactNode) | undefined {
     const id = column_id(column);
-    if (column.filter !== undefined || column.filterable === false || !text_values.get(id)) return undefined;
+    if (column.filter !== undefined || column.filterable === false) return undefined;
+    if (column.ranges) {
+      const keep_saved = (next: SavedRange[]) => {
+        const all = { ...saved_ranges, [id]: next };
+        set_saved_ranges(all);
+        remembered.keep({ saved_ranges: all });
+      };
+      return (close) => (
+        <RangeFilter
+          label={column.label}
+          ranges={column.ranges!}
+          saved={saved_ranges[id] ?? []}
+          input={column.range_input ?? "number"}
+          picked={own_ranges[id]?.label ?? null}
+          on_pick={(range) => set_own_ranges((before) => {
+            const next = { ...before };
+            if (range) next[id] = range;
+            else delete next[id];
+            return next;
+          })}
+          on_save={(range) => keep_saved([...(saved_ranges[id] ?? []).filter((each) => each.label !== range.label), range])}
+          on_forget={(label) => keep_saved((saved_ranges[id] ?? []).filter((each) => each.label !== label))}
+          close={close}
+        />
+      );
+    }
+    if (!text_values.get(id)) return undefined;
     return (close) => (
       <SearchBox label={`Filter by ${column.label}`} value={own_filters[id] ?? ""} on_input={(words) => set_own_filters((before) => ({ ...before, [id]: words }))} on_submit={close} auto_focus />
     );
   }
 
   const filter_of = (column: TableColumn<Row>) => form ? undefined : column.filter ?? own_filter(column);
-  const is_filtered = (column: TableColumn<Row>): boolean => column.filter !== undefined ? Boolean(column.filter_active) : Boolean(own_filter(column) && own_filters[column_id(column)]?.trim());
+  const is_filtered = (column: TableColumn<Row>): boolean => column.filter !== undefined ? Boolean(column.filter_active) : Boolean(own_ranges[column_id(column)]) || Boolean(own_filter(column) && own_filters[column_id(column)]?.trim());
   const app_filtered = columns.some((column) => column.filter !== undefined && column.filter_active);
   const own_filtered = columns.some((column) => column.filter === undefined && is_filtered(column));
   const can_clear = (Boolean(props.on_clear_filters) && app_filtered) || own_filtered;
 
   function clear_filters(): void {
     set_own_filters({});
+    set_own_ranges({});
     set_own_search("");
     if (app_filtered) props.on_clear_filters?.();
   }
@@ -1689,6 +1744,8 @@ export interface RememberedLayout {
   view?: TableView;
   labels?: boolean;
   group_levels?: number | null;
+  // Custom ranges the user named in a column's filter, by column.
+  saved_ranges?: Record<string, SavedRange[]>;
 }
 
 const is_strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((each) => typeof each === "string");
@@ -1704,7 +1761,8 @@ export function is_remembered_layout(value: unknown): value is RememberedLayout 
     && (layout.group_by === undefined || layout.group_by === null || typeof layout.group_by === "string")
     && (layout.view === undefined || layout.view === "table" || layout.view === "grid" || layout.view === "cards")
     && (layout.labels === undefined || typeof layout.labels === "boolean")
-    && (layout.group_levels === undefined || layout.group_levels === null || typeof layout.group_levels === "number");
+    && (layout.group_levels === undefined || layout.group_levels === null || typeof layout.group_levels === "number")
+    && (layout.saved_ranges === undefined || (typeof layout.saved_ranges === "object" && layout.saved_ranges !== null && Object.values(layout.saved_ranges).every((list) => Array.isArray(list) && list.every((range) => typeof range === "object" && range !== null && typeof (range as SavedRange).label === "string"))));
 }
 
 // What was kept under the name when the table first drew, and a keep that adds a change to it; nothing is kept without a name.
@@ -1892,4 +1950,69 @@ export function picture_column<Row>({ label, id, src, shape = "thumbnail", name 
     picture: src,
     cell: (row) => (shape === "avatar" ? <Avatar src={src(row)} name={name?.(row) ?? ""} size="small" /> : <Cover src={src(row)} aspect="16 / 9" size="small" />),
   };
+}
+
+// ── Range filter ─────────────────────────────────────────────────────────────
+
+interface RangeFilterProps {
+  label: string;
+  ranges: TableRange[];
+  saved: SavedRange[];
+  input: "number" | "date";
+  picked: string | null;
+  on_pick: (range: TableRange | null) => void;
+  on_save: (range: SavedRange) => void;
+  on_forget: (label: string) => void;
+  close: () => void;
+}
+
+const seconds_of = (date: string) => (date ? Math.floor(Date.parse(`${date}T00:00:00`) / 1000) : undefined);
+
+// A column's ranges as a list picked one at a time, Any first, the user's kept ranges after the column's own, and
+// Custom… last, which asks for exact bounds and may keep them under a name.
+function RangeFilter({ label, ranges, saved, input, picked, on_pick, on_save, on_forget, close }: RangeFilterProps) {
+  const [custom, set_custom] = useState(false);
+  const [from, set_from] = useState("");
+  const [to, set_to] = useState("");
+  const [name, set_name] = useState("");
+  if (!custom) {
+    const item = (range: TableRange | null, separator_before = false) => ({ label: range?.label ?? "Any", radio: true, checked: (range?.label ?? null) === picked, separator_before, run: () => on_pick(range) });
+    return (
+      <div role="menu" aria-label={`Filter by ${label}`}>
+        <MenuList
+          items={[item(null), ...ranges.map((range) => item(range)), ...saved.map((range, index) => item(range, index === 0)), { label: "Custom…", separator_before: true, keep_open: true, run: () => set_custom(true) }]}
+          on_close={close}
+        />
+      </div>
+    );
+  }
+  const read = (text: string) => (text === "" ? undefined : input === "date" ? seconds_of(text) : Number(text));
+  function apply(event: { preventDefault(): void }): void {
+    event.preventDefault();
+    const range: SavedRange = { label: name.trim() || `${from || "…"} – ${to || "…"}`, from: read(from), to: read(to) };
+    if (name.trim()) on_save(range);
+    on_pick(range);
+    close();
+  }
+  return (
+    <form className="stack tight range-filter" style={{ width: "18rem" }} onSubmit={apply}>
+      <div className="inline-row">
+        <input aria-label="From" className="input-sm" type={input} value={from} onChange={(event) => set_from(event.target.value)} placeholder="From" autoFocus />
+        <span>to</span>
+        <input aria-label="To" className="input-sm" type={input} value={to} onChange={(event) => set_to(event.target.value)} placeholder="To" />
+      </div>
+      <input aria-label="Name to keep it under" value={name} onChange={(event) => set_name(event.target.value)} placeholder="Keep as… (optional)" />
+      {saved.length > 0 && (
+        <ul className="plain-list range-filter-saved">
+          {saved.map((range) => (
+            <li key={range.label} className="spread-row">
+              <span>{range.label}</span>
+              <button type="button" className="icon" aria-label={`Forget ${range.label}`} onClick={() => on_forget(range.label)}><Icon icon={CloseIcon} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="spread-row"><span /><button type="submit" className="primary">Apply</button></div>
+    </form>
+  );
 }
