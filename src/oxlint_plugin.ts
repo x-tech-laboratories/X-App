@@ -161,6 +161,69 @@ const no_autoincrement: Rule = {
   }),
 };
 
+// code/snake-case: names this file makes are snake_case; imported and destructured names come from other code.
+const camel_case = /^[a-z][a-z0-9]*[A-Z]/;
+const naming: Rule = {
+  meta: { type: "suggestion", docs: { description: "Functions and variables are snake_case" }, messages: { camel: "A camelCase name: write it in snake_case" } },
+  create: (context) => {
+    const check = (node: unknown) => {
+      const each = node as Node | undefined;
+      if (each?.type === "Identifier" && camel_case.test(each.name as string)) context.report({ node: each, messageId: "camel" });
+    };
+    const params = (node: Node) => (node.params as Node[]).forEach((param) => check(param.type === "AssignmentPattern" ? param.left : param));
+    return {
+      VariableDeclarator: (node) => check(node.id),
+      FunctionDeclaration: (node) => (check(node.id), params(node)),
+      FunctionExpression: params,
+      ArrowFunctionExpression: params,
+    };
+  },
+};
+
+// layout/page-bundle: the page imports only types from the stores, so stores, migrations and Drizzle stay out of its bundle.
+const store_source = /(?:^|\/)(?:store|stores|schema|migrations)(?:\/|\.tsx?$|$)|(?:^|\/)server\/|^drizzle-orm|^@x-tech-laboratories\/x-app\/(?:server|store|db)/;
+const web_imports_types_only: Rule = {
+  meta: { type: "problem", docs: { description: "The page imports only types from the stores" }, messages: { value: "Imports a value from a store or the server into the page: import only types, or move it to a plain file" } },
+  create: (context) => ({
+    ImportDeclaration: (node) => {
+      if (node.importKind === "type" || !store_source.test((node.source as Node).value as string)) return;
+      const specifiers = node.specifiers as Node[];
+      if (specifiers.length > 0 && specifiers.every((each) => each.importKind === "type")) return;
+      context.report({ node, messageId: "value" });
+    },
+  }),
+};
+
+// tests/no-network: tests reach no host but this one.
+const outside_host = /^(?:https?|wss?):\/\/(?!(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$))/;
+const no_network_in_tests: Rule = {
+  meta: { type: "suggestion", docs: { description: "Tests use no network" }, messages: { network: "Reaches a host outside this machine: serve it from the test instead" } },
+  create: (context) => ({
+    CallExpression: (node) => {
+      const name = callee_name(node);
+      if (!["fetch", "request", "get", "connect", "WebSocket"].includes(name ?? "")) return;
+      const first = (node.arguments as Node[])[0];
+      const quasi = first?.type === "TemplateLiteral" ? (first.quasis as Node[])[0] : undefined;
+      const text = first?.type === "Literal" ? first.value : (quasi?.value as { raw: string } | undefined)?.raw;
+      if (typeof text === "string" && outside_host.test(text)) context.report({ node, messageId: "network" });
+    },
+    NewExpression: (node) => {
+      const first = (node.arguments as Node[])[0];
+      if (name_of(node.callee) === "WebSocket" && first?.type === "Literal" && typeof first.value === "string" && outside_host.test(first.value)) context.report({ node, messageId: "network" });
+    },
+  }),
+};
+
+// i18n/text: the page's words come from the message catalogue, not from JSX.
+const no_literal_jsx_text: Rule = {
+  meta: { type: "suggestion", docs: { description: "Page text is translatable" }, messages: { literal: "Literal text in JSX: take it from the message catalogue" } },
+  create: (context) => ({
+    JSXText: (node) => {
+      if (/\p{L}/u.test(node.value as string)) context.report({ node, messageId: "literal" });
+    },
+  }),
+};
+
 // ── Plugin ───────────────────────────────────────────────────────────────────
 
 export const rules = {
@@ -172,6 +235,10 @@ export const rules = {
   "sign-in-words": sign_in_words,
   "no-own-theme": no_own_theme,
   "no-autoincrement": no_autoincrement,
+  naming,
+  "web-imports-types-only": web_imports_types_only,
+  "no-network-in-tests": no_network_in_tests,
+  "no-literal-jsx-text": no_literal_jsx_text,
 };
 
 // oxlint loads a plugin from its default export.

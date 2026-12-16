@@ -93,6 +93,14 @@
     "unicorn(no-useless-spread)": {
       "tests/web_audio_engine.test.ts": 1
     },
+    "x-app(naming)": {
+      "src/peer_node.ts": 1,
+      "src/phone_mesh.ts": 1,
+      "tests/account_sign_in.test.ts": 1,
+      "tests/drag.test.ts": 2,
+      "tests/server/password_sign_in.test.ts": 1,
+      "tests/server/sign_in.test.ts": 2
+    },
     "x-app(no-class-query)": {
       "tests/badges.test.tsx": 2,
       "tests/board.test.tsx": 3,
@@ -113,6 +121,40 @@
       "tests/table.test.tsx": 32,
       "tests/tag_sidebar.test.tsx": 3,
       "tests/tree_widget.test.tsx": 4
+    },
+    "x-app(no-literal-jsx-text)": {
+      "src/web/react/accounts.tsx": 22,
+      "src/web/react/backup_settings.tsx": 3,
+      "src/web/react/certificates.tsx": 9,
+      "src/web/react/connections.tsx": 6,
+      "src/web/react/controls.tsx": 1,
+      "src/web/react/daemon_settings.tsx": 11,
+      "src/web/react/dashboard.tsx": 12,
+      "src/web/react/dialog.tsx": 6,
+      "src/web/react/diff.tsx": 3,
+      "src/web/react/emoji_picker.tsx": 2,
+      "src/web/react/flow_map.tsx": 2,
+      "src/web/react/forms.tsx": 4,
+      "src/web/react/github_app_settings.tsx": 3,
+      "src/web/react/image_picker.tsx": 2,
+      "src/web/react/jobs.tsx": 1,
+      "src/web/react/layout.tsx": 2,
+      "src/web/react/list_picker.tsx": 2,
+      "src/web/react/login.tsx": 2,
+      "src/web/react/lookup.tsx": 1,
+      "src/web/react/plugins.tsx": 5,
+      "src/web/react/recurrence.tsx": 15,
+      "src/web/react/remote_access_settings.tsx": 2,
+      "src/web/react/rich_text.tsx": 3,
+      "src/web/react/row_actions.tsx": 1,
+      "src/web/react/setting_rows.tsx": 1,
+      "src/web/react/sign_in.tsx": 5,
+      "src/web/react/states.tsx": 2,
+      "src/web/react/sync_settings.tsx": 28,
+      "src/web/react/table.tsx": 8,
+      "src/web/react/tag_sidebar.tsx": 1,
+      "src/web/react/transcript.tsx": 8,
+      "src/web/react/view_controls.tsx": 6
     }
   },
   "tree": {}

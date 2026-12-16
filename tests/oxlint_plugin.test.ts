@@ -9,10 +9,10 @@ RuleTester.it = it;
 const tester = new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } });
 type Tested = Parameters<RuleTester["run"]>[1];
 const run = (name: keyof typeof rules, valid: string[], invalid: string[], filename?: string) => {
-  const messageId = Object.keys(rules[name].meta.messages)[0]!;
+  const message_id = Object.keys(rules[name].meta.messages)[0]!;
   tester.run(name, rules[name] as unknown as Tested, {
     valid: valid.map((code) => ({ code, ...(filename ? { filename } : {}) })),
-    invalid: invalid.map((code) => ({ code, errors: [{ messageId }], ...(filename ? { filename } : {}) })),
+    invalid: invalid.map((code) => ({ code, errors: [{ messageId: message_id }], ...(filename ? { filename } : {}) })),
   });
 };
 
@@ -52,4 +52,28 @@ run(
   "no-autoincrement",
   ['const notes = table("notes", { id: text("id").primaryKey() });', "const a = { autoIncrement: false };"],
   ['const notes = table("notes", { id: integer("id").primaryKey({ autoIncrement: true }) });', 'const notes = pgTable("notes", { id: serial("id") });', 'const id = integer("id").generatedAlwaysAsIdentity();'],
+);
+
+run(
+  "naming",
+  ["const note_count = 1;", "function add_note(note_title) {}", "const Notes = () => null;", "const MAX_NOTES = 9;", "const { onClick } = props;", "import { useState } from 'react';"],
+  ["const noteCount = 1;", "function addNote() {}", "const add = (noteTitle) => noteTitle;", "function add(title, maxCount = 2) {}"],
+);
+
+run(
+  "web-imports-types-only",
+  ['import type { Note } from "../../shared/notes/store.ts";', 'import { type Note } from "../../shared/notes/store.ts";', 'import { line_title } from "../../shared/budget/model.ts";', 'import { calls } from "../api.ts";'],
+  ['import { notes_feature } from "../../shared/notes/store.ts";', 'import { notes } from "../../shared/notes/schema.ts";', 'import { start } from "../server/main.ts";', 'import { eq } from "drizzle-orm";'],
+);
+
+run(
+  "no-network-in-tests",
+  ['fetch("http://localhost:3000/api");', "fetch(`https://127.0.0.1:${port}/`);", 'fetch(url);', 'http.get("http://[::1]:80/");'],
+  ['fetch("https://example.com/api");', "https.request(`https://api.github.com/repos/${name}`);", 'new WebSocket("wss://relay.example.org");'],
+);
+
+run(
+  "no-literal-jsx-text",
+  ["const a = <p>{t(\"notes.empty\")}</p>;", "const a = <p> — </p>;", "const a = <p>{count}</p>;"],
+  ["const a = <p>No notes yet</p>;", "const a = <button>Ajouter</button>;"],
 );
