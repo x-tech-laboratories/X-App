@@ -1,0 +1,501 @@
+{
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "react"
+  ],
+  "rules": {
+    "no-eval": "error",
+    "no-implied-eval": "error",
+    "no-new-func": "error",
+    "no-script-url": "error",
+    "react/no-danger": "error",
+    "react/jsx-no-target-blank": "error",
+    "react/jsx-no-script-url": "error",
+    "import/extensions": [
+      "warn",
+      "always",
+      {
+        "ignorePackages": true
+      }
+    ],
+    "typescript/consistent-type-imports": "warn",
+    "no-console": [
+      "warn",
+      {
+        "allow": [
+          "error",
+          "warn"
+        ]
+      }
+    ],
+    "no-debugger": "warn",
+    "no-restricted-imports": [
+      "warn",
+      {
+        "paths": [
+          {
+            "name": "drizzle-orm",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "@tanstack/react-table",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "lucide-react",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "marked",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "dompurify",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "fflate",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "rrule",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "frimousse",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "squarify",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "react-error-boundary",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "es-module-lexer",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "hookable",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "parse-duration",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "pretty-bytes",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "emojibase",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "emojibase-data",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "@sqlite.org/sqlite-wasm",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "@modelcontextprotocol/server",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "@fastify/session",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "nodemailer",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "sshpk",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "diff",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "parse-diff",
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "name": "tinykeys",
+            "message": "The Application Standard rejects it"
+          },
+          {
+            "name": "hotkeys-js",
+            "message": "The Application Standard rejects it"
+          },
+          {
+            "name": "electron-window-state",
+            "message": "The Application Standard rejects it"
+          },
+          {
+            "name": "yjs",
+            "message": "The Application Standard rejects it"
+          },
+          {
+            "name": "automerge",
+            "message": "The Application Standard rejects it"
+          },
+          {
+            "name": "pouchdb",
+            "message": "The Application Standard rejects it"
+          }
+        ],
+        "patterns": [
+          {
+            "group": [
+              "@tiptap/*"
+            ],
+            "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+          },
+          {
+            "group": [
+              "@dnd-kit/*",
+              "@atlaskit/pragmatic-drag-and-drop*",
+              "@automerge/*"
+            ],
+            "message": "The Application Standard rejects it"
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": [
+        "**/src/**/*.tsx"
+      ],
+      "rules": {
+        "import/no-default-export": "warn"
+      }
+    },
+    {
+      "files": [
+        "**/src/shared/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "paths": [
+              {
+                "name": "drizzle-orm",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "@tanstack/react-table",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "lucide-react",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "marked",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "dompurify",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "fflate",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "rrule",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "frimousse",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "squarify",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "react-error-boundary",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "es-module-lexer",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "hookable",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "parse-duration",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "pretty-bytes",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "emojibase",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "emojibase-data",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "@sqlite.org/sqlite-wasm",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "@modelcontextprotocol/server",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "@fastify/session",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "nodemailer",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "sshpk",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "diff",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "parse-diff",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "tinykeys",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "hotkeys-js",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "electron-window-state",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "yjs",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "automerge",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "pouchdb",
+                "message": "The Application Standard rejects it"
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "@tiptap/*"
+                ],
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "group": [
+                  "@dnd-kit/*",
+                  "@atlaskit/pragmatic-drag-and-drop*",
+                  "@automerge/*"
+                ],
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "group": [
+                  "node:*"
+                ],
+                "message": "src/shared runs in the page too; it imports nothing from Node"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "**/src/server/**",
+        "**/src/daemon/**",
+        "**/src/agent/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "paths": [
+              {
+                "name": "drizzle-orm",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "@tanstack/react-table",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "lucide-react",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "marked",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "dompurify",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "fflate",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "rrule",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "frimousse",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "squarify",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "react-error-boundary",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "es-module-lexer",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "hookable",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "parse-duration",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "pretty-bytes",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "emojibase",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "emojibase-data",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "@sqlite.org/sqlite-wasm",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "@modelcontextprotocol/server",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "@fastify/session",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "nodemailer",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "sshpk",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "diff",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "parse-diff",
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "name": "tinykeys",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "hotkeys-js",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "electron-window-state",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "yjs",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "automerge",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "pouchdb",
+                "message": "The Application Standard rejects it"
+              },
+              {
+                "name": "node:child_process",
+                "message": "A daemon does not shell out where a Node API does the job; waive per file with a reason"
+              },
+              {
+                "name": "child_process",
+                "message": "A daemon does not shell out where a Node API does the job; waive per file with a reason"
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "@tiptap/*"
+                ],
+                "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
+              },
+              {
+                "group": [
+                  "@dnd-kit/*",
+                  "@atlaskit/pragmatic-drag-and-drop*",
+                  "@automerge/*"
+                ],
+                "message": "The Application Standard rejects it"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "**/tests/**"
+      ],
+      "rules": {
+        "no-script-url": "off"
+      }
+    }
+  ]
+}

@@ -126,6 +126,7 @@ export function SearchDialog({ search, on_close, on_open = (href) => location.as
               <li key={option.key} id={option_id(index)} role="option" aria-selected={index === active} className={option.is_part ? "search-dialog-hit part" : "search-dialog-hit"}>
                 <a href={option.part.href} tabIndex={-1} onMouseEnter={() => set_active(index)} onClick={() => on_close()}>
                   <span className="search-dialog-title">{option.part.title}</span>
+                  {/* oxlint-disable-next-line react/no-danger -- excerpt_html keeps only <mark>, through DOMPurify */}
                   {option.part.excerpt && <span className="search-dialog-excerpt" dangerouslySetInnerHTML={{ __html: excerpt_html(option.part.excerpt) }} />}
                 </a>
               </li>

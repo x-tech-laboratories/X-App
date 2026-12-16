@@ -102,10 +102,10 @@ enforced, ➖ not yet.
 | --- | --- | --- | --- | --- |
 | `code/strict-flags` | base tsconfig flags | T | `config/tsconfig.base.json` extends X-App's preset and no target config turns a flag off | ➖ (tsc runs, flags can be loosened) |
 | `code/no-enum-namespace` | `erasableSyntaxOnly` | — | already a compile error | ✅ |
-| `code/relative-import-extension` | relative imports end in `.ts`/`.tsx` | L | `import/extensions` | ➖ |
-| `code/import-type` | type-only imports use `import type` | L | `typescript/consistent-type-imports` (and `verbatimModuleSyntax`) | ✅ partly |
+| `code/relative-import-extension` | relative imports end in `.ts`/`.tsx` | L | `import/extensions` | ✅ |
+| `code/import-type` | type-only imports use `import type` | L | `typescript/consistent-type-imports` (and `verbatimModuleSyntax`) | ✅ |
 | `code/snake-case` | snake_case functions, variables, files; PascalCase types and components | L | `x-app/naming` plugin rule; file names in T | ➖ |
-| `code/no-default-export-widget` | widgets are named exports | L | `import/no-default-export` on `src/**/*.tsx`, config files exempt | ➖ |
+| `code/no-default-export-widget` | widgets are named exports | L | `import/no-default-export` on `src/**/*.tsx`, config files exempt | ✅ |
 | `code/no-ui-classes` | components are functions | L | `x-app/no-class-component`: no class extending `Component`/`PureComponent` | ➖ |
 | `code/esm-only` | no `"type": "commonjs"` | T | `package.json` | ➖ |
 | `code/one-line-comments` | comments are one plain line | D | existing `comments` check | ✅ (not run) |
@@ -121,7 +121,7 @@ enforced, ➖ not yet.
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
 | `shared/wrapped-imports` | an app never imports a library X-App wraps | L, D | `no-restricted-imports`: `drizzle-orm`, `@tiptap/*`, `@tanstack/react-table`; existing `x-app` check on the diff | ✅ diff (not run) |
-| `shared/rejected-libraries` | rejected: tinykeys, hotkeys-js, electron-window-state, dnd-kit, pragmatic-drag-and-drop, CRDT libraries | L, T | `no-restricted-imports`, and the same names refused as dependencies | ➖ |
+| `shared/rejected-libraries` | rejected: tinykeys, hotkeys-js, electron-window-state, dnd-kit, pragmatic-drag-and-drop, CRDT libraries | L, T | `no-restricted-imports`, and the same names refused as dependencies | ✅ |
 | `shared/no-own-copies` | an app keeps no copy of an X-App piece | O | clone detection across apps and X-App (token hashes of functions over a size floor); a clone is a finding naming both files | ➖ |
 | `shared/entry-points` | entry points are one line each into X-App | T | `src/server/main.ts`, `src/daemon`, `src/main`, `src/preload`, `src/web/main.tsx` each call `run_*`/`render_app` and hold no more than a few statements | ➖ |
 | `shared/version-ranges` | caret ranges of X-App and Halon; one copy of React and Fastify | T | `package.json` ranges; `package-lock.json` holds one `react` and one `fastify` | ➖ |
@@ -137,9 +137,9 @@ enforced, ➖ not yet.
 | `layout/config-folder` | tool configs live in `config/` | T | no `vite.config.*`, `vitest.config.*`, `electron.vite.config.*` or `tsconfig.*.json` at the root; root `tsconfig.json` holds `references` only | ➖ |
 | `layout/scripts` | script names and commands | T | `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage`, `lint`, and `db:generate` where there is a Drizzle schema, each with the standard command | ➖ (names met everywhere) |
 | `layout/nix-matches-app` | — (one fact in two places) | T | `nix/app.nix`'s `port`, `sync_port`, `env_prefix`, `database_file` and `name` equal `define_app`'s; read by evaluating `app.ts` in the conformance suite, or by `nix eval` | ➖ |
-| `layout/shared-is-portable` | `src/shared` imports nothing from the DOM or `node:` | L | `no-restricted-imports` of `node:*` and `no-restricted-globals` of `window`/`document` under `src/shared` | ➖ |
+| `layout/shared-is-portable` | `src/shared` imports nothing from the DOM or `node:` | L | `no-restricted-imports` of `node:*` and `no-restricted-globals` of `window`/`document` under `src/shared` | ✅ |
 | `layout/page-bundle` | the page imports only types from stores | L | `x-app/web-imports-types-only`: under `src/web`, an import from `src/shared/**` other than the calls file is `import type` | ➖ |
-| `layout/no-shell-out` | a daemon never shells out when Node does the job | L | `no-restricted-imports` of `child_process` in `src/server|daemon|agent`, waived per file with a reason (X-Nix runs `nix`) | ➖ |
+| `layout/no-shell-out` | a daemon never shells out when Node does the job | L | `no-restricted-imports` of `child_process` in `src/server|daemon|agent`, waived per file with a reason (X-Nix runs `nix`) | ✅ |
 
 ### Data, sync and security
 
@@ -166,7 +166,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `security/advisory-follow-up` | — (owner's rule) | O | a weekly audit opens a `security` issue for each advisory left, and Dependabot security updates send the fixes | ➖ |
 | `security/code-scanning` | — (owner's rule) | O | CodeQL for JavaScript, TypeScript and Actions on every repository, its results required by "Protect main" | ➖ |
 | `security/secret-scanning` | secrets never in the repo | O, D | GitHub secret scanning with push protection; the `secrets` diff check | ✅ diff |
-| `security/dangerous-code` | — (owner's rule) | L | `no-eval`, `no-implied-eval`, `no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank` and `x-app/no-insecure-tls` as errors in the preset | ➖ |
+| `security/dangerous-code` | — (owner's rule) | L | `no-eval`, `no-implied-eval`, `no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank` and `react/jsx-no-script-url` as errors in the preset (`x-app/no-insecure-tls` comes with the plugin) | ✅ |
 
 ### API, items and accounts
 

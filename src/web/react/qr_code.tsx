@@ -30,7 +30,7 @@ export function QrCode({ text, label, size = "16rem" }: QrCodeProps) {
       role="img"
       aria-label={label}
       style={{ display: "block", width: size, maxWidth: "100%", aspectRatio: "1", background: "#ffffff", borderRadius: "var(--radius-default)", lineHeight: 0 }}
-      // The SVG is drawn here by the qrcode package from the text, never taken from elsewhere.
+      // oxlint-disable-next-line react/no-danger -- the SVG is drawn here by the qrcode package from the text, never taken from elsewhere
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );

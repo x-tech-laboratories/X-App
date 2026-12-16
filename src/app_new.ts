@@ -664,6 +664,12 @@ const icon_svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 </svg>
 `;
 
+// X-App's lint preset, which an app extends and loosens only with a one-line reason per rule.
+const oxlintrc_json = `{
+  "extends": ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"]
+}
+`;
+
 // Every file the app starts with, by path.
 export function new_app_files(options: NewAppOptions): Record<string, string> {
   const names = names_of(options.name);
@@ -677,6 +683,8 @@ export function new_app_files(options: NewAppOptions): Record<string, string> {
     "src/web/public/icon.svg": icon_svg,
     "resources/icon.svg": icon_svg,
     "tests/app.test.ts": test_ts,
+    ".oxlintrc.json": oxlintrc_json,
+    "config/conformance-baseline.json": '{\n  "lint": {}\n}\n',
     ...config_files(names, options),
     ...nix_files(names, options),
     ...github_files(options),

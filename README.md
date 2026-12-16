@@ -925,8 +925,8 @@ outcome and its findings one per line:
 npx x-app-check [--base <ref>] [--repository <owner/name>] [--working-tree] [--json] [check...]
 ```
 
-With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app`, `dependencies` and
-`advisories`. The
+With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app`, `dependencies`,
+`advisories` and `lint`. The
 base is the branch point from `origin/main` unless given; the repository comes from `GITHUB_REPOSITORY` or the `origin`
 remote; `--working-tree` counts uncommitted and untracked files too; `--json` prints one object of the base, the
 repository and each check's gate, outcome and findings instead. `coverage` reads `config/vitest.config.ts`, or
@@ -981,6 +981,27 @@ npx x-app-upgrade [--from <version>] [--to <version>] [--json]
 Whoever works on an app, person or agent, runs it first, updates to the latest X-App, then fixes what is Breaking,
 stops using what is Deprecated, adopts what is Added where the app could use it, and drops the app's own workarounds
 for what is Fixed. It reads GitHub's public API, sending `GITHUB_TOKEN` where set.
+
+## Lint preset
+
+`config/oxlint.json` is the lint every app extends from its `.oxlintrc.json`, as `x-app-new` writes it:
+
+```json
+{ "extends": ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"] }
+```
+
+Security rules are errors, which fail `npm run lint` and which no baseline excuses: `no-eval`, `no-implied-eval`,
+`no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank` and `react/jsx-no-script-url`. A use the
+code has to keep, such as HTML that DOMPurify has sanitized, carries
+`// oxlint-disable-next-line react/no-danger -- <why it is safe>`. The rest are warnings: relative imports end in `.ts`
+or `.tsx`, type-only imports use `import type`, widgets under `src/` are named exports, no `console.log` or `debugger`,
+no import of a library X-App wraps or the standard rejects, nothing from `node:` in `src/shared`, and no
+`child_process` in `src/server`, `src/daemon` or `src/agent`.
+
+The `lint` change check runs the app's oxlint and holds its warnings to `config/conformance-baseline.json`, counted by
+rule and file: a count above the baseline fails, a count below it fails until the baseline is lowered, and a baseline
+that grew from the base fails, so it only falls. `npx x-app-check --write-baseline` writes it from the warnings found
+now.
 
 ## Development
 

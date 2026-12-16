@@ -49,5 +49,6 @@ export function Markdown({ text, class_name, follow = false }: MarkdownProps) {
     if (following && box.current !== null) box.current.scrollTop = box.current.scrollHeight;
   }, [html]);
 
+  // oxlint-disable-next-line react/no-danger -- render_markdown sanitizes with DOMPurify
   return <div ref={box} className={cx("markdown", class_name)} dangerouslySetInnerHTML={{ __html: html }} />;
 }
