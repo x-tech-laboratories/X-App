@@ -13,7 +13,9 @@ import { Age } from "./time.tsx";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type JobState = "running" | "succeeded" | "failed";
+// How a job ended, or that it still runs. One a person stopped ends stopped, and one newer work made stale, such as a newer
+// version of what it works on, ends superseded: neither failed, so both are grey, and only a failure's error is red.
+export type JobState = "running" | "succeeded" | "failed" | "stopped" | "superseded";
 
 export interface JobSummary {
   id: number | string;
@@ -34,7 +36,7 @@ export interface JobDetail extends JobSummary {
   output: string;
 }
 
-export const job_tones: Record<JobState, Tone> = { running: "info", succeeded: "good", failed: "bad" };
+export const job_tones: Record<JobState, Tone> = { running: "info", succeeded: "good", failed: "bad", stopped: "none", superseded: "none" };
 
 // ── Badges ───────────────────────────────────────────────────────────────────
 
@@ -92,7 +94,7 @@ export function JobDetails({ job, owner, facts = [], command, children }: JobDet
       ["Started by", job.trigger],
       ...facts,
     ]} />
-    {job.error && <p className="tone-bad">{job.error}</p>}
+    {job.error && <p className={job.state === "failed" ? "tone-bad" : "muted"}>{job.error}</p>}
     {children}
     <Section title={shown.title}><pre className="output">{shown.text}</pre></Section>
     <Section title="Output">

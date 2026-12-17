@@ -86,6 +86,16 @@ describe("jobs", () => {
     expect(screen.getByText("line one")).toBeTruthy();
   });
 
+  it("shows a stopped or superseded job in grey, and why it ended in plain text, as neither failed", () => {
+    for (const [state, word] of [["stopped", "Stopped"], ["superseded", "Superseded"]] as const) {
+      const { unmount } = render(<JobDetails job={{ ...job, state, error: `Ended: ${state}`, output: "" }} owner="orbit" />);
+
+      expect(screen.getByText(word).className).toBe("badge tone-none");
+      expect(screen.getByText(`Ended: ${state}`).className).toBe("muted");
+      unmount();
+    }
+  });
+
   it("says when a running job has printed nothing yet", () => {
     render(<JobDetails job={job} owner="orbit" />);
 
