@@ -51,6 +51,23 @@ describe("an app that takes plugins", () => {
     expect(app.synced_files?.referenced(database)).toEqual(["f".repeat(64)]);
   });
 
+  it("hides the secrets of the plugins it ships in the plugins setting, and keeps them when written back hidden", () => {
+    const manifests = [{ id: "x-sample.tmdb", name: "TMDB", version: "1.0.0", settings: [{ key: "key", label: "API key", type: "text" as const, default: "", secret: true }] }];
+    const app = define_app({ ...sample_app_options, plugin_kinds: [{ id: "catalog", label: "Catalogues" }], plugin_manifests: manifests });
+    const database = new DatabaseSync(":memory:");
+    database.exec(settings_migration);
+    const methods = app.settings_store.methods;
+    methods.set_setting(database, "plugins", { "x-sample.tmdb": { enabled: true, settings: { key: "abc" } } });
+    const shown = methods.get_settings(database).plugins as Record<string, { settings: Record<string, unknown> }>;
+    expect(shown["x-sample.tmdb"]!.settings.key).not.toBe("abc");
+    methods.set_setting(database, "plugins", shown);
+    expect((read_setting(database, "plugins") as typeof shown)["x-sample.tmdb"]!.settings.key).toBe("abc");
+  });
+
+  it("keeps an app's own plugins setting", () => {
+    expect(() => define_app({ ...sample_app_options, plugin_kinds: [{ id: "catalog", label: "Catalogues" }], settings: { plugins: { default: { a: {} } } } })).not.toThrow();
+  });
+
   it("leaves an app without plugin kinds as it was", () => {
     const app = define_app(sample_app_options);
     expect(app.host_tables[plugin_installs_table_name]).toBeUndefined();
