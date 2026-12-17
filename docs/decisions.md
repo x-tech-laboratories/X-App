@@ -207,7 +207,7 @@ the firewall. A firewall on the computer must let TCP and UDP in on it, which Se
 
 The apps move their ports up by 20000, keeping them apart: X-Tasks 23928, X-Chat 23926, X-Control 23933, X-Dev 23934,
 X-Backups 27711, X-Nix 27721, X-Budget 27741, X-Movies 27751, X-Stream 27791, X-Books 27811, X-Games 27821,
-X-Monitor 28081, X-Fitness 23931. X-Movies is X-Media-Tracker renamed; X-Books and X-Games split from it.
+X-Monitor 28081, X-Fitness 23931, CODEX 27771, X-Music 27801. X-Movies is X-Media-Tracker renamed; X-Books and X-Games split from it.
 
 **Why.** On a phone test the computer's firewall dropped every connection from the phone, and the first port tried
 was already held by a running copy of the app. A known range with a stated rule keeps ports apart and easy to open.
