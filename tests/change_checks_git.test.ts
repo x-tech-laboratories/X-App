@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { create_check_registry } from "../src/change_checks.ts";
 import { default_checks, format_results, options_from_manifest, run_check_command } from "../src/change_checks_cli.ts";
-import { audit_folder, installed_licence, read_advisories, read_change, read_changed_files, read_commits, repository_of_remote } from "../src/change_checks_git.ts";
+import { audit_folder, installed_licence, read_advisories, read_change, run_lint, read_changed_files, read_commits, repository_of_remote } from "../src/change_checks_git.ts";
 
 // A repository with one commit holding a.ts, a package.json and a vitest config.
 function make_repository(): { folder: string; base: string; git: (...args: string[]) => string } {
@@ -132,6 +132,39 @@ echo '{"error":{"summary":"no workspace"}}'; exit 1
     } finally {
       process.env.PATH = path;
     }
+  });
+
+  it("runs the repository's oxlint, reads the baseline before and after, and writes a new one", async () => {
+    const { folder, base, git } = make_repository();
+    const bin = join(folder, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(folder, ".gitignore"), "node_modules\n");
+    // A stand-in oxlint reporting one warning and one error.
+    writeFileSync(join(bin, "oxlint"), `#!/bin/sh
+echo '{"diagnostics":[{"code":"eslint(no-console)","filename":"a.ts","severity":"warning","labels":[{"span":{"line":2}}]},{"code":"eslint(no-eval)","filename":"a.ts","severity":"error","labels":[{"span":{"line":3}}]},{}]}'
+exit 1
+`);
+    chmodSync(join(bin, "oxlint"), 0o755);
+    expect(await run_lint(folder)).toEqual([
+      { rule: "eslint(no-console)", file: "a.ts", line: 2, severity: "warning" },
+      { rule: "eslint(no-eval)", file: "a.ts", line: 3, severity: "error" },
+      { rule: "unknown", file: "", line: 0, severity: "warning" },
+    ]);
+    const out = capture();
+    expect(await run_check_command(["--write-baseline"], { cwd: folder, env: {}, out, err: capture() })).toBe(0);
+    expect(out.text()).toBe("Wrote config/conformance-baseline.json; 1 lint error must still be fixed, since no baseline excuses one\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "chore: baseline");
+    const change = await read_change(folder, base);
+    expect(change.lint_baseline!.before).toBeNull();
+    expect(JSON.parse(change.lint_baseline!.after!)).toMatchObject({ lint: { "eslint(no-console)": { "a.ts": 1 }, unknown: { "": 1 } }, tree: { "code/esm-only": { "package.json": 1 } } });
+    expect((await change.tree!()).map((each) => each.rule)).toContain("code/licence");
+    expect((await change.lint!()).length).toBe(3);
+    writeFileSync(join(bin, "oxlint"), "#!/bin/sh\necho broken >&2\nexit 2\n");
+    await expect(run_lint(folder)).rejects.toThrow("oxlint gave no report: broken");
+    const err = capture();
+    expect(await run_check_command(["--write-baseline"], { cwd: folder, env: {}, out: capture(), err })).toBe(2);
+    expect(err.text()).toContain("oxlint gave no report");
   });
 
   it("reads the repository from a GitHub remote over ssh or https", () => {

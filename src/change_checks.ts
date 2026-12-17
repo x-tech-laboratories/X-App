@@ -62,7 +62,24 @@ export interface Change {
   texts?: { name: string; text: string }[];
   // Reads the advisories against the dependencies before and after the change; left out where none can be read.
   advisories?: () => Promise<AdvisoryReports>;
+  // The lint baseline, config/conformance-baseline.json, before and after the change.
+  lint_baseline?: BeforeAndAfter;
+  // Runs the repository's linter on the checkout; left out where it has none.
+  lint?: () => Promise<LintFinding[]>;
+  // Runs the tree checks on the whole checkout, the Application Standard's rules for its files and settings.
+  tree?: () => Promise<LintFinding[]>;
 }
+
+// One finding of the linter: its rule, such as "import(extensions)", where, and whether it is an error or a warning.
+export interface LintFinding {
+  rule: string;
+  file: string;
+  line: number;
+  severity: "error" | "warning";
+}
+
+// The warnings a repository carries for now, counted by rule and file; the counts only fall.
+export type LintBaseline = Record<string, Record<string, number>>;
 
 export type Severity = "info" | "low" | "moderate" | "high" | "critical";
 
@@ -412,12 +429,74 @@ export function check_advisories(reports: AdvisoryReports): GateResult {
   return verdict("advisories", rest.map((advisory) => `still has ${describe_advisory(advisory)}`), "warning");
 }
 
+// ── Lint ─────────────────────────────────────────────────────────────────────
+
+export const lint_baseline_path = "config/conformance-baseline.json";
+
+// The warnings counted by rule and file, in a stable order; errors are never counted, since none may stay.
+export function count_lint(findings: readonly LintFinding[]): LintBaseline {
+  const counts: LintBaseline = {};
+  for (const finding of [...findings].filter((each) => each.severity === "warning").sort((a, b) => a.rule.localeCompare(b.rule) || a.file.localeCompare(b.file))) {
+    const by_file = (counts[finding.rule] ??= {});
+    by_file[finding.file] = (by_file[finding.file] ?? 0) + 1;
+  }
+  return counts;
+}
+
+// The sections a baseline file holds: lint warnings and tree findings, each counted by rule and file.
+export type BaselineSection = "lint" | "tree";
+
+export function parse_lint_baseline(text: string | null, section: BaselineSection = "lint"): LintBaseline | null {
+  if (text === null) return null;
+  const parsed = JSON.parse(text) as Partial<Record<BaselineSection, LintBaseline>>;
+  return parsed[section] ?? {};
+}
+
+export function format_lint_baseline(lint: LintBaseline, tree?: LintBaseline): string {
+  return `${JSON.stringify({ lint, ...(tree ? { tree } : {}) }, null, 2)}\n`;
+}
+
+// Fails on any error, on warnings beyond the baseline, on a baseline above what is left, and on a baseline that grew from the base.
+// A change that brings rules in may baseline rules the base's baseline did not hold; any other growth fails.
+export function check_lint(findings: readonly LintFinding[], before: LintBaseline | null, after: LintBaseline | null, gate: BaselineSection = "lint", brings_rules = false): GateResult {
+  const failing = findings.filter((each) => each.severity === "error").map((each) => `${each.file}:${each.line} breaks ${each.rule}, which no baseline excuses`);
+  if (after === null) {
+    if (failing.length) return { gate, outcome: "failed", findings: failing };
+    return skipped(gate, `there is no ${lint_baseline_path}; write one with x-app-check --write-baseline`);
+  }
+  const counts = count_lint(findings);
+  const lines_of = (rule: string, file: string) => findings.filter((each) => each.rule === rule && each.file === file && each.severity === "warning").map((each) => each.line);
+  for (const [rule, by_file] of Object.entries(counts)) {
+    for (const [file, count] of Object.entries(by_file)) {
+      const allowed = after[rule]?.[file] ?? 0;
+      if (count > allowed) failing.push(`${file} has ${count} ${rule} finding${count === 1 ? "" : "s"} where the baseline allows ${allowed}: line${count === 1 ? "" : "s"} ${lines_of(rule, file).join(", ")}`);
+    }
+  }
+  for (const [rule, by_file] of Object.entries(after)) {
+    for (const [file, allowed] of Object.entries(by_file)) {
+      const count = counts[rule]?.[file] ?? 0;
+      if (count < allowed) failing.push(`${file} is down to ${count} ${rule} finding${count === 1 ? "" : "s"} from ${allowed}; lower ${lint_baseline_path} with x-app-check --write-baseline`);
+      const old_allowed = before?.[rule]?.[file];
+      const new_rule = brings_rules && before !== null && !(rule in before);
+      if (before !== null && !new_rule && allowed > (old_allowed ?? 0)) failing.push(`${lint_baseline_path} lets ${file} grow from ${old_allowed ?? 0} to ${allowed} ${rule} findings; the baseline only falls`);
+    }
+  }
+  return verdict(gate, failing);
+}
+
 // ── Registry ─────────────────────────────────────────────────────────────────
 
 export type ChangeCheck = (change: Change, options: ChangeCheckOptions) => GateResult | Promise<GateResult>;
 
 function parse_manifest(text: string | null): Manifest | null {
   return text === null ? null : (JSON.parse(text) as Manifest);
+}
+
+// Whether the change brings rules in: it changes the lint config or the preset, or the X-App it builds on.
+export function brings_rules(change: Change): boolean {
+  if (change.files.some((file) => [".oxlintrc.json", "config/oxlint.json", "src/oxlint_plugin.ts", "src/tree_checks.ts"].includes(file.path))) return true;
+  const version = (text: string | null) => parse_manifest(text)?.dependencies?.["@x-tech-laboratories/x-app"];
+  return version(change.package_json.before) !== version(change.package_json.after);
 }
 
 // The checks X-App carries, by name.
@@ -430,6 +509,8 @@ export const builtin_checks: Record<string, ChangeCheck> = {
   "x-app": (change, options) => check_x_app(change.files, is_wrapping_repository(change.repository, options), options),
   dependencies: (change, options) => check_dependencies(parse_manifest(change.package_json.before), parse_manifest(change.package_json.after), (name) => change.licences[name] ?? null, options),
   advisories: async (change) => (change.advisories ? check_advisories(await change.advisories()) : skipped("advisories", "the change carries no way to read advisories")),
+  lint: async (change) => (change.lint ? check_lint(await change.lint(), parse_lint_baseline(change.lint_baseline?.before ?? null), parse_lint_baseline(change.lint_baseline?.after ?? null), "lint", brings_rules(change)) : skipped("lint", "the repository has no oxlint installed")),
+  tree: async (change) => (change.tree ? check_lint(await change.tree(), parse_lint_baseline(change.lint_baseline?.before ?? null, "tree"), parse_lint_baseline(change.lint_baseline?.after ?? null, "tree"), "tree", brings_rules(change)) : skipped("tree", "the change carries no checkout to read")),
 };
 
 export interface CheckRegistry {

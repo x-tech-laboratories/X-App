@@ -1,0 +1,50 @@
+name: X-app upgrade issue
+description: Keeps one open issue in an X-app that is behind the latest X-App, titled with that version and holding x-app-upgrade's notes since the app's own, so a person or an agent has the update as a task; closes it once the app has caught up.
+
+inputs:
+  github-token:
+    description: The workflow's token, with issues write.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: 24
+        cache: npm
+    - run: npm ci --ignore-scripts
+      shell: bash
+      env:
+        ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    - name: Open, update or close the issue
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        if ! npx --no-install x-app-upgrade --help > /dev/null 2>&1; then
+          echo "::notice::This app's X-App has no x-app-upgrade yet; Dependabot's next X-App update brings it."
+          exit 0
+        fi
+        npx --no-install x-app-upgrade --json > upgrade.json
+        from="$(jq -r .from upgrade.json)"
+        to="$(jq -r .to upgrade.json)"
+        open="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'in:title "Update to X-App"' --json number,title --jq '[.[] | select(.title | startswith("Update to X-App"))][0].number // empty')"
+        if [ "$from" = "$to" ]; then
+          [ -n "$open" ] && gh issue close "$open" --repo "$GITHUB_REPOSITORY" --comment "X-App $from is the latest; nothing left to update."
+          exit 0
+        fi
+        {
+          echo "This app has X-App $from; the latest is $to. Run \`npx x-app-upgrade\` for the same list, as it stands."
+          echo
+          npx --no-install x-app-upgrade | tail -n +2
+        } > body.md
+        gh label create chore --repo "$GITHUB_REPOSITORY" --color ededed --description "Maintenance users do not see" 2>/dev/null || true
+        if [ -n "$open" ]; then
+          gh issue edit "$open" --repo "$GITHUB_REPOSITORY" --title "Update to X-App $to" --body-file body.md
+        else
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Update to X-App $to" --label chore --body-file body.md
+        fi

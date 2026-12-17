@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import { readFileSync } from "node:fs";
+
 import {
   advisories_of,
   check_advisories,
+  brings_rules,
+  check_lint,
+  count_lint,
+  format_lint_baseline,
+  parse_lint_baseline,
+  x_tech_options,
   check_comments,
   check_commits,
   check_coverage,
@@ -301,5 +309,71 @@ describe("the advisories check", () => {
     expect(read!.findings).toEqual(["adds ws: ws is weak (high, GHSA-1)"]);
     const [none] = await create_check_registry().run(["advisories"], change_of({}));
     expect(none!.outcome).toBe("skipped");
+  });
+});
+
+// ============================================================================
+// Lint
+// ============================================================================
+
+describe("the lint check", () => {
+  const warning = (rule: string, file: string, line: number) => ({ rule, file, line, severity: "warning" as const });
+  const findings = [warning("import(extensions)", "src/a.ts", 3), warning("import(extensions)", "src/a.ts", 9), warning("eslint(no-console)", "src/b.ts", 1)];
+
+  it("counts warnings by rule and file, leaving errors out, and writes them back as read", () => {
+    const counts = count_lint([...findings, { rule: "eslint(no-eval)", file: "src/c.ts", line: 2, severity: "error" }]);
+    expect(counts).toEqual({ "eslint(no-console)": { "src/b.ts": 1 }, "import(extensions)": { "src/a.ts": 2 } });
+    expect(parse_lint_baseline(format_lint_baseline(counts))).toEqual(counts);
+    expect(parse_lint_baseline("{}")).toEqual({});
+    expect(parse_lint_baseline(null)).toBeNull();
+  });
+
+  it("passes at the baseline and fails above it, naming the lines", () => {
+    const baseline = count_lint(findings);
+    expect(check_lint(findings, baseline, baseline).outcome).toBe("passed");
+    expect(check_lint([...findings, warning("eslint(no-console)", "src/b.ts", 7)], baseline, baseline).findings).toEqual(["src/b.ts has 2 eslint(no-console) findings where the baseline allows 1: lines 1, 7"]);
+    expect(check_lint([...findings, warning("import(extensions)", "src/new.ts", 1)], baseline, baseline).findings).toEqual(["src/new.ts has 1 import(extensions) finding where the baseline allows 0: line 1"]);
+  });
+
+  it("fails until a fixed finding leaves the baseline, and on a baseline that grew", () => {
+    const baseline = count_lint(findings);
+    expect(check_lint(findings.slice(1), baseline, baseline).findings).toEqual(["src/a.ts is down to 1 import(extensions) finding from 2; lower config/conformance-baseline.json with x-app-check --write-baseline"]);
+    expect(check_lint(findings, { "import(extensions)": { "src/a.ts": 1 } }, baseline).findings).toEqual([
+      "config/conformance-baseline.json lets src/b.ts grow from 0 to 1 eslint(no-console) findings; the baseline only falls",
+      "config/conformance-baseline.json lets src/a.ts grow from 1 to 2 import(extensions) findings; the baseline only falls",
+    ]);
+    expect(check_lint(findings, null, baseline).outcome).toBe("passed");
+  });
+
+  it("lets a change that brings rules in baseline a rule the base's baseline did not hold, and nothing else", () => {
+    const baseline = count_lint(findings);
+    expect(check_lint(findings, { "import(extensions)": { "src/a.ts": 1 } }, baseline, "lint", true).findings).toEqual(["config/conformance-baseline.json lets src/a.ts grow from 1 to 2 import(extensions) findings; the baseline only falls"]);
+    const change = (paths: string[], before: string, after: string) => ({ files: paths.map((path) => ({ path, status: "modified" as const, added: [] })), package_json: { before, after } }) as unknown as Change;
+    const on = (version: string) => JSON.stringify({ dependencies: { "@x-tech-laboratories/x-app": version } });
+    expect(brings_rules(change([".oxlintrc.json"], on("^1.0.0"), on("^1.0.0")))).toBe(true);
+    expect(brings_rules(change(["package.json"], on("^1.0.0"), on("^1.1.0")))).toBe(true);
+    expect(brings_rules(change(["src/a.ts"], on("^1.0.0"), on("^1.0.0")))).toBe(false);
+  });
+
+  it("fails on any error, baseline or not, and is skipped without a baseline", () => {
+    const error = { rule: "react(no-danger)", file: "src/page.tsx", line: 4, severity: "error" as const };
+    expect(check_lint([error], {}, {}).findings).toEqual(["src/page.tsx:4 breaks react(no-danger), which no baseline excuses"]);
+    expect(check_lint([error], null, null).outcome).toBe("failed");
+    expect(check_lint(findings, null, null)).toEqual({ gate: "lint", outcome: "skipped", findings: ["there is no config/conformance-baseline.json; write one with x-app-check --write-baseline"] });
+  });
+
+  it("runs from the registry with the change's linter, or is skipped without one", async () => {
+    const [ran] = await create_check_registry().run(["lint"], change_of({ lint: async () => findings, lint_baseline: { before: null, after: format_lint_baseline(count_lint(findings)) } }));
+    expect(ran!.outcome).toBe("passed");
+    const [none] = await create_check_registry().run(["lint"], change_of({}));
+    expect(none!.outcome).toBe("skipped");
+  });
+
+  it("ships a preset whose restricted imports are the libraries X-App wraps", () => {
+    const preset = JSON.parse(readFileSync(new URL("../config/oxlint.json", import.meta.url), "utf8")) as { rules: Record<string, [string, { paths: { name: string }[]; patterns: { group: string[] }[] }] | string> };
+    const [, restricted] = preset.rules["no-restricted-imports"] as [string, { paths: { name: string }[]; patterns: { group: string[] }[] }];
+    const named = [...restricted.paths.map((each) => each.name), ...restricted.patterns.flatMap((each) => each.group)];
+    for (const library of x_tech_options.wrapped_libraries) expect(named).toContain(library.endsWith("/") ? `${library}*` : library);
+    for (const rule of ["no-eval", "no-new-func", "react/no-danger", "react/jsx-no-target-blank"]) expect(preset.rules[rule]).toBe("error");
   });
 });

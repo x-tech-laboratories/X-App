@@ -1,0 +1,161 @@
+{
+  "lint": {
+    "eslint(no-console)": {
+      "packages/agent/src/client.ts": 1,
+      "scripts/material_icons.mjs": 1,
+      "src/app_android_key.ts": 2,
+      "src/app_android.ts": 1,
+      "src/app_icons.ts": 1,
+      "src/app_new.ts": 1,
+      "src/app/daemon.ts": 1,
+      "src/app/seed.ts": 2,
+      "src/app/server.ts": 1,
+      "src/drizzle_migrations.ts": 1,
+      "src/electron/log.ts": 1,
+      "src/server/config.ts": 1,
+      "src/site/build.ts": 1,
+      "src/site/cli.ts": 1
+    },
+    "react-hooks(exhaustive-deps)": {
+      "src/app/web/app_page.tsx": 2,
+      "src/web/react/backup_settings.tsx": 1,
+      "src/web/react/controls.tsx": 2,
+      "src/web/react/dashboard.tsx": 2,
+      "src/web/react/facet_pane.tsx": 3,
+      "src/web/react/flow_map.tsx": 6,
+      "src/web/react/graph.tsx": 1,
+      "src/web/react/local_mcp_settings.tsx": 1,
+      "src/web/react/login.tsx": 1,
+      "src/web/react/markdown.tsx": 1,
+      "src/web/react/menus.tsx": 4,
+      "src/web/react/outcome_log.tsx": 3,
+      "src/web/react/outline.tsx": 1,
+      "src/web/react/search_dialog.tsx": 1,
+      "src/web/react/shell.tsx": 7,
+      "src/web/react/sign_in.tsx": 1,
+      "src/web/react/split.tsx": 1,
+      "src/web/react/states.tsx": 4,
+      "src/web/react/suggestions.tsx": 1,
+      "src/web/react/table.tsx": 9,
+      "src/web/react/volume.tsx": 1
+    },
+    "react(globals)": {
+      "tests/account_prefs.test.tsx": 1
+    },
+    "react(immutability)": {
+      "src/web/react/charts.tsx": 1,
+      "src/web/react/flow_map.tsx": 2
+    },
+    "react(jsx-key)": {
+      "src/web/react/github_app_settings.tsx": 2,
+      "src/web/react/jobs.tsx": 3,
+      "src/web/react/table.tsx": 1
+    },
+    "react(purity)": {
+      "src/web/react/dashboard.tsx": 1,
+      "src/web/react/table.tsx": 1
+    },
+    "react(refs)": {
+      "src/web/react/board.tsx": 3,
+      "src/web/react/dashboard.tsx": 1,
+      "src/web/react/dialog.tsx": 1,
+      "src/web/react/emoji_picker.tsx": 1,
+      "src/web/react/flow_map.tsx": 2,
+      "src/web/react/graph.tsx": 1,
+      "src/web/react/markdown.tsx": 5,
+      "src/web/react/menus.tsx": 2,
+      "src/web/react/rich_text.tsx": 1,
+      "src/web/react/spec_form.tsx": 2,
+      "src/web/react/split.tsx": 1,
+      "src/web/react/suggestions.tsx": 1,
+      "src/web/react/table.tsx": 10,
+      "src/web/react/volume.tsx": 2
+    },
+    "react(set-state-in-effect)": {
+      "src/web/react/backup_settings.tsx": 1,
+      "src/web/react/local_mcp_settings.tsx": 1,
+      "src/web/react/search_dialog.tsx": 2,
+      "src/web/react/shell.tsx": 1,
+      "src/web/react/split.tsx": 1,
+      "src/web/react/suggestions.tsx": 1,
+      "src/web/react/table.tsx": 1
+    },
+    "react(use-memo)": {
+      "src/web/react/dashboard.tsx": 1,
+      "src/web/react/table.tsx": 1
+    },
+    "typescript(consistent-type-imports)": {
+      "src/entity.d.ts": 3,
+      "tests/local_daemon.test.ts": 1,
+      "tests/remote_access.test.ts": 1,
+      "tests/server/config.test.ts": 1
+    },
+    "unicorn(no-useless-spread)": {
+      "tests/web_audio_engine.test.ts": 1
+    },
+    "x-app(naming)": {
+      "src/peer_node.ts": 1,
+      "src/phone_mesh.ts": 1,
+      "tests/account_sign_in.test.ts": 1,
+      "tests/drag.test.ts": 2,
+      "tests/server/password_sign_in.test.ts": 1,
+      "tests/server/sign_in.test.ts": 2
+    },
+    "x-app(no-class-query)": {
+      "tests/badges.test.tsx": 2,
+      "tests/board.test.tsx": 3,
+      "tests/charts.test.tsx": 6,
+      "tests/chip_field.test.tsx": 6,
+      "tests/controls.test.tsx": 5,
+      "tests/dialog.test.tsx": 1,
+      "tests/drag.test.ts": 2,
+      "tests/facet_pane.test.tsx": 1,
+      "tests/flow_map.test.tsx": 5,
+      "tests/layout.test.tsx": 2,
+      "tests/login.test.tsx": 2,
+      "tests/media.test.tsx": 7,
+      "tests/menus.test.tsx": 2,
+      "tests/search_dialog.test.tsx": 2,
+      "tests/setting_rows.test.tsx": 1,
+      "tests/shell.test.tsx": 12,
+      "tests/table.test.tsx": 32,
+      "tests/tag_sidebar.test.tsx": 3,
+      "tests/tree_widget.test.tsx": 4
+    },
+    "x-app(no-literal-jsx-text)": {
+      "src/web/react/accounts.tsx": 22,
+      "src/web/react/backup_settings.tsx": 3,
+      "src/web/react/certificates.tsx": 9,
+      "src/web/react/connections.tsx": 6,
+      "src/web/react/controls.tsx": 1,
+      "src/web/react/daemon_settings.tsx": 11,
+      "src/web/react/dashboard.tsx": 12,
+      "src/web/react/dialog.tsx": 6,
+      "src/web/react/diff.tsx": 3,
+      "src/web/react/emoji_picker.tsx": 2,
+      "src/web/react/flow_map.tsx": 2,
+      "src/web/react/forms.tsx": 4,
+      "src/web/react/github_app_settings.tsx": 3,
+      "src/web/react/image_picker.tsx": 2,
+      "src/web/react/jobs.tsx": 1,
+      "src/web/react/layout.tsx": 2,
+      "src/web/react/list_picker.tsx": 2,
+      "src/web/react/login.tsx": 2,
+      "src/web/react/lookup.tsx": 1,
+      "src/web/react/plugins.tsx": 5,
+      "src/web/react/recurrence.tsx": 15,
+      "src/web/react/remote_access_settings.tsx": 2,
+      "src/web/react/rich_text.tsx": 3,
+      "src/web/react/row_actions.tsx": 1,
+      "src/web/react/setting_rows.tsx": 1,
+      "src/web/react/sign_in.tsx": 5,
+      "src/web/react/states.tsx": 2,
+      "src/web/react/sync_settings.tsx": 28,
+      "src/web/react/table.tsx": 8,
+      "src/web/react/tag_sidebar.tsx": 1,
+      "src/web/react/transcript.tsx": 8,
+      "src/web/react/view_controls.tsx": 6
+    }
+  },
+  "tree": {}
+}

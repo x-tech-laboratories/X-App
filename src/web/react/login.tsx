@@ -49,7 +49,7 @@ export function LoginForm({ title, icon, log_in, on_login }: LoginFormProps) {
   const [busy, set_busy] = useState(false);
 
   useEffect(() => {
-    document.title = `Log in · ${title}`;
+    document.title = `Sign in · ${title}`;
     password.current?.focus();
   }, [title]);
 
@@ -74,7 +74,7 @@ export function LoginForm({ title, icon, log_in, on_login }: LoginFormProps) {
         <span className="field-label">Password</span>
         <input ref={password} type="password" name="password" autoComplete="current-password" required />
       </label>
-      <button type="submit" className="accent solid" disabled={busy}>Log in</button>
+      <button type="submit" className="accent solid" disabled={busy}>Sign in</button>
       <p className="tone-bad" role="alert">{message}</p>
     </form>
   );

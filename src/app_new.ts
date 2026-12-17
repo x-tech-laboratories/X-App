@@ -545,6 +545,24 @@ jobs:
         with:
           github-token: \${{ secrets.GITHUB_TOKEN }}
 `,
+    ".github/workflows/x-app-upgrade.yml": `name: X-App upgrade
+
+# Keeps one "Update to X-App" issue open while the app is behind the latest X-App, with what changed since its own.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  upgrade-issue:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: x-tech-laboratories/X-App/.github/actions/app-upgrade-issue@main
+`,
     ".github/dependabot.yml": `version: 2
 updates:
   - package-ecosystem: npm
@@ -587,6 +605,13 @@ into X-App. Its own code is its features (\`src/shared/<feature>/\`) and pages (
   before writing your own code: check the module table in the X-App README first.
 - A feature another app could use belongs in X-App, or Halon for styling, with tests and a README row. A change the
   base needs goes into X-App, never into a copy here.
+
+## Keeping up with X-App
+
+- Before other work, run \`npx x-app-upgrade\`. When X-App has moved on, update first, in a pull request of its own:
+  move to the latest X-App, fix what Breaking lists, stop using what Deprecated lists, adopt what Added lists wherever
+  ${names.name} could use it, and drop ${names.name}'s own workarounds for what Fixed lists.
+- The weekly "Update to X-App" issue holds the same list; the update closes it.
 `;
   return {
     "README.md": `# ${names.name}
@@ -639,6 +664,26 @@ const icon_svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 </svg>
 `;
 
+// X-App's lint preset, which an app extends and loosens only with a one-line reason per rule.
+const oxlintrc_json = `{
+  "extends": ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"]
+}
+`;
+
+// X-App's conformance checks on the app's own description, which find nothing in an app that meets the standard.
+const conformance_test_ts = `import { describe, expect, it } from "vitest";
+
+import { conformance_findings } from "@x-tech-laboratories/x-app/app/conformance";
+
+import { app } from "../src/app.ts";
+
+describe("the Application Standard", () => {
+  it("finds nothing in the app's description", () => {
+    expect(conformance_findings(app)).toEqual([]);
+  });
+});
+`;
+
 // Every file the app starts with, by path.
 export function new_app_files(options: NewAppOptions): Record<string, string> {
   const names = names_of(options.name);
@@ -652,6 +697,9 @@ export function new_app_files(options: NewAppOptions): Record<string, string> {
     "src/web/public/icon.svg": icon_svg,
     "resources/icon.svg": icon_svg,
     "tests/app.test.ts": test_ts,
+    ".oxlintrc.json": oxlintrc_json,
+    "config/conformance-baseline.json": '{\n  "lint": {}\n}\n',
+    "tests/conformance.test.ts": conformance_test_ts,
     ...config_files(names, options),
     ...nix_files(names, options),
     ...github_files(options),

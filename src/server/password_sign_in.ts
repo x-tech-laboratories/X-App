@@ -72,7 +72,7 @@ export async function register_password_sign_in(app: FastifyInstance, options: P
     api_prefix: `${prefix}/`,
     login_path: null,
     refusal: "json",
-    refusal_text: "Log in first.",
+    refusal_text: "Sign in first.",
     open_paths: [login_path, ...(options.open_paths ?? [])],
   });
 

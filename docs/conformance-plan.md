@@ -102,18 +102,18 @@ enforced, ➖ not yet.
 | --- | --- | --- | --- | --- |
 | `code/strict-flags` | base tsconfig flags | T | `config/tsconfig.base.json` extends X-App's preset and no target config turns a flag off | ➖ (tsc runs, flags can be loosened) |
 | `code/no-enum-namespace` | `erasableSyntaxOnly` | — | already a compile error | ✅ |
-| `code/relative-import-extension` | relative imports end in `.ts`/`.tsx` | L | `import/extensions` | ➖ |
-| `code/import-type` | type-only imports use `import type` | L | `typescript/consistent-type-imports` (and `verbatimModuleSyntax`) | ✅ partly |
-| `code/snake-case` | snake_case functions, variables, files; PascalCase types and components | L | `x-app/naming` plugin rule; file names in T | ➖ |
-| `code/no-default-export-widget` | widgets are named exports | L | `import/no-default-export` on `src/**/*.tsx`, config files exempt | ➖ |
-| `code/no-ui-classes` | components are functions | L | `x-app/no-class-component`: no class extending `Component`/`PureComponent` | ➖ |
-| `code/esm-only` | no `"type": "commonjs"` | T | `package.json` | ➖ |
+| `code/relative-import-extension` | relative imports end in `.ts`/`.tsx` | L | `import/extensions` | ✅ |
+| `code/import-type` | type-only imports use `import type` | L | `typescript/consistent-type-imports` (and `verbatimModuleSyntax`) | ✅ |
+| `code/snake-case` | snake_case functions, variables, files; PascalCase types and components | L | `x-app/naming` plugin rule; file names in T | ✅ plugin |
+| `code/no-default-export-widget` | widgets are named exports | L | `import/no-default-export` on `src/**/*.tsx`, config files exempt | ✅ |
+| `code/no-ui-classes` | components are functions | L | `x-app/no-class-component`: no class extending `Component`/`PureComponent` | ✅ plugin |
+| `code/esm-only` | no `"type": "commonjs"` | T | `package.json` | ✅ |
 | `code/one-line-comments` | comments are one plain line | D | existing `comments` check | ✅ (not run) |
-| `code/todo-names-issue` | a `TODO` names its issue | L, D | `x-app/todo-issue` tree-wide; existing `leftovers` on the diff | ✅ diff (not run) |
+| `code/todo-names-issue` | a `TODO` names its issue | L, D | `x-app/todo-issue` tree-wide; existing `leftovers` on the diff | ✅ plugin and diff |
 | `code/no-debug-leftovers` | — | L, D | `no-console` (allowing `console.error`/`warn` in servers), `no-debugger` | ✅ diff (not run) |
 | `code/no-secrets` | secrets never in the repo or config examples | D, T | existing `secrets` check; T scans `config.example.json` for values in keys named like `password`, `token`, `secret` | ✅ diff (not run) |
 | `code/commits` | Conventional Commits, `Assisted-by` | D | existing `commits` check, plus the PR title from the event payload | ✅ (not run) |
-| `code/licence` | GPL-3.0-or-later in `package.json` and `LICENSE` | T | field, and `LICENSE` matches the GPL-3 text | ➖ |
+| `code/licence` | GPL-3.0-or-later in `package.json` and `LICENSE` | T | field, and `LICENSE` matches the GPL-3 text | ✅ |
 | `code/oxlint-override-reason` | an override has a one-line reason | T | every rule in `.oxlintrc.json` turned off or down has a comment on its line | ➖ |
 
 ### Shared code and libraries
@@ -121,7 +121,7 @@ enforced, ➖ not yet.
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
 | `shared/wrapped-imports` | an app never imports a library X-App wraps | L, D | `no-restricted-imports`: `drizzle-orm`, `@tiptap/*`, `@tanstack/react-table`; existing `x-app` check on the diff | ✅ diff (not run) |
-| `shared/rejected-libraries` | rejected: tinykeys, hotkeys-js, electron-window-state, dnd-kit, pragmatic-drag-and-drop, CRDT libraries | L, T | `no-restricted-imports`, and the same names refused as dependencies | ➖ |
+| `shared/rejected-libraries` | rejected: tinykeys, hotkeys-js, electron-window-state, dnd-kit, pragmatic-drag-and-drop, CRDT libraries | L, T | `no-restricted-imports`, and the same names refused as dependencies | ✅ |
 | `shared/no-own-copies` | an app keeps no copy of an X-App piece | O | clone detection across apps and X-App (token hashes of functions over a size floor); a clone is a finding naming both files | ➖ |
 | `shared/entry-points` | entry points are one line each into X-App | T | `src/server/main.ts`, `src/daemon`, `src/main`, `src/preload`, `src/web/main.tsx` each call `run_*`/`render_app` and hold no more than a few statements | ➖ |
 | `shared/version-ranges` | caret ranges of X-App and Halon; one copy of React and Fastify | T | `package.json` ranges; `package-lock.json` holds one `react` and one `fastify` | ➖ |
@@ -131,29 +131,30 @@ enforced, ➖ not yet.
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
-| `stack/versions` | Node 24, TypeScript 7, React 19, Vite 8, Fastify 5 | T | `engines` and the ranges in `package.json` | ➖ (met everywhere) |
+| `stack/versions` | Node 24, TypeScript 7, React 19, Vite 8, Fastify 5 | T | `engines` and the ranges in `package.json` | ✅ |
 | `stack/dev-dependencies` | vitest, coverage-v8, oxlint, typescript; jsdom and Testing Library with widgets | T | `devDependencies`, the latter when `tests/**/*.test.tsx` exist | ➖ |
-| `layout/files` | the reference layout | T | `src/app.ts` with `define_app`, `src/server/main.ts`, `src/web/{index.html,main.tsx,app.css}`, `tests/`, `docs/`, `nix/{app.nix,flake.nix,flake.lock,shell.nix}`, `config.example.json`; desktop adds `src/daemon|main|preload` and `config/electron.vite.config.ts`; Android adds `capacitor.config.json`, `config/vite.android.config.ts` and an ignored `android/` | ➖ |
-| `layout/config-folder` | tool configs live in `config/` | T | no `vite.config.*`, `vitest.config.*`, `electron.vite.config.*` or `tsconfig.*.json` at the root; root `tsconfig.json` holds `references` only | ➖ |
-| `layout/scripts` | script names and commands | T | `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage`, `lint`, and `db:generate` where there is a Drizzle schema, each with the standard command | ➖ (names met everywhere) |
+| `layout/files` | the reference layout | T | `src/app.ts` with `define_app`, `src/server/main.ts`, `src/web/{index.html,main.tsx,app.css}`, `tests/`, `docs/`, `nix/{app.nix,flake.nix,flake.lock,shell.nix}`, `config.example.json`; desktop adds `src/daemon|main|preload` and `config/electron.vite.config.ts`; Android adds `capacitor.config.json`, `config/vite.android.config.ts` and an ignored `android/` | ✅ |
+| `layout/config-folder` | tool configs live in `config/` | T | no `vite.config.*`, `vitest.config.*`, `electron.vite.config.*` or `tsconfig.*.json` at the root; root `tsconfig.json` holds `references` only | ✅ |
+| `layout/scripts` | script names and commands | T | `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage`, `lint`, and `db:generate` where there is a Drizzle schema, each with the standard command | ✅ |
 | `layout/nix-matches-app` | — (one fact in two places) | T | `nix/app.nix`'s `port`, `sync_port`, `env_prefix`, `database_file` and `name` equal `define_app`'s; read by evaluating `app.ts` in the conformance suite, or by `nix eval` | ➖ |
-| `layout/shared-is-portable` | `src/shared` imports nothing from the DOM or `node:` | L | `no-restricted-imports` of `node:*` and `no-restricted-globals` of `window`/`document` under `src/shared` | ➖ |
-| `layout/page-bundle` | the page imports only types from stores | L | `x-app/web-imports-types-only`: under `src/web`, an import from `src/shared/**` other than the calls file is `import type` | ➖ |
-| `layout/no-shell-out` | a daemon never shells out when Node does the job | L | `no-restricted-imports` of `child_process` in `src/server|daemon|agent`, waived per file with a reason (X-Nix runs `nix`) | ➖ |
+| `layout/shared-is-portable` | `src/shared` imports nothing from the DOM or `node:` | L | `no-restricted-imports` of `node:*` and `no-restricted-globals` of `window`/`document` under `src/shared` | ✅ |
+| `layout/page-bundle` | the page imports only types from stores | L | `x-app/web-imports-types-only`: under `src/web`, an import from a store, schema, migrations, `src/server` or Drizzle is `import type` | ✅ plugin |
+| `layout/no-shell-out` | a daemon never shells out when Node does the job | L | `no-restricted-imports` of `child_process` in `src/server|daemon|agent`, waived per file with a reason (X-Nix runs `nix`) | ✅ |
 
 ### Data, sync and security
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
-| `data/no-autoincrement` | ids every device can make | L, C | `x-app/no-autoincrement` in `schema.ts`; C reads each table's columns and refuses an auto-incrementing key | ➖ |
+| `data/no-autoincrement` | ids every device can make | L, C | `x-app/no-autoincrement` in `schema.ts`; C reads each table's columns and refuses an auto-incrementing key | ✅ plugin |
 | `data/released-migrations` | a released migration is never edited | D | a change that edits or deletes a migration file present at the last release tag fails | ➖ |
 | `data/read-only-naming` | a call that only reads is named `list_`, `get_`, `search_`, `lookup_` or `export_` | C | each read-named call runs on a seeded store with arguments generated from its `api_spec` schema (fast-check); the store's contents and the change events must be unchanged | ➖ |
 | `data/synced-tables` | every table syncs, device-only settings listed | C | `synced_tables` covers every schema table not in `local_keys`/`local_columns`; every synced table has a primary key | ➖ |
 | `sync/own-sync` | no own sync, no CRDT, no file-sync of the database | L, T | `no-restricted-imports` of CRDT libraries and PouchDB; `define_app` has `sync` on unless waived | ➖ |
-| `sync/peer-port` | sync port from 10000 to 32767 | C | `ports.peer` in range | ➖ |
-| `security/tls-checks` | never turn certificate checks off | L | `x-app/no-insecure-tls`: `rejectUnauthorized: false`, `NODE_TLS_REJECT_UNAUTHORIZED`, `strictSSL: false` | ➖ |
+| `sync/peer-port` | sync port from 10000 to 32767 | C | `ports.peer` in range | ✅ |
+| `security/tls-checks` | never turn certificate checks off | L | `x-app/no-insecure-tls`: `rejectUnauthorized: false`, `NODE_TLS_REJECT_UNAUTHORIZED`, `strictSSL: false` | ✅ plugin |
+| `security/secret-settings` | settings holding another service's key are marked secret | C | a setting named or drawn like a credential carries `secret: true` | ✅ |
 | `security/secrets-from-files` | a channel's password is read from a file | T | `config.example.json` keys for secrets end in `_file` | ➖ |
-| `security/export-leaves-out-secrets` | exports and API answers leave out keys | C | settings holding planted secrets are exported and fetched through the API; the planted values must not appear | ➖ |
+| `security/export-leaves-out-secrets` | exports and API answers leave out keys | C | settings holding planted secrets are exported and fetched through the API; the planted values must not appear | ✅ |
 
 ### Security
 
@@ -166,18 +167,18 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `security/advisory-follow-up` | — (owner's rule) | O | a weekly audit opens a `security` issue for each advisory left, and Dependabot security updates send the fixes | ➖ |
 | `security/code-scanning` | — (owner's rule) | O | CodeQL for JavaScript, TypeScript and Actions on every repository, its results required by "Protect main" | ➖ |
 | `security/secret-scanning` | secrets never in the repo | O, D | GitHub secret scanning with push protection; the `secrets` diff check | ✅ diff |
-| `security/dangerous-code` | — (owner's rule) | L | `no-eval`, `no-implied-eval`, `no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank` and `x-app/no-insecure-tls` as errors in the preset | ➖ |
+| `security/dangerous-code` | — (owner's rule) | L | `no-eval`, `no-implied-eval`, `no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank` and `react/jsx-no-script-url` as errors in the preset (`x-app/no-insecure-tls` comes with the plugin) | ✅ |
 
 ### API, items and accounts
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
-| `api/spec-described` | every call described in plain words, each argument with a schema | C | every method's description and argument schemas are non-empty (existence is already a compile error) | ✅ partly |
+| `api/spec-described` | every call described in plain words, each argument with a schema | C | every method's description and argument schemas are non-empty (existence is already a compile error) | ✅ |
 | `api/served` | `POST /api/call/<method>`, `/api/openapi.json`, `/api/mcp` | C | the server started with Fastify's `inject`: OpenAPI is valid 3.1 and lists every call; MCP lists every call but `page_only` ones | ➖ |
 | `api/page-only` | `page_only` refused for every token | C | each `page_only` call made with a bearer token is refused | ➖ |
 | `items/calls` | the four item calls, and `get_item_texts` when a kind has text | C | the methods exist; their answers on the seeded store have the shape the standard gives (`snippet` ≤ 200 characters, text ≤ 256 KB, `is_truncated`, `format` plain or markdown) | ➖ |
-| `items/link-scheme` | links are `x-<app>://<kind>/<id>` | C | `link_scheme` is `x-<id>`; every item's `link` parses to its kind and id | ➖ |
-| `accounts/words` | "Sign in", "Sign out", never "Log in" | L | `x-app/sign-in-words` over JSX text and string literals in `src/web` | ➖ |
+| `items/link-scheme` | links are `x-<app>://<kind>/<id>` | C | `link_scheme` is `x-<id>`; every item's `link` parses to its kind and id | ✅ |
+| `accounts/words` | "Sign in", "Sign out", never "Log in" | L | `x-app/sign-in-words` over JSX text and string literals in `src/web` | ✅ plugin |
 | `accounts/no-users` | no users, roles or Users page | L | `x-app/no-user-roles` (warning): tables or calls named `users`, `roles` | ➖ |
 
 ### Settings, history, import and export, plugins, notifications
@@ -192,22 +193,22 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `plugins/host` | the plugin host runs, a Plugins section, a README trust note | C, T | host started with the app's bundled plugins; T finds the trust note in the README | ➖ |
 | `notifications/kinds` | a Notifications section, or a README note | C, T | `define_app` declares notifications, or the README says why there are none | ➖ |
 | `platforms/targets` | web, desktop and Android, or the limit in the README | T | the desktop and Android files exist, or a waiver points at the README | ➖ |
-| `i18n/text` | all user text translatable | L | `x-app/no-literal-jsx-text` in `src/web`, a warning until X-App's message catalogue ships | ➖ |
+| `i18n/text` | all user text translatable | L | `x-app/no-literal-jsx-text` in `src/web`, a warning until X-App's message catalogue ships | ✅ plugin |
 
 ### Testing, CI, delivery and tracking
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
 | `tests/coverage-floor` | the floor only rises, nothing excluded | D, T | existing `coverage` check; T: `thresholds` with `autoUpdate`, `reporter: ['text']`, no `exclude` | ✅ diff (not run) |
-| `tests/jsdom-line` | a rendered test starts with the jsdom line | L | `x-app/jsdom-pragma` on `tests/**/*.test.tsx` | ➖ |
-| `tests/query-by-role` | queries by role and text, never by class | L | `x-app/no-class-query`: `querySelector('.…')`, `getElementsByClassName`, `container.querySelector` in tests | ➖ |
-| `tests/no-network` | tests use no network | L | `x-app/no-network-in-tests`: `fetch`/`http.request` to a host other than localhost (warning) | ➖ |
+| `tests/jsdom-line` | a rendered test starts with the jsdom line | L | `x-app/jsdom-pragma` on `tests/**/*.test.tsx` | ✅ plugin |
+| `tests/query-by-role` | queries by role and text, never by class | L | `x-app/no-class-query`: `querySelector('.…')`, `getElementsByClassName`, `container.querySelector` in tests | ✅ plugin |
+| `tests/no-network` | tests use no network | L | `x-app/no-network-in-tests`: `fetch`/`http.request` to a host other than localhost (warning) | ✅ plugin |
 | `tests/follow-behaviour` | a change to behaviour changes a test | D | a change touching `src/` and no `tests/` file is a warning | ➖ |
-| `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ➖ (met everywhere) |
-| `ci/dependabot` | weekly npm, `x-tech` and `npm` groups, cooldown exempt; auto-merge workflow | T | `.github/dependabot.yml` and `dependabot-auto-merge.yml` | ➖ (met everywhere) |
+| `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ✅ |
+| `ci/dependabot` | weekly npm, `x-tech` and `npm` groups, cooldown exempt; auto-merge workflow | T | `.github/dependabot.yml` and `dependabot-auto-merge.yml` | ✅ |
 | `ci/ruleset` | "Protect main", required `ci` and `nix`, not strict, squash merge queue, auto-merge | O | rulesets and repository settings through the API | ➖ |
 | `delivery/release` | every push to `main` releases `v<version>.<run>` with each target's packages | O | the latest release's name and assets | ➖ |
-| `tracking/files` | no `CHANGELOG.md`; `ROADMAP.md` has no checkboxes; no to-do files | T | file names and checkbox lines | ➖ (met everywhere) |
+| `tracking/files` | no `CHANGELOG.md`; `ROADMAP.md` has no checkboxes; no to-do files | T | file names and checkbox lines | ✅ |
 | `tracking/labels` | default labels plus `chore` and `security` | O | labels through the API | ➖ |
 | `docs/pages` | docs on GitHub Pages | O | Pages is on and its site answers | ➖ |
 
@@ -215,11 +216,13 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
-| `style/tokens-only` | `app.css` holds layout only and uses tokens | T | CSS under `src/web` holds no hex, `rgb()`, `hsl()` or named colours outside `var()` fallbacks, and no `font-family` other than a token | ➖ |
+| `style/tokens-only` | `app.css` holds layout only and uses tokens | T | CSS under `src/web` holds no hex, `rgb()`, `hsl()` or named colours outside `var()` fallbacks, and no `font-family` other than a token | ✅ |
+| `style/flat-cards` | cards are flat: a hairline border, never a shadow | T | no `box-shadow` other than `none` in CSS under `src/` | ✅ |
+| `style/no-circular-pictures` | no circular pictures | T | no `border-radius` of `50%` or of hundreds of pixels in CSS under `src/` | ✅ |
 | `style/halon-once` | Halon imported once | T | one import each of `halon-tokens.css` and `halon.css` | ➖ |
-| `style/no-theme-switch` | no own theme switch | L | `x-app/no-own-theme`: writes to `data-theme`, `color-scheme` or `prefers-color-scheme` listeners in `src/web` | ➖ |
+| `style/no-theme-switch` | no own theme switch | L | `x-app/no-own-theme`: writes to `data-theme`, `color-scheme` or `prefers-color-scheme` listeners in `src/web` | ✅ plugin |
 | `brand/name` | `X-<Word>`, `x-<word>` for packages | T | package name and `define_app`'s `name` | ➖ |
-| `brand/icon` | the hexagon, the viewBox, a title, one colour | T | `resources/icon.svg` parsed: `viewBox="0 0 64 64"`, the hexagon path exactly, `<title>` equal to the app's name, fill `#0088ff` only, no `text`, gradient or filter | ➖ (viewBox met everywhere) |
+| `brand/icon` | the hexagon, the viewBox, a title, one colour | T | `resources/icon.svg` parsed: `viewBox="0 0 64 64"`, the hexagon path exactly, `<title>` equal to the app's name, fill `#0088ff` only, no `text`, gradient or filter | ✅ |
 | `brand/icon-generated` | every size generated from the SVG | T | `x-app-icons --check` regenerates into a temporary folder and compares | ➖ |
 
 ### Left to people
@@ -245,7 +248,7 @@ Each step is one X-App pull request and one GitHub issue in X-App; apps pick it 
 3. **The `x-app` oxlint plugin.** `src/oxlint_plugin.ts` with `naming`, `todo-issue`, `no-class-component`,
    `web-imports-types-only`, `no-autoincrement`, `no-insecure-tls`, `sign-in-words`, `jsdom-pragma`, `no-class-query`,
    `no-network-in-tests`, `no-own-theme`, `no-literal-jsx-text`; each rule with a test in `tests/oxlint_plugin.test.ts`
-   on fixtures that pass and fail.
+   on fixtures that pass and fail. All twelve are in.
 4. **Tree checks.** `x-app-check --tree` runs the T rules over the checkout, waivers included. The checks are plain
    functions on file texts, tested like the diff checks.
 5. **New diff checks.** `data/released-migrations`, `tests/follow-behaviour` (warning), the PR title, and a baseline

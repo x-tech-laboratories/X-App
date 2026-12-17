@@ -58,6 +58,7 @@ export function self_signed_certificate(): { certificate_file: string; key_file:
 // the user trusted it; only for tests, as it checks no certificate at all.
 export function fetch_own_daemon(url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Response> {
   return new Promise((resolve, reject) => {
+    // oxlint-disable-next-line x-app/no-insecure-tls -- tests only, a daemon's own certificate
     const sent = request(url, { method: init.method ?? "GET", headers: init.headers ?? {}, rejectUnauthorized: false }, (reply) => {
       const chunks: Buffer[] = [];
       reply.on("data", (chunk: Buffer) => chunks.push(chunk));

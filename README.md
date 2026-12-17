@@ -74,6 +74,9 @@ from a folder with its own `package.json` that depends on the agent package alon
 | `app_android`                            | `x-app-android [app folder]`: the app's Capacitor project in `android/`, made from Capacitor's template when it is missing, given X-App's `config/android/release.gradle` and, where it has none of its own, a network rule allowing plain http only to the phone itself (`network_security_config`), for `adb reverse` while testing, (the version CI hands each build, and signing when the release key is in the environment), its launcher icons from `x-app-icons`, an intent filter on the main activity for the app's links (`apply_link_scheme`, the scheme its `appName` in lower case, such as `x-tasks`), then `cap sync android`. Run after the Android page is built; the app keeps `android/` out of git. |
 | `app_android_key`                        | `x-app-android-key [app folder] [key folder]` or `x-app-android-key --org <org> [key folder]`: an Android release key, made once with keytool in `~/.local/share/<name>/signing` (or the given folder) and never replaced, and stored with gh as the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` secrets `app-android` signs with, handed over on stdin so nothing prints it. `--org` makes one key for every app, kept as organization secrets every repository reads; a repository's own secrets of those names win. Run it in the app's Android shell. |
 | `app_icons`                              | `x-app-icons [app folder]`: every icon an app ships generated from its `resources/icon.svg`, as the Design Guidelines ask: `resources/icon.png` for the desktop, the Android launcher icons at each density with an adaptive icon on white when there is an `android/` project, and `icon.svg`, `icon-192.png` and `icon-512.png` in `src/web/public` when there is one. Drawn with `@resvg/resvg-js`, an optional peer the app installs as a dev dependency. |
+| `app/conformance` | The Application Standard's checks on an app's own `define_app`, which an app runs from `tests/conformance.test.ts` (as `x-app-new` writes it) expecting none: `conformance_findings(app)` gives each `{ rule, message }` for a setting named or drawn like a credential that is not marked `secret` (`security/secret-settings`), a secret that shows in the settings export or `get_settings` once set (`security/export-leaves-out-secrets`), a call with no description (`api/spec-described`), a link scheme other than the app's id (`items/link-scheme`), and a sync port outside 10000 to 32767 (`sync/peer-port`). |
+| `oxlint_plugin` | The `x-app` oxlint plugin that X-App's lint preset loads (see [Lint preset](#lint-preset)): the standard's rules oxlint's own cannot state, `no-insecure-tls`, `no-class-component`, `todo-issue`, `sign-in-words`, `no-own-theme`, `no-autoincrement`, `no-class-query`, `jsdom-pragma`, `naming`, `web-imports-types-only`, `no-network-in-tests` and `no-literal-jsx-text`, each exported in `rules`. |
+| `tree_checks` | The Application Standard's rules for a repository's files, read from the whole checkout (see [Tree checks](#tree-checks)): `tree_findings(tree)` gives each finding as `{ rule, file, line }` for a checkout given as its paths and a reader, and `is_x_app(tree)` tells an app on X-App's base from a library. |
 | `change_checks`, `change_checks_git`, `change_checks_cli` | Checks on a change that any repository's CI runs, as `x-app-check` (see [Change checks](#change-checks)): `commits` (Conventional Commits, the `Assisted-by` trailer in the organisation's repositories and nowhere else, no AI mention outside it), `secrets` (keys and tokens in added lines, commit messages and added `.env` files, naming only the kind and place, never the value), `leftovers` (console logging, `debugger`, code commented out, a TODO without an issue), `comments` (a comment longer than one line, but for a file's overview), `coverage` (a floor lowered or code newly left out), `x-libs` (an import of a library X-App wraps) and `dependencies` (each new one named with its licence, failing a licence not allowed, read as SPDX by `spdx-satisfies`); each a pure function on a described `Change` giving `{ gate, outcome, findings }` with file:line, reading only the code around strings and regular expressions; `create_check_registry` for an app's own checks, `x_tech_options` the defaults, and `read_change` reading a change from git, its `base` resolved to a commit; `run_check_command` runs the command for an app with its own checks, defaults and name. |
 | `release_notes`, `upgrade_cli` | X-App's own release notes and `x-app-upgrade` (see [Keeping up with X-App](#keeping-up-with-x-app)): `notes_of` groups Conventional Commits under Breaking, Deprecated, Added, Fixed and Changed, `format_notes` and `parse_notes` write and read them as Markdown, `publish_missing_releases` makes a GitHub release `v<version>` for each version package.json held that has none, and `run_upgrade_command` prints the notes between an app's installed X-App and the latest from those releases. |
 | `certificates`, `certificate_protocol`, `electron/certificates` | Servers whose https certificate the device refuses, such as a home server's self-signed one: `check_certificate` reads the certificate and what is wrong with it (self-signed, unknown authority, wrong name, expired, not yet valid), `create_certificate_trust` keeps the ones the user trusts in a JSON file, each for its own host and exact fingerprint, re-checked before it is saved, and its `methods` are the page's calls; `trust_in_session` makes Chromium accept them in a session, the window's from the next start, and `trusting_fetch` sends the main process's requests, such as the sync client's, through a Chromium session made fresh each time the list changes, so a new choice holds at once; `use_in_node` also hands them to Node's own https, which then accepts a self-signed server whose name matches. |
@@ -370,7 +373,10 @@ The rest of an app's files are short calls into X-App too:
   resolved by an update, an `overrides` entry in `package.json` that moves the package to a fixed version, or replacing
   the package.
 - **CI**: the app's `ci` job runs `x-tech-laboratories/X-App/.github/actions/app-ci@main`, its `nix` job
-  `app-nix@main` with the targets to build, and its Dependabot workflow `app-dependabot-auto-merge@main`. Every push to
+  `app-nix@main` with the targets to build, its Dependabot workflow `app-dependabot-auto-merge@main`, and its weekly
+  `x-app-upgrade.yml` workflow `app-upgrade-issue@main`, which keeps one "Update to X-App <version>" issue open while the
+  app is behind, holding `x-app-upgrade`'s notes, and closes it once the app catches up. `app-ci` writes the same notes
+  into each run's summary. Every push to
   `main` is a release: an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
   secrets, a desktop app's `linux` job runs `app-linux@main` for the AppImage and Flatpak bundle from
   `config/electron-builder.mjs`, and a `release` job after them runs `app-release@main`, which publishes them as the
@@ -922,8 +928,8 @@ outcome and its findings one per line:
 npx x-app-check [--base <ref>] [--repository <owner/name>] [--working-tree] [--json] [check...]
 ```
 
-With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app`, `dependencies` and
-`advisories`. The
+With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app`, `dependencies`,
+`advisories`, `lint` and `tree`. The
 base is the branch point from `origin/main` unless given; the repository comes from `GITHUB_REPOSITORY` or the `origin`
 remote; `--working-tree` counts uncommitted and untracked files too; `--json` prints one object of the base, the
 repository and each check's gate, outcome and findings instead. `coverage` reads `config/vitest.config.ts`, or
@@ -978,6 +984,56 @@ npx x-app-upgrade [--from <version>] [--to <version>] [--json]
 Whoever works on an app, person or agent, runs it first, updates to the latest X-App, then fixes what is Breaking,
 stops using what is Deprecated, adopts what is Added where the app could use it, and drops the app's own workarounds
 for what is Fixed. It reads GitHub's public API, sending `GITHUB_TOKEN` where set.
+
+## Lint preset
+
+`config/oxlint.json` is the lint every app extends from its `.oxlintrc.json`, as `x-app-new` writes it:
+
+```json
+{ "extends": ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"] }
+```
+
+Security rules are errors, which fail `npm run lint` and which no baseline excuses: `no-eval`, `no-implied-eval`,
+`no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank`, `react/jsx-no-script-url` and
+`x-app/no-insecure-tls` (`rejectUnauthorized: false`, `strictSSL: false`, `NODE_TLS_REJECT_UNAUTHORIZED`; off in tests). A use the
+code has to keep, such as HTML that DOMPurify has sanitized, carries
+`// oxlint-disable-next-line react/no-danger -- <why it is safe>`. The rest are warnings: relative imports end in `.ts`
+or `.tsx`, type-only imports use `import type`, widgets under `src/` are named exports, no `console.log` or `debugger`,
+no import of a library X-App wraps or the standard rejects, nothing from `node:` in `src/shared`, and no
+`child_process` in `src/server`, `src/daemon` or `src/agent`.
+
+The `x-app` oxlint plugin (`src/oxlint_plugin.ts`, loaded by the preset from `dist/`) adds the standard's own rules,
+as warnings: `x-app/no-class-component` (components are functions), `x-app/todo-issue` (a to-do comment names its
+issue), `x-app/naming` (functions, variables and parameters a file names are snake_case), `x-app/sign-in-words`,
+`x-app/no-own-theme`, `x-app/web-imports-types-only` and `x-app/no-literal-jsx-text` in `src/web` ("Sign in", never
+"Log in"; Halon sets the theme; only types from stores, schemas, migrations and the server; page text from the message
+catalogue), `x-app/no-autoincrement` in `schema.ts` (ids any device can make), `x-app/no-class-query` and
+`x-app/no-network-in-tests` in `tests` (query by role and text; no host but this one) and `x-app/jsdom-pragma` on
+`tests/**/*.test.tsx` (the first line names the test's environment).
+
+The `lint` change check runs the app's oxlint and holds its warnings to `config/conformance-baseline.json`, counted by
+rule and file: a count above the baseline fails, a count below it fails until the baseline is lowered, and a baseline
+that grew from the base fails, so it only falls. `npx x-app-check --write-baseline` writes it from the warnings found
+now.
+
+## Tree checks
+
+The `tree` change check reads the whole checkout, not just what a change touched, against the Application Standard's
+rules for a repository's files, each finding named by its rule in [the conformance plan](docs/conformance-plan.md):
+
+- Any repository: `package.json` is ESM (`code/esm-only`), GPL-3.0-or-later with the GPL-3 `LICENSE` (`code/licence`)
+  and on Node 24 (`stack/versions`); Dependabot keeps the `x-tech` group out of its cooldown (`ci/dependabot`); there
+  is no `CHANGELOG.md` and `ROADMAP.md` has no checkboxes (`tracking/files`).
+- An app on X-App's base (`src/app.ts` and a dependency on X-App): the standard script names (`layout/scripts`), the
+  reference layout's files (`layout/files`), tool configs in `config/` and a root `tsconfig.json` of references only
+  (`layout/config-folder`), CI on X-App's `app-ci` and `app-nix` with `pull_request` and `merge_group`
+  (`ci/workflow`), the Dependabot auto-merge workflow (`ci/dependabot`), `resources/icon.svg` on the X-Tech hexagon
+  with a 64 by 64 viewBox and a title (`brand/icon`), and CSS under `src/` with no raw colours outside a `var()`
+  fallback (`style/tokens-only`), no `box-shadow` (`style/flat-cards`) and no circular pictures
+  (`style/no-circular-pictures`).
+
+Its findings are held to the `tree` section of `config/conformance-baseline.json` as the lint warnings are to its
+`lint` section, and `x-app-check --write-baseline` writes both.
 
 ## Development
 
