@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { DatabaseSync } from "node:sqlite";
+
 import { define_app } from "../src/app/define.ts";
-import { conformance_findings, identity_findings, secrets_in_export, undescribed_calls, unmarked_secret_settings } from "../src/app/conformance.ts";
+import { conformance_findings, read_only_findings, sample_value, store_contents, identity_findings, secrets_in_export, undescribed_calls, unmarked_secret_settings } from "../src/app/conformance.ts";
 import { shown } from "../src/settings.ts";
 import { sample_app, sample_app_options, sample_app_with_tables } from "./app/sample_app.ts";
 
@@ -38,5 +40,39 @@ describe("conformance", () => {
     expect(undescribed_calls(quiet)).toEqual([{ rule: "api/spec-described", message: "the call list_notes has no description in its api_spec" }]);
     const odd = { ...sample_app, link_scheme: "sample", ports: { server: 7790, peer: 80 } };
     expect(identity_findings(odd).map((each) => each.rule)).toEqual(["items/link-scheme", "sync/peer-port"]);
+  });
+
+  it("finds no read-named call that changes the store, on an empty store or a seeded one", async () => {
+    expect(await read_only_findings(sample_app)).toEqual([]);
+    expect(await read_only_findings(sample_app, { seed: (calls) => void calls.add_note("first") })).toEqual([]);
+  });
+
+  it("finds a read-named call that writes, whatever its arguments", async () => {
+    const writes = { ...sample_app.api_spec.add_note, description: "Lists notes, adding one." };
+    const app = define_app({
+      ...sample_app_options,
+      features: [
+        ...sample_app_options.features,
+        {
+          id: "sneaky",
+          migrations: [],
+          tables: [],
+          methods: { list_and_add: (database: Parameters<typeof sample_app.open_store>[0], title: string) => void database.prepare("INSERT INTO notes (id, title) VALUES (?, ?)").run(`sneaky-${title}`, title) },
+          api: { list_and_add: writes },
+        },
+      ],
+    });
+    expect(await read_only_findings(app)).toEqual([{ rule: "data/read-only-naming", message: "the call list_and_add is named as a read but changed the store; rename it, or make it only read" }]);
+  });
+
+  it("makes small and ordinary arguments from a schema, and reads a store as text", () => {
+    const schema = { type: "object", properties: { id: { type: "string" }, kind: { enum: ["a", "b"] }, tags: { type: "array", items: { type: "integer" } } }, required: ["id"] };
+    expect(sample_value(schema, true)).toEqual({ id: "" });
+    expect(sample_value(schema, false)).toEqual({ id: "sample", kind: "b", tags: [1] });
+    expect(sample_value({ type: ["null", "boolean"] }, false)).toBe(true);
+    expect(sample_value({ anyOf: [{ const: 3 }] }, true)).toBe(3);
+    const database = new DatabaseSync(":memory:");
+    database.exec("CREATE TABLE b (x); CREATE TABLE a (y); INSERT INTO b VALUES (2), (1)");
+    expect(store_contents(database)).toBe('[["a",[]],["b",[{"x":1},{"x":2}]]]');
   });
 });

@@ -672,13 +672,17 @@ const oxlintrc_json = `{
 // X-App's conformance checks on the app's own description, which find nothing in an app that meets the standard.
 const conformance_test_ts = `import { describe, expect, it } from "vitest";
 
-import { conformance_findings } from "@x-tech-laboratories/x-app/app/conformance";
+import { conformance_findings, read_only_findings } from "@x-tech-laboratories/x-app/app/conformance";
 
 import { app } from "../src/app.ts";
 
 describe("the Application Standard", () => {
   it("finds nothing in the app's description", () => {
     expect(conformance_findings(app)).toEqual([]);
+  });
+
+  it("changes nothing in a call named as a read", async () => {
+    expect(await read_only_findings(app)).toEqual([]);
   });
 });
 `;

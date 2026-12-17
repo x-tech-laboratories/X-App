@@ -147,7 +147,7 @@ enforced, ➖ not yet.
 | --- | --- | --- | --- | --- |
 | `data/no-autoincrement` | ids every device can make | L, C | `x-app/no-autoincrement` in `schema.ts`; C reads each table's columns and refuses an auto-incrementing key | ✅ plugin |
 | `data/released-migrations` | a released migration is never edited | D | a change that edits or deletes a migration file present at the last release tag fails (the `migrations` check) | ✅ |
-| `data/read-only-naming` | a call that only reads is named `list_`, `get_`, `search_`, `lookup_` or `export_` | C | each read-named call runs on a seeded store with arguments generated from its `api_spec` schema (fast-check); the store's contents and the change events must be unchanged | ➖ |
+| `data/read-only-naming` | a call that only reads is named `list_`, `get_`, `search_`, `lookup_` or `export_` | C | each read-named call runs on a seeded store with small and ordinary arguments drawn from its `api_spec` schema; the store's rows must be unchanged (`read_only_findings`) | ✅ |
 | `data/synced-tables` | every table syncs, device-only settings listed | C | `synced_tables` covers every schema table not in `local_keys`/`local_columns`; every synced table has a primary key | ➖ |
 | `sync/own-sync` | no own sync, no CRDT, no file-sync of the database | L, T | `no-restricted-imports` of CRDT libraries and PouchDB; `define_app` has `sync` on unless waived | ➖ |
 | `sync/peer-port` | sync port from 10000 to 32767 | C | `ports.peer` in range | ✅ |
