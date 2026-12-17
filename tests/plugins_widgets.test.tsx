@@ -173,6 +173,17 @@ describe("PluginsPage", () => {
     expect(removed).toHaveBeenCalledWith(expect.objectContaining({ source: "added", manifest: expect.objectContaining({ id: "letterboxd" }) }));
   });
 
+  it("draws a plugin's own controls from the panel slot in its dialog, and no other plugin's", async () => {
+    const host = create_plugin_host<Api>({ app });
+    await host.add(plugin("trakt", { name: "Trakt", start: (context) => context.fill_slot("sidebar", ({ title }) => <button type="button">Sign in to {title}</button>) }));
+    await host.add(plugin("tmdb", { name: "TMDB", start: (context) => context.fill_slot("sidebar", () => <button type="button">TMDB part</button>) }));
+    await host.start();
+    render(<PluginsPage host={host} panel={{ slot: "sidebar", props: { title: "Trakt" } }} />);
+    fireEvent.click(screen.getByText("Trakt"));
+    expect(screen.getByRole("button", { name: "Sign in to Trakt" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "TMDB part" })).toBeNull();
+  });
+
   it("keeps on/off and settings in a synced setting through setting_plugin_storage", async () => {
     let stored: unknown = { trakt: { enabled: true } };
     const host = create_plugin_host<Api>({ app, storage: setting_plugin_storage(() => stored, (records) => { stored = records; }) });
