@@ -1,6 +1,6 @@
 // Reads a change for the change checks from git: the files changed since a base with the lines each added, the commits
 // since it, package.json and vitest.config.ts before and after, the licence each new dependency declares as installed, and
-// the advisories npm audit reports against the lockfile before and after.
+// the advisories npm audit reports against the lockfile before and after, and the migrations the last release shipped.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 
 import { run_program } from "./agent/programs.ts";
 import { tree_findings } from "./tree_checks.ts";
-import { new_dependencies, advisories_of, lint_baseline_path, type Advisory, type LintFinding, type AdvisoryReports, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
+import { new_dependencies, advisories_of, migration_file, lint_baseline_path, type Advisory, type LintFinding, type AdvisoryReports, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
 
 // ── Git ──────────────────────────────────────────────────────────────────────
 
@@ -53,7 +53,8 @@ export async function read_changed_files(folder: string, base: string, working_t
   for (const line of (await git(["diff", "--no-ext-diff", "--name-status", "--find-renames", ...range], folder)).split("\n").filter(Boolean)) {
     const [code = "M", ...paths] = line.split("\t");
     const path = paths.at(-1)!;
-    files.set(path, { path, status: status_of[code.charAt(0)] ?? "modified", added: [] });
+    const status = status_of[code.charAt(0)] ?? "modified";
+    files.set(path, { path, status, added: [], ...(status === "renamed" && paths.length > 1 ? { from: paths[0]! } : {}) });
   }
 
   let current: ChangedFile | undefined;
@@ -187,6 +188,16 @@ export async function run_lint(folder: string): Promise<LintFinding[]> {
   return (report.diagnostics ?? []).map((each) => ({ rule: each.code ?? "unknown", file: each.filename ?? "", line: each.labels?.[0]?.span?.line ?? 0, severity: each.severity === "error" ? "error" : "warning" }));
 }
 
+// ── Migrations ───────────────────────────────────────────────────────────────
+
+// The last release tag before the base, a v and a number, with the migrations it holds; null where there is none.
+export async function read_released_migrations(folder: string, base: string): Promise<{ tag: string; paths: string[] } | null> {
+  const tag = (await git(["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", base], folder).catch(() => "")).trim();
+  if (!tag) return null;
+  const paths = (await git(["ls-tree", "-r", "--name-only", tag], folder)).split("\n").filter((path) => migration_file.test(path));
+  return { tag, paths };
+}
+
 // ── Tree ─────────────────────────────────────────────────────────────────────
 
 // The tree checks' findings on the checkout's tracked files as they are on disk.
@@ -214,5 +225,6 @@ export async function read_change(folder: string, base: string, options: ReadCha
     lint_baseline: { before: await file_at(folder, base, lint_baseline_path), after: await after(lint_baseline_path) },
     ...(existsSync(join(folder, "node_modules", ".bin", "oxlint")) ? { lint: () => run_lint(folder) } : {}),
     tree: () => run_tree(folder),
+    released_migrations: await read_released_migrations(folder, base),
   };
 }

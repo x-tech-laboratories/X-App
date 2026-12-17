@@ -925,17 +925,20 @@ Actions job runs `npm ci` and `npm run build` with `fetch-depth: 0`, for the dat
 outcome and its findings one per line:
 
 ```sh
-npx x-app-check [--base <ref>] [--repository <owner/name>] [--working-tree] [--json] [check...]
+npx x-app-check [--base <ref>] [--repository <owner/name>] [--title <text>] [--working-tree] [--json] [check...]
 ```
 
 With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app`, `dependencies`,
-`advisories`, `lint` and `tree`. The
+`advisories`, `lint`, `tree`, `migrations`, `tests` and `title`. The
 base is the branch point from `origin/main` unless given; the repository comes from `GITHUB_REPOSITORY` or the `origin`
 remote; `--working-tree` counts uncommitted and untracked files too; `--json` prints one object of the base, the
 repository and each check's gate, outcome and findings instead. `coverage` reads `config/vitest.config.ts`, or
 `vitest.config.ts` at the root. A bot's commits, such as Dependabot's, need no trailer. `dependencies` reads licences
 from `node_modules`, so it runs after `npm ci`. `advisories` runs `npm audit` against `package-lock.json` at the base
-and now, so it needs the registry. The rules default to X-Tech's and change under an `"x-app-check"` key in `package.json`,
+and now, so it needs the registry. `migrations` fails a change that edits, moves or deletes a `migrations/<time>_<name>/migration.sql`
+held by the last `v…` tag before the base. `tests` warns when a `feat`, `fix` or `perf` change touches code under `src/`
+and no test. `title` holds the pull request's title, which a squash merge makes the commit on main, to the commit rules;
+it comes from `--title` or the event file of the CI job, and is skipped where there is none, as in a merge queue. The rules default to X-Tech's and change under an `"x-app-check"` key in `package.json`,
 read as it was at the base so a change cannot loosen its own checks:
 
 ```json

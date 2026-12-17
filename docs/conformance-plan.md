@@ -112,7 +112,7 @@ enforced, ➖ not yet.
 | `code/todo-names-issue` | a `TODO` names its issue | L, D | `x-app/todo-issue` tree-wide; existing `leftovers` on the diff | ✅ plugin and diff |
 | `code/no-debug-leftovers` | — | L, D | `no-console` (allowing `console.error`/`warn` in servers), `no-debugger` | ✅ diff (not run) |
 | `code/no-secrets` | secrets never in the repo or config examples | D, T | existing `secrets` check; T scans `config.example.json` for values in keys named like `password`, `token`, `secret` | ✅ diff (not run) |
-| `code/commits` | Conventional Commits, `Assisted-by` | D | existing `commits` check, plus the PR title from the event payload | ✅ (not run) |
+| `code/commits` | Conventional Commits, `Assisted-by` | D | existing `commits` check, plus the `title` check on the PR title from the event payload | ✅ |
 | `code/licence` | GPL-3.0-or-later in `package.json` and `LICENSE` | T | field, and `LICENSE` matches the GPL-3 text | ✅ |
 | `code/oxlint-override-reason` | an override has a one-line reason | T | every rule in `.oxlintrc.json` turned off or down has a comment on its line | ➖ |
 
@@ -146,7 +146,7 @@ enforced, ➖ not yet.
 | Rule | Standard | Mech. | How | Today |
 | --- | --- | --- | --- | --- |
 | `data/no-autoincrement` | ids every device can make | L, C | `x-app/no-autoincrement` in `schema.ts`; C reads each table's columns and refuses an auto-incrementing key | ✅ plugin |
-| `data/released-migrations` | a released migration is never edited | D | a change that edits or deletes a migration file present at the last release tag fails | ➖ |
+| `data/released-migrations` | a released migration is never edited | D | a change that edits or deletes a migration file present at the last release tag fails (the `migrations` check) | ✅ |
 | `data/read-only-naming` | a call that only reads is named `list_`, `get_`, `search_`, `lookup_` or `export_` | C | each read-named call runs on a seeded store with arguments generated from its `api_spec` schema (fast-check); the store's contents and the change events must be unchanged | ➖ |
 | `data/synced-tables` | every table syncs, device-only settings listed | C | `synced_tables` covers every schema table not in `local_keys`/`local_columns`; every synced table has a primary key | ➖ |
 | `sync/own-sync` | no own sync, no CRDT, no file-sync of the database | L, T | `no-restricted-imports` of CRDT libraries and PouchDB; `define_app` has `sync` on unless waived | ➖ |
@@ -203,7 +203,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `tests/jsdom-line` | a rendered test starts with the jsdom line | L | `x-app/jsdom-pragma` on `tests/**/*.test.tsx` | ✅ plugin |
 | `tests/query-by-role` | queries by role and text, never by class | L | `x-app/no-class-query`: `querySelector('.…')`, `getElementsByClassName`, `container.querySelector` in tests | ✅ plugin |
 | `tests/no-network` | tests use no network | L | `x-app/no-network-in-tests`: `fetch`/`http.request` to a host other than localhost (warning) | ✅ plugin |
-| `tests/follow-behaviour` | a change to behaviour changes a test | D | a change touching `src/` and no `tests/` file is a warning | ➖ |
+| `tests/follow-behaviour` | a change to behaviour changes a test | D | a `feat`, `fix` or `perf` change touching `src/` and no test is a warning (the `tests` check) | ✅ |
 | `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ✅ |
 | `ci/dependabot` | weekly npm, `x-tech` and `npm` groups, cooldown exempt; auto-merge workflow | T | `.github/dependabot.yml` and `dependabot-auto-merge.yml` | ✅ |
 | `ci/ruleset` | "Protect main", required `ci` and `nix`, not strict, squash merge queue, auto-merge | O | rulesets and repository settings through the API | ➖ |
@@ -252,7 +252,7 @@ Each step is one X-App pull request and one GitHub issue in X-App; apps pick it 
 4. **Tree checks.** `x-app-check --tree` runs the T rules over the checkout, waivers included. The checks are plain
    functions on file texts, tested like the diff checks.
 5. **New diff checks.** `data/released-migrations`, `tests/follow-behaviour` (warning), the PR title, and a baseline
-   that only shrinks.
+   that only shrinks. All are in: the `migrations`, `tests` and `title` checks.
 6. **Conformance suite.** `@x-tech-laboratories/x-app/conformance` exports `describe_conformance(app, { seed })`,
    which an app calls from `tests/conformance.test.ts`; `x-app-new` writes that file. It starts with the static parts
    (spec descriptions, ports, link scheme, schema keys, synced tables, nix values), then the seeded runs (read-only

@@ -1,6 +1,7 @@
 // Checks on a change, such as a pull request, that any repository's CI can run: its commit messages, secrets, debug
 // leftovers and long comments in the lines it added, its coverage floor, imports of libraries X-App wraps, the licences
-// of new dependencies, and the npm advisories it brings in or ships. Each check works on a change already described, so
+// of new dependencies, the npm advisories it brings in or ships, released migrations it edits, behaviour it changes with
+// no test, and its pull request's title. Each check works on a change already described, so
 // it runs anywhere and its tests need no repository; `change_checks_git` reads a change from git and `x-app-check` runs
 // the checks from a CI job.
 
@@ -23,6 +24,8 @@ export interface GateResult {
 export interface ChangedFile {
   path: string;
   status: "added" | "modified" | "deleted" | "renamed";
+  // The path a renamed file had before the change.
+  from?: string;
   // The lines the change added, each with its line number in the new file.
   added: { line: number; text: string }[];
   // The whole file after the change; left out for a deleted file.
@@ -68,6 +71,10 @@ export interface Change {
   lint?: () => Promise<LintFinding[]>;
   // Runs the tree checks on the whole checkout, the Application Standard's rules for its files and settings.
   tree?: () => Promise<LintFinding[]>;
+  // The migrations the last release before the base shipped, and its tag; null where nothing was released.
+  released_migrations?: { tag: string; paths: string[] } | null;
+  // The pull request's title, which becomes the commit on main; left out where there is none, as in a merge queue.
+  title?: string;
 }
 
 // One finding of the linter: its rule, such as "import(extensions)", where, and whether it is an error or a warning.
@@ -188,6 +195,18 @@ export function check_commits(commits: readonly Commit[], trailer_needed: boolea
     if (ai_mention?.test(without_trailer)) findings.push(`${short} mentions AI outside the trailer`);
   }
   return verdict("commits", findings);
+}
+
+// The title a squash merge gives the commit on main: a Conventional Commit with no AI mention and no secret.
+export function check_title(title: string | undefined, options: Partial<ChangeCheckOptions> = {}): GateResult {
+  if (title === undefined) return skipped("title", "the change has no pull request title");
+  const { ai_mention } = options_with_defaults(options);
+  const findings: string[] = [];
+  const kind = secret_kind(title);
+  if (kind) findings.push(`the title holds ${kind}`);
+  if (!conventional.test(title)) findings.push(kind ? "the title is not a Conventional Commit" : `"${title}" is not a Conventional Commit`);
+  if (ai_mention?.test(title)) findings.push("the title mentions AI");
+  return verdict("title", findings);
 }
 
 // ── Secrets ──────────────────────────────────────────────────────────────────
@@ -356,6 +375,41 @@ export function check_coverage(before: string | null, after: string | null): Gat
   return verdict("coverage", findings);
 }
 
+// ── Migrations ───────────────────────────────────────────────────────────────
+
+// A migration drizzle-kit wrote, one folder each under a migrations folder.
+export const migration_file = /(?:^|\/)migrations\/[^/]+\/migration\.sql$/;
+
+// Fails on a change that edits, moves or deletes a migration a release has shipped; a new migration follows it instead.
+export function check_migrations(files: readonly ChangedFile[], released: { tag: string; paths: string[] } | null | undefined): GateResult {
+  if (!released) return skipped("migrations", "no release tag comes before the base");
+  const shipped = new Set(released.paths);
+  const findings: string[] = [];
+  for (const file of files) {
+    const old_path = file.status === "renamed" ? file.from : file.path;
+    if (!old_path || !shipped.has(old_path) || file.status === "added") continue;
+    const what = { modified: "edits", deleted: "deletes", renamed: "moves", added: "" }[file.status];
+    findings.push(`${what} ${old_path}, which ${released.tag} released; add a new migration instead`);
+  }
+  return verdict("migrations", findings);
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+const behaviour_type = /^(feat|fix|perf)(\([^)]+\))?!?: /;
+const test_file = /(?:^|\/)tests?\/|\.test\.[cm]?[jt]sx?$/;
+
+// A warning for a change whose commits or title say it changes behaviour, which touches code under src/ and no test.
+export function check_tests(files: readonly ChangedFile[], commits: readonly Commit[], title?: string): GateResult {
+  const subjects = [...commits.map((commit) => commit.message.split("\n")[0] ?? ""), ...(title === undefined ? [] : [title])];
+  if (!subjects.some((subject) => behaviour_type.test(subject))) return passed("tests");
+  if (files.some((file) => test_file.test(file.path))) return passed("tests");
+  const code = files.filter((file) => file.status !== "deleted" && code_file.test(file.path) && /(?:^|\/)src\//.test(file.path)).map((file) => file.path);
+  if (!code.length) return passed("tests");
+  const named = code.length > 5 ? `${code.slice(0, 5).join(", ")} and ${code.length - 5} more` : code.join(", ");
+  return { gate: "tests", outcome: "warning", findings: [`changes behaviour in ${named} with no test changed`] };
+}
+
 // ── Dependencies ─────────────────────────────────────────────────────────────
 
 export type Manifest = { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
@@ -510,6 +564,9 @@ export const builtin_checks: Record<string, ChangeCheck> = {
   dependencies: (change, options) => check_dependencies(parse_manifest(change.package_json.before), parse_manifest(change.package_json.after), (name) => change.licences[name] ?? null, options),
   advisories: async (change) => (change.advisories ? check_advisories(await change.advisories()) : skipped("advisories", "the change carries no way to read advisories")),
   lint: async (change) => (change.lint ? check_lint(await change.lint(), parse_lint_baseline(change.lint_baseline?.before ?? null), parse_lint_baseline(change.lint_baseline?.after ?? null), "lint", brings_rules(change)) : skipped("lint", "the repository has no oxlint installed")),
+  migrations: (change) => check_migrations(change.files, change.released_migrations),
+  tests: (change) => check_tests(change.files, change.commits, change.title),
+  title: (change, options) => check_title(change.title, options),
   tree: async (change) => (change.tree ? check_lint(await change.tree(), parse_lint_baseline(change.lint_baseline?.before ?? null, "tree"), parse_lint_baseline(change.lint_baseline?.after ?? null, "tree"), "tree", brings_rules(change)) : skipped("tree", "the change carries no checkout to read")),
 };
 

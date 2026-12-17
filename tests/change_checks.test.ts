@@ -16,7 +16,10 @@ import {
   check_coverage,
   check_dependencies,
   check_leftovers,
+  check_migrations,
   check_secrets,
+  check_tests,
+  check_title,
   check_x_app,
   code_only,
   create_check_registry,
@@ -217,6 +220,53 @@ describe("the dependencies check", () => {
 // ============================================================================
 // Registry
 // ============================================================================
+
+describe("the migrations check", () => {
+  const released = { tag: "v1.2.0", paths: ["src/shared/notes/migrations/20260101_start/migration.sql"] };
+  const path = released.paths[0]!;
+
+  it("fails a change that edits, deletes or moves a released migration", () => {
+    expect(check_migrations([changed(path, ["ALTER TABLE notes ADD x;"])], released).findings).toEqual([`edits ${path}, which v1.2.0 released; add a new migration instead`]);
+    expect(check_migrations([changed(path, [], "deleted")], released).findings).toEqual([`deletes ${path}, which v1.2.0 released; add a new migration instead`]);
+    expect(check_migrations([{ ...changed("src/shared/notes/migrations/20260102_start/migration.sql", [], "renamed"), from: path }], released).findings).toEqual([`moves ${path}, which v1.2.0 released; add a new migration instead`]);
+  });
+
+  it("passes a new migration and one not yet released, and skips a repository with no release", () => {
+    expect(check_migrations([changed("src/shared/notes/migrations/20260201_more/migration.sql", ["CREATE TABLE b (id);"], "added"), changed("src/shared/notes/migrations/20260115_unreleased/migration.sql", ["x"])], released).outcome).toBe("passed");
+    expect(check_migrations([changed(path, ["x"])], null).outcome).toBe("skipped");
+  });
+});
+
+describe("the tests check", () => {
+  const feat = [{ sha: "a".repeat(40), message: "feat(notes): pin a note" }];
+
+  it("warns when a feature, fix or speed-up changes code under src/ and no test", () => {
+    expect(check_tests([changed("src/notes.ts", ["x"])], feat)).toEqual({ gate: "tests", outcome: "warning", findings: ["changes behaviour in src/notes.ts with no test changed"] });
+    expect(check_tests([changed("src/notes.ts", ["x"])], [], "fix: pins stay put").outcome).toBe("warning");
+    const many = Array.from({ length: 7 }, (_, index) => changed(`src/f${index}.ts`, ["x"]));
+    expect(check_tests(many, feat).findings[0]).toContain("src/f4.ts and 2 more");
+  });
+
+  it("passes a change with a test, one of another type, and one outside src/", () => {
+    expect(check_tests([changed("src/notes.ts", ["x"]), changed("tests/notes.test.ts", ["it()"])], feat).outcome).toBe("passed");
+    expect(check_tests([changed("src/notes.ts", ["x"])], [{ sha: "b".repeat(40), message: "refactor: split notes" }]).outcome).toBe("passed");
+    expect(check_tests([changed("docs/notes.md", ["x"]), changed("src/old.ts", [], "deleted")], feat).outcome).toBe("passed");
+  });
+});
+
+describe("the title check", () => {
+  it("wants a Conventional Commit with no AI mention, never repeating a secret", () => {
+    expect(check_title("feat(notes): pin a note").outcome).toBe("passed");
+    expect(check_title("Pin a note").findings).toEqual(['"Pin a note" is not a Conventional Commit']);
+    expect(check_title("feat: written by Claude").findings).toEqual(["the title mentions AI"]);
+    const token = `ghp_${"a".repeat(36)}`;
+    expect(check_title(`add ${token}`).findings).toEqual(["the title holds a GitHub token", "the title is not a Conventional Commit"]);
+  });
+
+  it("skips a change with no pull request, as in a merge queue", () => {
+    expect(check_title(undefined).outcome).toBe("skipped");
+  });
+});
 
 describe("the check registry", () => {
   it("runs the built-in checks on a described change by name", async () => {
