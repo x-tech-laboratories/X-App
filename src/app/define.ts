@@ -189,8 +189,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // page, the synced plugins and added_plugins settings, the plugin_installs host table, and synced files (a "files"
   // folder unless it has its own) carrying the added plugins' zips to every device.
   plugin_kinds?: readonly PluginKind[];
-  // The manifests of the plugins the app ships, whose secret fields the synced plugins setting hides from the page and
-  // other programs and keeps when written back hidden; a plugin the owner added shows its secrets.
+  // The manifests of the plugins the app ships, whose secret fields the synced plugins setting hides from its readers.
   plugin_manifests?: readonly PluginManifest[];
   // Keeps the light, dark or system theme as a synced setting, theme, so every device shows the one picked last;
   // otherwise each browser and window keeps its own.
