@@ -26,8 +26,7 @@ export interface PeerListeningOptions {
   // The JSON file, such as "<profile>/sync-listening.json".
   file: string;
   default_port: number;
-  // A port the system set, such as a NixOS module's syncPort through <PREFIX>_PEER_PORT: the node always listens on it,
-  // a port saved in the file is ignored, and the page cannot pick another.
+  // A port the system set, such as <PREFIX>_PEER_PORT from NixOS: it wins over the saved one and the page can't change it.
   fixed_port?: number;
   // Where the node's key is kept, "sync-peer-key" beside the setting's file unless set.
   key_file?: string;

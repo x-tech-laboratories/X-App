@@ -531,8 +531,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const plugins_folder = config.plugins_folder ? resolve(config.plugins_folder) : app.plugin_kinds ? join(dirname(database_path), "plugins") : null;
 
   // A headless daemon is one more peer, its libp2p node listening for the app's other devices as a desktop's does.
-  // A port the config or <PREFIX>_PEER_PORT sets, such as the NixOS module's syncPort, is the one it listens on: the
-  // web UI's Settings show it and cannot change it.
+  // A port the config or <PREFIX>_PEER_PORT sets (the NixOS module's syncPort) is fixed; Settings cannot change it.
   const env_port = Number((options.env ?? process.env)[`${app.env_prefix}_PEER_PORT`] ?? NaN);
   const fixed_port = config.sync_port ?? (Number.isInteger(env_port) ? env_port : undefined);
   const listening: PeerListeningControl | null = app.sync === false ? null : keep_listening_for_peers({

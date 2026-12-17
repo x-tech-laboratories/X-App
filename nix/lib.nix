@@ -299,8 +299,7 @@ in
       state_name = app.state_name or app.name;
       state_directory = "/var/lib/${state_name}";
 
-      # The desktop app, for programs.<name>: the flake's own desktop package, its sync port set by the system when
-      # syncPort is, so the port opened in the firewall is the one the app listens on and Settings cannot change it.
+      # programs.<name>'s desktop app, wrapped to listen on syncPort so the firewall and the app agree.
       has_desktop = app.desktop or true;
       desktop_cfg = config.programs.${app.name};
       desktop_package =
