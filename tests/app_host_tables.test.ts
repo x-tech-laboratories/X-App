@@ -119,6 +119,19 @@ describe("host tables on the server", () => {
     expect((await server!.inject({ method: "POST", url: "/api/files/list_files", payload: [] })).statusCode).toBe(401);
   });
 
+  it("refuse a token and MCP the calls only the owner at the page may make", async () => {
+    const { user } = await start_server();
+
+    const refused = await post("/api/files/clear_files", user);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.body).toContain("page");
+    const tools = ((await mcp(user, "tools/list")).result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
+    expect(tools).toContain("add_file");
+    expect(tools).not.toContain("clear_files");
+    const called = (await mcp(user, "tools/call", { name: "clear_files", arguments: {} })).result as { isError?: boolean } | undefined;
+    expect(called?.isError ?? true).toBe(true);
+  });
+
   it("leave out the tables only a desktop answers and those kept to its own window", async () => {
     const { admin } = await start_server();
 

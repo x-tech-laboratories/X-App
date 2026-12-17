@@ -6,7 +6,7 @@
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
-import { positional_args, type ApiSpec, type NamedParams } from "../api_spec.ts";
+import { default_page_only_refusal, positional_args, type ApiSpec, type MethodSpec, type NamedParams } from "../api_spec.ts";
 import type { EventStream } from "../server/events.ts";
 import { route_tools, type RouteToolSpec } from "../server/mcp.ts";
 import { send_text } from "../server/replies.ts";
@@ -48,6 +48,11 @@ function served_methods(services: () => HostServices, name: string, from_elsewhe
 
 // ── Routes ───────────────────────────────────────────────────────────────────
 
+// A call only the owner at the page may make, which a token and an MCP client are refused.
+function is_page_only(table: HostTable, method: string): boolean {
+  return (table.api as Record<string, MethodSpec | undefined>)[method]?.page_only === true;
+}
+
 // An import, or a plugin's zip, arrives as one call's argument.
 export const call_body_limit = 32 * 1024 * 1024;
 
@@ -63,6 +68,7 @@ export function register_host_tables(api: FastifyInstance, app: App, reach: Host
       const { method } = request.params;
       if (!Object.hasOwn(table.api, method)) return send_text(reply, 404, `no call named ${method}`);
       if (reach.from_network && table.network !== "any" && !reach.is_admin(request)) return send_text(reply, 403, `${method} needs the owner.`);
+      if (is_page_only(table, method) && request.viewer?.via === "token") return send_text(reply, 403, default_page_only_refusal);
       const methods = route_of(table, method) ? null : served_methods(services, name, reach.from_network);
       if (!route_of(table, method) && (!methods || typeof methods[method] !== "function")) return send_text(reply, 503, `${app.name} is still starting; try ${method} again in a moment.`);
       const body: unknown = request.body ?? [];
@@ -104,12 +110,14 @@ export interface McpTools {
 // The data calls and the host tables this host answers, as one set of MCP tools.
 export function mcp_tools(app: App, reach: HostReach, services: () => HostServices, database: () => SqlDatabase, announce: () => void): McpTools {
   const names = app.tables_on(reach.kind, true);
-  const api = Object.assign({}, app.mcp.api, ...names.map((name) => app.host_tables[name]!.api)) as McpTools["api"];
+  const offered = (name: string) => Object.fromEntries(Object.entries(app.host_tables[name]!.api).filter(([method]) => !is_page_only(app.host_tables[name]!, method)));
+  const api = Object.assign({}, app.mcp.api, ...names.map(offered)) as McpTools["api"];
   return {
     api,
     call: async (method, args, request) => {
       const name = names.find((each) => Object.hasOwn(app.host_tables[each]!.api, method));
       if (name === undefined) return app.mcp.call(database, announce, method, args);
+      if (is_page_only(app.host_tables[name]!, method)) throw new Error(default_page_only_refusal);
       if (app.host_tables[name]!.network !== "any" && request && !reach.is_admin(request)) throw new Error(`${method} needs the owner's token`);
       if (route_of(app.host_tables[name]!, method)) {
         if (!request) throw new Error(`${method} is answered only on the server.`);
