@@ -139,7 +139,9 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   runs the same node: its port is `sync_port` in its config or the module's `syncPort`, which `openFirewall` opens on
   TCP and UDP. It is one more peer, as a Syncthing install on a home server is.
 - **Protocol.** The same sealed calls as before (`GET sync/peer/hello`, `POST sync/peer`), each a stream on
-  `/x-app/<app>/sync/1.0.0` carrying a length-prefixed head and body each way.
+  `/x-app/<app>/sync/1.0.0` carrying a length-prefixed head and body each way. The version in that name is the wire
+  version: libp2p agrees on it per stream, so a release that changes the wire adds `2.0.0` beside `1.0.0` rather than
+  replacing it (see [The sync contract](#the-sync-contract)).
 - **Web UIs are separate.** How a UI reaches its daemon (Electron's preload, the phone's bridge, or https to a headless
   daemon's web UI) has nothing to do with this; the two share no ports or credentials. That side lives in Daemon
   settings: which daemon a window talks to, and "Let other web UIs reach this daemon", always https, with the daemon's
@@ -230,6 +232,38 @@ host's copy from then on. It keeps no data of its own and never shows a list of 
 There are none. Every install belongs to one person, and every device that signs in to its server joins the owner's one
 sync group; synced rows carry no owner. Someone else runs their own install. See
 [One owner per install](decisions.md#one-owner-per-install-no-users).
+
+## The sync contract
+
+Sync lives in X-App. An app declares what it keeps and where its port is, and gets everything else (the engine, the
+libp2p node, linking, discovery, the Sync section and Daemon settings) from X-App. This contract keeps an X-App upgrade
+to a version bump and a rebuild for every app, and keeps devices on different releases syncing. See the decision
+[Apps and X-App keep one sync contract](decisions.md#apps-and-x-app-keep-one-sync-contract).
+
+**What an app declares.** This is the whole of an app's sync surface:
+
+| Field | What it says |
+| --- | --- |
+| `ports.peer` | The app's sync port, from 10000 to 32767, fixed per app and listed in [decisions.md](decisions.md) |
+| `features[].tables` and `migrations` | The synced tables and how they got their shape; a released migration step is never edited |
+| `synced_files` | Files that travel with sync: their folder and which ones the data still refers to |
+| `sync: false` | No sync at all, for an app whose one server holds the only copy |
+| `data_name` | The data in plain words, such as "budgets", for the Sync section |
+| `sync_port` in `nix/app.nix` | The NixOS module's default `syncPort`, the same number as `ports.peer` |
+
+**What X-App promises.**
+
+- **The fields keep their meaning.** Changing one is deprecated for at least one release first (the old form still
+  accepted, with a warning) and never shipped together with unrelated breaking changes.
+- **A sync change that needs nothing from the app is a minor release,** so updating the dependency and rebuilding is
+  the whole upgrade.
+- **Old and new devices keep syncing.** The wire version is in the stream's protocol name
+  (`/x-app/<app>/sync/<version>`). A release that changes the wire answers and dials the previous version as well,
+  newest first, until the next breaking release, so devices can be updated one at a time. The move from https to
+  libp2p could not do this; every wire change after it does.
+- **Schema gating stays.** A device on an older migration step is refused with a message saying to update it, never
+  merged wrongly.
+- **X-App's own dependency problems are fixed in X-App,** as the duplicate `@peculiar/x509` was, never by each app.
 
 ## Moving existing installs
 

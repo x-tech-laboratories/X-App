@@ -555,3 +555,15 @@ schema for 'AlgorithmIdentifier' target") and the daemon doesn't start. electron
 could make npm nest a copy under X-App, which every app then fixed by adding @peculiar/x509 itself. X-App now lists it
 as a peer dependency instead: npm installs peers at the app's own top level, so the one copy is guaranteed without the
 app naming it. An app that already depends on it directly may keep or drop that line.
+
+## Apps and X-App keep one sync contract
+
+Sync already lived entirely in X-App, yet moving to libp2p sync cost every app its own pull request: X-App changed the
+fields apps declare and the wire between devices in one release, so each app was edited and every device had to be
+updated together. From now on an app declares only `ports.peer`, its tables and migrations, `synced_files`,
+`sync: false`, `data_name` and its NixOS `sync_port`. X-App keeps their meaning (a change is deprecated for a release
+first and never bundled with unrelated breaks), ships a sync change that needs nothing from apps as a minor release,
+answers the previous wire version beside a new one until the next breaking release (the version is in the libp2p
+protocol name, `/x-app/<app>/sync/<version>`), keeps refusing a peer on an older migration step, and fixes its own
+dependency problems itself. The details are in [The sync contract](connecting.md#the-sync-contract); the Application
+Standard says the same for every app. The user's choice, 2026-12-17.
