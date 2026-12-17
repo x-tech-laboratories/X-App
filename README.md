@@ -564,6 +564,10 @@ const [dashboards, set_dashboards, state] = use_account_pref(client, "dashboards
 
 ## Sync between devices
 
+An app's whole part in sync is what it declares: `ports.peer` (10000 to 32767), its features' tables and migrations,
+`synced_files`, `data_name`, `sync: false` to have none, and `sync_port` in its NixOS module. The rest, and what X-App
+promises about it across releases, is in [the sync contract](docs/connecting.md#the-sync-contract).
+
 Every copy of an app's data is a peer of the others: a desktop daemon, a daemon on a server and a phone's page run the
 same `create_sync_peer`, and none of them is the one the others sync through. A device the others can reach answers
 their calls; one that cannot, such as a phone, reaches out and still syncs both ways. Two devices pair once through a
