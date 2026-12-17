@@ -139,8 +139,7 @@ export interface PluginsPageProps<Api extends PluginApi> {
   tools?: ReactNode;
   // Adds a plugin from a picked zip or a web address; given, Add plugin… opens a dialog offering what is given.
   on_add?: { file?: (bytes: Uint8Array, name: string) => Promise<unknown>; url?: (url: string) => Promise<unknown> };
-  // The slot a plugin fills with its own controls, such as signing in or importing, drawn in its dialog below its
-  // settings with these props, so those controls live in the plugin and nowhere else in the app.
+  // The slot a plugin fills with its own controls, such as signing in, drawn in its dialog below its settings.
   panel?: { slot: string; props?: object };
 }
 
