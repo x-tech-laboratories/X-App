@@ -13,8 +13,7 @@ import { Age } from "./time.tsx";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-// How a job ended, or that it still runs. One a person stopped ends stopped, and one newer work made stale, such as a newer
-// version of what it works on, ends superseded: neither failed, so both are grey, and only a failure's error is red.
+// A job a person stopped ends stopped, and one newer work made stale ends superseded: neither failed, so both are grey.
 export type JobState = "running" | "succeeded" | "failed" | "stopped" | "superseded";
 
 export interface JobSummary {
