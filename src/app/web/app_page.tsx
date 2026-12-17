@@ -346,7 +346,11 @@ function AppPluginsPage(props: PluginsPageProps<any>) {
     ? { file: (bytes: Uint8Array, name: string) => installs.add_plugin_file!(name, base64_of(bytes)), url: (url: string) => installs.add_plugin_from_url!(url) }
     : undefined);
   const on_remove = props.on_remove ?? (installs?.remove_added_plugin ? (status: { manifest: { id: string } }) => installs.remove_added_plugin!(status.manifest.id) : undefined);
-  return <PluginsPage {...props} {...(on_add ? { on_add } : {})} {...(on_remove ? { on_remove } : {})} />;
+  // A plugin's own controls take the app's settings, as a settings section's do, unless the app gives their props.
+  const settings = use_settings();
+  const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
+  const panel = props.panel && { ...props.panel, props: props.panel.props ?? { settings: settings.data ?? {}, set_setting } };
+  return <PluginsPage {...props} {...(on_add ? { on_add } : {})} {...(on_remove ? { on_remove } : {})} {...(panel ? { panel } : {})} />;
 }
 
 // ── Start ────────────────────────────────────────────────────────────────────

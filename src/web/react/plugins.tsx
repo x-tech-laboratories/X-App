@@ -139,6 +139,9 @@ export interface PluginsPageProps<Api extends PluginApi> {
   tools?: ReactNode;
   // Adds a plugin from a picked zip or a web address; given, Add plugin… opens a dialog offering what is given.
   on_add?: { file?: (bytes: Uint8Array, name: string) => Promise<unknown>; url?: (url: string) => Promise<unknown> };
+  // The slot a plugin fills with its own controls, such as signing in or importing, drawn in its dialog below its
+  // settings with these props, so those controls live in the plugin and nowhere else in the app.
+  panel?: { slot: string; props?: object };
 }
 
 // Picks a plugin's zip or takes its web address, showing why adding failed.
@@ -187,7 +190,7 @@ function AddPluginDialog({ on_add, on_close }: { on_add: NonNullable<PluginsPage
 
 // Every plugin the app has in one table, searchable and grouped by kind, each with its kind, where it came from, its
 // version and state and an on switch; a plugin opens in a dialog with its description, settings and Remove.
-export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_add }: PluginsPageProps<Api>) {
+export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_add, panel }: PluginsPageProps<Api>) {
   const statuses = use_plugins(host);
   const [open_id, set_open_id] = useState<string | null>(null);
   const [adding, set_adding] = useState(false);
@@ -261,6 +264,7 @@ export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_
               ))}
             </SettingsGroup>
           )}
+          {panel && <PluginSlot host={host as never} name={panel.slot as never} plugin_id={open.manifest.id} props={(panel.props ?? {}) as never} />}
         </Dialog>
       )}
     </>
