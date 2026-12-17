@@ -13,8 +13,7 @@ import type { ViteUserConfig } from "vitest/config";
 const ratchet_step = 2;
 const ratchet_margin = 1;
 
-// The floor autoUpdate writes: raised only once a run beats it by two points, to one below the run's whole percent, so
-// coverage that shifts a few tenths between runs never changes the floor.
+// The floor autoUpdate writes: raised only once a run beats it by two points, to one below the run's whole percent.
 export function coverage_ratchet(reached: number, floor: number): number {
   if (reached - floor < ratchet_step) return floor;
   return Math.max(floor, Math.floor(reached) - ratchet_margin);
