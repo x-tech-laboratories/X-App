@@ -21,7 +21,7 @@ describe("folder plugins on the page", () => {
       "broken/web.js": "export const nothing = 1;",
     };
     const page_host = host();
-    const added = await add_folder_plugins(page_host, { plugin_base: "x-app-plugins://local/", read_plugin_file: (path) => files[path] ?? "" });
+    const added = await add_folder_plugins(page_host, { plugin_base: "x-app-plugins://local/", read_plugin_file: async (path) => files[path] ?? "" });
     expect(added).toBe(1);
     expect(page_host.list().map((status) => [status.manifest.id, status.source])).toEqual([["x-sample.extra", "added"]]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("exports no plugin"));
@@ -29,6 +29,6 @@ describe("folder plugins on the page", () => {
 
   it("carries on without the folder when its index cannot be read", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    expect(await add_folder_plugins(host(), { plugin_base: "x-app-plugins://local/", read_plugin_file: () => "" })).toBe(0);
+    expect(await add_folder_plugins(host(), { plugin_base: "x-app-plugins://local/", read_plugin_file: async () => "" })).toBe(0);
   });
 });
