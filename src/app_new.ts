@@ -363,7 +363,6 @@ export default mergeConfig(
     test: {
       coverage: {
         thresholds: {
-          autoUpdate: (new_threshold) => Math.floor(new_threshold),
           lines: 0,
           statements: 0,
           functions: 0,
