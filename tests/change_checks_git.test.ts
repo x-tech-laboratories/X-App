@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { create_check_registry } from "../src/change_checks.ts";
-import { default_checks, format_results, options_from_manifest, run_check_command } from "../src/change_checks_cli.ts";
-import { audit_folder, installed_licence, read_advisories, read_change, run_lint, read_changed_files, read_commits, repository_of_remote } from "../src/change_checks_git.ts";
+import { default_checks, format_results, options_from_manifest, run_check_command, title_of_event } from "../src/change_checks_cli.ts";
+import { read_released_migrations, audit_folder, installed_licence, read_advisories, read_change, run_lint, read_changed_files, read_commits, repository_of_remote } from "../src/change_checks_git.ts";
 
 // A repository with one commit holding a.ts, a package.json and a vitest config.
 function make_repository(): { folder: string; base: string; git: (...args: string[]) => string } {
   const folder = mkdtempSync(join(tmpdir(), "x-libs-change-checks-"));
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Example User", "-c", "user.email=user@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: folder, encoding: "utf8" }).trim();
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Example User", "-c", "user.email=user@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { cwd: folder, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
   writeFileSync(join(folder, "a.ts"), "const a = 1;\nconst b = 2;\n");
   writeFileSync(join(folder, "package.json"), JSON.stringify({ dependencies: {} }));
@@ -183,6 +183,28 @@ exit 1
 // The command
 // ============================================================================
 
+describe("released migrations", () => {
+  it("lists the migrations of the last release tag before the base, and names a renamed file's old path", async () => {
+    const { folder, base, git } = make_repository();
+    expect(await read_released_migrations(folder, base)).toBeNull();
+    const migration = "src/shared/notes/migrations/20260101_start/migration.sql";
+    mkdirSync(join(folder, "src/shared/notes/migrations/20260101_start"), { recursive: true });
+    writeFileSync(join(folder, migration), "CREATE TABLE notes (id);\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feat: notes");
+    git("tag", "v1.0.0");
+    writeFileSync(join(folder, "later.sql"), "x\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feat: later");
+    expect(await read_released_migrations(folder, "HEAD")).toEqual({ tag: "v1.0.0", paths: [migration] });
+
+    const tagged = git("rev-parse", "HEAD");
+    git("mv", "a.ts", "b.ts");
+    git("commit", "-q", "-m", "refactor: rename a");
+    expect((await read_changed_files(folder, tagged)).map(({ path, status, from }) => ({ path, status, from }))).toEqual([{ path: "b.ts", status: "renamed", from: "a.ts" }]);
+  });
+});
+
 describe("x-app-check", () => {
   async function run(args: string[], folder: string, env: Record<string, string> = {}) {
     const out = capture();
@@ -202,6 +224,21 @@ describe("x-app-check", () => {
     expect(result.out).toContain("✗ leftovers: failed\n    b.ts:1 logs to the console\n");
     expect(result.out).toContain("✓ commits: passed");
     expect(result.out.split("\n").filter((line) => /^\S /.test(line)).length).toBe(default_checks.length);
+  });
+
+  it("reads the pull request's title from --title or the GitHub event", async () => {
+    const { folder, base, git } = make_repository();
+    writeFileSync(join(folder, "b.ts"), "const b = 1;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feat: b\n\nAssisted-by: Claude Code");
+    const event = join(folder, "..", `event-${Date.now()}.json`);
+    writeFileSync(event, JSON.stringify({ pull_request: { title: "Add b" } }));
+    expect(title_of_event(event)).toBe("Add b");
+    expect(title_of_event(undefined)).toBeUndefined();
+
+    expect((await run(["--base", base, "title"], folder, { GITHUB_EVENT_PATH: event })).out).toContain('✗ title: failed\n    "Add b" is not a Conventional Commit');
+    expect((await run(["--base", base, "--title", "feat: b", "title"], folder, { GITHUB_EVENT_PATH: event })).code).toBe(0);
+    expect((await run(["--base", base, "title"], folder)).out).toContain("- title: skipped");
   });
 
   it("prints one JSON object with --json", async () => {

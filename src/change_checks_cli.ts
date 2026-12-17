@@ -5,7 +5,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -16,7 +16,7 @@ import { read_change, run_lint, run_tree } from "./change_checks_git.ts";
 // ── Options ──────────────────────────────────────────────────────────────────
 
 // The checks run when none are named.
-export const default_checks = ["commits", "secrets", "leftovers", "comments", "coverage", "x-app", "dependencies", "advisories", "lint", "tree"];
+export const default_checks = ["commits", "secrets", "leftovers", "comments", "coverage", "x-app", "dependencies", "advisories", "lint", "tree", "migrations", "tests", "title"];
 
 export interface CheckCommandContext {
   cwd: string;
@@ -32,11 +32,11 @@ export interface CheckCommandContext {
 }
 
 function usage(command_name: string, defaults: readonly string[], names: string[]): string {
-  return `Usage: ${command_name} [--base <ref>] [--repository <owner/name>] [--working-tree] [--json] [--write-baseline] [check...]
+  return `Usage: ${command_name} [--base <ref>] [--repository <owner/name>] [--title <text>] [--working-tree] [--json] [--write-baseline] [check...]
 
 Runs the change checks on what changed since the base (the branch point from origin/main unless given) and fails
 when any check fails, printing each check's findings, or with --json one JSON object of the base, the repository and
-each check's gate, outcome and findings. --write-baseline writes the lint warnings and tree findings found
+each check's gate, outcome and findings. The pull request's title is --title, or read from the GitHub event a CI job runs on. --write-baseline writes the lint warnings and tree findings found
 now to config/conformance-baseline.json and runs nothing else. With no checks named it runs: ${defaults.join(", ")}.
 Checks: ${names.join(", ")}.
 Settings come from the "x-app-check" key of package.json as it was at the base, so a change cannot loosen its own checks.`;
@@ -57,6 +57,17 @@ export function options_from_manifest(text: string | null): Partial<ChangeCheckO
     if (is_list(settings[key])) options[key] = settings[key];
   }
   return options;
+}
+
+// The pull request's title in a GitHub event payload, or undefined where the file is missing or holds no pull request.
+export function title_of_event(path: string | undefined): string | undefined {
+  if (!path || !existsSync(path)) return undefined;
+  try {
+    const title = (JSON.parse(readFileSync(path, "utf8")) as { pull_request?: { title?: unknown } }).pull_request?.title;
+    return typeof title === "string" ? title : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // ── Output ───────────────────────────────────────────────────────────────────
@@ -83,7 +94,7 @@ export async function run_check_command(args: string[], context: CheckCommandCon
   const help = () => usage(command_name, defaults, registry.names());
   let parsed;
   try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { base: { type: "string" }, repository: { type: "string" }, "working-tree": { type: "boolean" }, json: { type: "boolean" }, "write-baseline": { type: "boolean" }, help: { type: "boolean", short: "h" } } });
+    parsed = parseArgs({ args, allowPositionals: true, options: { base: { type: "string" }, repository: { type: "string" }, title: { type: "string" }, "working-tree": { type: "boolean" }, json: { type: "boolean" }, "write-baseline": { type: "boolean" }, help: { type: "boolean", short: "h" } } });
   } catch (error) {
     context.err.write(`${command_name}: ${error instanceof Error ? error.message : String(error)}\n\n${help()}\n`);
     return 2;
@@ -116,6 +127,8 @@ export async function run_check_command(args: string[], context: CheckCommandCon
     const base = values.base ?? (await git(["merge-base", "origin/main", "HEAD"], context.cwd));
     const repository = values.repository ?? context.env.GITHUB_REPOSITORY;
     const change = await read_change(context.cwd, base, { working_tree: values["working-tree"] ?? false, ...(repository ? { repository } : {}) });
+    const title = values.title ?? title_of_event(context.env.GITHUB_EVENT_PATH);
+    if (title !== undefined) change.title = title;
     const manifest_options = options_from_manifest(change.package_json.before ?? change.package_json.after);
     const results = await registry.run(positionals.length ? positionals : defaults, change, { ...manifest_options, ...context.options });
     context.out.write(values.json ? `${JSON.stringify({ base: change.base, repository: change.repository, results })}\n` : `${format_results(results)}\n`);
