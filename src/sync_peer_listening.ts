@@ -26,6 +26,9 @@ export interface PeerListeningOptions {
   // The JSON file, such as "<profile>/sync-listening.json".
   file: string;
   default_port: number;
+  // A port the system set, such as a NixOS module's syncPort through <PREFIX>_PEER_PORT: the node always listens on it,
+  // a port saved in the file is ignored, and the page cannot pick another.
+  fixed_port?: number;
   // Where the node's key is kept, "sync-peer-key" beside the setting's file unless set.
   key_file?: string;
   // A test hands in its own; the real ones unless set.
@@ -50,13 +53,15 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
   let error = "";
 
   // A missing or damaged file reads as on, on the default port; only a saved "off" keeps the port closed.
+  // A port the system set wins over the saved one.
   function read_saved(): SavedListening {
+    const fixed = options.fixed_port;
     try {
       const saved = existsSync(options.file) ? (JSON.parse(readFileSync(options.file, "utf8")) as Partial<SavedListening>) : {};
       const port = Number.isInteger(saved.port) && saved.port! > 0 && saved.port! < 65536 ? saved.port! : options.default_port;
-      return { on: saved.on !== false, port };
+      return { on: saved.on !== false, port: fixed ?? port };
     } catch {
-      return { on: true, port: options.default_port };
+      return { on: true, port: fixed ?? options.default_port };
     }
   }
 
@@ -106,12 +111,14 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
 
   function get_peer_listening(): PeerListening {
     const saved = read_saved();
-    return { ...saved, addresses: addresses(), peer_id: node?.peer_id ?? "", error };
+    return { ...saved, port_fixed: options.fixed_port !== undefined, addresses: addresses(), peer_id: node?.peer_id ?? "", error };
   }
 
   const methods: PeerListeningMethods = {
     get_peer_listening,
     set_peer_listening: async (on, port) => {
+      const fixed = options.fixed_port;
+      if (fixed !== undefined && port !== undefined && port !== fixed) throw new Error(`the port is set by the system to ${fixed}`);
       const next: SavedListening = { on, port: port ?? read_saved().port };
       // Below 1024 a port needs root, so only the registered and dynamic ports may be picked; the default sits in sync_port_range.
       if (!Number.isInteger(next.port) || next.port < 1024 || next.port > 65535) throw new Error("the port must be a whole number from 1024 to 65535");

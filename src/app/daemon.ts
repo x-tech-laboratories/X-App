@@ -46,6 +46,8 @@ export interface DaemonOptions {
   unused_check_ms?: number;
   // The port other devices reach this computer's sync on once it lets them connect; the app's own unless set.
   default_peer_port?: number;
+  // A port the system set, such as a NixOS option through <PREFIX>_PEER_PORT, which wins over one saved in Settings.
+  fixed_peer_port?: number;
   // The app's own work beside its calls, started once the daemon answers and stopped before sync and the database.
   services?: StartServices;
   // Where the declarations this computer's configuration makes are read from; /etc/<id>/declared.json unless set.
@@ -91,7 +93,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 
   // This computer's libp2p node, which carries sync with other devices; it listens on the port unless the user turned
   // "Let other devices connect" off.
-  const listening = keep_listening_for_peers({ peer: () => sync, app: app.id, file: join(profile, "sync-listening.json"), default_port: options.default_peer_port ?? app.ports.peer });
+  const listening = keep_listening_for_peers({ peer: () => sync, app: app.id, file: join(profile, "sync-listening.json"), default_port: options.fixed_peer_port ?? options.default_peer_port ?? app.ports.peer, ...(options.fixed_peer_port !== undefined ? { fixed_port: options.fixed_peer_port } : {}) });
 
   // The app's synced files, such as covers, kept beside the database.
   const files = app.synced_files ? folder_file_store(join(profile, app.synced_files.folder)) : null;
@@ -352,7 +354,7 @@ export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env,
   }
   // A run on another database has a socket of its own.
   const socket_path = env[`${app.env_prefix}_SOCKET`] || daemon_socket_path({ app: app.id, data_file: database_path });
-  // The sync port until the user picks another in Settings, such as one a NixOS module opened in the firewall.
+  // The sync port the system set, such as the one a NixOS module opened in the firewall; Settings cannot change it.
   const peer_port_text = env[`${app.env_prefix}_PEER_PORT`];
   const peer_port = peer_port_text ? Number(peer_port_text) : undefined;
   if (peer_port !== undefined && !(Number.isInteger(peer_port) && peer_port > 0 && peer_port < 65536)) {
@@ -361,7 +363,7 @@ export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env,
   }
 
   try {
-    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(peer_port !== undefined ? { default_peer_port: peer_port } : {}), ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
+    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(peer_port !== undefined ? { fixed_peer_port: peer_port } : {}), ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
     // Another daemon on this database got there first, which is all that was asked for.
     if (!daemon) process.exit(0);
     console.log(`${app.id} daemon on ${socket_path}, using ${database_path}`);

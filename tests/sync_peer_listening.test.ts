@@ -8,7 +8,7 @@ import type { DaemonNodeOptions } from "../src/peer_node.ts";
 import type { SyncPeer } from "../src/sync_peer.ts";
 import { keep_listening_for_peers } from "../src/sync_peer_listening.ts";
 
-function setup(listen_fails = false) {
+function setup(listen_fails = false, fixed_port?: number) {
   const file = join(mkdtempSync(join(tmpdir(), "x-libs-listening-")), "profile", "sync-listening.json");
   const stopped = vi.fn(async () => {});
   const start_node = vi.fn(async ({ port }: DaemonNodeOptions) => {
@@ -25,7 +25,7 @@ function setup(listen_fails = false) {
   const peer = { device: "ME", found_peer, lost_peer } as unknown as SyncPeer;
   const published: unknown[] = [];
   const bonjour = () => ({ publish: vi.fn((service: unknown) => (published.push(service), {}) as never), destroy: vi.fn() });
-  const control = keep_listening_for_peers({ peer: () => peer, app: "x-test", file, default_port: 3920, start_node, bonjour });
+  const control = keep_listening_for_peers({ peer: () => peer, app: "x-test", file, default_port: 3920, start_node, bonjour, ...(fixed_port !== undefined ? { fixed_port } : {}) });
   return { file, control, start_node, stopped, found_peer, lost_peer, published };
 }
 
@@ -45,12 +45,26 @@ describe("keep_listening_for_peers", () => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify({ on: false, port: 3920 }));
     await control.start();
-    expect(control.methods.get_peer_listening()).toEqual({ on: false, port: 3920, addresses: [], peer_id: "12D3KooWTest", error: "" });
+    expect(control.methods.get_peer_listening()).toEqual({ on: false, port: 3920, port_fixed: false, addresses: [], peer_id: "12D3KooWTest", error: "" });
     expect(start_node).toHaveBeenCalledWith(expect.objectContaining({ port: null }));
     start_node.mock.calls[0]![0].on_found!(["/ip4/192.168.1.7/tcp/3920/p2p/12D3KooWOther"]);
     expect(found_peer).toHaveBeenCalledWith(["/ip4/192.168.1.7/tcp/3920/p2p/12D3KooWOther"]);
     start_node.mock.calls[0]![0].on_lost!("12D3KooWPhone");
     expect(lost_peer).toHaveBeenCalledWith("12D3KooWPhone");
+  });
+
+  it("listens on a port the system set over a saved one, says so, and refuses another while still turning off", async () => {
+    const { file, control, start_node } = setup(false, 23920);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ on: true, port: 3920 }));
+    await control.start();
+    expect(start_node).toHaveBeenLastCalledWith(expect.objectContaining({ port: 23920 }));
+    expect(control.methods.get_peer_listening()).toMatchObject({ on: true, port: 23920, port_fixed: true });
+    await expect(control.methods.set_peer_listening(true, 4000)).rejects.toThrow("the port is set by the system to 23920");
+    await control.methods.set_peer_listening(true, 23920);
+    expect((await control.methods.set_peer_listening(false)).on).toBe(false);
+    expect(control.methods.get_peer_listening()).toMatchObject({ on: false, port: 23920, port_fixed: true });
+    await control.stop();
   });
 
   it("moves the port and stops listening when turned off, keeping the choice", async () => {

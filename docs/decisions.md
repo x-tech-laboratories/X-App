@@ -567,3 +567,12 @@ answers the previous wire version beside a new one until the next breaking relea
 protocol name, `/x-app/<app>/sync/<version>`), keeps refusing a peer on an older migration step, and fixes its own
 dependency problems itself. The details are in [The sync contract](connecting.md#the-sync-contract); the Application
 Standard says the same for every app. The user's choice, 2026-12-17.
+
+## A sync port the system sets is the one the app uses
+
+A desktop app's NixOS host opened the app's new sync port in the firewall, while the app kept listening on the port
+its older version had saved in Settings, so no other device could reach it. Nothing tied the two together: X-App's
+module only covered the headless daemon, and `<PREFIX>_PEER_PORT` was a default a saved port overrode. Now a port the
+system sets (`<PREFIX>_PEER_PORT`, or a headless daemon's `sync_port`) always wins, Settings shows it as set by the
+system and cannot change it, and the NixOS module gains `programs.<app>` for the desktop app, whose `syncPort` sets the
+variable through a wrapper and whose `openFirewall` opens that same port. The user's choice, 2026-12-17.

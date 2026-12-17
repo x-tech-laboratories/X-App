@@ -324,6 +324,14 @@ test("turns letting other devices connect on, shows where they reach it, moves t
   expect(calls).toEqual([[true, 23928], [true, 80]]);
 });
 
+test("shows a port the system set without letting it be changed", async () => {
+  const listening = { get_peer_listening: async () => ({ on: true, port: 23928, port_fixed: true, addresses: [], peer_id: "", error: "" }), set_peer_listening: async () => ({ on: true, port: 23928, port_fixed: true, addresses: [], peer_id: "", error: "" }) };
+  render(<PeerListeningSettings listening={listening} />);
+
+  await screen.findByText("Other devices connect on TCP and UDP 23928. Set by the system, such as this computer's NixOS configuration, which also opens it in the firewall.");
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).disabled).toBe(true);
+});
+
 test("says which of a device's addresses reached it, or that none did", () => {
   const server: PeerStatus = { ...desktop, name: "Home server", address_list: ["192.168.1.10", "home.example.org"], reached: { address: "/ip4/192.168.1.10/tcp/23928/p2p/12D3KooWServ", rank: 0 } };
   expect(reached_detail(server, [server])).toBe("192.168.1.10:23928 · 1st address");

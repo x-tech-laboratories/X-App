@@ -583,14 +583,16 @@ export function PeerListeningSettings({ listening }: { listening: PeerListeningC
   if (!state) return null;
   const hint = "Lets your other devices reach this one directly, so they sync without a server between them. Its addresses are below.";
   // A firewall that drops connections from the network is the usual reason a phone finds this computer yet cannot link.
-  const port_hint = `Other devices connect on TCP and UDP ${state.port}; a firewall on this computer must let both in. Pick a port from ${sync_port_range.lowest} to ${sync_port_range.highest}.`;
+  const port_hint = state.port_fixed
+    ? `Other devices connect on TCP and UDP ${state.port}. Set by the system, such as this computer's NixOS configuration, which also opens it in the firewall.`
+    : `Other devices connect on TCP and UDP ${state.port}; a firewall on this computer must let both in. Pick a port from ${sync_port_range.lowest} to ${sync_port_range.highest}.`;
   return (
     <>
       <SettingRow label="Let other devices connect" hint={state.error ? `The port could not be opened: ${state.error}` : hint} as_label>
         <Switch label="Let other devices connect" checked={state.on} on_change={(on) => change(on)} />
       </SettingRow>
       <SettingRow label="Port" hint={port_hint} as_label>
-        <input type="number" min={1024} max={65535} value={port} onChange={(event) => set_port(event.currentTarget.value)} onBlur={() => state.on && Number(port) !== state.port && void change(true)} />
+        <input type="number" min={1024} max={65535} value={port} disabled={state.port_fixed === true} onChange={(event) => set_port(event.currentTarget.value)} onBlur={() => state.on && Number(port) !== state.port && void change(true)} />
       </SettingRow>
     </>
   );

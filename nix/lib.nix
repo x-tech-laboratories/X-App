@@ -81,7 +81,8 @@ let
     nixpkgs: system: extra_options: tools:
     let
       android_pkgs = android_packages nixpkgs system;
-      android_sdk = (android_pkgs.androidenv.composeAndroidPackages (android_sdk_options // extra_options)).androidsdk;
+      android_sdk =
+        (android_pkgs.androidenv.composeAndroidPackages (android_sdk_options // extra_options)).androidsdk;
     in
     android_pkgs.mkShell {
       packages = [
@@ -134,7 +135,10 @@ in
       env.ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
 
       # npm's own node-gyp builds the native modules, which needs Python.
-      nativeBuildInputs = [ pkgs.makeWrapper ] ++ lib.optional ((app.native_modules or [ ]) != [ ]) pkgs.python3;
+      nativeBuildInputs = [
+        pkgs.makeWrapper
+      ]
+      ++ lib.optional ((app.native_modules or [ ]) != [ ]) pkgs.python3;
 
       installPhase = ''
         runHook preInstall
@@ -223,7 +227,9 @@ in
           --add-flags $out/lib/${app.name}-desktop \
           --unset ELECTRON_RUN_AS_NODE \
           --set ${app.env_prefix}_LAUNCHER ${app.name}-desktop${
-            lib.optionalString (app ? desktop_path) " --prefix PATH : ${lib.makeBinPath (app.desktop_path pkgs)}"
+            lib.optionalString (
+              app ? desktop_path
+            ) " --prefix PATH : ${lib.makeBinPath (app.desktop_path pkgs)}"
           }
 
         runHook postInstall
@@ -292,6 +298,24 @@ in
 
       state_name = app.state_name or app.name;
       state_directory = "/var/lib/${state_name}";
+
+      # The desktop app, for programs.<name>: the flake's own desktop package, its sync port set by the system when
+      # syncPort is, so the port opened in the firewall is the one the app listens on and Settings cannot change it.
+      has_desktop = app.desktop or true;
+      desktop_cfg = config.programs.${app.name};
+      desktop_package =
+        if desktop_cfg.syncPort == null then
+          desktop_cfg.package
+        else
+          pkgs.symlinkJoin {
+            name = "${desktop_cfg.package.name}-sync-port-${toString desktop_cfg.syncPort}";
+            paths = [ desktop_cfg.package ];
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            postBuild = ''
+              wrapProgram $out/bin/${app.name}-desktop --set ${app.env_prefix}_PEER_PORT ${toString desktop_cfg.syncPort}
+            '';
+            meta = desktop_cfg.package.meta or { };
+          };
 
       config_file = (pkgs.formats.json { }).generate "${app.name}.json" (
         {
@@ -448,94 +472,137 @@ in
         };
       };
 
-      config = mkIf cfg.enable {
-        assertions = [
-          {
-            assertion =
-              cfg.oidc.issuer == null || (cfg.oidc.clientSecretFile != null && cfg.oidc.redirectUrl != null);
-            message = "services.${app.name}.oidc.issuer is set, so oidc.clientSecretFile and oidc.redirectUrl must be too.";
-          }
-          {
-            assertion = cfg.oidc.passwordSignIn || cfg.oidc.issuer != null;
-            message = "services.${app.name}.oidc.passwordSignIn is off, so oidc.issuer must be set, or no one could sign in.";
-          }
-        ];
+      options.programs.${app.name} = lib.optionalAttrs has_desktop {
+        enable = mkEnableOption "${app.display_name} as a desktop app with its own copy of the data";
 
-        systemd.services.${app.name} = {
-          description = app.display_name;
-          wantedBy = [ "multi-user.target" ];
-          after = [ "network.target" ];
-
-          environment = {
-            "${app.env_prefix}_CONFIG" = toString config_file;
-            "${app.env_prefix}_HOST" = cfg.host;
-            "${app.env_prefix}_PORT" = toString cfg.port;
-          }
-          // lib.optionalAttrs (cfg.syncPort != null) { "${app.env_prefix}_PEER_PORT" = toString cfg.syncPort; }
-          // lib.optionalAttrs (cfg.adminsFile != null) { "${app.env_prefix}_PASSWORD_HASH_FILE" = "%d/admins"; }
-          // lib.optionalAttrs (cfg.oidc.issuer != null) {
-            "${app.env_prefix}_OIDC_ISSUER" = cfg.oidc.issuer;
-            "${app.env_prefix}_OIDC_CLIENT_ID" = cfg.oidc.clientId;
-            "${app.env_prefix}_OIDC_CLIENT_SECRET_FILE" = "%d/oidc-client-secret";
-            "${app.env_prefix}_OIDC_REDIRECT_URL" = cfg.oidc.redirectUrl;
-            "${app.env_prefix}_OIDC_LABEL" = cfg.oidc.label;
-            "${app.env_prefix}_OIDC_USERNAME_CLAIM" = cfg.oidc.usernameClaim;
-            "${app.env_prefix}_PASSWORD_SIGN_IN" = if cfg.oidc.passwordSignIn then "on" else "off";
-            # Node trusts only its own bundled roots, so a provider signed by a private CA fails without the system's bundle
-            NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
-          };
-
-          serviceConfig = {
-            ExecStart = lib.getExe cfg.package;
-            DynamicUser = cfg.user == null;
-            StateDirectory = state_name;
-            StateDirectoryMode = "0700";
-            LoadCredential =
-              lib.optional (cfg.adminsFile != null) "admins:${cfg.adminsFile}"
-              ++ lib.optional (
-                cfg.oidc.issuer != null && cfg.oidc.clientSecretFile != null
-              ) "oidc-client-secret:${cfg.oidc.clientSecretFile}";
-            Restart = "on-failure";
-            RestartSec = "5s";
-            UMask = "0077";
-          }
-          // lib.optionalAttrs (cfg.user != null) {
-            User = cfg.user;
-            Group = cfg.user;
-          }
-          // lib.optionalAttrs cfg.sandbox (
-            {
-              CapabilityBoundingSet = "";
-              LockPersonality = true;
-              NoNewPrivileges = true;
-              PrivateDevices = true;
-              ProtectClock = true;
-              ProtectControlGroups = true;
-              ProtectHome = true;
-              ProtectHostname = true;
-              ProtectKernelLogs = true;
-              ProtectKernelModules = true;
-              ProtectKernelTunables = true;
-              ProtectSystem = "strict";
-              # AF_NETLINK lets os.networkInterfaces() list the host's addresses, which mDNS peer discovery reads.
-              RestrictAddressFamilies = [
-                "AF_INET"
-                "AF_INET6"
-                "AF_NETLINK"
-                "AF_UNIX"
-              ];
-              RestrictNamespaces = true;
-              RestrictRealtime = true;
-              SystemCallArchitectures = "native";
-              SystemCallFilter = [ "@system-service" ];
-            }
-            // lib.optionalAttrs (cfg.dataDir != state_directory) { ReadWritePaths = [ cfg.dataDir ]; }
-          );
+        package = mkOption {
+          type = types.package;
+          default = self.packages.${pkgs.stdenv.hostPlatform.system}.desktop;
+          defaultText = literalExpression "${app.name}-desktop (from flake)";
+          description = "The ${app.display_name} desktop package to use.";
         };
 
-        networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall ([ cfg.port ] ++ lib.optional (cfg.syncPort != null) cfg.syncPort);
-        networking.firewall.allowedUDPPorts = mkIf (cfg.openFirewall && cfg.syncPort != null) [ cfg.syncPort ];
+        syncPort = mkOption {
+          type = types.nullOr types.port;
+          default = app.sync_port or null;
+          example = 23928;
+          description = "Port the desktop app's sync listens on for your other devices, TCP for computers and UDP for phones, set through ${app.env_prefix}_PEER_PORT. It wins over a port saved in the app's Settings, which then shows it and cannot change it. The app's own sync port unless set; null leaves the port to Settings.";
+        };
+
+        openFirewall = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Open the sync port in the firewall on TCP and UDP, and mDNS (UDP 5353) so the app's other devices find this one.";
+        };
       };
+
+      config = lib.mkMerge [
+        (mkIf (has_desktop && desktop_cfg.enable) {
+          environment.systemPackages = [ desktop_package ];
+          networking.firewall.allowedTCPPorts = mkIf (
+            desktop_cfg.openFirewall && desktop_cfg.syncPort != null
+          ) [ desktop_cfg.syncPort ];
+          networking.firewall.allowedUDPPorts = mkIf desktop_cfg.openFirewall (
+            [ 5353 ] ++ lib.optional (desktop_cfg.syncPort != null) desktop_cfg.syncPort
+          );
+        })
+        (mkIf cfg.enable {
+          assertions = [
+            {
+              assertion =
+                cfg.oidc.issuer == null || (cfg.oidc.clientSecretFile != null && cfg.oidc.redirectUrl != null);
+              message = "services.${app.name}.oidc.issuer is set, so oidc.clientSecretFile and oidc.redirectUrl must be too.";
+            }
+            {
+              assertion = cfg.oidc.passwordSignIn || cfg.oidc.issuer != null;
+              message = "services.${app.name}.oidc.passwordSignIn is off, so oidc.issuer must be set, or no one could sign in.";
+            }
+          ];
+
+          systemd.services.${app.name} = {
+            description = app.display_name;
+            wantedBy = [ "multi-user.target" ];
+            after = [ "network.target" ];
+
+            environment = {
+              "${app.env_prefix}_CONFIG" = toString config_file;
+              "${app.env_prefix}_HOST" = cfg.host;
+              "${app.env_prefix}_PORT" = toString cfg.port;
+            }
+            // lib.optionalAttrs (cfg.syncPort != null) {
+              "${app.env_prefix}_PEER_PORT" = toString cfg.syncPort;
+            }
+            // lib.optionalAttrs (cfg.adminsFile != null) {
+              "${app.env_prefix}_PASSWORD_HASH_FILE" = "%d/admins";
+            }
+            // lib.optionalAttrs (cfg.oidc.issuer != null) {
+              "${app.env_prefix}_OIDC_ISSUER" = cfg.oidc.issuer;
+              "${app.env_prefix}_OIDC_CLIENT_ID" = cfg.oidc.clientId;
+              "${app.env_prefix}_OIDC_CLIENT_SECRET_FILE" = "%d/oidc-client-secret";
+              "${app.env_prefix}_OIDC_REDIRECT_URL" = cfg.oidc.redirectUrl;
+              "${app.env_prefix}_OIDC_LABEL" = cfg.oidc.label;
+              "${app.env_prefix}_OIDC_USERNAME_CLAIM" = cfg.oidc.usernameClaim;
+              "${app.env_prefix}_PASSWORD_SIGN_IN" = if cfg.oidc.passwordSignIn then "on" else "off";
+              # Node trusts only its own bundled roots, so a provider signed by a private CA fails without the system's bundle
+              NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+            };
+
+            serviceConfig = {
+              ExecStart = lib.getExe cfg.package;
+              DynamicUser = cfg.user == null;
+              StateDirectory = state_name;
+              StateDirectoryMode = "0700";
+              LoadCredential =
+                lib.optional (cfg.adminsFile != null) "admins:${cfg.adminsFile}"
+                ++ lib.optional (
+                  cfg.oidc.issuer != null && cfg.oidc.clientSecretFile != null
+                ) "oidc-client-secret:${cfg.oidc.clientSecretFile}";
+              Restart = "on-failure";
+              RestartSec = "5s";
+              UMask = "0077";
+            }
+            // lib.optionalAttrs (cfg.user != null) {
+              User = cfg.user;
+              Group = cfg.user;
+            }
+            // lib.optionalAttrs cfg.sandbox (
+              {
+                CapabilityBoundingSet = "";
+                LockPersonality = true;
+                NoNewPrivileges = true;
+                PrivateDevices = true;
+                ProtectClock = true;
+                ProtectControlGroups = true;
+                ProtectHome = true;
+                ProtectHostname = true;
+                ProtectKernelLogs = true;
+                ProtectKernelModules = true;
+                ProtectKernelTunables = true;
+                ProtectSystem = "strict";
+                # AF_NETLINK lets os.networkInterfaces() list the host's addresses, which mDNS peer discovery reads.
+                RestrictAddressFamilies = [
+                  "AF_INET"
+                  "AF_INET6"
+                  "AF_NETLINK"
+                  "AF_UNIX"
+                ];
+                RestrictNamespaces = true;
+                RestrictRealtime = true;
+                SystemCallArchitectures = "native";
+                SystemCallFilter = [ "@system-service" ];
+              }
+              // lib.optionalAttrs (cfg.dataDir != state_directory) { ReadWritePaths = [ cfg.dataDir ]; }
+            );
+          };
+
+          networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall (
+            [ cfg.port ] ++ lib.optional (cfg.syncPort != null) cfg.syncPort
+          );
+          networking.firewall.allowedUDPPorts = mkIf (cfg.openFirewall && cfg.syncPort != null) [
+            cfg.syncPort
+          ];
+        })
+      ];
     };
 
   # ── Shells ─────────────────────────────────────────────────────────────────
@@ -581,7 +648,8 @@ in
         systemImageTypes = [ "google_apis" ];
         abiVersions = [ "x86_64" ];
       };
-      sdk = (android_pkgs.androidenv.composeAndroidPackages (android_sdk_options // sdk_options)).androidsdk;
+      sdk =
+        (android_pkgs.androidenv.composeAndroidPackages (android_sdk_options // sdk_options)).androidsdk;
       app_id = (builtins.fromJSON (builtins.readFile (app.src + "/capacitor.config.json"))).appId;
       emulator = android_pkgs.writeShellApplication {
         name = "${app.name}-emulator";
@@ -619,5 +687,8 @@ in
         '';
       };
     in
-    android_shell_with nixpkgs system sdk_options [ emulator install ];
+    android_shell_with nixpkgs system sdk_options [
+      emulator
+      install
+    ];
 }
