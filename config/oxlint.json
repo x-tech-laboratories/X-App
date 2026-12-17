@@ -176,7 +176,8 @@
     ],
     "x-app/no-insecure-tls": "error",
     "x-app/no-class-component": "warn",
-    "x-app/todo-issue": "warn"
+    "x-app/todo-issue": "warn",
+    "x-app/naming": "warn"
   },
   "overrides": [
     {
@@ -510,7 +511,9 @@
       ],
       "rules": {
         "x-app/sign-in-words": "warn",
-        "x-app/no-own-theme": "warn"
+        "x-app/no-own-theme": "warn",
+        "x-app/web-imports-types-only": "warn",
+        "x-app/no-literal-jsx-text": "warn"
       }
     },
     {
@@ -526,7 +529,8 @@
         "**/tests/**"
       ],
       "rules": {
-        "x-app/no-class-query": "warn"
+        "x-app/no-class-query": "warn",
+        "x-app/no-network-in-tests": "warn"
       }
     },
     {

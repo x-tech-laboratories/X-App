@@ -104,7 +104,7 @@ enforced, ➖ not yet.
 | `code/no-enum-namespace` | `erasableSyntaxOnly` | — | already a compile error | ✅ |
 | `code/relative-import-extension` | relative imports end in `.ts`/`.tsx` | L | `import/extensions` | ✅ |
 | `code/import-type` | type-only imports use `import type` | L | `typescript/consistent-type-imports` (and `verbatimModuleSyntax`) | ✅ |
-| `code/snake-case` | snake_case functions, variables, files; PascalCase types and components | L | `x-app/naming` plugin rule; file names in T | ➖ |
+| `code/snake-case` | snake_case functions, variables, files; PascalCase types and components | L | `x-app/naming` plugin rule; file names in T | ✅ plugin |
 | `code/no-default-export-widget` | widgets are named exports | L | `import/no-default-export` on `src/**/*.tsx`, config files exempt | ✅ |
 | `code/no-ui-classes` | components are functions | L | `x-app/no-class-component`: no class extending `Component`/`PureComponent` | ✅ plugin |
 | `code/esm-only` | no `"type": "commonjs"` | T | `package.json` | ✅ |
@@ -138,7 +138,7 @@ enforced, ➖ not yet.
 | `layout/scripts` | script names and commands | T | `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage`, `lint`, and `db:generate` where there is a Drizzle schema, each with the standard command | ✅ |
 | `layout/nix-matches-app` | — (one fact in two places) | T | `nix/app.nix`'s `port`, `sync_port`, `env_prefix`, `database_file` and `name` equal `define_app`'s; read by evaluating `app.ts` in the conformance suite, or by `nix eval` | ➖ |
 | `layout/shared-is-portable` | `src/shared` imports nothing from the DOM or `node:` | L | `no-restricted-imports` of `node:*` and `no-restricted-globals` of `window`/`document` under `src/shared` | ✅ |
-| `layout/page-bundle` | the page imports only types from stores | L | `x-app/web-imports-types-only`: under `src/web`, an import from `src/shared/**` other than the calls file is `import type` | ➖ |
+| `layout/page-bundle` | the page imports only types from stores | L | `x-app/web-imports-types-only`: under `src/web`, an import from a store, schema, migrations, `src/server` or Drizzle is `import type` | ✅ plugin |
 | `layout/no-shell-out` | a daemon never shells out when Node does the job | L | `no-restricted-imports` of `child_process` in `src/server|daemon|agent`, waived per file with a reason (X-Nix runs `nix`) | ✅ |
 
 ### Data, sync and security
@@ -193,7 +193,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `plugins/host` | the plugin host runs, a Plugins section, a README trust note | C, T | host started with the app's bundled plugins; T finds the trust note in the README | ➖ |
 | `notifications/kinds` | a Notifications section, or a README note | C, T | `define_app` declares notifications, or the README says why there are none | ➖ |
 | `platforms/targets` | web, desktop and Android, or the limit in the README | T | the desktop and Android files exist, or a waiver points at the README | ➖ |
-| `i18n/text` | all user text translatable | L | `x-app/no-literal-jsx-text` in `src/web`, a warning until X-App's message catalogue ships | ➖ |
+| `i18n/text` | all user text translatable | L | `x-app/no-literal-jsx-text` in `src/web`, a warning until X-App's message catalogue ships | ✅ plugin |
 
 ### Testing, CI, delivery and tracking
 
@@ -202,7 +202,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `tests/coverage-floor` | the floor only rises, nothing excluded | D, T | existing `coverage` check; T: `thresholds` with `autoUpdate`, `reporter: ['text']`, no `exclude` | ✅ diff (not run) |
 | `tests/jsdom-line` | a rendered test starts with the jsdom line | L | `x-app/jsdom-pragma` on `tests/**/*.test.tsx` | ✅ plugin |
 | `tests/query-by-role` | queries by role and text, never by class | L | `x-app/no-class-query`: `querySelector('.…')`, `getElementsByClassName`, `container.querySelector` in tests | ✅ plugin |
-| `tests/no-network` | tests use no network | L | `x-app/no-network-in-tests`: `fetch`/`http.request` to a host other than localhost (warning) | ➖ |
+| `tests/no-network` | tests use no network | L | `x-app/no-network-in-tests`: `fetch`/`http.request` to a host other than localhost (warning) | ✅ plugin |
 | `tests/follow-behaviour` | a change to behaviour changes a test | D | a change touching `src/` and no `tests/` file is a warning | ➖ |
 | `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ✅ |
 | `ci/dependabot` | weekly npm, `x-tech` and `npm` groups, cooldown exempt; auto-merge workflow | T | `.github/dependabot.yml` and `dependabot-auto-merge.yml` | ✅ |
@@ -248,8 +248,7 @@ Each step is one X-App pull request and one GitHub issue in X-App; apps pick it 
 3. **The `x-app` oxlint plugin.** `src/oxlint_plugin.ts` with `naming`, `todo-issue`, `no-class-component`,
    `web-imports-types-only`, `no-autoincrement`, `no-insecure-tls`, `sign-in-words`, `jsdom-pragma`, `no-class-query`,
    `no-network-in-tests`, `no-own-theme`, `no-literal-jsx-text`; each rule with a test in `tests/oxlint_plugin.test.ts`
-   on fixtures that pass and fail. The first eight are in; `naming`, `web-imports-types-only`, `no-network-in-tests` and
-   `no-literal-jsx-text` follow.
+   on fixtures that pass and fail. All twelve are in.
 4. **Tree checks.** `x-app-check --tree` runs the T rules over the checkout, waivers included. The checks are plain
    functions on file texts, tested like the diff checks.
 5. **New diff checks.** `data/released-migrations`, `tests/follow-behaviour` (warning), the PR title, and a baseline
