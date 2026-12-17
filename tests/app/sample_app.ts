@@ -97,6 +97,7 @@ export const sample_tables: Record<string, HostTable> = {
     api: {
       list_files: { description: "Lists the files.", params: [] },
       add_file: { description: "Adds a file.", params: [{ name: "name", schema: { type: "string" } }] },
+      clear_files: { description: "Clears the files, only from the page.", params: [], page_only: true },
     },
   },
   jobs: { hosts: ["desktop"], api: { start_job: { description: "Starts a job.", params: [{ name: "program", schema: { type: "string" } }] } } },
@@ -121,7 +122,7 @@ export function sample_table_services() {
   return {
     files,
     tables: {
-      files: { methods: { list_files: () => [...files], add_file: (name: string) => void files.push(name) } },
+      files: { methods: { list_files: () => [...files], add_file: (name: string) => void files.push(name), clear_files: () => void files.splice(0) } },
       jobs: {
         methods: { start_job },
         elsewhere: {
