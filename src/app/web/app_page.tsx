@@ -24,6 +24,7 @@ import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_serv
 import type { App } from "../define.ts";
 import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { DaemonStatus, PageApi } from "../protocol.ts";
+import { add_folder_plugins } from "./folder_plugins.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { apply_density, read_density } from "./density.tsx";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_data, use_settings } from "./page.ts";
@@ -395,9 +396,11 @@ export async function render_app(pages: AppPages & { app: App }, root: HTMLEleme
   }
   if (api.reread_abilities) Object.assign(api, await api.reread_abilities());
   set_page_api(api);
-  // The app's plugins start before its pages draw, since pages ask for what plugins provide as they mount; a host that
-  // keeps its records through page_plugin_storage can read them only now.
-  if (pages.plugins) await pages.plugins.host.start().catch((error: unknown) => console.error("The plugins could not start", error));
+  // The app's plugins, with those in the plugins folder, start before its pages draw, since pages ask for what they provide.
+  if (pages.plugins) {
+    await add_folder_plugins(pages.plugins.host, api);
+    await pages.plugins.host.start().catch((error: unknown) => console.error("The plugins could not start", error));
+  }
   // A link the desktop app was opened with, or a tray row, opens its page.
   api.on_event?.("open", (route) => {
     if (typeof route === "string" && route.startsWith("#/")) location.hash = route;
