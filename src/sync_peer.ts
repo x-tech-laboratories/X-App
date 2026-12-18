@@ -111,6 +111,8 @@ export interface SyncPeerOptions {
   // Refuse a device that does not say which migration steps it has run, as one older than the schema check, such as
   // after a release whose layout such a device would sync wrongly.
   require_peer_schema?: boolean;
+  // The most changes one exchange carries each way; more go in the exchanges that follow.
+  changes_per_call?: number;
 }
 
 // A call as the listening side hands it over, from any transport.
@@ -151,6 +153,7 @@ interface Link {
 }
 
 const call_timeout_ms = 30_000;
+const default_changes_per_call = 1000;
 const file_timeout_ms = 300_000;
 const wait_poll_ms = 500;
 const longest_wait_ms = 30_000;
@@ -225,6 +228,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   const { engine, storage } = options;
   const local_check_ms = options.local_check_ms ?? 2000;
   const full_sync_ms = options.full_sync_ms ?? 60_000;
+  const changes_per_call = options.changes_per_call ?? default_changes_per_call;
   const retry_after_failure_ms = options.retry_after_failure_ms ?? 30_000;
   const wait_ms = Math.min(options.wait_ms ?? 25_000, longest_wait_ms);
   const pairing_code_ms = options.pairing_code_ms ?? 10 * 60_000;
@@ -460,37 +464,44 @@ export function create_sync_peer(options: SyncPeerOptions) {
       replaces = true;
     }
 
-    const state = engine.read_state(opened);
-    const known = engine.read_peer(opened, peer.device);
-    const outgoing = engine.collect_changes_since(opened, known.sent_seq, known.site);
-    const request: PeerExchangeRequest = {
-      site: state.site,
-      generation: state.generation,
-      cursor: { generation: known.generation, seq: known.received_seq },
-      changes: outgoing.changes,
-      up_to_seq: outgoing.up_to_seq,
-      replaces,
-      peers: group(),
-      schema: schema_of(opened),
-      links: board_entries(),
-    };
-    const { result } = await call(peer, "exchange", request);
-    if (!is_change_list(result.changes)) throw new PeerRefused(`${peer.name} sent changes this device cannot read`);
-    const problem = schema_problem(request.schema!, result.schema, peer.name, options.require_peer_schema === true);
-    if (problem) throw new PeerRefused(problem);
+    let applied = 0;
+    let restarted = false;
+    for (let more = true; more; replaces = false) {
+      const state = engine.read_state(opened);
+      const known = engine.read_peer(opened, peer.device);
+      const outgoing = engine.collect_changes_page(opened, known.sent_seq, known.site, changes_per_call);
+      const request: PeerExchangeRequest = {
+        site: state.site,
+        generation: state.generation,
+        cursor: { generation: known.generation, seq: known.received_seq },
+        changes: outgoing.changes,
+        up_to_seq: outgoing.up_to_seq,
+        more: outgoing.more,
+        replaces,
+        peers: group(),
+        schema: schema_of(opened),
+        links: board_entries(),
+      };
+      const { result } = await call(peer, "exchange", request);
+      if (!is_change_list(result.changes)) throw new PeerRefused(`${peer.name} sent changes this device cannot read`);
+      const problem = schema_problem(request.schema!, result.schema, peer.name, options.require_peer_schema === true);
+      if (problem) throw new PeerRefused(problem);
 
-    const applied = engine.apply_changes(opened, result.changes);
-    // A device whose counter started again, as after its own restore, gets every change once more.
-    const restarted = known.generation !== "" && known.generation !== result.generation;
-    engine.write_peer(opened, peer.device, {
-      site: result.site,
-      generation: result.generation,
-      received_seq: result.up_to_seq,
-      sent_seq: restarted ? 0 : outgoing.up_to_seq,
-      ...(replaces ? { claimed: state.claim_generation } : {}),
-    });
-    merge_roster(result.peers);
-    merge_links(result.links);
+      applied += engine.apply_changes(opened, result.changes);
+      // A device whose counter started again, as after its own restore, gets every change once more.
+      restarted = known.generation !== "" && known.generation !== result.generation;
+      engine.write_peer(opened, peer.device, {
+        site: result.site,
+        generation: result.generation,
+        received_seq: result.up_to_seq,
+        sent_seq: restarted ? 0 : outgoing.up_to_seq,
+        ...(replaces ? { claimed: state.claim_generation } : {}),
+      });
+      merge_roster(result.peers);
+      merge_links(result.links);
+      more = !restarted && (outgoing.more || result.more === true);
+      if (more) set_link(peer.device, { state: "syncing", last_synced_at: new Date().toISOString(), error: "" });
+    }
     if (applied > 0) options.on_remote_change?.();
     if (await move_files(peer)) options.on_remote_change?.();
     set_link(peer.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
@@ -1249,13 +1260,13 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
       const since = args.cursor?.generation === state.generation ? Number(args.cursor.seq) || 0 : 0;
-      const outgoing = engine.collect_changes_since(opened, since, args.site);
+      const outgoing = engine.collect_changes_page(opened, since, args.site, changes_per_call);
       engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: since });
       merge_roster(args.peers);
       merge_links(args.links);
       if (applied > 0) options.on_remote_change?.();
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
-      return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, peers: group(), schema: mine, links: board_entries() } };
+      return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries() } };
     },
 
     snapshot: async () => {

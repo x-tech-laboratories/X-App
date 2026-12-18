@@ -171,6 +171,21 @@ describe("sync peer group", () => {
     expect(names(laptop.database)).toEqual(["From the desktop"]);
   });
 
+  it("carries a long history both ways in pages, within one round", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { changes_per_call: 3 });
+    const laptop = device(network, "Laptop", "https://laptop.lan:3920/", { changes_per_call: 3 });
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    for (let index = 10; index < 30; index += 1) desktop.database.exec(`INSERT INTO lists VALUES ('d${index}', 'Desktop ${index}')`);
+    for (let index = 10; index < 25; index += 1) laptop.database.exec(`INSERT INTO lists VALUES ('l${index}', 'Laptop ${index}')`);
+    await laptop.peer.sync_now();
+
+    expect(names(laptop.database)).toHaveLength(35);
+    expect(names(desktop.database)).toEqual(names(laptop.database));
+    expect(laptop.peer.get_status().pending_changes).toBe(0);
+  });
+
   it("introduces devices to each other and passes changes on through a device both reach", async () => {
     const network = new Network();
     const server = device(network, "Server", "https://tasks.example.org/api/");

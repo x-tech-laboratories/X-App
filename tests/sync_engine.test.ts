@@ -38,7 +38,47 @@ function rows(database: SqlDatabase, sql: string): unknown[] {
   return database.prepare(sql).all().map((row) => ({ ...(row as object) }));
 }
 
+// Sends the changes in pages of at most about `limit` cells, as exchanges do, and returns how many pages it took.
+function push_in_pages(from: SqlDatabase, to: SqlDatabase, limit: number): number {
+  const receiver = engine.read_state(to).site;
+  for (let pages = 1; ; pages += 1) {
+    const known = engine.read_peer(from, receiver);
+    const page = engine.collect_changes_page(from, known.sent_seq, receiver, limit);
+    engine.write_peer(from, receiver, { site: receiver, sent_seq: page.up_to_seq });
+    engine.apply_changes(to, page.changes);
+    if (!page.more) return pages;
+  }
+}
+
 describe("sync engine", () => {
+  it("sends a long history in pages, each row whole and after the row it points at", () => {
+    const phone = open_device();
+    const desktop = open_device();
+
+    phone.exec("INSERT INTO lists VALUES ('l1', 'Push day'); INSERT INTO items (id, list_id, title) VALUES ('i1', 'l1', 'Bench')");
+    for (let index = 2; index <= 30; index += 1) phone.exec(`INSERT INTO items (id, list_id, title) VALUES ('i${index}', 'l1', 'Set ${index}')`);
+    // The item moves to a list made after it, so its page must bring that list along.
+    phone.exec("INSERT INTO lists VALUES ('l2', 'Pull day'); UPDATE items SET list_id = 'l2', title = 'Row' WHERE id = 'i1'");
+
+    expect(push_in_pages(phone, desktop, 3)).toBeGreaterThan(10);
+    expect(rows(desktop, "SELECT id, list_id, title FROM items WHERE id = 'i1'")).toEqual([{ id: "i1", list_id: "l2", title: "Row" }]);
+    expect(rows(desktop, "SELECT count(*) AS count FROM items")).toEqual([{ count: 30 }]);
+    expect(rows(desktop, "SELECT id, name FROM lists ORDER BY id")).toEqual([{ id: "l1", name: "Push day" }, { id: "l2", name: "Pull day" }]);
+  });
+
+  it("gives a page whose first item points at a list only a later change made", () => {
+    const phone = open_device();
+    phone.exec("INSERT INTO lists VALUES ('l1', 'Push day'); INSERT INTO items (id, list_id, title) VALUES ('i1', 'l1', 'Bench')");
+    phone.exec("INSERT INTO lists VALUES ('l2', 'Pull day'); UPDATE items SET list_id = 'l2' WHERE id = 'i1'; DELETE FROM lists WHERE id = 'l1'");
+
+    const { seq } = phone.prepare("SELECT seq FROM sync_cells WHERE table_name = 'items' AND row_key = 'i1' ORDER BY seq LIMIT 1").get() as { seq: number };
+    const page = engine.collect_changes_page(phone, seq - 1, "", 1);
+    expect(page.more).toBe(true);
+    const desktop = open_device();
+    engine.apply_changes(desktop, page.changes);
+    expect(rows(desktop, "SELECT id, list_id FROM items")).toEqual([{ id: "i1", list_id: "l2" }]);
+  });
+
   it("carries new rows, edits and deletes from one device to another", () => {
     const phone = open_device();
     const desktop = open_device();

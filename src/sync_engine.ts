@@ -63,6 +63,11 @@ export interface CollectedChanges {
   up_to_seq: number;
 }
 
+// A page of changes, with whether more wait past it.
+export interface CollectedPage extends CollectedChanges {
+  more: boolean;
+}
+
 export type SyncEngine = ReturnType<typeof create_sync_engine>;
 
 // ── Schema ───────────────────────────────────────────────────────────────────
@@ -448,6 +453,55 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return { changes: cells_to_changes(database, cells), up_to_seq: last_seq };
   }
 
+  // The rows a row points at by its foreign keys, as synced tables and keys.
+  function parents_of(database: SqlDatabase, table: Table, row_key: string): { table: Table; key: string }[] {
+    const links = database.prepare(`PRAGMA foreign_key_list("${table.name}")`).all() as { id: number; table: string; from: string; to: string | null }[];
+    const parents: { table: Table; key: string }[] = [];
+    for (const id of new Set(links.map((link) => link.id))) {
+      const parts = links.filter((link) => link.id === id);
+      const parent = tables_by_name.get(parts[0]!.table);
+      if (!parent) continue;
+      const parent_key = parts.some((link) => link.to === null) ? parent.key_columns : parts.map((link) => link.to!);
+      const match = parts.map((link, index) => `parent."${parent_key[index]}" = row."${link.from}"`).join(" AND ");
+      const found = database
+        .prepare(`SELECT ${key_sql(parent, "parent")} AS key FROM "${parent.name}" AS parent JOIN "${table.name}" AS row ON ${match} WHERE ${key_sql(table, "row")} = ?`)
+        .all(row_key) as { key: string }[];
+      for (const each of found) parents.push({ table: parent, key: each.key });
+    }
+    return parents;
+  }
+
+  // About `limit` cells since the cursor, each row whole and with the rows it points at, so the receiver can add it on its own.
+  function collect_changes_page(database: SqlDatabase, cursor: number, except_site: string, limit: number): CollectedPage {
+    const { last_seq } = read_state(database);
+    const cut = database
+      .prepare("SELECT seq FROM sync_cells WHERE seq > ? AND seq <= ? AND site != ? ORDER BY seq LIMIT 1 OFFSET ?")
+      .get(cursor, last_seq, except_site, Math.max(1, limit) - 1) as { seq: number } | undefined;
+    const more = cut !== undefined && database.prepare("SELECT 1 FROM sync_cells WHERE seq > ? AND seq <= ? AND site != ? LIMIT 1").get(cut.seq, last_seq, except_site) !== undefined;
+    if (!cut || !more) return { ...collect_changes_since(database, cursor, except_site), more: false };
+
+    const cells = database
+      .prepare("SELECT table_name, row_key, column_name, ts, site FROM sync_cells WHERE seq > ? AND seq <= ? AND site != ? ORDER BY seq")
+      .all(cursor, cut.seq, except_site) as CellRow[];
+    const sent = new Set(cells.map((cell) => `${cell.table_name}\u0000${cell.row_key}\u0000${cell.column_name}`));
+    const done = new Set<string>();
+    const rows = cells.map((cell) => ({ table: tables_by_name.get(cell.table_name), key: cell.row_key }));
+    for (let row = rows.pop(); row !== undefined; row = rows.pop()) {
+      if (!row.table || done.has(`${row.table.name}\u0000${row.key}`)) continue;
+      done.add(`${row.table.name}\u0000${row.key}`);
+      if (!read_row(database, row.table, row.key)) continue;
+      const whole = database.prepare("SELECT table_name, row_key, column_name, ts, site FROM sync_cells WHERE table_name = ? AND row_key = ?").all(row.table.name, row.key) as CellRow[];
+      for (const cell of whole) {
+        const id = `${cell.table_name}\u0000${cell.row_key}\u0000${cell.column_name}`;
+        if (sent.has(id)) continue;
+        sent.add(id);
+        cells.push(cell);
+      }
+      rows.push(...parents_of(database, row.table, row.key));
+    }
+    return { changes: cells_to_changes(database, cells), up_to_seq: cut.seq, more: true };
+  }
+
   // Every row there is now, with its versions, enough to rebuild the data elsewhere.
   function collect_snapshot(database: SqlDatabase): CollectedChanges {
     const { last_seq } = read_state(database);
@@ -645,6 +699,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     has_unsent_changes,
     count_unsent_rows,
     collect_changes_since,
+    collect_changes_page,
     changed_tables_since,
     collect_snapshot,
     apply_changes,
