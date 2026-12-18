@@ -51,6 +51,8 @@ function memory_files(): SyncFileStore {
 class Network {
   devices = new Map<string, SyncPeer>();
   down = new Set<string>();
+  // Origins whose answer is lost on the way back, after the device handled the call, as a call that times out.
+  lost = new Set<string>();
 
   // Account calls a server answers at an origin, by path, such as /api/login.
   accounts = new Map<string, (path: string, body: unknown, token: string) => { status: number; json: unknown }>();
@@ -70,6 +72,7 @@ class Network {
     if (url.pathname.endsWith("/sync/peer/hello")) return new Response(JSON.stringify(device.hello()), { status: 200 });
     const headers = init?.headers as Record<string, string>;
     const reply = await device.answer({ device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init!.body as Uint8Array) });
+    if (this.lost.has(url.origin)) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
     return new Response(reply.body as BodyInit, { status: reply.status });
   };
 }
@@ -150,6 +153,24 @@ describe("sync peer pairing", () => {
 });
 
 describe("sync peer group", () => {
+  it("sends again what a device answered with but the caller never got", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
+    const laptop = device(network, "Laptop", "https://laptop.lan:3920/");
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    desktop.database.exec("INSERT INTO lists VALUES ('l1', 'From the desktop')");
+    network.lost.add("https://desktop.lan:3920");
+    await laptop.peer.sync_now();
+    network.lost.clear();
+    expect(names(laptop.database)).toEqual([]);
+
+    // The desktop calling first must not take the lost answer as delivered.
+    await desktop.peer.sync_now();
+    await laptop.peer.sync_now();
+    expect(names(laptop.database)).toEqual(["From the desktop"]);
+  });
+
   it("introduces devices to each other and passes changes on through a device both reach", async () => {
     const network = new Network();
     const server = device(network, "Server", "https://tasks.example.org/api/");

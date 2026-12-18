@@ -1247,9 +1247,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (args.replaces) await storage.back_up_before_replace();
       const applied = engine.apply_changes(opened, args.changes);
       const state = engine.read_state(opened);
+      // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
       const since = args.cursor?.generation === state.generation ? Number(args.cursor.seq) || 0 : 0;
       const outgoing = engine.collect_changes_since(opened, since, args.site);
-      engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: outgoing.up_to_seq });
+      engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: since });
       merge_roster(args.peers);
       merge_links(args.links);
       if (applied > 0) options.on_remote_change?.();
