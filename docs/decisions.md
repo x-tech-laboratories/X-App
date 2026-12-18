@@ -568,6 +568,15 @@ protocol name, `/x-app/<app>/sync/<version>`), keeps refusing a peer on an older
 dependency problems itself. The details are in [The sync contract](connecting.md#the-sync-contract); the Application
 Standard says the same for every app. The user's choice, 2026-12-17.
 
+## One nix-cache signing key for the organisation
+
+The apps' binary caches were signed with x-apps-1, a key each repository held as its own `NIX_CACHE_PRIVATE_KEY`
+secret, so a new repository such as X-Books or X-Games had none until someone copied it over, and its nix-cache runs
+failed. The key is now x-apps-2 (`x-apps-2:kUrwnRenKvETykNXzrH0nsKULkydJltliI8Nv7AeK7U=`), held once as an
+organisation secret every repository sees; the per-repository secrets are deleted. The shared nix-cache workflow
+trusts x-apps-2 and, until the old builds are pruned from the releases, x-apps-1. A host that installs an app from its
+flake adds x-apps-2 to its trusted public keys. The user's choice, 2026-12-17.
+
 ## A sync port the system sets is the one the app uses
 
 A desktop app's NixOS host opened the app's new sync port in the firewall, while the app kept listening on the port
