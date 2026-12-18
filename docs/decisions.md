@@ -576,3 +576,12 @@ failed. The key is now x-apps-2 (`x-apps-2:kUrwnRenKvETykNXzrH0nsKULkydJltliI8Nv
 organisation secret every repository sees; the per-repository secrets are deleted. The shared nix-cache workflow
 trusts x-apps-2 and, until the old builds are pruned from the releases, x-apps-1. A host that installs an app from its
 flake adds x-apps-2 to its trusted public keys. The user's choice, 2026-12-17.
+
+## A sync port the system sets is the one the app uses
+
+A desktop app's NixOS host opened the app's new sync port in the firewall, while the app kept listening on the port
+its older version had saved in Settings, so no other device could reach it. Nothing tied the two together: X-App's
+module only covered the headless daemon, and `<PREFIX>_PEER_PORT` was a default a saved port overrode. Now a port the
+system sets (`<PREFIX>_PEER_PORT`, or a headless daemon's `sync_port`) always wins, Settings shows it as set by the
+system and cannot change it, and the NixOS module gains `programs.<app>` for the desktop app, whose `syncPort` sets the
+variable through a wrapper and whose `openFirewall` opens that same port. The user's choice, 2026-12-17.
