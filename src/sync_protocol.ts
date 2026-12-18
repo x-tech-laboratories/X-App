@@ -213,6 +213,8 @@ export interface PeerExchangeRequest {
   changes: SyncChange[];
   // This device's counter the changes were read at.
   up_to_seq: number;
+  // Set when the changes are one page and more follow; absent from a device older than paging.
+  more?: boolean;
   // Set when the changes make the other's data match this device's, as after a restore, so it keeps a copy first.
   replaces: boolean;
   peers: PeerRecord[];
@@ -228,6 +230,7 @@ export interface PeerExchangeResponse {
   generation: string;
   changes: SyncChange[];
   up_to_seq: number;
+  more?: boolean;
   peers: PeerRecord[];
   schema?: Record<string, number>;
   links?: LinkEntry[];
