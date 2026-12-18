@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "hookable": "^6.1.2",
-    "parse-duration": "^2.1.11",
+    "parse-duration": "^2.2.0",
     "semver": "^7.8.6",
     "sshpk": "^1.18.0"
   }
