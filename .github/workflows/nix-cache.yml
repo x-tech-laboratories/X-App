@@ -45,7 +45,7 @@ jobs:
           repository: x-tech-laboratories/X-App
           path: .x-app
           sparse-checkout: scripts
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: |
             accept-flake-config = true
@@ -123,7 +123,7 @@ jobs:
           repository: x-tech-laboratories/X-App
           path: .x-app
           sparse-checkout: scripts
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: accept-flake-config = true
       - name: Delete files no current build uses
