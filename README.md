@@ -6,7 +6,7 @@ Code the X-apps share, published as one npm package, `@x-tech-laboratories/x-app
 an app moves over by changing the package name in its imports and its `x-libs-*` commands to `x-app-*`.
 
 The host agent's side is also its own package, `@x-tech-laboratories/x-app-agent` in `packages/agent`, released at
-the same version as X-App, so an app's agent installs on each host with a handful of small packages in place of the
+its own version, so an app's agent installs on each host with a handful of small packages in place of the
 whole of X-App, React and Fastify included. It holds `agent/*` and `durations`, and the helpers an engine running on a
 host needs as well, such as X-Monitor's agent running its own monitors: `cron`, `log`, `plugins`, `plugin_folder`,
 `config_watch`, `sql` and `python_text`, and the server's side of agent connections, `server/agents/hub`,
@@ -1056,7 +1056,7 @@ npm run lint
 
 The coverage floor in `vitest.config.ts` only rises: CI fails when coverage drops below it or a raised floor is not committed.
 
-A release is a version bump merged into `main`: the Publish workflow then publishes that version from CI with npm provenance, through npm's trusted publishing for this repository. `npm pack` and `npm publish` build first. Bump `packages/agent/package.json` to the same version and X-App's exact dependency on it with it; the workflow publishes the agent package first. The tests read the agent package from its sources (an alias in `vitest.config.ts`), so they need no build.
+A release is a version bump merged into `main`: the Publish workflow then publishes that version from CI with npm provenance, through npm's trusted publishing for this repository. `npm pack` and `npm publish` build first. `packages/agent/package.json` has its own version, bumped only when the agent package changes, with X-App's exact dependency on it bumped in the same pull request; the workflow publishes the agent package first. `AGENTS.md` says which part of a version a change raises. The tests read the agent package from its sources (an alias in `vitest.config.ts`), so they need no build.
 
 ## License
 
