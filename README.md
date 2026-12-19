@@ -901,6 +901,25 @@ so it reads without JavaScript and its search, outline, menus and theme work wit
   its PNG export, in `public/` or beside the pages, and show the PNG; a ```` ```mermaid ```` block is only code.
 - **Pages beside a package**: the scan skips `node_modules`, `dist`, `public` and hidden folders, so a site can live in
   an app's `docs/` folder with a `package.json` of its own.
+- **Mounts, another repository's docs as a part of the site**: `mounts` shows a docs folder that lives in another
+  repository under `at`, in the one sidebar, reading order and search, without a submodule or a pinned version. Its
+  `source` is a `directory` on this machine, relative to the site's folder, or a GitHub `repo` (`owner/name`, or any
+  address git takes) with the `path` of the folder and a branch or tag as `ref`, fetched at its newest commit on each
+  build into `.x-site/mounts/` as a blob-less, sparse clone, through the git credentials already set up or a
+  `GITHUB_TOKEN`. Its `index` page is the group's page; its group goes where a sidebar entry `{ mount: "<at>" }` puts
+  it, or at the end, and lists every page of the folder unless the mount has a `sidebar` of its own, whose slugs and
+  folders are relative to the mount. Links and pictures a mounted page writes from the root, as the docs were written
+  for a site of their own (`/user/tasks/`, `/assets/shot.png`), move under `at`, relative ones work as on GitHub but
+  never reach outside the folder, and the folder's `public/` is served under `at`, the site's own files keeping their
+  place. A hero picture outside the folder, such as `../resources/icon.svg`, is left out. A mounted page's "Edit this
+  page" link comes from the mount's `edit_link` (none without it) and its date from the clone's history (none for a
+  folder outside git). The folder's `site.config.ts`, `package.json`, lockfiles, scripts and hidden files are never
+  read, and no code from it runs: its MDX keeps only imports of `Card`, `CardGrid`, `LinkCard` and `Aside` from
+  `web/react/site`, and its other imports and exports, JavaScript expressions and attributes, components and the HTML
+  that runs code (`<script>`, frames, plugins, `on*` handlers, `javascript:` addresses) are left out and named at the
+  end of the build. Symbolic links in a mounted folder are not followed. A mount that cannot be fetched or read is
+  left out with a warning, and nothing of it stays in the sidebar; `required: true`, or `x-app-site build
+  --require-mounts` for every mount, fails the build instead.
 
 ```ts
 // site.config.ts
@@ -914,6 +933,21 @@ export default define_site({
   locales: { root: { label: "English", lang: "en" }, es: { label: "Español", lang: "es" } },
   css: ["@x-tech-laboratories/halon/halon-tokens.css", "@x-tech-laboratories/halon/halon.css", "@x-tech-laboratories/halon/site.css"],
   sidebar: [{ slug: "" }, { label: "Guides", translations: { es: "Guías" }, autogenerate: { directory: "guides" } }],
+});
+```
+
+```ts
+// A site that shows X-Tasks' docs under /projects/x-tasks/, nested in its Projects group.
+export default define_site({
+  title: "X-Tech Laboratories",
+  sidebar: [{ slug: "" }, { label: "Projects", items: [{ slug: "projects" }, { mount: "projects/x-tasks" }] }],
+  mounts: [{
+    at: "projects/x-tasks",
+    label: "X-Tasks",
+    source: { repo: "x-tech-laboratories/X-Tasks", path: "docs", ref: "main" },
+    edit_link: "https://github.com/x-tech-laboratories/X-Tasks/edit/main/docs/",
+    sidebar: [{ label: "User guide", autogenerate: { directory: "user" } }, { label: "Developer guide", autogenerate: { directory: "developer" } }],
+  }],
 });
 ```
 

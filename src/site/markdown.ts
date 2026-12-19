@@ -2,10 +2,10 @@
 // and raw HTML, frontmatter and a leading title heading kept out of the page, an id and an anchor link on every heading, code coloured by Shiki through Halon's
 // tokens, relative links and pictures moved to where they are on the site, and links within the site moved under its base.
 
-import { resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import mdx from "@mdx-js/rollup";
 import rehype_shiki from "@shikijs/rehype";
-import type { Element, Root } from "hast";
+import type { Element, Parent, Root } from "hast";
 import type { Blockquote, Heading, Root as MarkdownRoot } from "mdast";
 import rehype_autolink_headings from "rehype-autolink-headings";
 import rehype_raw from "rehype-raw";
@@ -13,9 +13,9 @@ import rehype_slug from "rehype-slug";
 import remark_frontmatter from "remark-frontmatter";
 import remark_gfm from "remark-gfm";
 import { createCssVariablesTheme } from "shiki";
-import { visit } from "unist-util-visit";
+import { SKIP, visit } from "unist-util-visit";
 import type { Plugin } from "vite";
-import { site_link, type SiteLinks } from "./links.ts";
+import { mount_of, site_link, type SiteLinks } from "./links.ts";
 import { with_base } from "./model.ts";
 
 // Colours each kind of code token with a --shiki-* variable that Halon's site sheet sets for the light and dark schemes.
@@ -45,6 +45,80 @@ export function rehype_base_links(base: string, links?: SiteLinks) {
         for (const attribute of (node as unknown as { attributes: JsxAttribute[] }).attributes) {
           if (attribute.type === "mdxJsxAttribute" && (attribute.name === "href" || attribute.name === "src") && typeof attribute.value === "string") {
             attribute.value = rewrite(attribute.value);
+          }
+        }
+      }
+    });
+  };
+}
+
+// The module and components a mounted MDX page may import: the framework's own, as on any page of the site.
+const mount_module = "@x-tech-laboratories/x-app/web/react/site";
+const mount_components = new Set(["Card", "CardGrid", "LinkCard", "Aside"]);
+// Elements that run or load code, or change where the page's links go.
+const unsafe_tags = new Set(["script", "iframe", "frame", "frameset", "object", "embed", "base", "meta", "link"]);
+const unsafe_url = /^\s*(javascript|vbscript):/i;
+
+type EsmStatement = { type: string; source?: { value?: unknown }; specifiers?: { type: string; imported?: { name?: string }; local: { name: string } }[] };
+
+interface EsmNode {
+  type: "mdxjsEsm";
+  value: string;
+  data?: { estree?: { body: EsmStatement[] } };
+}
+
+// Whether a statement only imports the framework's components by name.
+function is_allowed_import(statement: EsmStatement): boolean {
+  return statement.type === "ImportDeclaration" && statement.source?.value === mount_module
+    && (statement.specifiers ?? []).every((specifier) => specifier.type === "ImportSpecifier" && mount_components.has(specifier.imported?.name ?? ""));
+}
+
+// Leaves code out of mounted pages, naming each removal in `links.left_out`: see the README's "Mounts".
+export function rehype_mount_guard(links?: SiteLinks) {
+  return (tree: Root, file: { path?: string }): void => {
+    const mount = links && file.path ? mount_of(links, resolve(file.path)) : undefined;
+    if (!links || !mount) return;
+    const page = `${mount.at}/${relative(mount.folder, resolve(file.path!)).split(sep).join("/")}`;
+    const left_out = (what: string) => links.left_out.add(`${page}: ${what}`);
+    const components = new Set<string>();
+    const remove = (parent: Parent, index: number, what: string): [typeof SKIP, number] => {
+      left_out(what);
+      parent.children.splice(index, 1);
+      return [SKIP, index];
+    };
+
+    // An ESM block keeps only its imports of the framework's components, written again from what is kept.
+    visit(tree, (node, index, parent) => {
+      if (node.type !== "mdxjsEsm" || !parent || index === undefined) return;
+      const esm = node as unknown as EsmNode;
+      const body = esm.data?.estree?.body ?? [];
+      const kept = body.filter(is_allowed_import);
+      if (kept.length < body.length || !esm.data?.estree) left_out("an import or export");
+      if (kept.length === 0 || !esm.data?.estree) return remove(parent, index, "an import or export");
+      esm.data.estree.body = kept;
+      const specifiers = kept.flatMap((statement) => statement.specifiers ?? []);
+      for (const specifier of specifiers) components.add(specifier.local.name);
+      esm.value = `import { ${specifiers.map((specifier) => `${specifier.imported!.name} as ${specifier.local.name}`).join(", ")} } from "${mount_module}";`;
+    });
+    visit(tree, (node, index, parent) => {
+      if (!parent || index === undefined) return;
+      if (node.type === "mdxFlowExpression" || node.type === "mdxTextExpression") return remove(parent, index, "a JavaScript expression");
+      if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
+        const element = node as unknown as { name: string | null; attributes: (JsxAttribute & { value?: unknown })[] };
+        const name = element.name ?? "";
+        if (/^[A-Z]|\./.test(name) ? !components.has(name) : unsafe_tags.has(name.toLowerCase())) return remove(parent, index, `<${name}>`);
+        element.attributes = element.attributes.filter((attribute) => {
+          const safe = attribute.type === "mdxJsxAttribute" && !/^on/i.test(attribute.name ?? "") && (attribute.value === null || attribute.value === undefined || (typeof attribute.value === "string" && !unsafe_url.test(attribute.value)));
+          if (!safe) left_out(`an attribute of <${name}>`);
+          return safe;
+        });
+      } else if (node.type === "element") {
+        const element = node as Element;
+        if (unsafe_tags.has(element.tagName)) return remove(parent, index, `<${element.tagName}>`);
+        for (const [key, value] of Object.entries(element.properties)) {
+          if (/^on/i.test(key) || (typeof value === "string" && unsafe_url.test(value))) {
+            left_out(`the ${key} of <${element.tagName}>`);
+            delete element.properties[key];
           }
         }
       }
@@ -98,6 +172,7 @@ export function mdx_plugin(base: string, links?: SiteLinks): Plugin {
     remarkPlugins: [remark_frontmatter, remark_drop_title_heading, remark_gfm, remark_github_alerts],
     rehypePlugins: [
       [rehype_raw, { passThrough: mdx_node_types }],
+      [rehype_mount_guard, links],
       rehype_slug,
       [rehype_autolink_headings, { behavior: "append", properties: { className: ["heading-anchor"], ariaHidden: "true", tabIndex: -1, dataPagefindIgnore: "" }, content: { type: "text", value: "#" } }],
       [rehype_shiki, { theme: halon_code_theme, defaultLanguage: "text", fallbackLanguage: "text" }],

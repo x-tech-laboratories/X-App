@@ -42,7 +42,7 @@ export function list_content_files(folder: string, prefix = ""): string[] {
 function last_commit_dates(folder: string): Map<string, string> {
   const dates = new Map<string, string>();
   try {
-    const log = execFileSync("git", ["log", "--format=%x00%cI", "--name-only", "--relative", "--", "."], { cwd: folder, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    const log = execFileSync("git", ["log", "--format=%x00%cI", "--name-only", "--relative", "--", "."], { cwd: folder, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
     let date = "";
     for (const line of log.split("\n")) {
       if (line.startsWith("\0")) date = line.slice(1);
