@@ -176,6 +176,11 @@ export function page_data(project: SiteProject, plan: SitePlan, route: Route | n
 
 // ── Vite ─────────────────────────────────────────────────────────────────────
 
+// A string as JavaScript, safe however a mounted folder's files are named.
+function code_string(text: string): string {
+  return JSON.stringify(text).replace(/[<>\u2028\u2029]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 // The entries Vite starts from: the page modules by content file, the browser's entry with the site's stylesheets, and the
 // server's; written only when they change, so the dev server does not
 // reload for nothing.
@@ -185,7 +190,7 @@ export function write_entries(project: SiteProject, plan: SitePlan): void {
     const path = relative(project.work_folder, file).split(sep).join("/");
     return path.startsWith(".") ? path : `./${path}`;
   };
-  const page_lines = plan.pages.map((page) => `  ${JSON.stringify(page.id)}: () => import(${JSON.stringify(from_work(page_file(project, page)))}),`);
+  const page_lines = plan.pages.map((page) => `  ${code_string(page.id)}: () => import(${code_string(from_work(page_file(project, page)))}),`);
   const css_lines = (project.config.css ?? []).map((sheet) => `import ${JSON.stringify(sheet.startsWith(".") ? from_work(resolve(project.root, sheet)) : sheet)};`);
   const files: Record<string, string> = {
     "pages.js": `export const pages = {\n${page_lines.join("\n")}\n};\n`,

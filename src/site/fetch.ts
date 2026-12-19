@@ -27,9 +27,7 @@ function checked(name: string, value: string | undefined): string | undefined {
   return trimmed === "" ? undefined : trimmed;
 }
 
-// The git commands that fetch the source into the folder, each as git's arguments. Symbolic links are checked out as
-// plain files, so nothing in the clone points outside it, and rename detection is off, so reading the dates never
-// downloads file contents.
+// git's arguments for each fetch step; links check out as plain files, and no rename detection keeps dates blob-free.
 export function fetch_commands(source: RepoSource, folder: string): string[][] {
   const path = checked("path", source.path);
   const ref = checked("ref", source.ref);
@@ -42,8 +40,7 @@ export function fetch_commands(source: RepoSource, folder: string): string[][] {
   return path ? [clone, ["-C", folder, "sparse-checkout", "set", path]] : [clone];
 }
 
-// Git's environment: never asking for a password, and with a GITHUB_TOKEN, when there is one, sent to GitHub through
-// git's own settings in the environment, so it shows in no command line or message.
+// git's environment: no password prompt, and any GITHUB_TOKEN sent to GitHub through env settings, never on a command line.
 export function fetch_environment(url: string, environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = { ...environment, GIT_TERMINAL_PROMPT: "0" };
   const token = environment.GITHUB_TOKEN;

@@ -18,13 +18,12 @@ function inside(folder: string, file: string): string | undefined {
   return path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path) ? undefined : path.split(sep).join("/");
 }
 
-// A file inside a mounted folder by its path there, as long as it is a plain file that really is inside it, not
-// reached through a symbolic link that leads out.
+// A plain file inside a mounted folder by its path there, unless a symbolic link leads it outside.
 export function mounted_file(mount: MountedFolder, path: string): string | undefined {
   const file = resolve(mount.folder, path);
   if (inside(mount.folder, file) === undefined || !existsSync(file)) return undefined;
   const real = realpathSync(file);
-  return inside(mount.folder, real) !== undefined && lstatSync(real).isFile() ? real : undefined;
+  return inside(mount.folder, real) !== undefined && lstatSync(real).isFile() ? file : undefined;
 }
 
 // The mount a file was read from, if any.
@@ -106,8 +105,7 @@ export function site_link(links: SiteLinks, source_file: string, href: string): 
   return `/${encodeURI(id)}${rest}`;
 }
 
-// A link in a mounted page: one that starts at the root was written for the mounted docs' own site, so it moves under the
-// mount, and a relative one goes to a page or file of the mount as on GitHub, never to a file outside it.
+// A mounted page's link: root links move under the mount, relative ones stay inside the mount, as on GitHub.
 function mounted_link(links: SiteLinks, mount: MountedFolder, source_file: string, href: string): string {
   if (href.startsWith("/") && !href.startsWith("//")) return `/${mount.at}${href}`;
   if (href === "" || not_relative.test(href)) return href;

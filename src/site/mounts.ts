@@ -26,8 +26,7 @@ function source_name(mount: SiteMount): string {
   return `${source.repo}${source.path ? `/${source.path}` : ""}${source.ref ? `@${source.ref}` : ""}`;
 }
 
-// Finds or fetches each mount's folder and reads its pages once, leaving out, with a warning, each one that cannot be
-// read, or failing when it is required.
+// Finds or fetches each mount's folder; one that cannot be read is left out with a warning, or fails if required.
 export function load_mounts(config: SiteConfig, root: string, work_folder: string, options: MountOptions = {}): LoadedMount[] {
   const mounts = config.mounts ?? [];
   const known = new Set(mounts.map((mount) => mount_at(mount.at)));
@@ -56,8 +55,7 @@ export function load_mounts(config: SiteConfig, root: string, work_folder: strin
   return loaded;
 }
 
-// Each mount's pages as pages of the site, their ids and slugs under its `at`; a page at an address the site's own
-// content already has is left out.
+// Each mount's pages under its `at`, except where the site already has a page of its own.
 export function mounted_pages(mounts: readonly LoadedMount[], own: readonly SourcePage[], locale_keys: readonly string[], with_dates: boolean, warn: (line: string) => void): SourcePage[] {
   const taken = new Set(own.map((page) => `${page.locale}:${page.slug}`));
   const pages: SourcePage[] = [];
@@ -72,8 +70,7 @@ export function mounted_pages(mounts: readonly LoadedMount[], own: readonly Sour
   return pages;
 }
 
-// The plain files of a mount's public folder, by the path each is served at under the mount; hidden files, and
-// symbolic links, are left out.
+// A mount's public files by their address under the mount, hidden files and symbolic links left out.
 export function mounted_public_files(mount: LoadedMount): Map<string, string> {
   const files = new Map<string, string>();
   const walk = (prefix: string) => {

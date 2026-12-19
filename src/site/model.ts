@@ -51,21 +51,17 @@ export interface SidebarFolder extends Labelled {
   collapsed?: boolean;
 }
 
-// Where a mount's group goes in the sidebar, by the mount's `at`; a mount the sidebar does not place goes at its end, and
-// one whose folder could not be read leaves nothing behind.
+// Where a mount's group goes in the sidebar, by its `at`; an unplaced mount goes at the end, an unread one nowhere.
 export interface SidebarMount {
   mount: string;
 }
 
 export type SidebarEntry = SidebarLink | SidebarPage | SidebarGroup | SidebarFolder | SidebarMount;
 
-// Where a mount's pages come from: a folder on this machine, relative to the site's folder, or a folder of a git
-// repository, "owner/name" on GitHub or any address git takes, fetched at its newest commit on `ref` (a branch or tag,
-// the repository's default branch when left out) each time the site is built.
+// A folder relative to the site, or a repository's folder fetched at the newest commit of `ref` on each build.
 export type MountSource = { directory: string } | { repo: string; path?: string; ref?: string };
 
-// Another repository's docs shown as a part of this site: its pages under `at`, in a sidebar group of their own and in
-// the search. Only their Markdown, MDX and pictures are read; no code from the folder is ever run.
+// Another repository's docs shown under `at`, in their own sidebar group and the search; no code from them runs.
 export interface SiteMount extends Labelled {
   // Where the pages go in this site, such as "projects/x-tasks".
   at: string;
@@ -259,8 +255,7 @@ export function place_mounts(entries: readonly SidebarEntry[], mounts: readonly 
   return [...entries, ...mounts.filter((mount) => !named.has(mount_at(mount.at))).map((mount) => ({ mount: mount.at }))];
 }
 
-// A mount's own sidebar entries as entries of this site: slugs and folders under `at`, and links that start at the
-// mounted docs' root moved under it as their pages are.
+// A mount's own sidebar entries as this site's: slugs, folders and root links moved under `at`.
 function within_mount(at: string, entries: readonly SidebarEntry[]): SidebarEntry[] {
   const under = (path: string) => [at, path.replace(/^\/|\/$/g, "")].filter(Boolean).join("/");
   return entries.flatMap((entry): SidebarEntry[] => {
@@ -272,8 +267,7 @@ function within_mount(at: string, entries: readonly SidebarEntry[]): SidebarEntr
   });
 }
 
-// The sidebar one locale shows, its page links pointing into that locale and labelled with each page's own title; a
-// mount's entry draws its group when the mount is among `mounts`, the ones whose pages were read, and nothing otherwise.
+// The sidebar one locale shows, its page links pointing into that locale and labelled with each page's own title.
 export function build_sidebar(entries: readonly SidebarEntry[], routes: readonly Route[], locale: string, base: string, mounts: readonly SiteMount[] = []): NavItem[] {
   const own_routes = routes.filter((route) => route.locale === locale);
   const by_slug = new Map(own_routes.map((route) => [route.slug, route]));

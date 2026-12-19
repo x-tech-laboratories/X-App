@@ -73,9 +73,7 @@ function is_allowed_import(statement: EsmStatement): boolean {
     && (statement.specifiers ?? []).every((specifier) => specifier.type === "ImportSpecifier" && mount_components.has(specifier.imported?.name ?? ""));
 }
 
-// Keeps a mounted folder's pages to content: MDX's imports, other than the framework's components, its JavaScript
-// expressions and attributes, components it did not import, and HTML that runs code (scripts, frames, plugins, event
-// handlers and javascript: addresses) are left out, each named in `links.left_out`. A site's own pages are not touched.
+// Leaves code out of mounted pages, naming each removal in `links.left_out`: see the README's "Mounts".
 export function rehype_mount_guard(links?: SiteLinks) {
   return (tree: Root, file: { path?: string }): void => {
     const mount = links && file.path ? mount_of(links, resolve(file.path)) : undefined;
