@@ -644,3 +644,20 @@ which tables are its own. Formats that write rows themselves, as the apps' impor
 up and ask by itself. A per-field choice in the first version: the choice is per row, as the standard asks, and the
 dialog shows the fields that differ.
 
+## Every app takes import and export plugins
+
+Decided 2026-12-19 (the user's choice, [#581](https://github.com/x-tech-laboratories/X-App/issues/581)).
+
+`export` and `import` are plugin kinds X-App defines for every app. A plugin provides an `ExportFormat` or an
+`ImportFormat`, the same contract JSON and CSV meet, and X-App runs it beside the data on the server, the desktop daemon
+and the phone, so the calls, MCP and Settings all reach its format. An app ships its subject's formats as built-in
+plugins (`define_app({ transfer_plugins })`); anyone adds another on the Plugins page. So every app now takes plugins:
+the plugins setting, the plugin_installs table and synced files for added zips come with no `plugin_kinds`.
+
+**Why.** "Nothing is locked in" asks that leaving be practical, which needs formats other programs read. As a framework
+guarantee no app has to be asked for it, and a missing format is a plugin anyone can write.
+
+**Ruled out.** Formats as code in each app: each would have to be asked for and would skip the shared import steps.
+Network importers such as Trakt as import plugins: they fetch with a sign-in rather than read a file, so they keep their
+own kind and feed the same import steps in their apps' own issues.
+

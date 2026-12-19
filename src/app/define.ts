@@ -10,6 +10,7 @@ import { backup_naming, default_backup_schedule, type BackupMethods, type Backup
 import type { BackupSchedule } from "../backup_protocol.ts";
 import { as_caller, type Caller } from "../caller.ts";
 import { apply_import, base_formats, catalogues_of, differing_refusal, file_content, format_context, preview_import, read_catalogue_tables, transfer_file, type Catalogue, type CatalogueOption, type CatalogueTables, type ExportFormat, type ImportFormat, type ImportPreview, type ImportReport, type KeepChoice, type TransferFile } from "../catalogues.ts";
+import { transfer_plugin_host, transfer_plugin_kinds, type TransferPlugin } from "../transfer_plugins.ts";
 import { certificate_method_names, type CertificateMethods } from "../certificate_protocol.ts";
 import { connection_method_names, type ConnectionMethods } from "../connection_protocol.ts";
 import { define_bridge, type Bridge } from "../electron/bridge.ts";
@@ -95,7 +96,7 @@ export interface CatalogueFormats {
 
 // The calls every app has for its catalogues, each a feature's synced tables.
 export interface TransferMethods {
-  list_transfer_formats: (database: SqlDatabase) => CatalogueFormats[];
+  list_transfer_formats: (database: SqlDatabase) => Promise<CatalogueFormats[]>;
   export_catalogue: (database: SqlDatabase, catalogue: string, format: string) => Promise<TransferFile>;
   get_import_preview: (database: SqlDatabase, catalogue: string, format: string, file: unknown) => Promise<ImportPreview>;
   import_catalogue: (database: SqlDatabase, catalogue: string, format: string, file: unknown, keep?: KeepChoice) => Promise<ImportReport>;
@@ -224,6 +225,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // page, the synced plugins and added_plugins settings, the plugin_installs host table, and synced files (a "files"
   // folder unless it has its own) carrying the added plugins' zips to every device.
   plugin_kinds?: readonly PluginKind[];
+  // The import and export plugins the app ships, such as iCalendar for tasks; every app takes added ones too.
+  transfer_plugins?: readonly TransferPlugin[];
   // The manifests of the plugins the app ships, whose secret fields the synced plugins setting hides from its readers.
   plugin_manifests?: readonly PluginManifest[];
   // Keeps the light, dark or system theme as a synced setting, theme, so every device shows the one picked last;
@@ -345,9 +348,10 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   const own_base_settings = {
     ...(options.history_days === undefined ? base_settings : { ...base_settings, history_days: { ...base_settings.history_days, default: options.history_days } }),
     ...(options.synced_theme ? { [theme_key]: { default: "system" } } : {}),
-    ...(options.plugin_kinds ? { [added_plugins_key]: { default: {} } } : {}),
+    // Every app takes plugins, at least its import and export plugins.
+    [added_plugins_key]: { default: {} },
     // An app that declares the plugins setting itself keeps its own.
-    ...(options.plugin_kinds && !declares(plugins_key) ? { [plugins_key]: plugin_records_setting(options.plugin_manifests ?? []) } : {}),
+    ...(!declares(plugins_key) ? { [plugins_key]: plugin_records_setting([...(options.plugin_manifests ?? []), ...(options.transfer_plugins ?? [])]) } : {}),
   };
   const settings_store: SettingsStore = create_settings_store([own_base_settings, options.settings ?? {}, ...options.features.map((feature) => feature.settings ?? {})], {
     app: { id: options.id, name: options.name },
@@ -376,8 +380,16 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     return catalogue;
   }
 
-  function formats_of(catalogue: Catalogue): { exports: Record<string, ExportFormat>; imports: Record<string, ImportFormat> } {
-    return base_formats(catalogue);
+  // The app's import and export plugins, run beside the data; their formats follow JSON's and CSV's.
+  const transfer_plugins = transfer_plugin_host(app_info, options.transfer_plugins ?? [], ["json", "csv"]);
+  const plugin_kinds: readonly PluginKind[] = [...transfer_plugin_kinds, ...(options.plugin_kinds ?? [])];
+
+  // The plugins the database's synced plugins setting turns off are left out.
+  async function formats_of(database: SqlDatabase, catalogue: Catalogue): Promise<{ exports: Record<string, ExportFormat>; imports: Record<string, ImportFormat> }> {
+    const base = base_formats(catalogue);
+    const records = read_setting(database, plugins_key);
+    const added = await transfer_plugins.formats(catalogue.id, records && typeof records === "object" && !Array.isArray(records) ? (records as PluginRecords) : {});
+    return { exports: { ...base.exports, ...added.exports }, imports: { ...base.imports, ...added.imports } };
   }
 
   function format_of<Format>(formats: Record<string, Format>, id: string, catalogue: Catalogue): Format {
@@ -388,14 +400,14 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   // A file read by its format into the catalogue's rows.
   async function read_file(database: SqlDatabase, catalogue_id: string, format_id: string, file: unknown): Promise<{ catalogue: Catalogue; tables: CatalogueTables }> {
     const catalogue = catalogue_of(catalogue_id);
-    const format = format_of(formats_of(catalogue).imports, format_id, catalogue);
+    const format = format_of((await formats_of(database, catalogue)).imports, format_id, catalogue);
     const { content, name } = file_content(file);
     return { catalogue, tables: await format.read(content, format_context(database, app_info, catalogue, name ? { file_name: name } : {})) };
   }
 
   const transfer_methods: TransferMethods = {
-    list_transfer_formats: () => catalogues.map((catalogue) => {
-      const { exports, imports } = formats_of(catalogue);
+    list_transfer_formats: (database) => Promise.all(catalogues.map(async (catalogue) => {
+      const { exports, imports } = await formats_of(database, catalogue);
       return {
         catalogue: catalogue.id,
         label: catalogue.label,
@@ -403,10 +415,10 @@ export function define_app<const Features extends readonly Feature[]>(options: A
         exports: Object.entries(exports).map(([id, format]) => ({ id, label: format.label, ...(format.description ? { description: format.description } : {}), extensions: [format.extension], media_type: format.media_type })),
         imports: Object.entries(imports).map(([id, format]) => ({ id, label: format.label, ...(format.description ? { description: format.description } : {}), extensions: [...format.extensions], media_type: format.media_type })),
       };
-    }),
+    })),
     export_catalogue: async (database, catalogue_id, format_id) => {
       const catalogue = catalogue_of(catalogue_id);
-      const format = format_of(formats_of(catalogue).exports, format_id, catalogue);
+      const format = format_of((await formats_of(database, catalogue)).exports, format_id, catalogue);
       const context = format_context(database, app_info, catalogue);
       return transfer_file(await format.write(read_catalogue_tables(database, catalogue), context), format, context);
     },
@@ -633,13 +645,11 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   // The app's host tables, and the added plugins' when it takes plugins.
   const own_host_tables: Readonly<Record<string, HostTable>> = {
     ...options.host_tables,
-    ...(options.plugin_kinds ? { [plugin_installs_table_name]: plugin_installs_table as unknown as HostTable } : {}),
+    [plugin_installs_table_name]: plugin_installs_table as unknown as HostTable,
   };
   // The app's synced files, carrying the added plugins' zips beside its own.
   const own_files = options.synced_files;
-  const synced_files = options.plugin_kinds
-    ? { folder: own_files?.folder ?? "files", referenced: (database: SqlDatabase) => [...(own_files?.referenced(database) ?? []), ...added_plugin_files(database)] }
-    : own_files;
+  const synced_files = { folder: own_files?.folder ?? "files", referenced: (database: SqlDatabase) => [...(own_files?.referenced(database) ?? []), ...added_plugin_files(database)] };
 
   const prefix = options.id.replaceAll("-", "_");
   const bridges: AppBridges<Methods> = {
@@ -694,6 +704,9 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     ...options,
     features,
     catalogues,
+    plugin_kinds,
+    // The host adds the plugins in its plugins folder, their server side, as added ones.
+    add_transfer_plugins: (plugins: readonly TransferPlugin[]): Promise<void> => transfer_plugins.add(plugins),
     // A host says how it backs up the database it opened, so an import into it is backed up first; the answer forgets it.
     know_import_backup: (database: () => SqlDatabase, back_up: () => Promise<void>): (() => void) => {
       const host = { database, back_up };

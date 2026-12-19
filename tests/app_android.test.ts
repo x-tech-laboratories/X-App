@@ -88,10 +88,10 @@ describe("phone host", { timeout: 30_000 }, () => {
     expect(await api.file_src!("b".repeat(64))).toBe("");
   });
 
-  it("offers no synced files for an app without any", async () => {
+  it("offers synced files to every app, whose added plugins travel as them", async () => {
     const api = await android_api(sample_app, { files: memory_files(), folder: fake_folder(), lifecycle: fake_lifecycle() });
 
-    expect(api.file_src).toBeUndefined();
+    expect(api.file_src).toBeTypeOf("function");
   });
 
   it("keeps sync on the phone itself and backups in the folder the user picks", async () => {

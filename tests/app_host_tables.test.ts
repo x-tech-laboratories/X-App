@@ -79,9 +79,9 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
 
 describe("host tables in the app's definition", () => {
   it("say which tables each host answers, and which the network reaches", () => {
-    expect(app.tables_on("server", true)).toEqual(["files", "status"]);
-    expect(app.tables_on("desktop", true)).toEqual(["files", "jobs", "status"]);
-    expect(app.tables_on("desktop", false)).toEqual(["files", "jobs", "status", "keys"]);
+    expect(app.tables_on("server", true)).toEqual(["files", "status", "plugin_installs"]);
+    expect(app.tables_on("desktop", true)).toEqual(["files", "jobs", "status", "plugin_installs"]);
+    expect(app.tables_on("desktop", false)).toEqual(["files", "jobs", "status", "keys", "plugin_installs"]);
     expect(app.table_of_call("start_job", "desktop")).toBe("jobs");
     expect(app.table_of_call("start_job", "server")).toBeNull();
     expect(app.table_of_call("get_key", "desktop")).toBeNull();
@@ -161,8 +161,8 @@ describe("host tables on the server", () => {
   it("tell each viewer what they may reach", async () => {
     const { admin, user } = await start_server();
 
-    expect((await post("/api/host/get_host_abilities", admin)).json()).toEqual({ admin: true, tables: ["files", "status"] });
-    expect((await post("/api/host/get_host_abilities", user)).json()).toEqual({ admin: true, tables: ["files", "status"] });
+    expect((await post("/api/host/get_host_abilities", admin)).json()).toEqual({ admin: true, tables: ["files", "status", "plugin_installs"] });
+    expect((await post("/api/host/get_host_abilities", user)).json()).toEqual({ admin: true, tables: ["files", "status", "plugin_installs"] });
   });
 
   it("are described in OpenAPI under their own paths", async () => {
@@ -309,7 +309,7 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
 
     expect(await call_daemon(socket_path, "/api/keys/get_key")).toBe("key-1");
     expect(await call_daemon(socket_path, "/api/jobs/start_job", ["make"])).toBe("started make");
-    expect(await call_daemon(socket_path, "/api/host/get_host_abilities")).toEqual({ admin: true, tables: ["files", "jobs", "status", "keys"] });
+    expect(await call_daemon(socket_path, "/api/host/get_host_abilities")).toEqual({ admin: true, tables: ["files", "jobs", "status", "keys", "plugin_installs"] });
   });
 
   it("shows a notice where this computer's switch is on and sends it to every window", async () => {
@@ -405,7 +405,7 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
     expect(await refused.text()).toContain("started only from this computer");
     expect((await call("/api/keys/get_key")).status).toBe(404);
     expect((await call("/api/remote/get_remote_access")).status).toBe(404);
-    expect(await (await call("/api/host/get_host_abilities")).json()).toEqual({ admin: true, tables: ["files", "jobs", "status"] });
+    expect(await (await call("/api/host/get_host_abilities")).json()).toEqual({ admin: true, tables: ["files", "jobs", "status", "plugin_installs"] });
     expect(existsSync(join(folder, "accounts.db"))).toBe(true);
 
     const off = await remote("set_remote_access", [{ enabled: false, host: "127.0.0.1", port, certificate_file: "", key_file: "" }]);

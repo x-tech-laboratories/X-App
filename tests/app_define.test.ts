@@ -508,9 +508,9 @@ describe("app theme", () => {
 describe("the catalogue calls", () => {
   const bound = (database: DatabaseSync) => sample_app.bind_methods(() => database, () => undefined);
 
-  it("lists each feature's tables as a catalogue with JSON and CSV, and leaves the settings out", () => {
+  it("lists each feature's tables as a catalogue with JSON and CSV, and leaves the settings out", async () => {
     expect(sample_app.catalogues.map((catalogue) => catalogue.id)).toEqual(["notes"]);
-    expect(bound(open_database()).list_transfer_formats()).toEqual([{
+    expect(await bound(open_database()).list_transfer_formats()).toEqual([{
       catalogue: "notes",
       label: "Notes",
       tables: ["notes"],
