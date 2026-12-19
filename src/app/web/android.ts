@@ -146,6 +146,8 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   const before_sync_file = app.database_file.replace(/\.db$/, "") + "-before-sync.db";
   const back_up_before_replace = async () => ((await has_folder()) ? void (await kept.create()) : files.write(before_sync_file, database.export_bytes()));
   const storage = local_sync_storage({ key: `${app.id}-sync-peers`, back_up_before_replace });
+  // An import is backed up first the same way.
+  app.know_import_backup(() => database.connection, back_up_before_replace);
   // The phone's libp2p node reaches the app's daemons and takes calls they relay while the app is open, and the plugin
   // finds daemons and servers on the network.
   const mesh = phone_mesh({ app: app.id, peer: () => sync, ...(options.peer_listener ? { plugin: options.peer_listener } : {}) });

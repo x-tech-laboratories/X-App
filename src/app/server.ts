@@ -112,6 +112,7 @@ export function open_app_database(app: App, path: string, backups_folder: string
   adopt_schedule_file(app, database, join(dirname(path), "backup-schedule.json"));
 
   const keeper = keep_backing_up(kept, () => app.read_backup_schedule(database));
+  const forget_import_backup = app.know_import_backup(() => database, async () => void (await kept.create()));
 
   // The file is tidied on opening and once a day, so space freed by pruning and clean-ups goes back to the disk.
   tidy_database(database);
@@ -131,6 +132,7 @@ export function open_app_database(app: App, path: string, backups_folder: string
     on_restore: (hooks) => void (restore_hooks = hooks),
     close: () => {
       keeper.stop();
+      forget_import_backup();
       clearInterval(tidy_timer);
       database.close();
     },
