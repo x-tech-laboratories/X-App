@@ -16,7 +16,7 @@ import { Notifier } from "../agent/desktop_notify.ts";
 import { AccountStore, holds_accounts, move_accounts } from "../server/account_store.ts";
 import { create_certificate_trust } from "../certificates.ts";
 import { create_local_mcp, type LocalMcp } from "../electron/mcp.ts";
-import { DaemonRunningError, daemon_socket_path, listen_on_socket } from "../local_daemon.ts";
+import { DaemonRunningError, daemon_log_path, daemon_socket_path, listen_on_socket, start_daemon as start_daemon_process } from "../local_daemon.ts";
 import { register_call_table } from "../server/call_table.ts";
 import { EventStream } from "../server/events.ts";
 import { register_error_replies, register_lenient_json_body } from "../server/replies.ts";
@@ -48,6 +48,10 @@ export interface DaemonOptions {
   default_peer_port?: number;
   // A port the system set, such as a NixOS option through <PREFIX>_PEER_PORT, which wins over one saved in Settings.
   fixed_peer_port?: number;
+  // Starts a fresh daemon once this one stopped, to free a WebRTC-Direct socket after a listening change.
+  restart?: () => Promise<void>;
+  // How long the sync node waits at the start for its port, which the daemon this one replaces may hold a moment longer.
+  wait_for_peer_port_ms?: number;
   // The app's own work beside its calls, started once the daemon answers and stopped before sync and the database.
   services?: StartServices;
   // Where the declarations this computer's configuration makes are read from; /etc/<id>/declared.json unless set.
@@ -93,7 +97,13 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 
   // This computer's libp2p node, which carries sync with other devices; it listens on the port unless the user turned
   // "Let other devices connect" off.
-  const listening = keep_listening_for_peers({ peer: () => sync, app: app.id, file: join(profile, "sync-listening.json"), default_port: options.fixed_peer_port ?? options.default_peer_port ?? app.ports.peer, ...(options.fixed_peer_port !== undefined ? { fixed_port: options.fixed_peer_port } : {}) });
+  const listening = keep_listening_for_peers({
+    peer: () => sync, app: app.id, file: join(profile, "sync-listening.json"),
+    default_port: options.fixed_peer_port ?? options.default_peer_port ?? app.ports.peer,
+    ...(options.fixed_peer_port !== undefined ? { fixed_port: options.fixed_peer_port } : {}),
+    wait_for_port_ms: options.wait_for_peer_port_ms ?? 5000,
+    ...(options.restart ? { restart: () => void restart() } : {}),
+  });
 
   // The app's synced files, such as covers, kept beside the database.
   const files = app.synced_files ? folder_file_store(join(profile, app.synced_files.folder)) : null;
@@ -253,6 +263,13 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   let stop_watching = (): void => undefined;
   const sides = side_databases(database_path);
 
+  // Set when the daemon stops to start a fresh one.
+  let restart_after_stop = false;
+  function restart(): Promise<void> {
+    restart_after_stop = true;
+    return shut_down();
+  }
+
   function shut_down(): Promise<void> {
     stopping ??= (async () => {
       clearInterval(unused_timer);
@@ -267,6 +284,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       sides.close_all();
       opened.close();
       accounts_database?.close();
+      if (restart_after_stop) await options.restart?.().catch((error: unknown) => console.error(`${app.id} daemon did not start again: ${error instanceof Error ? error.message : String(error)}`));
       options.on_stopped();
     })();
     return stopping;
@@ -363,7 +381,11 @@ export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env,
   }
 
   try {
-    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(peer_port !== undefined ? { fixed_peer_port: peer_port } : {}), ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
+    // A fresh copy of this process, started as the window starts one, with the app's own variables and logging where this one does.
+    const own_env = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith(`${app.env_prefix}_`) && entry[1] !== undefined));
+    const log_file = env[`${app.env_prefix}_LOG`] || daemon_log_path(app.id);
+    const restart = async (): Promise<void> => void (await start_daemon_process({ socket_path, script: process.argv[1]!, args: process.argv.slice(2), env: own_env, log_file }));
+    const daemon = await start_daemon(app, { database_path, socket_path, on_stopped: () => process.exit(0), restart, declared_file: declared_file_of(app, env), icon_path: env[`${app.env_prefix}_ICON`] ?? null, ...(peer_port !== undefined ? { fixed_peer_port: peer_port } : {}), ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}), ...(extra.web_folder ? { web_folder: fileURLToPath(extra.web_folder) } : {}) });
     // Another daemon on this database got there first, which is all that was asked for.
     if (!daemon) process.exit(0);
     console.log(`${app.id} daemon on ${socket_path}, using ${database_path}`);

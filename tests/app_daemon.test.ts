@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createSocket } from "node:dgram";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { start_daemon, type Daemon, type DaemonOptions } from "../src/app/daemon.ts";
 import type { HostContext } from "../src/app/services.ts";
-import { call_daemon, follow_daemon_events, is_answering } from "../src/local_daemon.ts";
+import { call_daemon, DAEMON_RUNNER_VARIABLE, follow_daemon_events, is_answering } from "../src/local_daemon.ts";
+import type { PeerListening } from "../src/sync_protocol.ts";
 import { define_app } from "../src/app/define.ts";
 import { sample_app, sample_app_options, sample_app_with_mcp } from "./app/sample_app.ts";
 
@@ -40,6 +42,25 @@ async function start(options: Partial<DaemonOptions> = {}): Promise<Daemon> {
 
 async function until(check: () => boolean | Promise<boolean>): Promise<void> {
   for (let tries = 0; tries < 400 && !(await check()); tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
+function udp_port_is_free(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createSocket("udp4");
+    socket.once("error", () => (socket.close(), resolve(false)));
+    socket.bind(port, "0.0.0.0", () => socket.close(() => resolve(true)));
+  });
+}
+
+// A UDP port nothing holds, from the dynamic range the system hands out.
+function free_udp_port(): Promise<number> {
+  return new Promise((resolve) => {
+    const socket = createSocket("udp4");
+    socket.bind(0, "0.0.0.0", () => {
+      const { port } = socket.address();
+      socket.close(() => resolve(port));
+    });
+  });
 }
 
 // ============================================================================
@@ -188,6 +209,26 @@ describe("app daemon", { timeout: 30_000 }, () => {
     await call_daemon(socket_path, "/api/daemon/stop_daemon", []);
 
     expect(await new Promise((resolve) => program.once("exit", resolve))).toBe(0);
+  });
+
+  it("starts a fresh copy of itself to change its sync port, which frees the old port's UDP socket", async () => {
+    const [old_port, new_port] = [await free_udp_port(), await free_udp_port()];
+    writeFileSync(join(folder, "sync-listening.json"), JSON.stringify({ on: true, port: old_port }));
+    const env: NodeJS.ProcessEnv = { ...process.env, X_SAMPLE_DB: join(folder, "sample.db"), X_SAMPLE_SOCKET: socket_path, X_SAMPLE_LOG: join(folder, "daemon.log") };
+    delete env[DAEMON_RUNNER_VARIABLE];
+    const program = spawn(process.execPath, ["tests/app/daemon_main.ts"], { env, stdio: ["ignore", "ignore", "inherit"] });
+    await until(async () => (await is_answering(socket_path)) && ((await call_daemon(socket_path, "/api/peer_listening/get_peer_listening", [])) as PeerListening).addresses.length > 0);
+
+    const answered = (await call_daemon(socket_path, "/api/peer_listening/set_peer_listening", [true, new_port])) as PeerListening;
+    expect(answered).toMatchObject({ port: new_port, restarting: true });
+    expect(await new Promise((resolve) => program.once("exit", resolve))).toBe(0);
+    let read: PeerListening | null = null;
+    await until(async () => (read = (await call_daemon(socket_path, "/api/peer_listening/get_peer_listening", []).catch(() => null)) as PeerListening | null)?.addresses.some((address) => address.includes(`/udp/${new_port}/`)) === true);
+
+    expect(read).toMatchObject({ on: true, port: new_port, error: "" });
+    expect(await udp_port_is_free(old_port)).toBe(true);
+    await call_daemon(socket_path, "/api/daemon/stop_daemon", []);
+    await until(async () => !(await is_answering(socket_path)));
   });
 
   it("will not run without a database named", async () => {

@@ -186,7 +186,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     // Only the user's own daemon reads what this computer's configuration declares, unless a run names a file itself.
     const declared = is_own_profile ? {} : { [`${prefix}_DECLARED_FILE`]: env[`${prefix}_DECLARED_FILE`] ?? "" };
     const own_env = options.daemon_env?.({ path: profile, is_own_profile }) ?? {};
-    return start({ socket_path, script: join(options.main_dir, "daemon.js"), env: { [`${prefix}_DB`]: database_path, [`${prefix}_SOCKET`]: socket_path, [`${prefix}_ICON`]: icon_path, ...declared, ...own_env }, log_file, replace_other_build });
+    return start({ socket_path, script: join(options.main_dir, "daemon.js"), env: { [`${prefix}_DB`]: database_path, [`${prefix}_SOCKET`]: socket_path, [`${prefix}_ICON`]: icon_path, [`${prefix}_LOG`]: log_file, ...declared, ...own_env }, log_file, replace_other_build });
   }
 
   // Saves the text where the user picks, starting in Downloads; false when the dialog was cancelled.

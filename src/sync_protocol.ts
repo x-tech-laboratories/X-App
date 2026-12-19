@@ -567,6 +567,8 @@ export interface PeerListening {
   port: number;
   // The system set the port, such as a NixOS module's syncPort, so it cannot be changed here; false or missing otherwise.
   port_fixed?: boolean;
+  // The change was saved and the daemon is starting again to apply it, so addresses are not known yet; missing otherwise.
+  restarting?: boolean;
   addresses: string[];
   // The libp2p peer ID other devices know this one by, for the other device's user to check; empty while the node is not running.
   peer_id: string;
