@@ -48,8 +48,7 @@ export interface DaemonOptions {
   default_peer_port?: number;
   // A port the system set, such as a NixOS option through <PREFIX>_PEER_PORT, which wins over one saved in Settings.
   fixed_peer_port?: number;
-  // Starts a fresh daemon in place of this one once it has stopped, which a change to "Let other devices connect" or
-  // its port needs: the WebRTC-Direct UDP socket stays bound until the process ends. Applied in place unless set.
+  // Starts a fresh daemon once this one stopped, to free a WebRTC-Direct socket after a listening change.
   restart?: () => Promise<void>;
   // How long the sync node waits at the start for its port, which the daemon this one replaces may hold a moment longer.
   wait_for_peer_port_ms?: number;

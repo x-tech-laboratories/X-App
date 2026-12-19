@@ -32,8 +32,7 @@ export interface PeerListeningOptions {
   key_file?: string;
   // How long a start waits for a port held a moment longer, such as by the daemon this one replaces; 0 unless set.
   wait_for_port_ms?: number;
-  // Starts the process again in place of applying a change in it, since a WebRTC-Direct socket stays bound until the
-  // process ends; the change is applied in this process unless set.
+  // Starts the process again to apply a change, freeing a WebRTC-Direct socket; applied in place unless set.
   restart?: () => void;
   // A test hands in its own; the real ones unless set.
   start_node?: typeof start_daemon_node;

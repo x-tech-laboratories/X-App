@@ -8,8 +8,7 @@ import { closeSync, openSync, readdirSync } from "node:fs";
 
 // ── Descriptors ──────────────────────────────────────────────────────────────
 
-// Each slot from 3 up to this process's highest descriptor given `nothing`, such as an open /dev/null, as extra stdio
-// entries for spawn, which closes what was there in the child. Where /proc is missing, none are.
+// Extra stdio entries for spawn giving each slot from 3 up `nothing` (an open /dev/null); none without /proc.
 export function covered_descriptors(nothing: number, fd_folder = "/proc/self/fd"): number[] {
   let highest = 2;
   try {
@@ -20,8 +19,7 @@ export function covered_descriptors(nothing: number, fd_folder = "/proc/self/fd"
   return Array.from({ length: highest - 2 }, () => nothing);
 }
 
-// Runs `start` with the stdio entries that cover every inherited descriptor, closing the /dev/null it opened for them
-// once the program has started.
+// Runs `start` with entries covering every inherited descriptor, closing its /dev/null once started.
 export function with_covered_descriptors<Started>(start: (covered: number[]) => Started): Started {
   const nothing = openSync("/dev/null", "r");
   try {
