@@ -4,7 +4,7 @@ import "../src/web/react/test_stubs.ts";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { define_entity } from "../src/entity.ts";
+import { define_entity, item_text_fields } from "../src/entity.ts";
 import { entity_columns, entity_form_spec, entity_records } from "../src/web/react/entity_views.tsx";
 import { SpecForm, SpecRecords, SpecTable } from "../src/web/react/spec_form.tsx";
 
@@ -57,15 +57,27 @@ describe("entity views", () => {
     expect(screen.getByRole("cell", { name: "3.30" })).toBeTruthy();
   });
 
-  it("make a form with the long text under its own heading at the end", () => {
+  it("make a form with the long text under its own heading at the end, edited with formatting", async () => {
     const on_save = vi.fn();
-    render(<SpecForm spec={entity_form_spec<Item>(item, { fields: { shop_id: false } })} initial={bread} on_save={on_save} on_cancel={() => {}} />);
+    render(<SpecForm spec={entity_form_spec<Item>(item, { fields: { shop_id: false } })} initial={{ ...bread, notes: "Sliced." }} on_save={on_save} on_cancel={() => {}} />);
     fireEvent.click(screen.getByRole("switch", { name: "Done" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "Sliced." } });
-    expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["Notes"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Heading" }));
+    expect(screen.getByRole("textbox", { name: "Notes" }).querySelector("h2")?.textContent).toBe("Sliced.");
+    expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Notes"]);
     expect(screen.queryByRole("combobox", { name: "Shop" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(on_save).toHaveBeenCalledWith({ ...bread, done: true, notes: "Sliced." });
+    expect(on_save).toHaveBeenCalledWith({ ...bread, done: true, notes: "## Sliced." });
+  });
+
+  it("give an item a description column and notes at the end of its form from item_text_fields", async () => {
+    const food = define_entity({ name: "food", plural: "foods", label: "Food", table: "foods", fields: { name: { type: "text", title: true, hint: "" }, ...item_text_fields("food") }, add_with: [], order: "name" });
+    expect(food.fields.description).toMatchObject({ type: "text", label: "Description" });
+    expect(entity_columns(food).map((column) => column.label)).toEqual(["Name", "Description"]);
+    const spec = entity_form_spec(food);
+    expect(spec.sections.map((section) => [section.heading, section.fields.map((field) => field.label)])).toEqual([
+      [null, ["Name", "Description"]],
+      ["Notes", ["Notes"]],
+    ]);
   });
 
   it("show records as text that open their form in a dialog, saving only what changed, and add one from +", async () => {

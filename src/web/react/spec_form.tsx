@@ -4,7 +4,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { Fragment, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, Suspense, lazy, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { TreeItem } from "../tree.ts";
 import { TagPicker } from "./chip_field.tsx";
@@ -20,6 +20,9 @@ import { RowActionButton } from "./row_actions.tsx";
 import { Empty } from "./states.tsx";
 import { ComboField } from "./suggestions.tsx";
 import { DataTable, type DataTableProps, type TableColumn } from "./table.tsx";
+
+// Tiptap loads only once a form shows formatted notes, so forms without them stay small.
+const RichText = lazy(async () => ({ default: (await import("./rich_text.tsx")).RichText }));
 
 // ── Specs ────────────────────────────────────────────────────────────────────
 
@@ -59,6 +62,8 @@ export interface NotesField<R> extends FieldBase<R> {
   rows?: number;
   // The field is all its section holds, so the section's heading names it and the row shows no label of its own.
   alone?: boolean;
+  // The text is Markdown, edited with formatting in RichText rather than as plain text.
+  rich?: boolean;
 }
 
 export interface NumberSpec<R> extends FieldBase<R> {
@@ -299,7 +304,16 @@ function FieldRow<R>({ field, record, change, id }: RowProps<R>) {
     case "number":
       return <SettingRow label={field.label} hint={field.hint}>{control(field, record, change)}</SettingRow>;
     case "notes": {
-      const box = (named: boolean) => <textarea id={id} aria-label={named ? field.label : undefined} rows={field.rows ?? 3} placeholder={field.placeholder} value={String(get(record, field.key) ?? "")} onChange={(event) => change({ [field.key]: event.currentTarget.value } as Partial<R>)} />;
+      const value = String(get(record, field.key) ?? "");
+      const plain = (named: boolean) => <textarea id={id} aria-label={named ? field.label : undefined} rows={field.rows ?? 3} placeholder={field.placeholder} value={value} onChange={(event) => change({ [field.key]: event.currentTarget.value } as Partial<R>)} />;
+      const box = (named: boolean) =>
+        field.rich ? (
+          <Suspense fallback={plain(named)}>
+            <RichText label={field.label} placeholder={field.placeholder} value={value} on_change={(markdown) => change({ [field.key]: markdown } as Partial<R>)} />
+          </Suspense>
+        ) : (
+          plain(named)
+        );
       if (field.alone) return <div className="setting-row list">{box(true)}</div>;
       return (
         <FormRow label={field.label} id={id} hint={field.hint} wide>
