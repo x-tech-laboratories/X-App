@@ -619,3 +619,28 @@ paths to keep working. It would also move working sync code out of X-App while X
 
 **Where convergence belongs.** X-DE, whose shared runtime already holds one copy of X-App for every app, is the place
 for one identity and one connection per device.
+
+## Every feature's tables are a catalogue, and a format never touches the database
+
+Decided 2026-12-19 (the user's choice, [#581](https://github.com/x-tech-laboratories/X-App/issues/581)).
+
+Each feature of an app is a catalogue: its synced tables as they are, rows by column name. X-App exports and imports
+every catalogue as JSON and CSV with nothing declared, and runs every import through the same steps: the file is read
+into rows, each row is matched by its table's key, the rows that differ are shown, a backup is made, and the rows are
+written in one transaction. A format, JSON and CSV included, only turns tables into a file or a file into tables
+(`ExportFormat`, `ImportFormat` in `catalogues`).
+
+Settings has one "Import and export" section: a row per format with Export and Import…, a plugin's format one more row,
+and the settings file last (the user's choice, 2026-12-19). It replaced a row per catalogue placed with the page named
+for it: every app has the section, so one place is easier to find, and a plugin has an obvious place to appear.
+
+**Why.** X-App had no catalogue export at all; four apps carried their own copy of one and the rest had none, and no
+import anywhere backed up first. Taking the tables from the feature means an app cannot forget a catalogue, and keeping
+formats away from the database means the backup, the matching and the choice cannot be skipped by a format, whoever
+wrote it.
+
+**Ruled out.** A `catalogues` list each app declares: it is one more thing to forget, and the feature already says
+which tables are its own. Formats that write rows themselves, as the apps' importers do today: each would have to back
+up and ask by itself. A per-field choice in the first version: the choice is per row, as the standard asks, and the
+dialog shows the fields that differ.
+

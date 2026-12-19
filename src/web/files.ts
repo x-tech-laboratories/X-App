@@ -21,3 +21,13 @@ export function save_text(file_name: string, text: string, type = "application/j
   link.click();
   URL.revokeObjectURL(url);
 }
+
+// Offers the bytes as a download under the name given, such as a zip.
+export function save_bytes(file_name: string, bytes: Uint8Array, type: string): void {
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file_name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
