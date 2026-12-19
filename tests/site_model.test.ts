@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { build_sidebar, extract_headings, index_files, neighbours, page_path, place_of_file, plan_routes, with_base, type SourcePage } from "../src/site/model.ts";
+import { build_sidebar, extract_headings, index_files, neighbours, page_path, parent_site, place_of_file, plan_routes, with_base, type SourcePage } from "../src/site/model.ts";
 import { messages_for, site_message_keys, site_messages } from "../src/site/ui_strings.ts";
 
 const page = (id: string, locale: string, slug: string, frontmatter: SourcePage["frontmatter"] = {}): SourcePage => ({ id, locale, slug, frontmatter: { title: slug || "Home", ...frontmatter } });
@@ -149,6 +149,31 @@ describe("sidebar", () => {
     expect(neighbours(nav, "/guides/first/")).toEqual({ previous: { label: "Guides", href: "/guides/" }, next: { label: "Alpha", href: "/guides/a/" } });
     expect(neighbours(nav, "/guides/b/").next).toBeUndefined();
     expect(neighbours(nav, "/nowhere/")).toEqual({});
+  });
+});
+
+// ============================================================================
+// Parent site
+// ============================================================================
+
+describe("parent site", () => {
+  const parent = {
+    label: "X-Tech Laboratories",
+    href: "https://x-tech-laboratories.github.io/",
+    links: [{ label: "Home", translations: { es: "Inicio" }, href: "/" }, { label: "Projects", href: "/projects/" }],
+  };
+
+  it("keeps the parent's addresses as written, never under the site's own base", () => {
+    expect(parent_site(parent, "root")).toEqual({
+      label: "X-Tech Laboratories",
+      href: "https://x-tech-laboratories.github.io/",
+      links: [{ label: "Home", href: "/" }, { label: "Projects", href: "/projects/" }],
+    });
+  });
+
+  it("labels the parent and its links in the page's language, and has no links when none are given", () => {
+    expect(parent_site(parent, "es").links[0]).toEqual({ label: "Inicio", href: "/" });
+    expect(parent_site({ label: "Lab", translations: { es: "Laboratorio" }, href: "/" }, "es")).toEqual({ label: "Laboratorio", href: "/", links: [] });
   });
 });
 

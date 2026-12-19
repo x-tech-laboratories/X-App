@@ -53,6 +53,20 @@ export interface SidebarFolder extends Labelled {
 
 export type SidebarEntry = SidebarLink | SidebarPage | SidebarGroup | SidebarFolder;
 
+// A link in the parent site's bar, an address on the parent's domain or anywhere else, never moved under this site's base.
+export interface ParentLink extends Labelled {
+  label: string;
+  href: string;
+}
+
+// The site this one is part of, such as an organisation's main site above each project's docs, linked from the top bar.
+export interface ParentSite extends Labelled {
+  label: string;
+  href: string;
+  // The parent's own pages, such as its Home and Projects, in a row after its name.
+  links?: ParentLink[];
+}
+
 export interface ExtraFile {
   // Where the file goes in the built site, such as "badges/owner/repo.json".
   path: string;
@@ -77,6 +91,8 @@ export interface SiteConfig {
   // The favicon's path inside the public folder, or an address.
   favicon?: string;
   social?: SocialLink[];
+  // The site this one is part of, linked with its pages from the top bar.
+  parent?: ParentSite;
   // The address a page's source path is added to for its "Edit this page" link.
   edit_link?: string;
   // Shows each page's last commit date, read from git.
@@ -289,6 +305,23 @@ export function neighbours(items: readonly NavItem[], href: string): { previous?
   return { previous: links[index - 1], next: links[index + 1] };
 }
 
+// ── Parent site ──────────────────────────────────────────────────────────────
+
+export interface ParentBar {
+  label: string;
+  href: string;
+  links: { label: string; href: string }[];
+}
+
+// The parent site's bar in one locale, its addresses kept as written.
+export function parent_site(parent: ParentSite, locale: string): ParentBar {
+  return {
+    label: label_in(parent, locale, parent.label),
+    href: parent.href,
+    links: (parent.links ?? []).map((link) => ({ label: label_in(link, locale, link.label), href: link.href })),
+  };
+}
+
 // ── A built page's data ──────────────────────────────────────────────────────
 
 export interface Heading {
@@ -325,6 +358,7 @@ export interface PageData {
     logo?: string;
     logo_replaces_title?: boolean;
     social: SocialLink[];
+    parent?: ParentBar;
     search: boolean;
     home: string;
     theme_key: string;

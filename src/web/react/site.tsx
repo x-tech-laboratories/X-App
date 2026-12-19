@@ -3,7 +3,7 @@
 // MDX can use, such as cards and asides, are here too.
 
 import { createContext, useContext, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { with_base, type NavItem, type PageData, type SocialLink } from "../../site/model.ts";
+import { with_base, type NavItem, type PageData, type ParentBar, type SocialLink } from "../../site/model.ts";
 import { create_translator, type Translate } from "../../i18n.ts";
 import { theme_choice } from "../theme.ts";
 import { Card as LayoutCard, Cards } from "./layout.tsx";
@@ -55,6 +55,7 @@ export function SitePage({ page, Content, search }: SitePageProps) {
     <div className="site-tools">
       {search && page.site.search && <SearchButton label={t("search")} on_open={() => set_searching(true)} />}
       <div className="site-tools-end">
+        {page.site.parent && <ParentSiteBar parent={page.site.parent} />}
         <SocialLinks links={page.site.social} />
         <LanguagePicker page={page} label={t("language")} />
       </div>
@@ -240,6 +241,20 @@ function LanguagePicker({ page, label }: { page: PageData; label: string }) {
     >
       {page.languages.map((language) => <option key={language.key} value={language.key} lang={language.lang}>{language.label}</option>)}
     </select>
+  );
+}
+
+// The site this one is part of: its name, then its own pages, which a phone leaves out as it does the social links.
+function ParentSiteBar({ parent }: { parent: ParentBar }) {
+  return (
+    <nav className="site-parent row-actions" aria-label={parent.label}>
+      <a className="button" href={parent.href}>{parent.label}</a>
+      {parent.links.length > 0 && (
+        <div className="site-parent-links site-social">
+          {parent.links.map((link) => <a key={link.href} className="button" href={link.href}>{link.label}</a>)}
+        </div>
+      )}
+    </nav>
   );
 }
 

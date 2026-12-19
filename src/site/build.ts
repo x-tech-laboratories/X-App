@@ -13,7 +13,7 @@ import { read_content } from "./content.ts";
 import { site_links, type SiteLinks } from "./links.ts";
 import { mdx_plugin } from "./markdown.ts";
 import {
-  build_sidebar, extract_headings, neighbours, page_path, plan_routes, root_locale, site_locales, with_base,
+  build_sidebar, extract_headings, neighbours, page_path, parent_site, plan_routes, root_locale, site_locales, with_base,
   type NavItem, type PageData, type Route, type SiteConfig, type SourcePage,
 } from "./model.ts";
 import { messages_for } from "./ui_strings.ts";
@@ -115,6 +115,7 @@ export function page_data(project: SiteProject, plan: SitePlan, route: Route | n
       logo: config.logo && asset(resolve(project.root, config.logo)),
       logo_replaces_title: config.logo_replaces_title,
       social: config.social ?? [],
+      ...(config.parent && { parent: parent_site(config.parent, locale) }),
       search: config.search !== false,
       home: with_base(base, page_path(locale, "")),
       theme_key: config.theme_key ?? "x-site-theme",

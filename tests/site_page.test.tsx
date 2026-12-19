@@ -123,6 +123,27 @@ describe("site page", () => {
   });
 });
 
+describe("parent site bar", () => {
+  const parent = { label: "X-Tech Laboratories", href: "https://x-tech-laboratories.github.io/", links: [{ label: "Home", href: "/" }, { label: "Projects", href: "/projects/" }] };
+
+  it("draws nothing for a site with no parent", () => {
+    render(<SitePage page={page_data()} Content={Content} />);
+
+    expect(screen.queryByRole("navigation", { name: "X-Tech Laboratories" })).toBeNull();
+    expect(screen.getByRole("banner").querySelector("nav")).toBeNull();
+  });
+
+  it("links to the parent and its pages in the top bar, as written rather than under the base", () => {
+    const page = page_data();
+    render(<SitePage page={{ ...page, site: { ...page.site, parent } }} Content={Content} />);
+
+    const bar = screen.getByRole("navigation", { name: "X-Tech Laboratories" });
+    expect(bar.closest("header")!.classList.contains("topbar")).toBe(true);
+    const links = [...bar.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(links).toEqual([["X-Tech Laboratories", "https://x-tech-laboratories.github.io/"], ["Home", "/"], ["Projects", "/projects/"]]);
+  });
+});
+
 describe("theme row drawn on a server", () => {
   it("draws the system theme until the page is picked up, then the reader's own", async () => {
     localStorage.setItem("x-test-theme", "dark");

@@ -882,6 +882,10 @@ so it reads without JavaScript and its search, outline, menus and theme work wit
   the default one with a notice and left out of that language's search; the frame's words come in English, Spanish, French,
   German, Portuguese and Italian, and `ui` adds or overrides them; `hreflang` links tie the versions together.
 - **Logo**: `logo` is an icon drawn before the title, or with `logo_replaces_title` a full logo drawn alone.
+- **Parent site**: `parent` names the site this one is part of, such as an organisation's main site above each app's docs,
+  with `label`, `href` and `links` to its own pages, each label with `translations`; the top bar links to it and, on a
+  wide window, to those pages. Its addresses are kept as written, never moved under the base, so a root-relative `/projects/`
+  goes to the parent on the same domain. A site without it draws as before.
 - **GitHub Pages**: `base` for a project site under `/<repo>/`, moving every link that starts at the root; `404.html`,
   `sitemap.xml`, canonical and Open Graph tags, `.nojekyll`, an "Edit this page" link and the last commit date of each page.
 - **Moved pages**: `redirects` maps old addresses, such as a Jekyll site's `/guide.html`, to new ones with small pages
@@ -914,6 +918,7 @@ export default define_site({
   locales: { root: { label: "English", lang: "en" }, es: { label: "Español", lang: "es" } },
   css: ["@x-tech-laboratories/halon/halon-tokens.css", "@x-tech-laboratories/halon/halon.css", "@x-tech-laboratories/halon/site.css"],
   sidebar: [{ slug: "" }, { label: "Guides", translations: { es: "Guías" }, autogenerate: { directory: "guides" } }],
+  parent: { label: "X-Tech Laboratories", href: "https://x-tech-laboratories.github.io/", links: [{ label: "Projects", href: "/projects/" }] },
 });
 ```
 
