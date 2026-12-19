@@ -630,6 +630,10 @@ into rows, each row is matched by its table's key, the rows that differ are show
 written in one transaction. A format, JSON and CSV included, only turns tables into a file or a file into tables
 (`ExportFormat`, `ImportFormat` in `catalogues`).
 
+Settings has one "Import and export" section: a row per format with Export and Import…, a plugin's format one more row,
+and the settings file last (the user's choice, 2026-12-19). It replaced a row per catalogue placed with the page named
+for it: every app has the section, so one place is easier to find, and a plugin has an obvious place to appear.
+
 **Why.** X-App had no catalogue export at all; four apps carried their own copy of one and the rest had none, and no
 import anywhere backed up first. Taking the tables from the feature means an app cannot forget a catalogue, and keeping
 formats away from the database means the backup, the matching and the choice cannot be skipped by a format, whoever

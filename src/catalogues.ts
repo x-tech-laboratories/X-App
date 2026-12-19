@@ -51,8 +51,10 @@ export interface WrittenFile {
 export interface ExportFormat {
   // The catalogue it writes, by id.
   catalogue: string;
-  // As the Export row names it, such as "iCalendar".
+  // As its row in Settings names it, such as "iCalendar".
   label: string;
+  // One line under the name, such as which programs read it.
+  description?: string;
   // Without the dot, such as "ics".
   extension: string;
   media_type: string;
@@ -62,6 +64,7 @@ export interface ExportFormat {
 export interface ImportFormat {
   catalogue: string;
   label: string;
+  description?: string;
   // Without the dot, such as ["ics", "ical"]; the file picker offers them and a picked file's format is told by them.
   extensions: string[];
   media_type: string;
@@ -228,6 +231,10 @@ export function read_catalogue_tables(database: SqlDatabase, catalogue: Catalogu
 
 // ── JSON and CSV ─────────────────────────────────────────────────────────────
 
+const json_description = "One file holding everything, which an import reads back exactly.";
+
+const csv_description = (tables: number): string => (tables === 1 ? "One file a spreadsheet opens." : "One file per table that a spreadsheet opens, together in a zip.");
+
 function text_of(file: string | Uint8Array): string {
   return typeof file === "string" ? file : new TextDecoder().decode(file);
 }
@@ -238,6 +245,7 @@ export function json_formats(catalogue: Catalogue): { export: ExportFormat; impo
     export: {
       catalogue: catalogue.id,
       label: "JSON",
+      description: json_description,
       extension: "json",
       media_type: "application/json",
       write: (tables, context) => {
@@ -248,6 +256,7 @@ export function json_formats(catalogue: Catalogue): { export: ExportFormat; impo
     import: {
       catalogue: catalogue.id,
       label: "JSON",
+      description: json_description,
       extensions: ["json"],
       media_type: "application/json",
       read: (file, context) => {
@@ -275,6 +284,7 @@ export function csv_formats(catalogue: Catalogue): { export: ExportFormat; impor
     export: {
       catalogue: catalogue.id,
       label: "CSV",
+      description: csv_description(names.length),
       extension: names.length === 1 ? "csv" : "zip",
       media_type: names.length === 1 ? "text/csv" : "application/zip",
       write: (tables, context) => {
@@ -285,6 +295,7 @@ export function csv_formats(catalogue: Catalogue): { export: ExportFormat; impor
     import: {
       catalogue: catalogue.id,
       label: "CSV",
+      description: csv_description(names.length),
       extensions: ["csv", "zip"],
       media_type: "text/csv",
       read: (file, context) => {

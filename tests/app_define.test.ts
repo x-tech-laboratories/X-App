@@ -514,8 +514,8 @@ describe("the catalogue calls", () => {
       catalogue: "notes",
       label: "Notes",
       tables: ["notes"],
-      exports: [{ id: "json", label: "JSON", extensions: ["json"], media_type: "application/json" }, { id: "csv", label: "CSV", extensions: ["csv"], media_type: "text/csv" }],
-      imports: [{ id: "json", label: "JSON", extensions: ["json"], media_type: "application/json" }, { id: "csv", label: "CSV", extensions: ["csv", "zip"], media_type: "text/csv" }],
+      exports: [{ id: "json", label: "JSON", description: "One file holding everything, which an import reads back exactly.", extensions: ["json"], media_type: "application/json" }, { id: "csv", label: "CSV", description: "One file a spreadsheet opens.", extensions: ["csv"], media_type: "text/csv" }],
+      imports: [{ id: "json", label: "JSON", description: "One file holding everything, which an import reads back exactly.", extensions: ["json"], media_type: "application/json" }, { id: "csv", label: "CSV", description: "One file a spreadsheet opens.", extensions: ["csv", "zip"], media_type: "text/csv" }],
     }]);
   });
 

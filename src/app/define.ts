@@ -79,6 +79,7 @@ export interface TransferFormat {
   // Such as "json", which export_catalogue and import_catalogue take.
   id: string;
   label: string;
+  description?: string;
   // Without the dot; an import may take several.
   extensions: string[];
   media_type: string;
@@ -399,8 +400,8 @@ export function define_app<const Features extends readonly Feature[]>(options: A
         catalogue: catalogue.id,
         label: catalogue.label,
         tables: catalogue.tables.map((table) => table.name),
-        exports: Object.entries(exports).map(([id, format]) => ({ id, label: format.label, extensions: [format.extension], media_type: format.media_type })),
-        imports: Object.entries(imports).map(([id, format]) => ({ id, label: format.label, extensions: [...format.extensions], media_type: format.media_type })),
+        exports: Object.entries(exports).map(([id, format]) => ({ id, label: format.label, ...(format.description ? { description: format.description } : {}), extensions: [format.extension], media_type: format.media_type })),
+        imports: Object.entries(imports).map(([id, format]) => ({ id, label: format.label, ...(format.description ? { description: format.description } : {}), extensions: [...format.extensions], media_type: format.media_type })),
       };
     }),
     export_catalogue: async (database, catalogue_id, format_id) => {

@@ -1,6 +1,6 @@
-// Each catalogue's row in Settings: Export in every format the host offers, JSON and CSV and whatever its plugins add,
-// and Import… of a file in any of them, which shows what it would do and asks which side to keep where rows differ
-// before anything is written.
+// Settings' "Import and export" rows: one per format the host offers, JSON and CSV and then whatever its plugins add,
+// each with Export and Import…; an import shows what it would do and asks which side to keep where rows differ before
+// anything is written. An app with several catalogues picks which one the rows carry.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -61,12 +61,6 @@ function save_file(file: TransferFile): void {
 export function picked_file(name: string, bytes: Uint8Array): TransferFile {
   const is_text = !is_zip(bytes) && !bytes.includes(0);
   return is_text ? { name, media_type: "", text: new TextDecoder().decode(bytes) } : { name, media_type: "", base64: base64_of(bytes) };
-}
-
-// The import format a file's name asks for, the first one when its ending fits none.
-export function format_for(name: string, imports: readonly TransferFormat[]): TransferFormat | undefined {
-  const ending = name.toLowerCase().split(".").pop() ?? "";
-  return imports.find((format) => format.extensions.includes(ending)) ?? imports[0];
 }
 
 const rows_of = (count: number): string => (count === 1 ? "1 row" : `${count} rows`);
@@ -140,48 +134,59 @@ export function DifferingRowsDialog({ label, preview, on_import, on_close }: { l
   );
 }
 
-// ── Row ──────────────────────────────────────────────────────────────────────
+// ── Rows ─────────────────────────────────────────────────────────────────────
 
-// One catalogue: a button per export format, and Import… taking a file in any import format.
-export function CatalogueRow({ formats }: { formats: CatalogueFormats }) {
+// One format of a catalogue as its row shows it: what it exports as, what it imports from, or both.
+export interface FormatRowSpec {
+  id: string;
+  label: string;
+  description?: string;
+  exports?: TransferFormat;
+  imports?: TransferFormat;
+}
+
+// A catalogue's formats in the order the host lists them, a format that both exports and imports as one row.
+export function format_rows(formats: CatalogueFormats): FormatRowSpec[] {
+  const rows = new Map<string, FormatRowSpec>();
+  for (const format of formats.exports) rows.set(format.id, { id: format.id, label: format.label, ...(format.description ? { description: format.description } : {}), exports: format });
+  for (const format of formats.imports) rows.set(format.id, { ...(rows.get(format.id) ?? { id: format.id, label: format.label, ...(format.description ? { description: format.description } : {}) }), imports: format });
+  return [...rows.values()];
+}
+
+// One format's row: Export saves the catalogue as its file, Import… takes one of its files.
+export function FormatRow({ catalogue, catalogue_label, row }: { catalogue: string; catalogue_label: string; row: FormatRowSpec }) {
   const picker = useRef<HTMLInputElement>(null);
-  const { catalogue, label } = formats;
 
-  const export_as = async (format: TransferFormat): Promise<void> => {
-    const file = await attempt_value(() => transfer_calls().export_catalogue(catalogue, format.id));
+  const export_file = async (): Promise<void> => {
+    const file = await attempt_value(() => transfer_calls().export_catalogue(catalogue, row.id));
     if (file) save_file(file);
   };
 
-  const run_import = async (format: TransferFormat, file: TransferFile, keep?: KeepChoice): Promise<void> => {
-    const report = await attempt_value(() => transfer_calls().import_catalogue(catalogue, format.id, file, keep));
+  const run_import = async (file: TransferFile, keep?: KeepChoice): Promise<void> => {
+    const report = await attempt_value(() => transfer_calls().import_catalogue(catalogue, row.id, file, keep));
     if (report) toast(report_text(report), { tone: "good" });
   };
 
   const picked = async (name: string, bytes: Uint8Array): Promise<void> => {
-    const format = format_for(name, formats.imports);
-    if (!format) return;
     const file = picked_file(name, bytes);
-    const preview = await attempt_value(() => transfer_calls().get_import_preview(catalogue, format.id, file));
+    const preview = await attempt_value(() => transfer_calls().get_import_preview(catalogue, row.id, file));
     if (!preview) return;
-    if (preview.differing.length === 0) return run_import(format, file);
-    open_dialog((close) => <DifferingRowsDialog label={label} preview={preview} on_close={close} on_import={(keep) => { close(); void run_import(format, file, keep); }} />);
+    if (preview.differing.length === 0) return run_import(file);
+    open_dialog((close) => <DifferingRowsDialog label={catalogue_label} preview={preview} on_close={close} on_import={(keep) => { close(); void run_import(file, keep); }} />);
   };
 
-  const accept = [...new Set(formats.imports.flatMap((format) => format.extensions.map((ending) => `.${ending}`)))].join(",");
   return (
-    <SettingRow label={label} hint={`Every row of ${formats.tables.join(", ")} as a file, and brought back from one. An import adds what is new and asks where a row differs.`}>
+    <SettingRow label={row.label} {...(row.description ? { hint: row.description } : {})}>
       <div className="setting-actions">
-        {formats.exports.map((format) => (
-          <button key={format.id} type="button" onClick={() => void export_as(format)}>{`Export ${format.label}`}</button>
-        ))}
-        {formats.imports.length > 0 && (
+        {row.exports && <button type="button" aria-label={`Export ${row.label}`} onClick={() => void export_file()}>Export</button>}
+        {row.imports && (
           <>
             <input
               ref={picker}
               type="file"
-              accept={accept}
+              accept={row.imports.extensions.map((ending) => `.${ending}`).join(",")}
               hidden
-              aria-label={`${label} file to import`}
+              aria-label={`${row.label} file to import`}
               onChange={(event) => {
                 const input = event.currentTarget;
                 const file = input.files?.[0];
@@ -189,10 +194,27 @@ export function CatalogueRow({ formats }: { formats: CatalogueFormats }) {
                 void file.arrayBuffer().then((buffer) => picked(file.name, new Uint8Array(buffer)), show_error).finally(() => void (input.value = ""));
               }}
             />
-            <button type="button" onClick={() => picker.current?.click()}>Import…</button>
+            <button type="button" aria-label={`Import ${row.label}`} onClick={() => picker.current?.click()}>Import…</button>
           </>
         )}
       </div>
     </SettingRow>
+  );
+}
+
+// The format rows of the app's catalogues; with more than one catalogue, a choice of which the rows carry comes first.
+export function TransferRows({ catalogues }: { catalogues: readonly CatalogueFormats[] }) {
+  const [chosen, set_chosen] = useState<string | null>(null);
+  const current = catalogues.find((each) => each.catalogue === chosen) ?? catalogues[0];
+  if (!current) return null;
+  return (
+    <>
+      {catalogues.length > 1 && (
+        <SettingRow label="Data" hint="Which data the formats below carry.">
+          <Segmented label="Data" choices={catalogues.map((each) => ({ value: each.catalogue, label: each.label }))} value={current.catalogue} on_change={set_chosen} />
+        </SettingRow>
+      )}
+      {format_rows(current).map((row) => <FormatRow key={`${current.catalogue}/${row.id}`} catalogue={current.catalogue} catalogue_label={current.label} row={row} />)}
+    </>
   );
 }

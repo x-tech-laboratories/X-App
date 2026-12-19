@@ -21,7 +21,7 @@ import type { LocalNotificationsLike } from "../../phone_notices.ts";
 import { save_text } from "../../web/files.ts";
 import { attempt, attempt_value, toast } from "../../web/react/toasts.tsx";
 import type { App, CatalogueFormats } from "../define.ts";
-import { CatalogueRow, use_transfer_formats } from "./catalogue_rows.tsx";
+import { TransferRows, use_transfer_formats } from "./catalogue_rows.tsx";
 import type { StartPhoneServices } from "./android.ts";
 import type { BackupFolder, DataPaths, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
 import { DensityRow } from "./density.tsx";
@@ -239,11 +239,11 @@ function storage_category(pages: AppPages, is_admin: boolean, catalogues: readon
     sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} link_scheme={app.link_scheme ?? app.id} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
   }
   if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
-  // A catalogue no page is named for has its row here, beside the settings file.
+  // A row per format, JSON, CSV and then each plugin's, and the settings file last.
   const transfer_hint = catalogues.length > 0 ? `Take ${name}'s ${data_name} and settings anywhere as files, or bring them back.` : `Take ${name}'s settings to another device, or bring them back.`;
   sections.push({ id: "settings-file", heading: "Import and export", hint: transfer_hint, content: (
     <>
-      {catalogues.map((formats) => <CatalogueRow key={formats.catalogue} formats={formats} />)}
+      <TransferRows catalogues={catalogues} />
       <SettingsFile app_id={app.id} secrets={pages.exports_secrets === true} />
     </>
   ) });
@@ -306,10 +306,7 @@ export function merge_categories(categories: SettingsCategory[]): SettingsCatego
 
 export function SettingsView({ pages }: { pages: AppPages }) {
   const settings = use_settings();
-  // Each catalogue's import and export sits with the page named for it, and otherwise under "Import and export".
   const catalogues = use_transfer_formats();
-  const of_page = (id: string): CatalogueFormats[] => catalogues.filter((formats) => formats.catalogue === id);
-  const page_ids = new Set(pages.pages.map((each) => each.id));
   const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
 
   return (
@@ -329,12 +326,9 @@ export function SettingsView({ pages }: { pages: AppPages }) {
                 ...(general.length > 0 ? [{ heading: "General", sections: general }] : []),
                 ...(pages.settings_categories?.(props) ?? []).filter((category) => category.sections.length > 0),
                 ...pages.pages
-                  .map((each) => ({ heading: each.label, sections: [
-                    ...(each.settings?.(props) ?? []),
-                    ...(of_page(each.id).length > 0 ? [{ id: `transfer-${each.id}`, heading: "Import and export", content: <>{of_page(each.id).map((formats) => <CatalogueRow key={formats.catalogue} formats={formats} />)}</> }] : []),
-                  ] }))
+                  .map((each) => ({ heading: each.label, sections: each.settings?.(props) ?? [] }))
                   .filter((category) => category.sections.length > 0),
-                ...storage_category(pages, page().admin !== false, catalogues.filter((formats) => !page_ids.has(formats.catalogue))),
+                ...storage_category(pages, page().admin !== false, catalogues),
               ])}
             />
           );
