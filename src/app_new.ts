@@ -5,7 +5,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -633,7 +633,6 @@ npm test
 GPL-3.0-or-later.
 `,
     "AGENTS.md": agents,
-    "CLAUDE.md": agents,
   };
 }
 
@@ -711,6 +710,9 @@ export function new_app_files(options: NewAppOptions): Record<string, string> {
   };
 }
 
+// The files the app starts with as links to another of its files, by path: CLAUDE.md reads AGENTS.md, never a copy.
+export const new_app_links: Readonly<Record<string, string>> = { "CLAUDE.md": "AGENTS.md" };
+
 // Writes the app into a folder that is empty or not there yet, and gives the paths written.
 export function write_new_app(folder: string, options: NewAppOptions): string[] {
   if (existsSync(join(folder, "package.json"))) throw new Error(`${folder} already holds an app`);
@@ -719,6 +721,11 @@ export function write_new_app(folder: string, options: NewAppOptions): string[] 
     const target = join(folder, path);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, text);
+    written.push(target);
+  }
+  for (const [path, link] of Object.entries(new_app_links)) {
+    const target = join(folder, path);
+    symlinkSync(link, target);
     written.push(target);
   }
   return written;
