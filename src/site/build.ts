@@ -7,15 +7,16 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { build, createServer, preview, type InlineConfig, type Manifest } from "vite";
+import { build, createServer, preview, searchForWorkspaceRoot, type InlineConfig, type Manifest } from "vite";
 import { text_direction } from "../i18n.ts";
 import { read_content } from "./content.ts";
-import { site_links, type SiteLinks } from "./links.ts";
+import { linked_file, mounted_file, site_links, type SiteLinks } from "./links.ts";
 import { mdx_plugin } from "./markdown.ts";
 import {
-  build_sidebar, extract_headings, neighbours, page_path, plan_routes, root_locale, site_locales, with_base,
-  type NavItem, type PageData, type Route, type SiteConfig, type SourcePage,
+  build_sidebar, extract_headings, neighbours, page_path, place_mounts, plan_routes, root_locale, site_locales, with_base,
+  type Frontmatter, type NavItem, type PageData, type Route, type SiteConfig, type SourcePage,
 } from "./model.ts";
+import { load_mounts, mounted_pages, mounted_public_files, type LoadedMount, type MountOptions } from "./mounts.ts";
 import { messages_for } from "./ui_strings.ts";
 
 // ── The project ──────────────────────────────────────────────────────────────
@@ -30,6 +31,8 @@ export interface SiteProject {
   out_folder: string;
   // Where the build writes the entries Vite starts from.
   work_folder: string;
+  // The mounts whose folders were found, once `load_mounts` has run.
+  mounts?: LoadedMount[];
 }
 
 export async function load_project(root: string): Promise<SiteProject> {
@@ -40,6 +43,11 @@ export async function load_project(root: string): Promise<SiteProject> {
   return { root, config, base, content_folder: resolve(root, config.content ?? "content"), out_folder: join(root, "dist"), work_folder: join(root, ".x-site") };
 }
 
+// Finds or fetches the project's mounts, leaving out those that cannot be read with a warning unless they are required.
+export function with_mounts(project: SiteProject, options: MountOptions = {}): SiteProject {
+  return { ...project, mounts: load_mounts(project.config, project.root, project.work_folder, options) };
+}
+
 // ── The plan: every page, its address and the files it uses ──────────────────
 
 export interface SitePlan {
@@ -47,6 +55,25 @@ export interface SitePlan {
   routes: Route[];
   // Files the pages show, such as the logo, by the address they are served at under the base.
   assets: Map<string, string>;
+  // The mounts' public files, by the address they are served at under the base.
+  mounted_files: Map<string, string>;
+}
+
+function mount_of_page(project: SiteProject, page: SourcePage): LoadedMount | undefined {
+  return page.mount === undefined ? undefined : project.mounts?.find((mount) => mount.at === page.mount);
+}
+
+// The file a page is read from: in the content folder, or in its mount's folder.
+export function page_file(project: SiteProject, page: SourcePage): string {
+  const mount = mount_of_page(project, page);
+  return mount ? join(mount.folder, page.id.slice(mount.at.length + 1)) : join(project.content_folder, page.id);
+}
+
+// A hero's picture: beside the page, and for a mounted page only inside its mount.
+function hero_image(project: SiteProject, page: SourcePage, image: string): string | undefined {
+  const mount = mount_of_page(project, page);
+  if (!mount) return resolve(project.content_folder, dirname(page.id), image);
+  return mounted_file(mount, join(dirname(page.id.slice(mount.at.length + 1)), image));
 }
 
 // Serves a file under "_x/" with a name that changes whenever its content does.
@@ -57,22 +84,30 @@ function asset_address(file: string, assets: Map<string, string>): string {
   return address;
 }
 
-export function plan_site(project: SiteProject, with_dates = false): SitePlan {
+export function plan_site(project: SiteProject, with_dates = false, warn: (line: string) => void = console.warn): SitePlan {
   const locale_keys = Object.keys(site_locales(project.config));
-  const pages = read_content(project.content_folder, locale_keys, with_dates);
+  const own = read_content(project.content_folder, locale_keys, with_dates);
+  const pages = project.mounts?.length ? [...own, ...mounted_pages(project.mounts, own, locale_keys, with_dates, warn)] : own;
   const assets = new Map<string, string>();
   if (project.config.logo) asset_address(resolve(project.root, project.config.logo), assets);
   for (const page of pages) {
-    const image = page.frontmatter.hero?.image;
-    if (image) asset_address(resolve(project.content_folder, dirname(page.id), image), assets);
+    const image = page.frontmatter.hero?.image && hero_image(project, page, page.frontmatter.hero.image);
+    if (image) asset_address(image, assets);
   }
-  return { pages, routes: plan_routes(pages, locale_keys), assets };
+  const mounted_files = new Map<string, string>();
+  for (const mount of project.mounts ?? []) for (const [path, file] of mounted_public_files(mount)) mounted_files.set(path, file);
+  return { pages, routes: plan_routes(pages, locale_keys), assets, mounted_files };
 }
 
 function default_sidebar(routes: Route[], locale: string, base: string): NavItem[] {
   return routes
-    .filter((route) => route.locale === locale && !route.page.frontmatter.sidebar?.hidden)
+    .filter((route) => route.locale === locale && !route.page.frontmatter.sidebar?.hidden && route.page.mount === undefined)
     .map((route) => ({ kind: "link", label: route.page.frontmatter.sidebar?.label ?? route.page.frontmatter.title ?? route.slug, href: with_base(base, route.path) }));
+}
+
+// A link that starts at the root of a mounted folder's own site, moved under the mount.
+function mounted_root_link(at: string, link: string): string {
+  return link.startsWith("/") && !link.startsWith("//") ? `/${at}${link}` : link;
 }
 
 function format_date(date: string, lang: string): string {
@@ -86,15 +121,25 @@ export function page_data(project: SiteProject, plan: SitePlan, route: Route | n
   const default_locale = root_locale in locales ? root_locale : Object.keys(locales)[0];
   const language = locales[locale] ?? locales[default_locale];
   const ui = messages_for(language.lang, config.ui);
-  const nav = config.sidebar ? build_sidebar(config.sidebar, plan.routes, locale, base) : default_sidebar(plan.routes, locale, base);
+  const mounts = (project.mounts ?? []).map((mount) => mount.config);
+  const nav = config.sidebar
+    ? build_sidebar(mounts.length ? place_mounts(config.sidebar, mounts) : config.sidebar, plan.routes, locale, base, mounts)
+    : [...default_sidebar(plan.routes, locale, base), ...(mounts.length ? build_sidebar(place_mounts([], mounts), plan.routes, locale, base, mounts) : [])];
   const href = with_base(base, route ? route.path : "/404.html");
   const frontmatter = route?.page.frontmatter ?? {};
   const asset = (file: string) => with_base(base, `/${asset_address(file, plan.assets)}`);
+  const mount = route ? mount_of_page(project, route.page) : undefined;
+  const image = frontmatter.hero?.image && route ? hero_image(project, route.page, frontmatter.hero.image) : undefined;
   const hero = frontmatter.hero && {
     ...frontmatter.hero,
-    image: frontmatter.hero.image && route ? asset(resolve(project.content_folder, dirname(route.page.id), frontmatter.hero.image)) : undefined,
-  };
-  const source_file = route && relative(project.root, join(project.content_folder, route.page.id)).split(sep).join("/");
+    // A mounted page's actions were written for its own site's root, as its links were.
+    ...(mount && frontmatter.hero.actions && { actions: frontmatter.hero.actions.map((action) => ({ ...action, link: mounted_root_link(mount.at, action.link) })) }),
+    image: image ? asset(image) : undefined,
+  } satisfies Frontmatter["hero"];
+  const source_file = route && (mount
+    ? route.page.id.slice(mount.at.length + 1)
+    : relative(project.root, join(project.content_folder, route.page.id)).split(sep).join("/"));
+  const edit_link = mount ? mount.config.edit_link : config.edit_link;
 
   return {
     source: route?.page.id ?? "",
@@ -121,7 +166,7 @@ export function page_data(project: SiteProject, plan: SitePlan, route: Route | n
     },
     nav,
     ...(route ? neighbours(nav, href) : {}),
-    edit_url: config.edit_link && source_file ? `${config.edit_link}${source_file}` : undefined,
+    edit_url: edit_link && source_file ? `${edit_link}${source_file}` : undefined,
     last_updated: config.last_updated && route?.page.last_updated ? format_date(route.page.last_updated, language.lang) : undefined,
     fallback_language: route?.is_fallback ? locales[default_locale].label : undefined,
     languages: Object.entries(locales).map(([key, other]) => ({ key, label: other.label, lang: other.lang, href: with_base(base, page_path(key, route?.slug ?? "")) })),
@@ -140,7 +185,7 @@ export function write_entries(project: SiteProject, plan: SitePlan): void {
     const path = relative(project.work_folder, file).split(sep).join("/");
     return path.startsWith(".") ? path : `./${path}`;
   };
-  const page_lines = plan.pages.map((page) => `  ${JSON.stringify(page.id)}: () => import(${JSON.stringify(from_work(join(project.content_folder, page.id)))}),`);
+  const page_lines = plan.pages.map((page) => `  ${JSON.stringify(page.id)}: () => import(${JSON.stringify(from_work(page_file(project, page)))}),`);
   const css_lines = (project.config.css ?? []).map((sheet) => `import ${JSON.stringify(sheet.startsWith(".") ? from_work(resolve(project.root, sheet)) : sheet)};`);
   const files: Record<string, string> = {
     "pages.js": `export const pages = {\n${page_lines.join("\n")}\n};\n`,
@@ -273,13 +318,25 @@ function write_file(file: string, content: string | Uint8Array): void {
 
 // ── Build ────────────────────────────────────────────────────────────────────
 
-export async function build_site(root: string, log: (line: string) => void = console.info, warn: (line: string) => void = console.warn): Promise<void> {
-  const project = await load_project(root);
-  const plan = plan_site(project, project.config.last_updated === true);
+// Writes the search index of every page in the built site into its pagefind/ folder, returning how many it indexed.
+export async function index_site(out_folder: string): Promise<number> {
+  const pagefind = await import("pagefind");
+  const { index, errors } = await pagefind.createIndex({});
+  if (!index) throw new Error(`Pagefind could not start: ${errors.join("; ")}`);
+  const added = await index.addDirectory({ path: out_folder });
+  if (added.errors.length > 0) throw new Error(`Pagefind could not index the site: ${added.errors.join("; ")}`);
+  await index.writeFiles({ outputPath: join(out_folder, "pagefind") });
+  await pagefind.close();
+  return added.page_count;
+}
+
+export async function build_site(root: string, log: (line: string) => void = console.info, warn: (line: string) => void = console.warn, options: { require_mounts?: boolean } = {}): Promise<void> {
+  const project = with_mounts(await load_project(root), { ...options, warn });
+  const plan = plan_site(project, project.config.last_updated === true, warn);
   write_entries(project, plan);
   rmSync(project.out_folder, { recursive: true, force: true });
 
-  const links = site_links(project.content_folder, plan.pages);
+  const links = site_links(project.content_folder, plan.pages, project.mounts);
   const config = vite_config(project, links);
   // Rolldown's note on how long each plugin took is left out, as MDX's compiler is always most of a site's build.
   const quiet = { checks: { pluginTimings: false } };
@@ -298,7 +355,12 @@ export async function build_site(root: string, log: (line: string) => void = con
     mkdirSync(dirname(join(project.out_folder, address)), { recursive: true });
     copyFileSync(file, join(project.out_folder, address));
   }
-  for (const file of links.files) write_file(join(project.out_folder, file), readFileSync(join(project.content_folder, file)));
+  for (const file of links.files) write_file(join(project.out_folder, file), readFileSync(linked_file(links, file)));
+  // A mount's public files, under the mount, after the site's own, which keep their place.
+  for (const [path, file] of plan.mounted_files) {
+    if (existsSync(join(project.out_folder, path))) warn(`The site already has ${path}, so the mount's file is left out.`);
+    else write_file(join(project.out_folder, path), readFileSync(file));
+  }
   const map = sitemap(project, plan.routes);
   if (map) write_file(join(project.out_folder, "sitemap.xml"), map);
   // GitHub Pages would hide the folders whose names start with an underscore, such as _x, without this.
@@ -309,19 +371,11 @@ export async function build_site(root: string, log: (line: string) => void = con
   for (const extra of (await project.config.files?.()) ?? []) write_file(join(project.out_folder, extra.path), extra.content);
   log(`Wrote ${plan.routes.length} pages to ${relative(process.cwd(), project.out_folder) || "."}.`);
 
-  if (project.config.search !== false) {
-    const pagefind = await import("pagefind");
-    const { index, errors } = await pagefind.createIndex({});
-    if (!index) throw new Error(`Pagefind could not start: ${errors.join("; ")}`);
-    const added = await index.addDirectory({ path: project.out_folder });
-    if (added.errors.length > 0) throw new Error(`Pagefind could not index the site: ${added.errors.join("; ")}`);
-    await index.writeFiles({ outputPath: join(project.out_folder, "pagefind") });
-    await pagefind.close();
-    log(`Indexed ${added.page_count} pages for search.`);
-  }
+  if (project.config.search !== false) log(`Indexed ${await index_site(project.out_folder)} pages for search.`);
   // A link to a Markdown file that is not there is left as written and named here, not failing the build, as an
   // archived page may keep links that were dead on GitHub too.
   if (links.missing.size > 0) warn([`Links to Markdown files that are not pages, left as written (${links.missing.size}):`, ...[...links.missing].sort()].join("\n"));
+  if (links.left_out.size > 0) warn([`Code left out of mounted pages (${links.left_out.size}):`, ...[...links.left_out].sort()].join("\n"));
 }
 
 // ── Dev server ───────────────────────────────────────────────────────────────
@@ -334,13 +388,15 @@ function send(response: ServerResponse, status: number, type: string, body: stri
 
 const content_types: Record<string, string> = { ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".json": "application/json", ".gif": "image/gif", ".pdf": "application/pdf" };
 
-export async function serve_site(root: string, port: number): Promise<void> {
-  const project = await load_project(root);
+export async function serve_site(root: string, port: number, options: { require_mounts?: boolean } = {}): Promise<void> {
+  const project = with_mounts(await load_project(root), options);
   const first_plan = plan_site(project);
   write_entries(project, first_plan);
   // Kept up to date with the pages on each request, as Vite compiles a page only when it is first asked for or changes.
-  const links = site_links(project.content_folder, first_plan.pages);
-  const server = await createServer({ ...vite_config(project, links), appType: "custom", server: { port }, logLevel: "info" });
+  const links = site_links(project.content_folder, first_plan.pages, project.mounts);
+  // The browser loads a mounted page's module from the mount's folder, which may lie outside the site's.
+  const fs = project.mounts?.length ? { fs: { allow: [searchForWorkspaceRoot(project.root), ...project.mounts.map((mount) => mount.folder)] } } : {};
+  const server = await createServer({ ...vite_config(project, links), appType: "custom", server: { port, ...fs }, logLevel: "info" });
   const client_tag = `<script type="module" src="${with_base(project.base, `/${relative(project.root, join(project.work_folder, "client.js")).split(sep).join("/")}`)}"></script>`;
 
   server.middlewares.use((request: IncomingMessage, response: ServerResponse, next: (error?: unknown) => void) => {
@@ -350,7 +406,7 @@ export async function serve_site(root: string, port: number): Promise<void> {
       const path = `/${address.slice(project.base.length)}`;
       const plan = plan_site(project);
       write_entries(project, plan);
-      const placed = site_links(project.content_folder, plan.pages);
+      const placed = site_links(project.content_folder, plan.pages, project.mounts);
       links.pages = placed.pages;
       links.folders = placed.folders;
 
@@ -369,7 +425,9 @@ export async function serve_site(root: string, port: number): Promise<void> {
         }
         const asset = plan.assets.get(path.slice(1));
         if (asset) return send(response, 200, content_types[extname(asset)] ?? "application/octet-stream", readFileSync(asset));
-        if (links.files.has(path.slice(1))) return send(response, 200, content_types[extname(path).toLowerCase()] ?? "application/octet-stream", readFileSync(join(project.content_folder, path.slice(1))));
+        if (links.files.has(path.slice(1))) return send(response, 200, content_types[extname(path).toLowerCase()] ?? "application/octet-stream", readFileSync(linked_file(links, path.slice(1))));
+        const mounted = plan.mounted_files.get(path.slice(1));
+        if (mounted) return send(response, 200, content_types[extname(mounted).toLowerCase()] ?? "application/octet-stream", readFileSync(mounted));
         const extra = ((await project.config.files?.()) ?? []).find((file) => `/${file.path}` === path);
         if (extra) return send(response, 200, content_types[extname(extra.path)] ?? "text/plain", extra.content);
         if (extname(path) !== "" && extname(path) !== ".html") return next();
@@ -379,8 +437,9 @@ export async function serve_site(root: string, port: number): Promise<void> {
       const locale = route?.locale ?? Object.keys(site_locales(project.config)).find((key) => key !== root_locale && path.startsWith(`/${key}/`));
       const html = await render_html(project, plan, entry, route ?? null, [client_tag], locale);
       // Each link to a Markdown file that is not there, as the build names them at its end.
-      for (const line of links.missing) server.config.logger.warn(line);
+      for (const line of [...links.missing, ...links.left_out]) server.config.logger.warn(line);
       links.missing.clear();
+      links.left_out.clear();
       send(response, route ? 200 : 404, "text/html", await server.transformIndexHtml(address, html));
     })().catch((error: unknown) => {
       if (error instanceof Error) server.ssrFixStacktrace(error);

@@ -51,7 +51,34 @@ export interface SidebarFolder extends Labelled {
   collapsed?: boolean;
 }
 
-export type SidebarEntry = SidebarLink | SidebarPage | SidebarGroup | SidebarFolder;
+// Where a mount's group goes in the sidebar, by the mount's `at`; a mount the sidebar does not place goes at its end, and
+// one whose folder could not be read leaves nothing behind.
+export interface SidebarMount {
+  mount: string;
+}
+
+export type SidebarEntry = SidebarLink | SidebarPage | SidebarGroup | SidebarFolder | SidebarMount;
+
+// Where a mount's pages come from: a folder on this machine, relative to the site's folder, or a folder of a git
+// repository, "owner/name" on GitHub or any address git takes, fetched at its newest commit on `ref` (a branch or tag,
+// the repository's default branch when left out) each time the site is built.
+export type MountSource = { directory: string } | { repo: string; path?: string; ref?: string };
+
+// Another repository's docs shown as a part of this site: its pages under `at`, in a sidebar group of their own and in
+// the search. Only their Markdown, MDX and pictures are read; no code from the folder is ever run.
+export interface SiteMount extends Labelled {
+  // Where the pages go in this site, such as "projects/x-tasks".
+  at: string;
+  label: string;
+  source: MountSource;
+  // The group's entries, their slugs and folders relative to the mount; every page of the folder when left out.
+  sidebar?: SidebarEntry[];
+  collapsed?: boolean;
+  // The address a page's path inside the mounted folder is added to for its "Edit this page" link.
+  edit_link?: string;
+  // Fails the build when the folder cannot be read, rather than leaving the pages out with a warning.
+  required?: boolean;
+}
 
 export interface ExtraFile {
   // Where the file goes in the built site, such as "badges/owner/repo.json".
@@ -96,6 +123,8 @@ export interface SiteConfig {
   redirects?: Record<string, string>;
   // More files for the built site, such as JSON made from the site's data.
   files?: () => ExtraFile[] | Promise<ExtraFile[]>;
+  // Other repositories' docs shown as parts of this site.
+  mounts?: SiteMount[];
 }
 
 export function define_site(config: SiteConfig): SiteConfig {
@@ -139,6 +168,8 @@ export interface SourcePage {
   frontmatter: Frontmatter;
   // The last commit that touched the file, as an ISO date.
   last_updated?: string;
+  // The `at` of the mount the page comes from; the page's id then starts with it.
+  mount?: string;
 }
 
 const index_name = /(^|\/)index\.mdx?$/;
@@ -212,8 +243,38 @@ function title_of(route: Route): string {
   return route.page.frontmatter.sidebar?.label ?? route.page.frontmatter.title ?? route.slug;
 }
 
-// The sidebar one locale shows, its page links pointing into that locale and labelled with each page's own title.
-export function build_sidebar(entries: readonly SidebarEntry[], routes: readonly Route[], locale: string, base: string): NavItem[] {
+// A mount's `at` without its slashes, as its pages' slugs start with it.
+export function mount_at(at: string): string {
+  return at.replace(/^\/+|\/+$/g, "");
+}
+
+// The mounts each entry names, however deep.
+export function mounts_named(entries: readonly SidebarEntry[]): string[] {
+  return entries.flatMap((entry) => ("mount" in entry ? [mount_at(entry.mount)] : "items" in entry ? mounts_named(entry.items) : []));
+}
+
+// The sidebar with each mount the entries do not place added at its end.
+export function place_mounts(entries: readonly SidebarEntry[], mounts: readonly SiteMount[]): SidebarEntry[] {
+  const named = new Set(mounts_named(entries));
+  return [...entries, ...mounts.filter((mount) => !named.has(mount_at(mount.at))).map((mount) => ({ mount: mount.at }))];
+}
+
+// A mount's own sidebar entries as entries of this site: slugs and folders under `at`, and links that start at the
+// mounted docs' root moved under it as their pages are.
+function within_mount(at: string, entries: readonly SidebarEntry[]): SidebarEntry[] {
+  const under = (path: string) => [at, path.replace(/^\/|\/$/g, "")].filter(Boolean).join("/");
+  return entries.flatMap((entry): SidebarEntry[] => {
+    if ("mount" in entry) return [];
+    if ("link" in entry) return [entry.link.startsWith("/") && !entry.link.startsWith("//") ? { ...entry, link: `/${at}${entry.link}` } : entry];
+    if ("slug" in entry) return [{ ...entry, slug: under(entry.slug) }];
+    if ("items" in entry) return [{ ...entry, items: within_mount(at, entry.items) }];
+    return [{ ...entry, autogenerate: { directory: under(entry.autogenerate.directory) } }];
+  });
+}
+
+// The sidebar one locale shows, its page links pointing into that locale and labelled with each page's own title; a
+// mount's entry draws its group when the mount is among `mounts`, the ones whose pages were read, and nothing otherwise.
+export function build_sidebar(entries: readonly SidebarEntry[], routes: readonly Route[], locale: string, base: string, mounts: readonly SiteMount[] = []): NavItem[] {
   const own_routes = routes.filter((route) => route.locale === locale);
   const by_slug = new Map(own_routes.map((route) => [route.slug, route]));
   const shown = (slug: string): Route | undefined => {
@@ -239,6 +300,15 @@ export function build_sidebar(entries: readonly SidebarEntry[], routes: readonly
       return [link_to(route, entry.label === undefined && entry.translations === undefined ? undefined : label_in(entry, locale, title_of(route)))];
     }
     if ("items" in entry) return [{ kind: "group", label: label_in(entry, locale, ""), items: entry.items.flatMap(resolve), collapsed: entry.collapsed ?? false }];
+    if ("mount" in entry) {
+      const mount = mounts.find((candidate) => mount_at(candidate.at) === mount_at(entry.mount));
+      if (!mount) return [];
+      const at = mount_at(mount.at);
+      const label = label_in(mount, locale, at);
+      if (!mount.sidebar) return [folder(at, label, mount.collapsed ?? false)];
+      const own = shown(at);
+      return [{ kind: "group", label, ...(own && { href: with_base(base, own.path) }), items: within_mount(at, mount.sidebar).flatMap(resolve), collapsed: mount.collapsed ?? false }];
+    }
     const directory = entry.autogenerate.directory.replace(/^\/|\/$/g, "");
     return [folder(directory, label_in(entry, locale, directory), entry.collapsed ?? false)];
   };
