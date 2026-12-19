@@ -89,8 +89,10 @@ export function BackupSettings({ device, data_name = "data", on_restored, folder
       {backups.length === 0 && <p className="setting-hint">No backups yet.</p>}
       {backups.map((backup) => (
         <SettingRow key={backup.name} label={taken_at_text(backup)} hint={`${backup.is_automatic ? "Daily" : "By hand"} · ${size(backup.size_bytes)}`}>
-          <button type="button" onClick={() => restore(backup)}>Restore</button>
-          <button type="button" className="icon remove" aria-label={`Delete backup from ${taken_at_text(backup)}`} onClick={() => remove(backup)}>×</button>
+          <span className="row-actions">
+            <button type="button" onClick={() => restore(backup)}>Restore</button>
+            <button type="button" className="icon remove" aria-label={`Delete backup from ${taken_at_text(backup)}`} onClick={() => remove(backup)}>×</button>
+          </span>
         </SettingRow>
       ))}
     </>
