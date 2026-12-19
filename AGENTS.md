@@ -18,4 +18,5 @@
 - X-App is at 0.x. Until 1.0, a breaking change (a commit whose title carries `!`) raises the minor part of the
   version in `package.json` (0.221.x to 0.222.0), and every other change, a new feature included, raises the patch part
   (0.221.2 to 0.221.3). So a new minor version always means an app has something to change, and a patch never does.
-  This is the rule for X-App's own version; `packages/agent` keeps its own version.
+- The agent package, `packages/agent`, has its own version, raised by the same rule and only when the agent package
+  itself changes. X-App's exact dependency on it is raised in the same pull request.
