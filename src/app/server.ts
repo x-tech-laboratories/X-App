@@ -329,8 +329,8 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
       if (table_paths.some((table_path) => path.startsWith(table_path))) return "any";
       return options.routes?.needed?.(method, path, route) ?? "any";
     },
-    // A token is refused the calls only the user at the page may make; a read-only one may make the calls that only read.
-    call_of: calls_under("/api/call"),
+    // A token is refused the calls only the page may make; a read-only one may make those that only read, a host table's too.
+    call_of: calls_under("/api/call", ...table_paths),
     is_read_only: app.is_read_only,
     // Every page's dashboards are kept for the owner beside the app's own preferences.
     prefs: { ...app.account_prefs, keys: { dashboards: clean_page_dashboards, ...app.account_prefs?.keys } },

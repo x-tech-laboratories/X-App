@@ -33,7 +33,7 @@ afterEach(async () => {
 
 const no_backups = { list_backups: vi.fn(async () => []), create_backup: vi.fn(), restore_backup: vi.fn(), remove_backup: vi.fn(), get_backup_schedule: vi.fn(() => ({ automatic: true, to_keep: 14 })), set_backup_schedule: vi.fn() };
 
-// A server whose services may not have started yet, with the owner's device and a program of theirs signed in by token.
+// A server whose services may not have started yet, with the owner's device and programs of theirs signed in by token.
 async function start_server(services?: () => HostServices) {
   const started: HostServices = { stop: () => undefined, ...sample_table_services() };
   services ??= () => started;
@@ -43,7 +43,7 @@ async function start_server(services?: () => HostServices) {
   const changes = new EventStream();
   server = await build_server(app, { database: () => database, accounts, web_folder: "/nonexistent", changes, backup_methods: no_backups, services });
   const admin = ((await server!.inject({ method: "POST", url: "/api/login", payload: { password: admin_password, device: "tests" } })).json() as { token: string }).token;
-  return { changes, admin, user: accounts.create_token({ name: "script", read_only: false }).token };
+  return { changes, admin, user: accounts.create_token({ name: "script", read_only: false }).token, reader: accounts.create_token({ name: "reader", read_only: true }).token };
 }
 
 function post(path: string, token: string, payload: unknown = []) {
@@ -117,6 +117,16 @@ describe("host tables on the server", () => {
     expect((await post("/api/files/list_files", user)).statusCode).toBe(200);
     expect((await post("/api/status/get_status", user)).json()).toBe("fine");
     expect((await server!.inject({ method: "POST", url: "/api/files/list_files", payload: [] })).statusCode).toBe(401);
+  });
+
+  it("let a read-only token make a table's calls that only read, and refuse it those that write", async () => {
+    const { reader } = await start_server();
+
+    expect((await post("/api/files/list_files", reader)).statusCode).toBe(200);
+    expect((await post("/api/status/get_status", reader)).json()).toBe("fine");
+    const refused = await post("/api/files/add_file", reader, ["notes.txt"]);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.body).toContain("only read");
   });
 
   it("refuse a token and MCP the calls only the owner at the page may make", async () => {
