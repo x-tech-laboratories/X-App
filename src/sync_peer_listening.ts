@@ -30,6 +30,11 @@ export interface PeerListeningOptions {
   fixed_port?: number;
   // Where the node's key is kept, "sync-peer-key" beside the setting's file unless set.
   key_file?: string;
+  // How long a start waits for a port held a moment longer, such as by the daemon this one replaces; 0 unless set.
+  wait_for_port_ms?: number;
+  // Starts the process again in place of applying a change in it, since a WebRTC-Direct socket stays bound until the
+  // process ends; the change is applied in this process unless set.
+  restart?: () => void;
   // A test hands in its own; the real ones unless set.
   start_node?: typeof start_daemon_node;
   bonjour?: () => Pick<Bonjour, "publish" | "destroy">;
@@ -50,6 +55,8 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
   let node: DaemonNode | null = null;
   let announcer: Pick<Bonjour, "publish" | "destroy"> | null = null;
   let error = "";
+  // Set once a change has started the process again, so a read before it has gone says so.
+  let restarting = false;
 
   // A missing or damaged file reads as on, on the default port; only a saved "off" keeps the port closed.
   // A port the system set wins over the saved one.
@@ -73,14 +80,24 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
   }
 
   // Starts the node as the setting says; a port that cannot be opened is reported, and the node then only reaches out.
-  async function apply(): Promise<void> {
+  // A port in use is tried again until wait_ms has passed.
+  async function apply(wait_ms = 0): Promise<void> {
     await close();
     const saved = read_saved();
     error = "";
     const peer = options.peer();
     const base = { app: options.app, key_file, answerer: peer, on_found: (addresses: string[]) => peer.found_peer(addresses), on_lost: (peer_id: string) => peer.lost_peer(peer_id) };
+    const deadline = Date.now() + wait_ms;
     try {
-      node = await start_node({ ...base, port: saved.on ? saved.port : null });
+      for (;;) {
+        try {
+          node = await start_node({ ...base, port: saved.on ? saved.port : null });
+          break;
+        } catch (failure) {
+          if (!String(failure).includes("EADDRINUSE") || Date.now() >= deadline) throw failure;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      }
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure);
       if (saved.on) node = await start_node({ ...base, port: null });
@@ -110,7 +127,7 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
 
   function get_peer_listening(): PeerListening {
     const saved = read_saved();
-    return { ...saved, port_fixed: options.fixed_port !== undefined, addresses: addresses(), peer_id: node?.peer_id ?? "", error };
+    return { ...saved, port_fixed: options.fixed_port !== undefined, ...(restarting ? { restarting } : {}), addresses: addresses(), peer_id: node?.peer_id ?? "", error };
   }
 
   const methods: PeerListeningMethods = {
@@ -123,10 +140,16 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
       if (!Number.isInteger(next.port) || next.port < 1024 || next.port > 65535) throw new Error("the port must be a whole number from 1024 to 65535");
       mkdirSync(dirname(options.file), { recursive: true });
       writeFileSync(options.file, JSON.stringify(next, null, 2));
+      if (options.restart) {
+        // Answered before the process goes, with what it starts again on.
+        restarting = true;
+        setTimeout(options.restart, 0);
+        return { ...get_peer_listening(), addresses: [], error: "" };
+      }
       await apply();
       return get_peer_listening();
     },
   };
 
-  return { start: apply, stop: close, addresses, fetch, methods };
+  return { start: () => apply(options.wait_for_port_ms ?? 0), stop: close, addresses, fetch, methods };
 }

@@ -563,6 +563,19 @@ function PhoneCodeDialog({ code, on_close }: { code: PhoneCode; on_close: () => 
 
 // ── Listening ────────────────────────────────────────────────────────────────
 
+const RESTART_POLL_MS = 1000;
+const RESTART_POLLS = 20;
+
+// The setting as the daemon reads it once it has started again on the change, or as it was answered if it never does.
+async function read_after_restart(listening: PeerListeningClient, answered: PeerListening): Promise<PeerListening> {
+  for (let poll = 0; poll < RESTART_POLLS; poll++) {
+    await new Promise((resolve) => setTimeout(resolve, RESTART_POLL_MS));
+    const read = await listening.get_peer_listening().catch(() => null);
+    if (read && !read.restarting && (read.addresses.length > 0 || read.error || !read.on)) return read;
+  }
+  return answered;
+}
+
 // A daemon's "Let other devices connect" switch and its port, for the rows under the Sync section's Advanced.
 export function PeerListeningSettings({ listening }: { listening: PeerListeningClient }) {
   const [state, set_state] = useState<PeerListening | null>(null);
@@ -572,7 +585,9 @@ export function PeerListeningSettings({ listening }: { listening: PeerListeningC
 
   async function change(on: boolean, typed = port): Promise<void> {
     try {
-      const next = await listening.set_peer_listening(on, Number(typed));
+      let next = await listening.set_peer_listening(on, Number(typed));
+      set_state(next);
+      if (next.restarting) next = await read_after_restart(listening, next);
       set_state(next);
       if (next.error) toast(`Other devices cannot connect: ${next.error}`, { tone: "bad" });
     } catch (error) {

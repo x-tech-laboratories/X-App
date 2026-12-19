@@ -11,6 +11,8 @@
 
 import { spawn } from "node:child_process";
 
+import { with_covered_descriptors } from "./child_descriptors.ts";
+
 // ── Settings ─────────────────────────────────────────────────────────────────
 
 export const URGENCIES = ["low", "normal", "critical"] as const;
@@ -78,7 +80,8 @@ export interface DesktopProcess {
 export type StartProcess = (args: string[]) => Promise<DesktopProcess>;
 
 export const start_process: StartProcess = (args) => new Promise((resolve, reject) => {
-  const child = spawn(args[0]!, args.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
+  // notify-send --wait runs until its notification closes, so it is kept from holding the app's sockets, such as its sync port.
+  const child = with_covered_descriptors((covered) => spawn(args[0]!, args.slice(1), { stdio: ["ignore", "pipe", "pipe", ...covered] }));
   let stdout = "";
   let stderr = "";
   let line_waiters: ((line: string | null) => void)[] = [];
