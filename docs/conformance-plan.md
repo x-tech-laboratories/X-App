@@ -176,7 +176,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `api/spec-described` | every call described in plain words, each argument with a schema | C | every method's description and argument schemas are non-empty (existence is already a compile error) | ✅ |
 | `api/served` | `POST /api/call/<method>`, `/api/openapi.json`, `/api/mcp` | C | the server started with Fastify's `inject`: OpenAPI is valid 3.1 and lists every call; MCP lists every call but `page_only` ones | ➖ |
 | `api/page-only` | `page_only` refused for every token | C | each `page_only` call made with a bearer token is refused | ➖ |
-| `items/calls` | the four item calls, and `get_item_texts` when a kind has text | C | the methods exist; their answers on the seeded store have the shape the standard gives (`snippet` ≤ 200 characters, text ≤ 256 KB, `is_truncated`, `format` plain or markdown) | ➖ |
+| `items/calls` | the four item calls, and `get_item_texts` when a kind has text | C | the methods exist; their answers on the seeded store have the shape the standard gives (`snippet` ≤ 200 characters, text ≤ 256 KB, `is_truncated`, `format` plain or markdown) (`item_findings`) | ✅ |
 | `items/link-scheme` | links are `x-<app>://<kind>/<id>` | C | `link_scheme` is `x-<id>`; every item's `link` parses to its kind and id | ✅ |
 | `accounts/words` | "Sign in", "Sign out", never "Log in" | L | `x-app/sign-in-words` over JSX text and string literals in `src/web` | ✅ plugin |
 | `accounts/no-users` | no users, roles or Users page | L | `x-app/no-user-roles` (warning): tables or calls named `users`, `roles` | ➖ |
