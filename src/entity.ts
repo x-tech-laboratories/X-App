@@ -113,6 +113,15 @@ function sentence_case(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+// The two free-text fields every item with words of its own carries: a one-line description, a column in its table and
+// searched, and longer notes in Markdown, in their own section at the end of its form; subject names the item, such as "food".
+export function item_text_fields(subject: string) {
+  return {
+    description: { type: "text", label: "Description", hint: `One line on the ${subject}, shown in its table.` },
+    notes: { type: "markdown", label: "Notes", hint: `Longer notes on the ${subject}, as Markdown.` },
+  } as const satisfies Record<string, EntityField>;
+}
+
 // ── Entities ─────────────────────────────────────────────────────────────────
 
 export type EntityCall = "list" | "get" | "add" | "update" | "remove";
