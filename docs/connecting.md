@@ -263,7 +263,7 @@ to a version bump and a rebuild for every app, and keeps devices on different re
 
 - **The fields keep their meaning.** Changing one is deprecated for at least one release first (the old form still
   accepted, with a warning) and never shipped together with unrelated breaking changes.
-- **A sync change that needs nothing from the app is a minor release,** so updating the dependency and rebuilding is
+- **A sync change that needs nothing from the app is a patch release,** so updating the dependency and rebuilding is
   the whole upgrade.
 - **Old and new devices keep syncing.** The wire version is in the stream's protocol name
   (`/x-app/<app>/sync/<version>`). A release that changes the wire answers and dials the previous version as well,
