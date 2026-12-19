@@ -596,3 +596,26 @@ desktop's daemon runner where there is one), which frees everything the native c
 descriptor by number from JavaScript was turned down: it is Linux-only and the native code may still use it. Programs
 the daemon starts get /dev/null over every inherited descriptor (`agent/child_descriptors`), as the daemon itself
 already did from Electron.
+
+## Sync stays in each app; there is no X-Link
+
+Decided 2026-12-19 (the user's choice). Proposed: an X-Link daemon, one per device, holding the device's identity,
+linking and connections for every X-app, with each app sending its changes through a channel of it and merging them
+itself.
+
+Each app keeps its own link process, its own sync port and its own connections, all of it X-App's code. Apps already
+declare their sync ports and sync on their own once linked, so linking a new device once per app costs the user little.
+
+**Why not.** An app runs on its own and needs no other X-app (the Application Standard's "Nothing is locked in"). A
+shared daemon would be something every app needs before it can sync, or would have to be embedded as well, which is two
+paths to keep working. It would also move working sync code out of X-App while X-App is being stabilised.
+
+**Ruled out.**
+
+- X-Link that also stores and merges the data: one place would hold everything and would have to know every app's
+  tables.
+- "Link once", where approving a device in one app links the other X-apps on it: each app would have to know that the
+  others exist, which is the same dependence in a smaller form, and fragile.
+
+**Where convergence belongs.** X-DE, whose shared runtime already holds one copy of X-App for every app, is the place
+for one identity and one connection per device.
