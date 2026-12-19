@@ -215,8 +215,8 @@ function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean })
   };
   return (
     <SettingRow label="Settings file" hint={with_secrets ? "Every setting but this device's own, with your keys and tokens for other services; keep the file private." : "Every setting but this device's own, such as its notifications; keys for other services stay out."}>
-      {secrets && <Switch label="Include keys and tokens" show_label checked={with_secrets} on_change={set_with_secrets} />}
-      <div className="button-list">
+      <div className="setting-actions">
+        {secrets && <Switch label="Include keys and tokens" show_label checked={with_secrets} on_change={set_with_secrets} />}
         <button type="button" onClick={() => void export_file()}>Export</button>
         <FileButton label="Import…" picker_label="Import settings" accept=".json,application/json" on_text={(text) => void import_file(text)} />
       </div>
