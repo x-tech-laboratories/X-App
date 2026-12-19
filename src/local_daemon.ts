@@ -8,11 +8,13 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+
+import { covered_descriptors } from "./agent/child_descriptors.ts";
 
 // ── Paths ────────────────────────────────────────────────────────────────────
 
@@ -279,17 +281,8 @@ async function stop_other_build(socket_path: string, script: string, timeout_ms:
 }
 
 // Electron leaves many of its own descriptors open across a launch, such as its DevTools port, its single-instance socket
-// and shared memory, which the daemon would otherwise hold for as long as it runs. Each slot up to this process's highest
-// descriptor is given /dev/null in the child instead, which closes what was there. Where /proc is missing, none are.
-export function covered_descriptors(nothing: number, fd_folder = "/proc/self/fd"): number[] {
-  let highest = 2;
-  try {
-    for (const name of readdirSync(fd_folder)) highest = Math.max(highest, Number(name) || 0);
-  } catch {
-    return [];
-  }
-  return Array.from({ length: highest - 2 }, () => nothing);
-}
+// and shared memory, which the daemon would otherwise hold for as long as it runs, so each is covered in the child.
+export { covered_descriptors };
 
 function last_line(file: string): string {
   const lines = readFileSync(file, "utf8").trim().split("\n");

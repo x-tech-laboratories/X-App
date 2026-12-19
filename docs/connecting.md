@@ -141,6 +141,11 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   drift apart. On NixOS both sides come from the module: `services.<app>.syncPort` for the headless daemon (one more
   peer, as a Syncthing install on a home server is) and `programs.<app>.syncPort` for the desktop app, whose package is
   wrapped to set `<PREFIX>_PEER_PORT`; each `openFirewall` opens its port on TCP and UDP, the desktop's mDNS too.
+  A change to the switch or the port starts the desktop daemon again (`set_peer_listening` answers `restarting`, and
+  Settings reads the setting again once it is back), since node-datachannel keeps a WebRTC-Direct UDP socket bound
+  until its process ends; a starting daemon waits up to 5 seconds for a port the one it replaces still holds, and the
+  programs it starts, such as `notify-send --wait`, get none of its descriptors. A headless daemon applies the change
+  in place, so its old UDP port stays bound until it restarts.
 - **Protocol.** The same sealed calls as before (`GET sync/peer/hello`, `POST sync/peer`), each a stream on
   `/x-app/<app>/sync/1.0.0` carrying a length-prefixed head and body each way. The version in that name is the wire
   version: libp2p agrees on it per stream, so a release that changes the wire adds `2.0.0` beside `1.0.0` rather than

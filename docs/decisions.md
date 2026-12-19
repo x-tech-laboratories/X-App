@@ -585,3 +585,14 @@ module only covered the headless daemon, and `<PREFIX>_PEER_PORT` was a default 
 system sets (`<PREFIX>_PEER_PORT`, or a headless daemon's `sync_port`) always wins, Settings shows it as set by the
 system and cannot change it, and the NixOS module gains `programs.<app>` for the desktop app, whose `syncPort` sets the
 variable through a wrapper and whose `openFirewall` opens that same port. The user's choice, 2026-12-17.
+
+## A sync listening change starts the desktop daemon again
+
+Decided 2026-12-18. node-datachannel's `IceUdpMuxListener`, which libp2p's WebRTC-Direct listens through, keeps its
+UDP socket bound after `stop()` once it has run for about a second, and the socket is not close-on-exec, so programs
+the daemon starts hold it too. Turning "Let other devices connect" off or moving the port therefore left the old port
+taken until the daemon ended. The daemon now saves the change, answers, and starts a fresh copy of itself (through the
+desktop's daemon runner where there is one), which frees everything the native code held. Closing the leaked
+descriptor by number from JavaScript was turned down: it is Linux-only and the native code may still use it. Programs
+the daemon starts get /dev/null over every inherited descriptor (`agent/child_descriptors`), as the daemon itself
+already did from Electron.

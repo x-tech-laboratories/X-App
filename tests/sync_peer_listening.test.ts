@@ -8,11 +8,12 @@ import type { DaemonNodeOptions } from "../src/peer_node.ts";
 import type { SyncPeer } from "../src/sync_peer.ts";
 import { keep_listening_for_peers } from "../src/sync_peer_listening.ts";
 
-function setup(listen_fails = false, fixed_port?: number) {
+function setup(listen_fails: boolean | number = false, fixed_port?: number, extra: { restart?: () => void; wait_for_port_ms?: number } = {}) {
   const file = join(mkdtempSync(join(tmpdir(), "x-libs-listening-")), "profile", "sync-listening.json");
   const stopped = vi.fn(async () => {});
   const start_node = vi.fn(async ({ port }: DaemonNodeOptions) => {
-    if (listen_fails && port !== null) throw new Error(`listen EADDRINUSE: address already in use :::${port}`);
+    // A number fails that many times, as a port the daemon being replaced still holds.
+    if (typeof listen_fails === "number" ? listen_fails-- > 0 : listen_fails && port !== null) throw new Error(`listen EADDRINUSE: address already in use :::${port}`);
     return {
       peer_id: "12D3KooWTest",
       addresses: () => (port === null ? [] : [`/ip4/192.168.1.5/tcp/${port}/p2p/12D3KooWTest`, `/ip4/192.168.1.5/udp/${port}/webrtc-direct/certhash/uEiAbc/p2p/12D3KooWTest`]),
@@ -25,7 +26,7 @@ function setup(listen_fails = false, fixed_port?: number) {
   const peer = { device: "ME", found_peer, lost_peer } as unknown as SyncPeer;
   const published: unknown[] = [];
   const bonjour = () => ({ publish: vi.fn((service: unknown) => (published.push(service), {}) as never), destroy: vi.fn() });
-  const control = keep_listening_for_peers({ peer: () => peer, app: "x-test", file, default_port: 3920, start_node, bonjour, ...(fixed_port !== undefined ? { fixed_port } : {}) });
+  const control = keep_listening_for_peers({ peer: () => peer, app: "x-test", file, default_port: 3920, start_node, bonjour, ...(fixed_port !== undefined ? { fixed_port } : {}), ...extra });
   return { file, control, start_node, stopped, found_peer, lost_peer, published };
 }
 
@@ -88,5 +89,27 @@ describe("keep_listening_for_peers", () => {
     await expect(control.methods.set_peer_listening(true, 70000)).rejects.toThrow("1024 to 65535");
     writeFileSync(file, "not json");
     expect(control.methods.get_peer_listening()).toMatchObject({ on: true, port: 3920 });
+  });
+
+  it("starts the process again to apply a change, answering first with what it starts on", async () => {
+    const restart = vi.fn();
+    const { file, control, start_node } = setup(false, undefined, { restart });
+    await control.start();
+    const answered = await control.methods.set_peer_listening(true, 4000);
+    expect(answered).toMatchObject({ on: true, port: 4000, restarting: true, addresses: [] });
+    expect(control.methods.get_peer_listening().restarting).toBe(true);
+    expect(start_node).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(keep_listening_for_peers({ peer: () => ({}) as SyncPeer, app: "x-test", file, default_port: 3920 }).methods.get_peer_listening().port).toBe(4000);
+    await control.stop();
+  });
+
+  it("waits at the start for a port another process holds a moment longer", async () => {
+    const { control, start_node } = setup(2, undefined, { wait_for_port_ms: 5000 });
+    await control.start();
+    expect(start_node).toHaveBeenCalledTimes(3);
+    expect(control.methods.get_peer_listening()).toMatchObject({ on: true, port: 3920, error: "" });
+    await control.stop();
   });
 });
