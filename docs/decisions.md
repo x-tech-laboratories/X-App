@@ -693,3 +693,24 @@ fits one line on a wide window is not cut when the row is narrower.
 
 **Ruled out.** The switch stretched to the control column (88px instead). A pill switch. `surface-navigation-hover`
 for a pressed Off. Equal-width segmented buttons. A description cut to one line.
+
+## A port the process itself still holds is not waited for
+
+Decided 2026-12-20 ([#603](https://github.com/x-tech-laboratories/X-App/issues/603)). Corrects the finding in
+[A sync listening change starts the desktop daemon again](#a-sync-listening-change-starts-the-desktop-daemon-again):
+node-datachannel 0.33.7's `IceUdpMuxListener.stop()` (libdatachannel 0.24.6, libjuice) leaves libjuice's mux socket and
+its "juice mux" thread in place, often from the first listener in a process and however briefly it ran, so the UDP port
+stays bound until the process ends; a new listener on that port then fails. TCP is released. Since 0.221.0 a start
+waits up to 5 seconds for a port in use, so a node started, stopped and started again on one port in one process (a
+test, or a headless daemon applying a change in place) waited the full time for a port that would never be freed.
+
+`start_daemon_node` now checks, through `/proc`, whether this process itself still holds the port, and if so fails at
+once with an error that says so instead of `EADDRINUSE`; `keep_listening_for_peers` then runs the node without a
+listening port, as before 0.221.0, and logs that it is not listening and why. A node's `stop()` logs a port this process
+still holds after it. A daemon started again as a new process, as a listening change does, gets the port as soon as the
+old process has ended.
+
+**Ruled out.** Waiting in `stop()` until the port is free: it is never freed while the process runs. Closing the leaked
+descriptor from JavaScript, again: libjuice's thread still polls it. Reusing libp2p's listener for the next node: the
+leaked registry keeps the old listener's callback, so a new one cannot register. Patching node-datachannel in
+`node_modules`. Where `/proc` is missing nothing is detected and a start waits as before.

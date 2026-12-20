@@ -8,7 +8,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { createSocket } from "node:dgram";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { X509Certificate } from "node:crypto";
 import { dirname } from "node:path";
@@ -97,10 +97,45 @@ async function check_port_free(host: string, port: number): Promise<void> {
   });
 }
 
+// Which of TCP and UDP this process itself still has bound on the port, read from /proc; none where /proc is missing.
+export function held_by_this_process(port: number, proc = "/proc"): ("tcp" | "udp")[] {
+  let descriptors: string[];
+  try {
+    descriptors = readdirSync(`${proc}/self/fd`);
+  } catch {
+    return [];
+  }
+  // The inodes of this process's sockets; a descriptor closed while being read is skipped.
+  const owned = new Set<string>();
+  for (const name of descriptors) {
+    try {
+      const inode = /^socket:\[(\d+)\]$/.exec(readlinkSync(`${proc}/self/fd/${name}`))?.[1];
+      if (inode) owned.add(inode);
+    } catch {
+      continue;
+    }
+  }
+  const held: ("tcp" | "udp")[] = [];
+  for (const protocol of ["tcp", "udp"] as const) {
+    const lines = [`${proc}/net/${protocol}`, `${proc}/net/${protocol}6`].flatMap((file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(1) : []));
+    // Each line: slot, local address:port in hex, remote address, state, queues, timers, uid, timeout, inode.
+    const bound = lines.some((line) => {
+      const fields = line.trim().split(/\s+/);
+      return fields.length > 9 && parseInt(fields[1]!.split(":").pop()!, 16) === port && owned.has(fields[9]!);
+    });
+    if (bound) held.push(protocol);
+  }
+  return held;
+}
+
 export async function start_daemon_node(options: DaemonNodeOptions): Promise<DaemonNode> {
   const privateKey = await read_or_make_node_key(options.key_file);
   const host = options.host ?? "0.0.0.0";
-  if (options.port !== null && options.port !== 0) await check_port_free(host, options.port);
+  if (options.port !== null && options.port !== 0) {
+    // node-datachannel keeps a stopped node's WebRTC-Direct UDP socket until the process ends, so that fails at once.
+    if (held_by_this_process(options.port).includes("udp")) throw new Error(`port ${options.port} is still held by this process's earlier sync node, whose WebRTC-Direct socket is only freed when the process ends`);
+    await check_port_free(host, options.port);
+  }
   const listen = options.port === null ? [] : [
     `/ip4/${host}/tcp/${options.port}`,
     `/ip4/${host}/udp/${options.port}/webrtc-direct`,
@@ -168,6 +203,9 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     stop: async () => {
       await stop_serving();
       await node.stop();
+      if (options.port === null || options.port === 0) return;
+      const held = held_by_this_process(options.port);
+      if (held.length > 0) console.warn(`${options.app} sync node stopped, but this process still holds port ${options.port} on ${held.join(" and ")} until it ends`);
     },
   };
 }

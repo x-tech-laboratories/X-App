@@ -99,7 +99,10 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
       }
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure);
-      if (saved.on) node = await start_node({ ...base, port: null });
+      if (saved.on) {
+        console.error(`${options.app} sync node is not listening on port ${saved.port}, so other devices cannot connect to it: ${error}`);
+        node = await start_node({ ...base, port: null });
+      }
     }
     announce_for_phones();
   }
