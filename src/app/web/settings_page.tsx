@@ -148,13 +148,13 @@ function Desktop({ app_name, own }: { app_name: string; own: Readonly<Record<str
   };
   return (
     <>
-      <SettingRow label="Show the tray icon" hint={`Keeps ${app_name} in the tray, where closing the window leaves it.`} as_label>
+      <SettingRow label="Show the tray icon" hint={`Keeps ${app_name} in the tray when the window is closed.`} as_label>
         <Switch label="Show the tray icon" checked={settings.show_tray_icon} on_change={(on) => change("show_tray_icon", on)} />
       </SettingRow>
-      <SettingRow label="Keep running in the background" hint="Sync and backups carry on with the window closed. Turned off, they stop shortly after the last window closes." as_label>
+      <SettingRow label="Keep running in the background" hint="Sync and backups carry on with the window closed." as_label>
         <Switch label="Keep running in the background" checked={settings.keep_running_in_background} on_change={(on) => change("keep_running_in_background", on)} />
       </SettingRow>
-      <SettingRow label="Start at login" hint={`Starts ${app_name} in the background when you log in, without opening its window.`} as_label>
+      <SettingRow label="Start at login" hint={`Starts ${app_name} in the background when you log in.`} as_label>
         <Switch label="Start at login" checked={settings.start_at_login} disabled={!settings.keep_running_in_background} on_change={(on) => change("start_at_login", on)} />
       </SettingRow>
       {Object.entries(own).map(([key, spec]) => (
@@ -162,7 +162,7 @@ function Desktop({ app_name, own }: { app_name: string; own: Readonly<Record<str
           <Switch label={spec.label} checked={settings[key] ?? spec.default} on_change={(on) => change(key, on)} />
         </SettingRow>
       ))}
-      <SettingRow label="Quit completely" hint={`Closes the window and stops ${app_name} in the background too, until you open it again.`}>
+      <SettingRow label="Quit completely" hint={`Closes the window and stops ${app_name} in the background too.`}>
         <button type="button" onClick={() => attempt(desktop.quit_completely())}>Quit completely</button>
       </SettingRow>
     </>
@@ -215,7 +215,7 @@ function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean })
     if (result) toast(result.changed === 1 ? "1 setting set." : `${result.changed} settings set.`, { tone: "good" });
   };
   return (
-    <SettingRow label="Settings file" hint={with_secrets ? "Every setting but this device's own, with your keys and tokens for other services; keep the file private." : "Every setting but this device's own, such as its notifications; keys for other services stay out."}>
+    <SettingRow label="Settings file" hint={with_secrets ? "Every setting but this device's own, with your keys and tokens for other services; keep the file private." : "Every setting but this device's own, such as its notifications."}>
       <div className="setting-actions">
         {secrets && <Switch label="Include keys and tokens" show_label checked={with_secrets} on_change={set_with_secrets} />}
         <button type="button" onClick={() => void export_file()}>Export</button>

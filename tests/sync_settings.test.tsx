@@ -48,8 +48,8 @@ test("alone, it says the data is only on this device, names it with its device I
   screen.getByText("Link another device to keep your tasks the same on both.");
   expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
   screen.getByText("Laptop");
-  screen.getByText("Device ID ABCDEFGH-IJKLMNOP. Other devices show it by its name.");
-  screen.getByText("No other devices yet. Open this app on another computer, phone or server and press Link a device on either one.");
+  screen.getByText("Device ID ABCDEFGH-IJKLMNOP.");
+  screen.getByText("No other devices yet.");
   const advanced = screen.getByText("Advanced").closest("details")!;
   expect(advanced.open).toBe(false);
   expect(advanced.textContent).toContain("Let other devices connect");

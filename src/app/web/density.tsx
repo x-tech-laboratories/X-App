@@ -45,7 +45,7 @@ export function DensityRow({ app_id }: { app_id: string }) {
     safe_storage()?.setItem(density_key(app_id), next);
   };
   return (
-    <SettingRow label="Density" hint="How tall the rows of lists and tables are on this device.">
+    <SettingRow label="Density" hint="How tall the rows of lists and tables are.">
       <Segmented
         label="Density"
         choices={[

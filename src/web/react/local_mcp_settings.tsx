@@ -23,7 +23,7 @@ function status_text(status: LocalMcpStatus): string {
   return "Off";
 }
 
-export function LocalMcpSettings({ device, name, data_name = "read and change this app's data" }: LocalMcpSettingsProps) {
+export function LocalMcpSettings({ device, name, data_name = "read and change your data" }: LocalMcpSettingsProps) {
   const [settings, set_settings] = useState<Settings | null>(null);
   const [status, set_status] = useState<LocalMcpStatus | null>(null);
   const [config_shown, set_config_shown] = useState(false);
@@ -53,7 +53,7 @@ export function LocalMcpSettings({ device, name, data_name = "read and change th
   const config_text = config === null ? "" : JSON.stringify(config, null, 2);
   return (
     <>
-      <SettingRow label="MCP server" hint={`Lets AI assistants on this computer ${data_name}. Only programs on this computer can reach it${settings.require_token ? ", and only with its token" : ""}.`} as_label>
+      <SettingRow label="MCP server" hint={`Lets AI assistants on this computer ${data_name}.`} as_label>
         <Switch label="MCP server" checked={settings.enabled} on_change={(enabled) => void change({ ...settings, enabled })} />
       </SettingRow>
       {settings.enabled && (

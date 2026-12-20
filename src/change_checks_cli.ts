@@ -32,12 +32,13 @@ export interface CheckCommandContext {
 }
 
 function usage(command_name: string, defaults: readonly string[], names: string[]): string {
-  return `Usage: ${command_name} [--base <ref>] [--repository <owner/name>] [--title <text>] [--working-tree] [--json] [--write-baseline] [check...]
+  return `Usage: ${command_name} [--base <ref>] [--repository <owner/name>] [--title <text>] [--working-tree] [--json] [--write-baseline] [--also <check>]... [check...]
 
 Runs the change checks on what changed since the base (the branch point from origin/main unless given) and fails
 when any check fails, printing each check's findings, or with --json one JSON object of the base, the repository and
 each check's gate, outcome and findings. The pull request's title is --title, or read from the GitHub event a CI job runs on. --write-baseline writes the lint warnings and tree findings found
-now to config/conformance-baseline.json and runs nothing else. With no checks named it runs: ${defaults.join(", ")}.
+now to config/conformance-baseline.json and runs nothing else. With no checks named it runs: ${defaults.join(", ")}. --also adds a
+check to those run, such as one not run unless named (descriptions).
 Checks: ${names.join(", ")}.
 Settings come from the "x-app-check" key of package.json as it was at the base, so a change cannot loosen its own checks.`;
 }
@@ -94,7 +95,7 @@ export async function run_check_command(args: string[], context: CheckCommandCon
   const help = () => usage(command_name, defaults, registry.names());
   let parsed;
   try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { base: { type: "string" }, repository: { type: "string" }, title: { type: "string" }, "working-tree": { type: "boolean" }, json: { type: "boolean" }, "write-baseline": { type: "boolean" }, help: { type: "boolean", short: "h" } } });
+    parsed = parseArgs({ args, allowPositionals: true, options: { base: { type: "string" }, repository: { type: "string" }, title: { type: "string" }, "working-tree": { type: "boolean" }, json: { type: "boolean" }, "write-baseline": { type: "boolean" }, also: { type: "string", multiple: true }, help: { type: "boolean", short: "h" } } });
   } catch (error) {
     context.err.write(`${command_name}: ${error instanceof Error ? error.message : String(error)}\n\n${help()}\n`);
     return 2;
@@ -104,7 +105,8 @@ export async function run_check_command(args: string[], context: CheckCommandCon
     context.out.write(`${help()}\n`);
     return 0;
   }
-  const unknown = positionals.filter((name) => !registry.has(name));
+  const also = values.also ?? [];
+  const unknown = [...positionals, ...also].filter((name) => !registry.has(name));
   if (unknown.length) {
     context.err.write(`${command_name}: no check called ${unknown.join(", ")}\n\n${help()}\n`);
     return 2;
@@ -130,7 +132,8 @@ export async function run_check_command(args: string[], context: CheckCommandCon
     const title = values.title ?? title_of_event(context.env.GITHUB_EVENT_PATH);
     if (title !== undefined) change.title = title;
     const manifest_options = options_from_manifest(change.package_json.before ?? change.package_json.after);
-    const results = await registry.run(positionals.length ? positionals : defaults, change, { ...manifest_options, ...context.options });
+    const named = positionals.length ? positionals : defaults;
+    const results = await registry.run([...named, ...also.filter((name) => !named.includes(name))], change, { ...manifest_options, ...context.options });
     context.out.write(values.json ? `${JSON.stringify({ base: change.base, repository: change.repository, results })}\n` : `${format_results(results)}\n`);
     return results.some((result) => result.outcome === "failed") ? 1 : 0;
   } catch (error) {

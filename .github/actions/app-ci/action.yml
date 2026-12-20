@@ -1,6 +1,12 @@
 name: X-app CI
 description: Builds an X-app, runs X-App's change checks on a pull request (advisories included), checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks.
 
+inputs:
+  extra-checks:
+    description: Change checks to run on a pull request besides the default ones, separated by spaces, such as "descriptions" for a check that runs only when named.
+    required: false
+    default: ""
+
 runs:
   using: composite
   steps:
@@ -32,11 +38,19 @@ runs:
       run: |
         if npx --no-install x-app-check --help | grep -q -- --json; then
           set -o pipefail
-          npx --no-install x-app-check --base "origin/$GITHUB_BASE_REF" | tee -a "$GITHUB_STEP_SUMMARY"
+          also=()
+          for check in $EXTRA_CHECKS; do also+=(--also "$check"); done
+          if [ ${#also[@]} -gt 0 ] && ! npx --no-install x-app-check --help | grep -q -- --also; then
+            echo "::notice::Extra checks skipped: update @x-tech-laboratories/x-app to run $EXTRA_CHECKS"
+            also=()
+          fi
+          npx --no-install x-app-check --base "origin/$GITHUB_BASE_REF" "${also[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
         else
           echo "::notice::Change checks skipped: update @x-tech-laboratories/x-app to run them"
         fi
       shell: bash
+      env:
+        EXTRA_CHECKS: ${{ inputs.extra-checks }}
     - run: npm run coverage
       shell: bash
     # A run that raised the coverage floor, or changed any other file, fails here until the change is committed.
