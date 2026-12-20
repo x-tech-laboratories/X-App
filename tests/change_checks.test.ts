@@ -13,6 +13,9 @@ import {
   x_tech_options,
   check_comments,
   check_commits,
+  check_descriptions,
+  descriptions_in,
+  description_max_length,
   check_coverage,
   check_dependencies,
   check_leftovers,
@@ -146,6 +149,38 @@ describe("the comments check", () => {
   it("fails a comment of more than one line, but not banners, the file's opening comment or separate one-liners", () => {
     const file = changed("src/a.ts", ["// The file's overview,", "// which may run long.", "", "// ── Lanes ──────", "// One line.", "const a = 1;", "// Two lines", "// in a row.", "/* a block"]);
     expect(check_comments([file, changed("docs/a.md", ["# One", "# Two"])]).findings).toEqual(["src/a.ts:7 has a comment 2 lines long", "src/a.ts:9 opens a block comment"]);
+  });
+});
+
+// ============================================================================
+// Descriptions
+// ============================================================================
+
+describe("the descriptions check", () => {
+  const long = "x".repeat(description_max_length + 1);
+  const fits = "x".repeat(description_max_length);
+
+  it("finds descriptions as a hint property or attribute and as the third argument of shown()", () => {
+    const text = [`const a = { hint: "${fits}" };`, `<SettingRow label="A" hint='${long}'>`, "shown(", `  'Clear My Day',`, "  { kind: 'switch' },", `  "It\\'s short."`, ")"].join("\n");
+    expect(descriptions_in(text)).toEqual([
+      { line: 1, length: description_max_length },
+      { line: 2, length: description_max_length + 1 },
+      { line: 6, length: 11 },
+    ]);
+  });
+
+  it("warns on a description the change writes longer than the length, and leaves lines it did not add alone", () => {
+    const text = `const a = { hint: "${long}" };\nconst b = { hint: "${long}" };\nconst c = { hint: "${fits}" };\n`;
+    const result = check_descriptions([{ ...changed("src/settings.ts", [`const b = { hint: "${long}" };`, `const c = { hint: "${fits}" };`], "modified", 2), text }]);
+    expect(result).toEqual({ gate: "descriptions", outcome: "warning", findings: [`src/settings.ts:2 has a description ${description_max_length + 1} characters long, over ${description_max_length}`] });
+  });
+
+  it("is a named check that is not among the default ones", async () => {
+    const text = `const a = { hint: "${long}" };\n`;
+    const results = await create_check_registry().run(["descriptions"], change_of({ files: [{ ...changed("src/a.ts", [`const a = { hint: "${long}" };`]), text }] }));
+    expect(results[0]!.outcome).toBe("warning");
+    const { default_checks } = await import("../src/change_checks_cli.ts");
+    expect(default_checks).not.toContain("descriptions");
   });
 });
 

@@ -9,12 +9,12 @@ import { Fragment, Suspense, lazy, useId, useMemo, useRef, useState, type FormEv
 import type { TreeItem } from "../tree.ts";
 import { TagPicker } from "./chip_field.tsx";
 import { format_day, is_day } from "../../dates.ts";
-import { CommitInput, NumberField, Select, Switch, TreeSelect } from "./controls.tsx";
+import { CommitInput, is_segmented, NumberField, Segmented, Select, Switch, TreeSelect } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { DialogButtons, FormButtons } from "./forms.tsx";
 import { EditIcon } from "./icons.tsx";
 import { ImagePicker } from "./image_picker.tsx";
-import { FormRow, FormSection, SettingRow } from "./layout.tsx";
+import { FormFields, FormRow, FormSection, SettingRow } from "./layout.tsx";
 import { LookupPanel } from "./lookup.tsx";
 import { RowActionButton } from "./row_actions.tsx";
 import { Empty } from "./states.tsx";
@@ -82,6 +82,8 @@ export interface NumberSpec<R> extends FieldBase<R> {
   to_stored?: (shown: number, record: R) => number;
   // What an emptied field stores; 0 unless set.
   blank?: number;
+  // What 0 means, such as "Off" or "Never", shown in the field in place of the digit.
+  zero_word?: string;
   // The value as text where it is shown read-only, such as money in a record table; the number and its unit unless set.
   format?: (stored: number) => string;
 }
@@ -270,6 +272,7 @@ function control<R>(given: Control<R>, record: R, change: (patch: Partial<R>) =>
         value={shown}
         unit={field.unit && resolve(field.unit, record, parent)}
         units={units}
+        zero_word={field.zero_word}
         on_unit_change={units && on_unit ? (unit) => change(on_unit(record, unit)) : undefined}
         on_change={(next) => set(next === null ? field.blank ?? 0 : field.to_stored ? field.to_stored(next, record) : next)}
       />
@@ -283,7 +286,12 @@ function control<R>(given: Control<R>, record: R, change: (patch: Partial<R>) =>
   const options = resolve(field.options, record, parent).map(([value, text]): [string, string] => [value, text]);
   const groups = (field.groups ? resolve(field.groups, record, parent) : []).map((group) => ({ label: group.label, options: group.options.map(([value, text]): [string, string] => [value, text]) }));
   const on_pick = field.on_pick;
-  return <Select<string> id={id} label={field.label} bare options={options} groups={groups} placeholder={field.placeholder} searchable={field.searchable} value={String(get(record, field.key) ?? "")} on_change={on_pick ? (value) => change({ [field.key]: value, ...on_pick(record, value) } as Partial<R>) : set} />;
+  const pick = on_pick ? (value: string) => change({ [field.key]: value, ...on_pick(record, value) } as Partial<R>) : set;
+  // A form row's choice of two or three is a segmented button; a table cell or a joined part keeps the select.
+  if (id !== undefined && !live && !field.searchable && groups.length === 0 && is_segmented(options.length)) {
+    return <Segmented label={field.label} choices={options.map(([value, text]) => ({ value, label: text }))} value={String(get(record, field.key) ?? "")} on_change={pick} />;
+  }
+  return <Select<string> id={id} label={field.label} bare options={options} groups={groups} placeholder={field.placeholder} searchable={field.searchable} value={String(get(record, field.key) ?? "")} on_change={pick} />;
 }
 
 interface RowProps<R> {
@@ -525,16 +533,18 @@ export function SpecTable<Row extends object>({ columns, row_label, on_change, .
 export function SpecFields<R>({ spec, record, change }: { spec: FormSpec<R>; record: R; change: (patch: Partial<R>) => void }) {
   const base = useId();
   return (
-    <div className="form-sections">
-      {spec.sections.map((section, index) => (
-        <FormSection key={index} heading={section.heading}>
-          {section.fields.map((field, place) => (
-            <FieldRow key={place} field={field} record={record} change={change} id={`${base}-${index}-${place}`} />
-          ))}
-        </FormSection>
-      ))}
-      {spec.footnote && <Footnote {...spec.footnote} />}
-    </div>
+    <FormFields>
+      <div className="form-sections">
+        {spec.sections.map((section, index) => (
+          <FormSection key={index} heading={section.heading}>
+            {section.fields.map((field, place) => (
+              <FieldRow key={place} field={field} record={record} change={change} id={`${base}-${index}-${place}`} />
+            ))}
+          </FormSection>
+        ))}
+        {spec.footnote && <Footnote {...spec.footnote} />}
+      </div>
+    </FormFields>
   );
 }
 

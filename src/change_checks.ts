@@ -316,6 +316,46 @@ export function check_comments(files: readonly ChangedFile[]): GateResult {
   return verdict("comments", findings);
 }
 
+// ── Descriptions ─────────────────────────────────────────────────────────────
+
+// The longest description a setting or a form field may have: about two lines beside a control at the usual window width.
+export const description_max_length = 150;
+
+// A string literal with no interpolation, its text in the group.
+const plain_string = String.raw`"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|\`((?:\\.|[^\`\\$])*)\``;
+// Where a description is written: a `hint` property or attribute, or the third argument of `shown(label, control, hint)`.
+const description_sites = [
+  new RegExp(String.raw`\bhint\s*[:=]\s*\{?\s*(?:${plain_string})`, "g"),
+  new RegExp(String.raw`\bshown\(\s*(?:${plain_string})\s*,\s*\{[^{}]*\}\s*,\s*(?:${plain_string})`, "g"),
+];
+
+// The descriptions a file's text writes as string literals at the places above, each with its line and length.
+export function descriptions_in(text: string): { line: number; length: number }[] {
+  const found: { line: number; length: number }[] = [];
+  for (const site of description_sites) {
+    for (const match of text.matchAll(site)) {
+      const groups = match.slice(1);
+      const literal = groups.slice(-3).find((group) => group !== undefined);
+      if (literal === undefined) continue;
+      const offset = match.index + match[0].lastIndexOf(literal);
+      found.push({ line: text.slice(0, offset).split("\n").length, length: literal.replace(/\\(.)/g, "$1").length });
+    }
+  }
+  return found.sort((a, b) => a.line - b.line);
+}
+
+// Descriptions a change writes longer than the stated length, as a warning; off by default, on when named: `x-app-check descriptions`.
+export function check_descriptions(files: readonly ChangedFile[], max_length = description_max_length): GateResult {
+  const findings: string[] = [];
+  for (const file of files.filter((each) => code_file.test(each.path) && each.text !== undefined)) {
+    const added = new Set(file.added.map((each) => each.line));
+    for (const description of descriptions_in(file.text!)) {
+      if (added.has(description.line) && description.length > max_length) findings.push(`${file.path}:${description.line} has a description ${description.length} characters long, over ${max_length}`);
+    }
+  }
+  return verdict("descriptions", findings, "warning");
+}
+
 // ── X-App ────────────────────────────────────────────────────────────────────
 
 const import_from = /^\s*(?:import|export)\b[^"'`]*?\bfrom\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']|\b(?:import|require)\s*\(\s*["']([^"']+)["']/;
@@ -567,6 +607,7 @@ export const builtin_checks: Record<string, ChangeCheck> = {
   migrations: (change) => check_migrations(change.files, change.released_migrations),
   tests: (change) => check_tests(change.files, change.commits, change.title),
   title: (change, options) => check_title(change.title, options),
+  descriptions: (change) => check_descriptions(change.files),
   tree: async (change) => (change.tree ? check_lint(await change.tree(), parse_lint_baseline(change.lint_baseline?.before ?? null, "tree"), parse_lint_baseline(change.lint_baseline?.after ?? null, "tree"), "tree", brings_rules(change)) : skipped("tree", "the change carries no checkout to read")),
 };
 

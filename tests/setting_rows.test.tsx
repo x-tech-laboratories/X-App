@@ -12,7 +12,11 @@ afterEach(cleanup);
 
 const specs: Record<string, SettingSpec> = {
   clear_daily: { default: true, ...shown("Clear My Day each day", { kind: "switch" }, "My Day starts empty every morning.") },
-  launch_view: { default: "last", ...shown("Open on launch", { kind: "select", choices: [{ value: "last", label: "Last view used" }, { value: "my_day", label: "My Day" }] }) },
+  launch_view: { default: "last", ...shown("Open on launch", { kind: "select", choices: [{ value: "last", label: "Last view used" }, { value: "my_day", label: "My Day" }, { value: "upcoming", label: "Upcoming" }, { value: "all", label: "All tasks" }] }) },
+  slot: { default: 30, ...shown("Time slots", { kind: "select", choices: [{ value: 15, label: "15 minutes" }, { value: 30, label: "30 minutes" }] }) },
+  sort: { default: "name", ...shown("Sort by", { kind: "segmented", choices: [{ value: "name", label: "Name" }, { value: "date", label: "Date" }, { value: "size", label: "Size" }, { value: "kind", label: "Kind" }] }) },
+  engine: { default: "a", ...shown("Engine", { kind: "select", searchable: true, choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }] }) },
+  idle: { default: 5, ...shown("Ask about time away", { kind: "number", min: 0, max: 120, zero_word: "Never" }, "Minutes without input before asking.") },
   grid_size: { default: "medium", ...shown("Grid size", { kind: "segmented", choices: [{ value: "small", label: "Small" }, { value: "medium", label: "Medium" }] }) },
   lead: { default: 10, ...shown("Remind me before", { kind: "number", min: 0, max: 60, unit: "minutes" }) },
   user_agent: { default: "", ...shown("User agent", { kind: "text", placeholder: "X-App" }) },
@@ -43,8 +47,8 @@ describe("SettingRows", () => {
 
   it("shows the default where nothing is stored, and saves a switch's change", async () => {
     const set_setting = draw({}, ["clear_daily"]);
-    const box = screen.getByRole("switch", { name: "Clear My Day each day" }) as HTMLInputElement;
-    expect(box.checked).toBe(true);
+    const box = screen.getByRole("switch", { name: "Clear My Day each day" });
+    expect(box.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(box);
     await waitFor(() => expect(set_setting).toHaveBeenCalledWith("clear_daily", false));
   });
@@ -63,6 +67,25 @@ describe("SettingRows", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Small" }));
     await waitFor(() => expect(set_setting).toHaveBeenCalledWith("launch_view", "my_day"));
     expect(set_setting).toHaveBeenCalledWith("grid_size", "small");
+  });
+
+  it("draws two or three choices as a segmented button and four or more as a select, whichever kind is declared", async () => {
+    const set_setting = draw({}, ["slot", "sort", "engine"]);
+    expect(screen.getByRole("radiogroup", { name: "Time slots" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Sort by" })).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "Engine" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "15 minutes" }));
+    await waitFor(() => expect(set_setting).toHaveBeenCalledWith("slot", 15));
+  });
+
+  it("puts a description's whole text in its title, for when the sheet cuts it after two lines", () => {
+    draw({}, ["clear_daily"]);
+    expect(screen.getByText("My Day starts empty every morning.").getAttribute("title")).toBe("My Day starts empty every morning.");
+  });
+
+  it("shows a number's zero word at 0", () => {
+    draw({ idle: 0 }, ["idle"]);
+    expect((screen.getByRole("textbox", { name: "Ask about time away" }) as HTMLInputElement).value).toBe("Never");
   });
 
   it("saves text trimmed once the field is left", async () => {
@@ -167,7 +190,7 @@ describe("SettingRows", () => {
   });
 
   it("loads choices and a hint, and asks again when the settings change", async () => {
-    const load = vi.fn(async (settings: Record<string, unknown>) => ({ hint: `Used ${String(settings.used)} today.`, choices: [{ value: "last", label: "Last view used" }, { value: "inbox", label: "Inbox" }] }));
+    const load = vi.fn(async (settings: Record<string, unknown>) => ({ hint: `Used ${String(settings.used)} today.`, choices: [{ value: "last", label: "Last view used" }, { value: "inbox", label: "Inbox" }, { value: "today", label: "Today" }, { value: "all", label: "All" }] }));
     const view = (used: number) => <SettingRows specs={specs} keys={["launch_view"]} settings={{ used }} set_setting={vi.fn(async () => {})} load={{ launch_view: load }} />;
     const { rerender } = render(view(1));
     expect(await screen.findByText("Used 1 today.")).toBeTruthy();

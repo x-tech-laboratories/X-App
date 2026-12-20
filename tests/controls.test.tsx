@@ -3,7 +3,7 @@ import "../src/web/react/test_stubs.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { ColorPicker, CommitInput, DateTimeField, FileButton, NumberField, PathInput, PeriodStepper, SearchBox, Select, Switch, TreePicker, TreeSelect } from "../src/web/react/controls.tsx";
+import { ColorPicker, CommitInput, DateTimeField, FileButton, is_segmented, NumberField, number_field_chars, PathInput, PeriodStepper, SearchBox, Select, Switch, TreePicker, TreeSelect } from "../src/web/react/controls.tsx";
 import type { TreeItem } from "../src/web/tree.ts";
 
 afterEach(cleanup);
@@ -150,11 +150,59 @@ describe("SearchBox", () => {
 // ============================================================================
 
 describe("Switch", () => {
-  test("is named for screen readers alone by default", () => {
+  test("is named for screen readers alone by default, its Off and On halves hidden from them", () => {
     const { container } = render(<Switch label="Follow" checked={false} on_change={() => {}} />);
 
     expect(screen.getByRole("switch", { name: "Follow" })).toBeTruthy();
-    expect(container.textContent).toBe("");
+    expect(container.textContent).toBe("OffOn");
+    expect([...container.querySelectorAll("span")].map((half) => half.getAttribute("aria-hidden"))).toEqual(["true", "true"]);
+  });
+
+  test("is one button with role switch, Off then On, telling its state by aria-checked", () => {
+    const { rerender } = render(<Switch label="Follow" checked={false} on_change={() => {}} />);
+    const button = screen.getByRole("switch", { name: "Follow" });
+
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.getAttribute("type")).toBe("button");
+    expect(button.getAttribute("aria-checked")).toBe("false");
+    expect([...button.children].map((half) => half.textContent)).toEqual(["Off", "On"]);
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    rerender(<Switch label="Follow" checked on_change={() => {}} />);
+    expect(button.getAttribute("aria-checked")).toBe("true");
+  });
+
+  test("flips from a click on either half, as a button does for Space and Enter", async () => {
+    const on_change = vi.fn();
+    const { rerender } = render(<Switch label="Follow" checked={false} on_change={on_change} />);
+
+    fireEvent.click(screen.getByText("Off"));
+    expect(on_change).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(screen.getByRole("switch").getAttribute("aria-busy")).toBe("false"));
+    rerender(<Switch label="Follow" checked on_change={on_change} />);
+    fireEvent.click(screen.getByText("On"));
+    expect(on_change).toHaveBeenLastCalledWith(false);
+  });
+
+  test("shows the new state while it saves, keeps its focus, and flips back when the change does not take", async () => {
+    let answer: (taken: boolean) => void = () => {};
+    const on_change = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    render(<Switch label="Follow" checked={false} on_change={on_change} />);
+    const button = screen.getByRole("switch", { name: "Follow" });
+    button.focus();
+
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(on_change).toHaveBeenCalledTimes(1);
+    answer(false);
+    await waitFor(() => expect(button.getAttribute("aria-checked")).toBe("false"));
+  });
+
+  test("is disabled as a whole", () => {
+    render(<Switch label="Follow" checked={false} on_change={() => {}} disabled />);
+
+    expect(screen.getByRole("switch", { name: "Follow" }).matches(":disabled")).toBe(true);
   });
 
   test("shows its label beside it when asked, and a click on the words flips it", () => {
@@ -166,6 +214,60 @@ describe("Switch", () => {
     expect(screen.getByRole("switch", { name: "Shuffle" })).toBeTruthy();
     expect(screen.getByText("Shuffle").closest("label")!.className).toBe("check");
     expect(on_change).toHaveBeenCalledWith(true);
+  });
+});
+
+// ============================================================================
+// Choices
+// ============================================================================
+
+describe("is_segmented", () => {
+  test("takes two or three options as a segmented button and four or more as a select", () => {
+    expect([1, 2, 3, 4, 7].map(is_segmented)).toEqual([false, true, true, false, false]);
+  });
+});
+
+// ============================================================================
+// Numbers
+// ============================================================================
+
+describe("NumberField's width and zero word", () => {
+  test("is as wide as the largest number its range holds, and wide enough for its zero word", () => {
+    expect(number_field_chars({ min: 0, max: 60 })).toBe(2);
+    expect(number_field_chars({ min: 1, max: 3650 })).toBe(4);
+    expect(number_field_chars({ min: 0 })).toBe(4);
+    expect(number_field_chars({ min: -100, max: 50 })).toBe(4);
+    expect(number_field_chars({ min: 0, max: 10, step: 0.5 })).toBe(4);
+    expect(number_field_chars({ min: 0, max: 60, zero_word: "Never" })).toBe(5);
+  });
+
+  test("hands its width to the sheet, the same whatever number it holds", () => {
+    const { rerender } = render(<NumberField label="Break" bare value={5} min={0} max={240} on_change={() => {}} />);
+    const stepper = screen.getByRole("textbox", { name: "Break" }).parentElement!;
+
+    expect(stepper.style.getPropertyValue("--number-chars")).toBe("3");
+    rerender(<NumberField label="Break" bare value={120} min={0} max={240} on_change={() => {}} />);
+    expect(stepper.style.getPropertyValue("--number-chars")).toBe("3");
+  });
+
+  test("shows the zero word at 0, steps up from it to 1, and takes the word or 0 typed", () => {
+    const on_change = vi.fn();
+    const { rerender } = render(<NumberField label="Break" bare value={0} min={0} max={240} zero_word="Never" on_change={on_change} />);
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Break" });
+
+    expect(field.value).toBe("Never");
+    fireEvent.click(screen.getByRole("button", { name: "More break" }));
+    expect(on_change).toHaveBeenLastCalledWith(1);
+    rerender(<NumberField label="Break" bare value={1} min={0} max={240} zero_word="Never" on_change={on_change} />);
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Break" }).value).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Less break" }));
+    expect(on_change).toHaveBeenLastCalledWith(0);
+    for (const typed of ["never", "0"]) {
+      const box = screen.getByRole<HTMLInputElement>("textbox", { name: "Break" });
+      fireEvent.change(box, { target: { value: typed } });
+      fireEvent.blur(box);
+      expect(on_change).toHaveBeenLastCalledWith(0);
+    }
   });
 });
 

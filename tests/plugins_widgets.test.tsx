@@ -61,7 +61,7 @@ describe("PluginSettings", () => {
     expect(screen.getByText("Does things")).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByLabelText("Turn Plugin a on")); });
     expect(host.list()[0]?.state).toBe("off");
-    expect(screen.getByText("Off")).toBeTruthy();
+    expect(screen.getByText("Off", { selector: ".badge" })).toBeTruthy();
 
     await act(async () => { fireEvent.click(screen.getByLabelText("Loud")); });
     const name = screen.getByDisplayValue("x");
