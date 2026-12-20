@@ -398,28 +398,31 @@ export function NumberField({ label, value, on_change, min, max, step = 1, unit,
     }
   }
 
+  // The field's width, on the outermost box so the sheet can size the control by it; a unit word is hidden while the zero word shows.
+  const width = { "--number-chars": number_field_chars({ min, max, step, zero_word }) } as CSSProperties;
+  const showing_zero_word = value === 0 && zero_word !== undefined;
+  const choosing = units !== undefined && units.length > 1 && on_unit_change !== undefined;
+  const unit_part = choosing ? (
+    <Select label={`${label} in`} bare options={units.map((each): [string, string] => [each, unit_name(each)])} value={unit ?? units[0]!} on_change={on_unit_change} />
+  ) : unit ? (
+    <span className="joined-text unit" title={unit} aria-hidden={showing_zero_word || undefined}>{unit_name(unit)}</span>
+  ) : null;
   const stepper = (
-    <div className="number-field-inputs" style={{ "--number-chars": number_field_chars({ min, max, step, zero_word }) } as CSSProperties}>
+    <div className="number-field-inputs" style={unit_part ? undefined : width}>
       <button type="button" aria-label={`Less ${label.toLowerCase()}`} disabled={value !== null && min !== undefined && value <= min} onClick={() => nudge(-1)}>−</button>
       <input
         key={String(value)}
         type="text"
         inputMode="decimal"
         aria-label={label}
-        defaultValue={value === 0 && zero_word !== undefined ? zero_word : (value ?? "")}
+        defaultValue={showing_zero_word ? zero_word : (value ?? "")}
         onBlur={(event) => commit(event.currentTarget.value)}
         onKeyDown={keyed}
       />
       <button type="button" aria-label={`More ${label.toLowerCase()}`} disabled={value !== null && max !== undefined && value >= max} onClick={() => nudge(1)}>+</button>
     </div>
   );
-  const choosing = units !== undefined && units.length > 1 && on_unit_change !== undefined;
-  const unit_part = choosing ? (
-    <Select label={`${label} in`} bare options={units.map((each): [string, string] => [each, unit_name(each)])} value={unit ?? units[0]!} on_change={on_unit_change} />
-  ) : unit ? (
-    <span className="joined-text unit" title={unit}>{unit_name(unit)}</span>
-  ) : null;
-  const inputs = unit_part ? <div className="joined number-unit">{stepper}{unit_part}</div> : stepper;
+  const inputs = unit_part ? <div className={showing_zero_word && !choosing ? "joined number-unit zero-word" : "joined number-unit"} style={width}>{stepper}{unit_part}</div> : stepper;
   if (bare) return inputs;
   return (
     <div className="field number-field">

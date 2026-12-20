@@ -23,6 +23,10 @@ setting or a form field; X-App draws the layout and picks the control, and the a
 
 - **Settings rows.** The name and description at the left; the control beside them at the right edge of the row, as wide
   as its own content. The description takes the rest of the width.
+- **Which rows are setting rows.** A setting row is a name (with its description) and one control (`SettingRow`,
+  `FormRow`). A row with no name, such as one entry of a list editor laid out by the app (its fields, a switch, row
+  actions), or a row with several controls keeps two columns its fields fill, with a switch, a button or row actions at
+  the end; the sheet tells them apart, so an app's list editor needs no class of its own.
 - **Form rows** (adding or editing something, a dialog with fields): the control below its label, at the left; a
   description, if any, is help text under the control. X-App draws every row inside a `Dialog` or a spec form
   (`SpecFields`, `SpecForm`, `SpecDialog`) this way, and any other rows inside `FormFields`.
@@ -79,7 +83,9 @@ Ruled out: placeholders standing in for descriptions, and a grid of equal-share 
 - **Zero word:** a stepper whose 0 means "off" or "never" says so itself. The app declares the word (`zero_word`, such
   as "Off" or "Never"), and the field shows it at 0 in place of the digit; stepping up from it gives the next step,
   stepping down to 0 shows the word again, and typing 0 or the word gives 0. The field is wide enough for the word. The
-  description then needs no "zero means never" clause.
+  description then needs no "zero means never" clause. While the word shows, the unit box is hidden, so the control is
+  −, the word and +; the field takes the unit's room, so the control is as wide at 0 as at any other number, and the unit
+  returns once the value is not 0. A select of units stays in place at 0.
 
 ## Numbers and units
 

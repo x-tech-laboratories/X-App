@@ -130,7 +130,7 @@ describe("app settings", () => {
 
     await waitFor(() => expect(desktop.set_desktop_setting).toHaveBeenCalledWith("keep_running_in_background", false));
     expect(desktop.quit_completely).toHaveBeenCalledOnce();
-    expect(screen.getByText("Starts X-Sample in the background when you log in, without opening its window.")).toBeTruthy();
+    expect(screen.getByText("Starts X-Sample in the background when you log in.")).toBeTruthy();
   });
 
   it("shows where this computer keeps its data and backups, and opens either in the file manager", async () => {

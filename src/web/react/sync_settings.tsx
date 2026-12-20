@@ -166,7 +166,7 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
           {has_peers && <button type="button" onClick={() => void device.sync_now().then(set_status, (error: unknown) => toast(error_text(error), { tone: "bad" }))}>Sync now</button>}
         </Controls>
       </SettingRow>
-      <SettingRow label="This device" hint={`Device ID ${format_device_id(status.device)}. Other devices show it by its name.`}>
+      <SettingRow label="This device" hint={`Device ID ${format_device_id(status.device)}.`}>
         <Controls>
           <strong>{status.name}</strong>
           <button type="button" onClick={() => open_dialog((close) => <RenameDialog device={device} name={status.name} on_close={close} on_status={set_status} />)}>Rename</button>
@@ -174,7 +174,7 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
       </SettingRow>
       {(status.invites ?? []).map((invite) => <InviteRow key={invite.id} invite={invite} device={device} on_status={set_status} />)}
       {links.map((link) => <LinkRow key={link.id} link={link} device={device} on_status={set_status} />)}
-      <SettingRow label={<strong>Your devices</strong>} hint={has_peers ? undefined : "No other devices yet. Open this app on another computer, phone or server and press Link a device on either one."}>
+      <SettingRow label={<strong>Your devices</strong>} hint={has_peers ? undefined : "No other devices yet."}>
         <button type="button" className="accent" onClick={link_a_device}>Link a device</button>
       </SettingRow>
       {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} peers={status.peers} on_edit={() => open_dialog((close) => <DeviceDialog device={device} peer={peer} on_close={close} on_status={set_status} />)} on_remove={() => remove(peer)} />)}

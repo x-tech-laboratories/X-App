@@ -273,6 +273,20 @@ describe("x-app-check", () => {
     expect((await run(["--base", base, "--repository", "x-tech-laboratories/tool", "commits"], folder)).out).toContain("has no Assisted-by trailer");
   });
 
+  it("adds the checks given with --also to the named or default ones, each run once", async () => {
+    const { folder, base, git } = make_repository();
+    writeFileSync(join(folder, "e.ts"), `const e = { hint: "${"x".repeat(200)}" };\n`);
+    git("add", ".");
+    git("commit", "-q", "-m", "feat: e\n\nAssisted-by: Claude Code");
+
+    const named = await run(["--base", base, "--repository", "x-tech-laboratories/X-Example", "--also", "descriptions", "--also", "commits", "commits"], folder);
+    expect(named.code).toBe(0);
+    expect(named.out).toBe("✓ commits: passed\n! descriptions: warning\n    e.ts:1 has a description 200 characters long, over 150\n");
+    const defaults = await run(["--base", base, "--repository", "x-tech-laboratories/X-Example", "--also", "descriptions"], folder);
+    expect(defaults.out.split("\n").filter((line) => /^\S /.test(line)).length).toBe(default_checks.length + 1);
+    expect((await run(["--also", "vibes"], folder)).err).toContain("no check called vibes");
+  });
+
   it("refuses unknown checks and options, explains itself and reports a bad base", async () => {
     const { folder } = make_repository();
     expect((await run(["vibes"], folder)).err).toContain("no check called vibes");
