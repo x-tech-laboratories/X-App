@@ -269,6 +269,26 @@ describe("NumberField's width and zero word", () => {
       expect(on_change).toHaveBeenLastCalledWith(0);
     }
   });
+
+  test("marks its unit hidden while the zero word shows, and sizes the whole control by the field", () => {
+    const { container, rerender } = render(<NumberField label="Break" bare value={0} min={0} max={240} unit="minutes" zero_word="Never" on_change={() => {}} />);
+    const control = container.querySelector(".joined.number-unit") as HTMLElement;
+
+    expect(control.classList.contains("zero-word")).toBe(true);
+    expect(screen.getByText("minutes").getAttribute("aria-hidden")).toBe("true");
+    expect(control.style.getPropertyValue("--number-chars")).toBe("5");
+    rerender(<NumberField label="Break" bare value={5} min={0} max={240} unit="minutes" zero_word="Never" on_change={() => {}} />);
+    expect(control.classList.contains("zero-word")).toBe(false);
+    expect(screen.getByText("minutes").getAttribute("aria-hidden")).toBeNull();
+    expect(control.style.getPropertyValue("--number-chars")).toBe("5");
+  });
+
+  test("keeps a select of units at 0", () => {
+    const { container } = render(<NumberField label="Break" bare value={0} min={0} max={240} unit="min" units={["min", "h"]} on_unit_change={() => {}} zero_word="Never" on_change={() => {}} />);
+
+    expect(container.querySelector(".joined.number-unit")!.classList.contains("zero-word")).toBe(false);
+    expect(screen.getByRole("combobox", { name: "Break in" })).toBeTruthy();
+  });
 });
 
 // ============================================================================

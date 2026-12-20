@@ -967,13 +967,15 @@ Actions job runs `npm ci` and `npm run build` with `fetch-depth: 0`, for the dat
 outcome and its findings one per line:
 
 ```sh
-npx x-app-check [--base <ref>] [--repository <owner/name>] [--title <text>] [--working-tree] [--json] [check...]
+npx x-app-check [--base <ref>] [--repository <owner/name>] [--title <text>] [--working-tree] [--json] [--also <check>]... [check...]
 ```
 
 With no checks named it runs `commits`, `secrets`, `leftovers`, `comments`, `coverage`, `x-app`, `dependencies`,
 `advisories`, `lint`, `tree`, `migrations`, `tests` and `title`. `descriptions` runs only when named, as in
-`npx x-app-check descriptions` or a CI step's list of checks; it is to be switched on in each app once the clean-up of its
-descriptions has started, and becomes an error once the apps are converted. The
+`npx x-app-check descriptions`, or added to the ones run with `--also descriptions`; an app switches it on in CI with
+`app-ci`'s `extra-checks` input (`with: { extra-checks: descriptions }`), which passes each name, separated by spaces, as
+`--also`. It is to be switched on in each app once the clean-up of its descriptions has started, and becomes an error
+once the apps are converted. The
 base is the branch point from `origin/main` unless given; the repository comes from `GITHUB_REPOSITORY` or the `origin`
 remote; `--working-tree` counts uncommitted and untracked files too; `--json` prints one object of the base, the
 repository and each check's gate, outcome and findings instead. `coverage` reads `config/vitest.config.ts`, or
@@ -997,7 +999,8 @@ read as it was at the base so a change cannot loosen its own checks:
 ```
 
 The `app-ci` action runs it on every pull request, after `npm ci`, against the pull request's base branch. An app
-whose X-App predates `--json` gets a notice instead, until Dependabot updates it.
+whose X-App predates `--json` gets a notice instead, until Dependabot updates it; one whose X-App predates `--also`
+runs the default checks without its `extra-checks`, with a notice.
 
 An app with checks of its own, such as a firmware build, adds them to a registry and runs the same command from its
 own script:

@@ -75,10 +75,10 @@ export function BackupSettings({ device, data_name = "data", on_restored, folder
   return (
     <>
       {folder_row}
-      <SettingRow label="Back up now" hint={`Saves a copy of all ${data_name}, named by the time it was taken.`}>
+      <SettingRow label="Back up now">
         <button type="button" disabled={!can_back_up} onClick={() => void attempt(device.create_backup)}>Back up</button>
       </SettingRow>
-      <SettingRow label="Back up daily" hint="Takes a backup once a day while the app is running. Backups made by hand are always kept." as_label>
+      <SettingRow label="Back up daily" hint="Takes a backup once a day while the app is running." as_label>
         <Switch label="Back up daily" checked={schedule.automatic} on_change={(automatic) => void change_schedule({ ...schedule, automatic })} />
       </SettingRow>
       {schedule.automatic && (
