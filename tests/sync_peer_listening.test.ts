@@ -105,6 +105,25 @@ describe("keep_listening_for_peers", () => {
     await control.stop();
   });
 
+  it("does not wait for a port this process itself still holds, and says in the log that it is not listening", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "x-libs-listening-")), "profile", "sync-listening.json");
+    const start_node = vi.fn(async ({ port }: DaemonNodeOptions) => {
+      if (port !== null) throw new Error(`port ${port} is still held by this process's earlier sync node, whose WebRTC-Direct socket is only freed when the process ends`);
+      return { peer_id: "12D3KooWTest", addresses: () => [], fetch: vi.fn(async () => new Response("ok")), stop: vi.fn(async () => {}) };
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const peer = { device: "ME", found_peer: vi.fn(), lost_peer: vi.fn() } as unknown as SyncPeer;
+    const control = keep_listening_for_peers({ peer: () => peer, app: "x-test", file, default_port: 3920, start_node, wait_for_port_ms: 5000 });
+    const started = Date.now();
+    await control.start();
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(start_node.mock.calls.map(([options]) => options.port)).toEqual([3920, null]);
+    expect(control.methods.get_peer_listening().error).toContain("still held by this process");
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("x-test sync node is not listening on port 3920"));
+    logged.mockRestore();
+    await control.stop();
+  });
+
   it("waits at the start for a port another process holds a moment longer", async () => {
     const { control, start_node } = setup(2, undefined, { wait_for_port_ms: 5000 });
     await control.start();

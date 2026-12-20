@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { read_or_make_node_key, start_daemon_node, type DaemonNode } from "../src/peer_node.ts";
+import { held_by_this_process, read_or_make_node_key, start_daemon_node, type DaemonNode } from "../src/peer_node.ts";
 import { is_peer_address, peer_id_of } from "../src/peer_wire.ts";
 import type { SqlDatabase } from "../src/sql.ts";
 import { create_sync_engine } from "../src/sync_engine.ts";
@@ -159,5 +159,29 @@ describe("a daemon's node on a port that is taken", () => {
     const node = await start_daemon_node(options);
     nodes.push(node);
     expect(node.addresses().some((address) => address.includes(`/udp/${port}/`))).toBe(true);
+  }, 30_000);
+});
+
+describe("a daemon's node started again on one port in one process", () => {
+  it("frees TCP at each stop, and fails at once on a port whose WebRTC-Direct socket this process still holds", async () => {
+    const { createServer } = await import("node:net");
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const port = (probe.address() as { port: number }).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    const options = { app: "x-test", key_file: join(folder(), "key"), port, host: "127.0.0.1", answerer: { hello: () => ({ app: "x-test", device: "D", public_key: "K", name: "D" }), answer: async () => ({ status: 200, body: "" }) }, local_discovery: false, open_router_port: false };
+    for (let round = 0; round < 4; round++) {
+      const started = Date.now();
+      try {
+        const node = await start_daemon_node(options);
+        expect(node.addresses().some((address) => address.includes(`/udp/${port}/`))).toBe(true);
+        await node.stop();
+      } catch (failure) {
+        // node-datachannel keeps the UDP socket until the process ends, which is said at once rather than as EADDRINUSE.
+        expect(String(failure)).toContain("still held by this process");
+        expect(Date.now() - started).toBeLessThan(1000);
+      }
+      expect(held_by_this_process(port)).not.toContain("tcp");
+    }
   }, 30_000);
 });
