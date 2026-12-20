@@ -18,37 +18,76 @@ widgets carry these rules, so an app gets them without code of its own. A rule c
 
 ## Forms and settings
 
-Forms and settings are one structure.
+Forms and settings are one structure: rows of a name, an optional description and one control. An app declares a
+setting or a form field; X-App draws the layout and picks the control, and the app does not choose.
 
-- **Setting rows.** Every form field and every setting is a row: its name and description at the left, its control in a
-  20rem column at the right that every control fills. Rows are parted by thin lines.
+- **Settings rows.** The name and description at the left; the control beside them at the right edge of the row, as wide
+  as its own content. The description takes the rest of the width.
+- **Form rows** (adding or editing something, a dialog with fields): the control below its label, at the left; a
+  description, if any, is help text under the control. X-App draws every row inside a `Dialog` or a spec form
+  (`SpecFields`, `SpecForm`, `SpecDialog`) this way, and any other rows inside `FormFields`.
+- **Below 700px** every row stacks: name, description, then the control.
 - **Card sections.** Related rows are grouped into sections: an uppercase heading over a card. A card's first and last
   rows sit as far from its top and bottom as its rows are from its sides (16px). Inside a dialog the sections take the
   dialog's full width; on a page they stop at 48rem.
-- **Joined controls.** Controls that make one value sit edge to edge, each an equal share, such as a serving
-  `[− 100 +][g]`. A number field's − and + come on top of its share, so its number is as wide as each part beside it.
-- **Fixed-size controls** (a switch, a button, row actions, a picture tile) sit at the column's right end.
+- **Rules inside a card.** The card draws one rule between every two neighbouring sections inside it, whatever kind each
+  is: a row, a block of examples, a note, a table or a group of rows. An app draws no dividers inside a card; it puts
+  what belongs together, such as a row with its examples under it, in one section.
+- **Joined controls.** Controls that make one value sit edge to edge, such as a serving `[− 100 +][g]`.
 - **Lists in a form** are form tables in a full-width row under their name; a section that holds only a table has no row
   label repeating its heading.
 - **Search boxes** need no label: their section heading and placeholder say what they search, such as "Search food
   databases". Which databases is a Settings matter.
-- **Descriptions** stay as a concept, kept for what a label cannot say; most rows need none.
 - **Description and Notes.** An item with free text has two fields: Description, one line, shown as a table column and
   searched; and Notes, rich text in its own section at the end of the form, never a column. An item gets both; an entry
   keeps one line. An item is something kept and looked up again, such as a food, a recipe or an exercise; an entry is a
   line logged against one, such as a grocery line, a body reading or a photo, whose note is already the one line a
   description would be, so a second field there is only clutter. Where a setting copies an item's text into an entry,
   such as a grocery line starting from its food, it copies the Description, the one line that fits.
-- **Number settings** use the −/+ stepper everywhere.
 
-Ruled out: labels above controls, a grid of equal-share fields, and placeholders standing in for descriptions.
+Ruled out: placeholders standing in for descriptions, and a grid of equal-share fields.
+
+### Descriptions
+
+- A description says what the setting or field does in one sentence. No behaviour per platform, no edge cases, no
+  history: that goes to the help page or the documentation on the website. Most rows need none.
+- A description shows at most two lines; past that it is cut with an ellipsis, and its full text is in the element's
+  title, shown on hover.
+- A tooltip holds a short hint only; anything longer goes to the help page or the documentation.
+- X-App's `descriptions` check warns at a description longer than 150 characters. It is off until the apps' clean-up of
+  their descriptions has started; then it goes on, and once the apps are converted it becomes an error.
+
+### Controls
+
+- **Checkbox: selection.** Several choices from a set, rows in a list or a table, a task's done box, items in a menu
+  that tick.
+- **Off/On switch: an on/off value** in a settings or form row. Two equal halves, "Off" left and "On" right, 88px in all.
+  A pressed On is the solid accent with on-fill text; a pressed Off is filled `border-default` with heading text; the
+  other half is a default button. It is one control for the keyboard and for assistive technology: `role="switch"` with
+  `aria-checked`, one tab stop, Space and Enter flip it, and a click on either half flips it. It is half opacity when
+  disabled. There is no pill switch. (`Switch`)
+- **Toggle button** (`aria-pressed`): a state of the view in a toolbar.
+- **Segmented button:** one of a fixed, short set of named alternatives. Each button is as wide as its own label; the
+  pressed one takes the solid accent. In a settings or form row two or three options are a segmented button and four or
+  more are a select, picked by X-App from the number of options (`is_segmented`), and a segmented button there is never
+  wrapped onto further rows. Outside a row, such as a view switcher in a toolbar, it may hold more.
+- **Select:** as wide as its widest option.
+- **A field of free text** in a row, which has no content to be sized by, is 20rem wide.
+- **Stepper:** every number is set with the −/+ stepper. − and + are square at the control's height; the number field
+  is as wide as the largest number it can hold, from the range the app declares (four digits where it declares no
+  maximum), so it does not change width while typing. Each stepper has its own width.
+- **Zero word:** a stepper whose 0 means "off" or "never" says so itself. The app declares the word (`zero_word`, such
+  as "Off" or "Never"), and the field shows it at 0 in place of the digit; stepping up from it gives the next step,
+  stepping down to 0 shows the word again, and typing 0 or the word gives 0. The field is wide enough for the word. The
+  description then needs no "zero means never" clause.
 
 ## Numbers and units
 
-- A number's unit sits outside the stepper as its own joined part, spelled out in lower case ("kilograms", "seconds"),
-  since units can be words and there is room. Where the field fills its column the unit is as wide as the whole
-  stepper.
-- With a choice of units, the unit is a dropdown in the same place, such as `[− 2.5 +][kilograms ▾]`.
+- A number's unit sits outside the stepper as its own joined box, spelled out in lower case ("kilograms", "seconds"),
+  as wide as its word.
+- With a choice of units, the unit box is a select in the same place, drawn joined the same way, such as
+  `[− 2.5 +][kilograms ▾]`, so the control keeps its shape. The value is stored in one unit; the chosen unit is
+  how it is shown and typed.
 - A count named by its row (Sets, Target reps) shows no unit.
 
 ## Tables

@@ -31,6 +31,11 @@ export function Segmented<Value extends string>({ label, choices, value, on_chan
   );
 }
 
+// Whether a choice in a settings or form row is a segmented button: two or three options are, four or more are a select.
+export function is_segmented(options: number): boolean {
+  return options >= 2 && options <= 3;
+}
+
 // Buttons joined into one control, such as zoom out, zoom in and fit.
 export function ButtonGroup({ label, children }: { label: string; children: ReactNode }) {
   return <div className="segmented" role="group" aria-label={label}>{children}</div>;
@@ -48,26 +53,34 @@ interface SwitchProps {
   show_label?: boolean;
 }
 
-export function Switch({ label, checked, on_change, disabled = false, show_label = false }: SwitchProps) {
-  const [busy, set_busy] = useState(false);
+// The words on the switch's two halves.
+export const switch_words = { off: "Off", on: "On" };
 
-  async function change(event: ChangeEvent<HTMLInputElement>): Promise<void> {
-    const box = event.currentTarget;
-    const on = box.checked;
-    set_busy(true);
+// An on/off value as one Off/On switch: one button with role="switch", one tab stop, flipped by Space, Enter or a click on either half.
+export function Switch({ label, checked, on_change, disabled = false, show_label = false }: SwitchProps) {
+  // The value shown while a change is being saved; back to checked once it is done, which flips back a change that failed.
+  const [pending, set_pending] = useState<boolean | null>(null);
+  const on = pending ?? checked;
+
+  // A click while a change is still being saved does nothing; the switch keeps its focus meanwhile, which disabling it would take.
+  async function flip(): Promise<void> {
+    if (pending !== null) return;
+    set_pending(!on);
     try {
-      if ((await on_change(on)) === false) box.checked = !on;
-    } catch (error) {
-      box.checked = !on;
-      throw error;
+      await on_change(!on);
     } finally {
-      set_busy(false);
+      set_pending(null);
     }
   }
 
-  const box = <input type="checkbox" role="switch" aria-label={show_label ? undefined : label} checked={checked} disabled={disabled || busy} onChange={change} />;
-  if (!show_label) return box;
-  return <label className="check">{box}<span>{label}</span></label>;
+  const button = (
+    <button type="button" role="switch" className="off-on" aria-checked={on} aria-label={label} disabled={disabled} aria-busy={pending !== null} onClick={() => void flip()}>
+      <span aria-hidden="true">{switch_words.off}</span>
+      <span aria-hidden="true">{switch_words.on}</span>
+    </button>
+  );
+  if (!show_label) return button;
+  return <label className="check">{button}<span>{label}</span></label>;
 }
 
 // ── Filters ──────────────────────────────────────────────────────────────────
@@ -341,6 +354,19 @@ interface NumberFieldProps {
   on_unit_change?: (unit: string) => void;
   // Only the field, named by label, such as inside a table row.
   bare?: boolean;
+  // What 0 means, such as "Off" or "Never", shown in the field in place of the digit; typing the word or 0 gives 0.
+  zero_word?: string;
+}
+
+// The digits a number without a max is given room for.
+const unbounded_digits = 4;
+
+// The characters a number field has room for: the longest number its min, max and step allow, or its zero word if longer.
+export function number_field_chars({ min, max, step = 1, zero_word }: { min?: number; max?: number; step?: number; zero_word?: string }): number {
+  const decimals = (String(step).split(".")[1] ?? "").length;
+  const whole = (bound: number | undefined) => (bound === undefined ? unbounded_digits : String(Math.trunc(Math.abs(bound))).length + (bound < 0 ? 1 : 0));
+  const digits = Math.max(whole(max), min !== undefined && min < 0 ? whole(min) : 1) + (decimals ? decimals + 1 : 0);
+  return Math.max(digits, zero_word?.length ?? 0);
 }
 
 function round_to_step(value: number, step: number): number {
@@ -349,12 +375,13 @@ function round_to_step(value: number, step: number): number {
 }
 
 // A number typed with a phone's number keys or moved by a step with the − and + buttons or the arrow keys; it saves once left or on Enter.
-export function NumberField({ label, value, on_change, min, max, step = 1, unit, units, on_unit_change, bare = false }: NumberFieldProps) {
+export function NumberField({ label, value, on_change, min, max, step = 1, unit, units, on_unit_change, bare = false, zero_word }: NumberFieldProps) {
   const clamp = (next: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, next));
 
   function commit(text: string): void {
     const trimmed = text.trim().replace(",", ".");
     if (trimmed === "") return on_change(null);
+    if (zero_word !== undefined && trimmed.toLowerCase() === zero_word.toLowerCase()) return on_change(clamp(0));
     const parsed = Number(trimmed);
     if (Number.isFinite(parsed)) on_change(clamp(parsed));
   }
@@ -372,14 +399,14 @@ export function NumberField({ label, value, on_change, min, max, step = 1, unit,
   }
 
   const stepper = (
-    <div className="number-field-inputs">
+    <div className="number-field-inputs" style={{ "--number-chars": number_field_chars({ min, max, step, zero_word }) } as CSSProperties}>
       <button type="button" aria-label={`Less ${label.toLowerCase()}`} disabled={value !== null && min !== undefined && value <= min} onClick={() => nudge(-1)}>−</button>
       <input
         key={String(value)}
         type="text"
         inputMode="decimal"
         aria-label={label}
-        defaultValue={value ?? ""}
+        defaultValue={value === 0 && zero_word !== undefined ? zero_word : (value ?? "")}
         onBlur={(event) => commit(event.currentTarget.value)}
         onKeyDown={keyed}
       />

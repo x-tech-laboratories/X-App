@@ -6,7 +6,7 @@
 import { Fragment, useEffect, useState } from "react";
 
 import type { SettingChoice, SettingControl, SettingSpec, Settings } from "../../settings.ts";
-import { CommitInput, NumberField, Segmented, Select, Switch } from "./controls.tsx";
+import { CommitInput, is_segmented, NumberField, Segmented, Select, Switch } from "./controls.tsx";
 import { SettingRow } from "./layout.tsx";
 import { attempt, show_error, toast } from "./toasts.tsx";
 
@@ -142,24 +142,22 @@ function SpecRow({ setting, label, hint, control, live, value, fallback, set_set
         </SettingRow>
       );
     case "select":
+    case "segmented": {
+      const choices = choices_keeping(control.choices, value);
+      const searchable = control.kind === "select" && control.searchable === true;
+      if (!searchable && is_segmented(choices.length)) {
+        return (
+          <SettingRow label={label} hint={hint}>
+            <Segmented label={label} choices={choices.map((choice) => ({ value: String(choice.value), label: choice.label }))} value={String(value)} on_change={(picked) => save(choices.find((choice) => String(choice.value) === picked)?.value ?? picked)} />
+          </SettingRow>
+        );
+      }
       return (
         <SettingRow label={label} hint={hint} as_label>
-          <Select
-            bare
-            label={label}
-            searchable={control.searchable}
-            options={choices_keeping(control.choices, value).map((choice): [string | number, string] => [choice.value, choice.label])}
-            value={value as string | number}
-            on_change={save}
-          />
+          <Select bare label={label} searchable={searchable} options={choices.map((choice): [string | number, string] => [choice.value, choice.label])} value={value as string | number} on_change={save} />
         </SettingRow>
       );
-    case "segmented":
-      return (
-        <SettingRow label={label} hint={hint}>
-          <Segmented label={label} choices={[...control.choices]} value={String(value)} on_change={save} />
-        </SettingRow>
-      );
+    }
     case "number": {
       const to_shown = live.to_shown ?? ((stored: number) => stored);
       const to_stored = live.to_stored ?? ((shown: number) => shown);
@@ -173,6 +171,7 @@ function SpecRow({ setting, label, hint, control, live, value, fallback, set_set
             max={control.max}
             step={control.step}
             unit={control.unit}
+            zero_word={control.zero_word}
             on_change={(next) => {
               if (next !== null) save(to_stored(next));
               else if (typeof fallback === "number") save(fallback);

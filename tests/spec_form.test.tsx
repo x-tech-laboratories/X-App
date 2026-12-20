@@ -65,7 +65,7 @@ describe("SpecForm", () => {
 
     expect(screen.getByRole("heading", { name: "Food" })).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Rolled oats" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Kind" }), { target: { value: "fruit" } });
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Kind" })).getByRole("radio", { name: "Fruit" }));
     fireEvent.click(screen.getByRole("switch", { name: "Favourite" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "Soak overnight." } });
     fireEvent.click(screen.getByRole("button", { name: "More serving size" }));

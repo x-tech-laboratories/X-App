@@ -661,3 +661,35 @@ guarantee no app has to be asked for it, and a missing format is a plugin anyone
 Network importers such as Trakt as import plugins: they fetch with a sign-in rather than read a file, so they keep their
 own kind and feed the same import steps in their apps' own issues.
 
+
+## Settings and forms: the Off/On switch, controls sized to their content, card rules and short descriptions
+
+Decided 2026-12-20 (the owner's choice, [#597](https://github.com/x-tech-laboratories/X-App/issues/597),
+[#598](https://github.com/x-tech-laboratories/X-App/issues/598), [#600](https://github.com/x-tech-laboratories/X-App/issues/600),
+[#601](https://github.com/x-tech-laboratories/X-App/issues/601), [Halon #155](https://github.com/x-tech-laboratories/Halon/issues/155)).
+Replaces, in [UI design](ui-design.md#forms-and-settings): the 20rem control column every control fills, a number's
+unit as wide as the stepper, rows parted by a line under each row, the switch drawn as a checkbox with `role="switch"`,
+and "labels above controls" among the ruled out.
+
+- An on/off value in a settings or form row is the Off/On switch; a checkbox stays for selection.
+- In settings the control sits beside the text at the right edge, as wide as its own content; in a form (a dialog with
+  fields, a spec's form) it sits below its label. X-App draws the layout, and the app does not choose.
+- Two or three options in a row are a segmented button, four or more a select, picked by X-App from the count.
+- A stepper's field is as wide as the largest number its range holds; a stepper whose 0 means off shows the app's word.
+- The card draws one rule between every two neighbouring sections; apps draw none.
+- A description is one sentence, shown in two lines at most, cut with an ellipsis and whole on hover; the `descriptions`
+  check warns over 150 characters once it is switched on.
+
+**Why.** On a settings page the control column held 32px steppers and fields, and an on/off setting drawn as a lone
+16px checkbox at the edge was the smallest thing in the column. The widest control (the Density segmented button) set
+the width of the column for every row, so a switch or a short select became a 320px slab and the description beside it
+was squeezed: the longest one on X-Tasks' settings page wrapped to seven lines. Two or three options keep the control
+narrow: it never has to hold more than three short labels. A pressed Off is filled `border-default` because
+`surface-navigation-hover`, tried first, is darker than the unpressed half in the dark scheme and reads as not pressed.
+The unit stays a box so the same place can hold a select of units. In X-Tasks' settings a block of examples between
+two rows left out the rule after it, since each row drew its own line under itself. Long explanation in a row belongs in
+a tooltip, a help page or the documentation; two lines is the room a one-sentence description has, so a sentence that
+fits one line on a wide window is not cut when the row is narrower.
+
+**Ruled out.** The switch stretched to the control column (88px instead). A pill switch. `surface-navigation-hover`
+for a pressed Off. Equal-width segmented buttons. A description cut to one line.

@@ -1,7 +1,7 @@
 // Modal dialogs on the native one: any body and buttons, one that asks before an action, and one that shows a long text.
 
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { SettingRow } from "./layout.tsx";
+import { FormFields, SettingRow } from "./layout.tsx";
 import { CopyButton } from "./copy_button.tsx";
 
 // ── Dialog ───────────────────────────────────────────────────────────────────
@@ -56,7 +56,8 @@ export function Dialog({ title, subtitle, actions, on_close, buttons, form, wide
     <button type="submit" className={form.danger ? "danger solid" : "accent solid"} disabled={form.submit_disabled}>{form.submit_label}</button>
   );
   const foot = (buttons || submit) && <div className="dialog-buttons">{buttons}{submit}</div>;
-  const body = <div className="dialog-body">{children}</div>;
+  // A dialog's fields are a form's: each control below its label.
+  const body = <div className="dialog-body"><FormFields>{children}</FormFields></div>;
 
   return (
     <dialog

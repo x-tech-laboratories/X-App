@@ -39,12 +39,12 @@ export interface SettingChoice<Value extends string | number = string | number> 
 export type SettingControl =
   // On or off.
   | { kind: "switch" }
-  // One of several, in a select; `searchable` narrows a long list as it is typed into.
+  // One of several; `searchable` keeps a select that narrows a long list as it is typed into.
   | { kind: "select"; choices: readonly SettingChoice[]; searchable?: boolean }
-  // One of a few, side by side.
+  // Two or three choices of either kind are drawn as a segmented button, four or more as a select.
   | { kind: "segmented"; choices: readonly SettingChoice<string>[] }
-  // A number kept within its bounds, moved by `step`, with its unit after it, such as "minutes".
-  | { kind: "number"; min?: number; max?: number; step?: number; unit?: string }
+  // A number kept within its bounds, moved by `step`, with its unit after it; `zero_word` ("Off", "Never") is shown at 0.
+  | { kind: "number"; min?: number; max?: number; step?: number; unit?: string; zero_word?: string }
   // A line of text, saved once the field is left or on Enter; `autocomplete` such as "off" keeps the browser from
   // offering saved values, as for a broker's address.
   | { kind: "text"; placeholder?: string; autocomplete?: string }

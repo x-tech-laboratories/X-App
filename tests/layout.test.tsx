@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
+import "../src/web/react/test_stubs.ts";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { Crumbs, FormGroup, moved, PageHeading, PathText, RowActions, Section, SelectionBar, SettingRow, SettingsGroup, SettingsPage } from "../src/web/react/layout.tsx";
+import { Dialog } from "../src/web/react/dialog.tsx";
+import { Crumbs, FormFields, FormGroup, FormRow, FormSection, moved, PageHeading, PathText, RowActions, Section, SelectionBar, SettingRow, SettingsGroup, SettingsPage, Stack } from "../src/web/react/layout.tsx";
 
 afterEach(cleanup);
 
@@ -207,5 +212,77 @@ describe("crumbs and paths", () => {
 
     expect(container.textContent).toBe("Protein › Meat › Poultry");
     expect(container.querySelectorAll("[aria-hidden]")).toHaveLength(0);
+  });
+});
+
+describe("where a row puts its control", () => {
+  test("beside its text in settings, and below its label in a form or a dialog", () => {
+    const rows = (
+      <>
+        <SettingRow label="Density" hint="How tall rows are.">
+          <button type="button">Normal</button>
+        </SettingRow>
+        <FormRow label="Name" id="name">
+          <input id="name" />
+        </FormRow>
+        <SettingRow label="Notes" wide>
+          <textarea />
+        </SettingRow>
+      </>
+    );
+    const classes = () => ["Density", "Name", "Notes"].map((label) => screen.getByText(label).closest(".setting-row")!.className);
+
+    render(rows);
+    expect(classes()).toEqual(["setting-row", "setting-row", "setting-row list"]);
+    cleanup();
+    render(<FormFields>{rows}</FormFields>);
+    expect(classes()).toEqual(["setting-row label-above", "setting-row label-above", "setting-row list"]);
+    cleanup();
+    render(<Dialog title="Create a token" on_close={() => {}}>{rows}</Dialog>);
+    expect(classes()).toEqual(["setting-row label-above", "setting-row label-above", "setting-row list"]);
+  });
+});
+
+// The sheet with the card's rules and the Off/On switch, from Halon 0.50.11 on; an older one installed skips this.
+const sheet = readFileSync(createRequire(import.meta.url).resolve("@x-tech-laboratories/halon/halon.css"), "utf8");
+
+describe.runIf(sheet.includes("button.off-on"))("the card's rules, as Halon's sheet draws them", () => {
+  test("one rule between every two neighbouring sections, whatever their kind, and none above the first", () => {
+    const style = document.createElement("style");
+    style.textContent = sheet;
+    document.head.append(style);
+    render(
+      <FormSection heading="Adding tasks">
+        <Stack tight>
+          <SettingRow label="Syntax">
+            <select />
+          </SettingRow>
+          <dl className="examples" />
+        </Stack>
+        <fieldset disabled style={{ display: "contents" }}>
+          <SettingRow label="Subtasks start with their parent's tags">
+            <button type="button">Off</button>
+          </SettingRow>
+        </fieldset>
+        <FormRow label="Hidden" id="hidden" hidden>
+          <input id="hidden" />
+        </FormRow>
+        <p className="note">A note.</p>
+        <SettingRow label="Last">
+          <button type="button">On</button>
+        </SettingRow>
+      </FormSection>,
+    );
+    // The sheet's rules that draw a line, read from the stylesheet itself; an element gets one where a selector matches it.
+    const rules = [...style.sheet!.cssRules].filter((each): each is CSSStyleRule => each instanceof CSSStyleRule);
+    const style_of = (each: CSSStyleRule, side: "top" | "bottom") => each.style.getPropertyValue(`border-${side}-style`) || each.style.getPropertyValue(`border-${side}`);
+    const drawn = (side: "top" | "bottom") => rules.filter((each) => /solid/.test(style_of(each, side)));
+    const lined = (element: Element, side: "top" | "bottom") =>
+      drawn(side).some((each) => element.matches(each.selectorText)) && !rules.some((each) => /none/.test(style_of(each, side)) && element.matches(each.selectorText));
+    const card = screen.getByRole("heading", { name: "Adding tasks" }).nextElementSibling!;
+    const [stack, fieldset, , note, last] = [...card.children];
+    expect([stack!, fieldset!.firstElementChild!, note!, last!].map((section) => lined(section, "top"))).toEqual([false, true, true, true]);
+    expect(["Syntax", "Subtasks start with their parent's tags", "Last"].some((label) => lined(screen.getByText(label).closest(".setting-row")!, "bottom"))).toBe(false);
+    style.remove();
   });
 });

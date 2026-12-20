@@ -1,6 +1,6 @@
 // The pieces a page is laid out with: the page heading, panels and groups of them, facts, tiles, cards, tabs, breadcrumbs, toolbars, steppers, settings pages and rows, and list row buttons.
 
-import { Fragment, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useState, type MouseEvent, type ReactNode } from "react";
 import type { Tone } from "./badges.tsx";
 import { format_count } from "../format.ts";
 import { Outline } from "./outline.tsx";
@@ -291,14 +291,32 @@ export function FormSection({ heading, hint, children }: { heading: ReactNode | 
 // Settings pages group their rows the same way as forms.
 export const SettingsGroup = FormSection;
 
+// Where a row puts its control: beside its text as in settings, or below its label as in a form (a dialog, a spec's form).
+const RowPlacement = createContext<"beside" | "below">("beside");
+
+// Rows inside are drawn as a form's: each control below its label.
+export function FormFields({ children }: { children: ReactNode }) {
+  return <RowPlacement.Provider value="below">{children}</RowPlacement.Provider>;
+}
+
+// A row's classes: a wide one takes the whole width, and in a form the control goes below its label.
+function row_classes(wide: boolean, placement: "beside" | "below", class_name?: string): string {
+  return ["setting-row", wide && "list", !wide && placement === "below" && "label-above", class_name].filter(Boolean).join(" ");
+}
+
+// A row's description, cut after two lines by the sheet, its whole text on hover.
+function RowHint({ hint }: { hint: ReactNode }) {
+  return <span className="setting-hint" title={typeof hint === "string" ? hint : undefined}>{hint}</span>;
+}
+
 // One row of a form or of settings: its name and hint at one side and its control at the other; as a label, clicking
 // anywhere works its one control. A wide row, such as a table or a long text, takes the whole width under its name.
 export function SettingRow({ label, hint, as_label = false, wide = false, class_name, children }: { label: ReactNode; hint?: ReactNode; as_label?: boolean; wide?: boolean; class_name?: string; children: ReactNode }) {
-  const row_class = ["setting-row", wide && "list", class_name].filter(Boolean).join(" ");
+  const row_class = row_classes(wide, useContext(RowPlacement), class_name);
   const text = (
     <span className="setting-text">
       <span className="setting-label">{label}</span>
-      {hint && <span className="setting-hint">{hint}</span>}
+      {hint && <RowHint hint={hint} />}
     </span>
   );
   return as_label ? <label className={row_class}>{text}{children}</label> : <div className={row_class}>{text}{children}</div>;
@@ -307,13 +325,13 @@ export function SettingRow({ label, hint, as_label = false, wide = false, class_
 // ── Forms ────────────────────────────────────────────────────────────────────
 
 // One field of a form, drawn as a setting row: its label, which names the control by id, and its hint at one side and
-// the control at the other; wide gives a table or a long text the row's whole width.
+// the control at the other, or the control under its label in a form; wide gives a table or a long text the row's whole width.
 export function FormRow({ label, id, hint, hidden = false, wide = false, children }: { label: ReactNode; id: string; hint?: ReactNode; hidden?: boolean; wide?: boolean; children: ReactNode }) {
   return (
-    <div className={wide ? "setting-row list" : "setting-row"} hidden={hidden}>
+    <div className={row_classes(wide, useContext(RowPlacement))} hidden={hidden}>
       <span className="setting-text">
         <label className="setting-label" htmlFor={id}>{label}</label>
-        {hint && <span className="setting-hint">{hint}</span>}
+        {hint && <RowHint hint={hint} />}
       </span>
       {children}
     </div>
