@@ -33,7 +33,7 @@ afterEach(async () => {
 
 const no_backups = { list_backups: vi.fn(async () => []), create_backup: vi.fn(), restore_backup: vi.fn(), remove_backup: vi.fn(), get_backup_schedule: vi.fn(() => ({ automatic: true, to_keep: 14 })), set_backup_schedule: vi.fn() };
 
-// A server whose services may not have started yet, with the owner's device and a program of theirs signed in by token.
+// A server whose services may not have started yet, with the owner's device and programs of theirs signed in by token.
 async function start_server(services?: () => HostServices) {
   const started: HostServices = { stop: () => undefined, ...sample_table_services() };
   services ??= () => started;
@@ -43,7 +43,7 @@ async function start_server(services?: () => HostServices) {
   const changes = new EventStream();
   server = await build_server(app, { database: () => database, accounts, web_folder: "/nonexistent", changes, backup_methods: no_backups, services });
   const admin = ((await server!.inject({ method: "POST", url: "/api/login", payload: { password: admin_password, device: "tests" } })).json() as { token: string }).token;
-  return { changes, admin, user: accounts.create_token({ name: "script", read_only: false }).token };
+  return { changes, admin, user: accounts.create_token({ name: "script", read_only: false }).token, reader: accounts.create_token({ name: "reader", read_only: true }).token };
 }
 
 function post(path: string, token: string, payload: unknown = []) {
@@ -79,9 +79,9 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
 
 describe("host tables in the app's definition", () => {
   it("say which tables each host answers, and which the network reaches", () => {
-    expect(app.tables_on("server", true)).toEqual(["files", "status"]);
-    expect(app.tables_on("desktop", true)).toEqual(["files", "jobs", "status"]);
-    expect(app.tables_on("desktop", false)).toEqual(["files", "jobs", "status", "keys"]);
+    expect(app.tables_on("server", true)).toEqual(["files", "status", "plugin_installs"]);
+    expect(app.tables_on("desktop", true)).toEqual(["files", "jobs", "status", "plugin_installs"]);
+    expect(app.tables_on("desktop", false)).toEqual(["files", "jobs", "status", "keys", "plugin_installs"]);
     expect(app.table_of_call("start_job", "desktop")).toBe("jobs");
     expect(app.table_of_call("start_job", "server")).toBeNull();
     expect(app.table_of_call("get_key", "desktop")).toBeNull();
@@ -119,6 +119,16 @@ describe("host tables on the server", () => {
     expect((await server!.inject({ method: "POST", url: "/api/files/list_files", payload: [] })).statusCode).toBe(401);
   });
 
+  it("let a read-only token make a table's calls that only read, and refuse it those that write", async () => {
+    const { reader } = await start_server();
+
+    expect((await post("/api/files/list_files", reader)).statusCode).toBe(200);
+    expect((await post("/api/status/get_status", reader)).json()).toBe("fine");
+    const refused = await post("/api/files/add_file", reader, ["notes.txt"]);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.body).toContain("only read");
+  });
+
   it("refuse a token and MCP the calls only the owner at the page may make", async () => {
     const { user } = await start_server();
 
@@ -151,8 +161,8 @@ describe("host tables on the server", () => {
   it("tell each viewer what they may reach", async () => {
     const { admin, user } = await start_server();
 
-    expect((await post("/api/host/get_host_abilities", admin)).json()).toEqual({ admin: true, tables: ["files", "status"] });
-    expect((await post("/api/host/get_host_abilities", user)).json()).toEqual({ admin: true, tables: ["files", "status"] });
+    expect((await post("/api/host/get_host_abilities", admin)).json()).toEqual({ admin: true, tables: ["files", "status", "plugin_installs"] });
+    expect((await post("/api/host/get_host_abilities", user)).json()).toEqual({ admin: true, tables: ["files", "status", "plugin_installs"] });
   });
 
   it("are described in OpenAPI under their own paths", async () => {
@@ -299,7 +309,7 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
 
     expect(await call_daemon(socket_path, "/api/keys/get_key")).toBe("key-1");
     expect(await call_daemon(socket_path, "/api/jobs/start_job", ["make"])).toBe("started make");
-    expect(await call_daemon(socket_path, "/api/host/get_host_abilities")).toEqual({ admin: true, tables: ["files", "jobs", "status", "keys"] });
+    expect(await call_daemon(socket_path, "/api/host/get_host_abilities")).toEqual({ admin: true, tables: ["files", "jobs", "status", "keys", "plugin_installs"] });
   });
 
   it("shows a notice where this computer's switch is on and sends it to every window", async () => {
@@ -395,7 +405,7 @@ describe("host tables, notices and remote access on the daemon", { timeout: 30_0
     expect(await refused.text()).toContain("started only from this computer");
     expect((await call("/api/keys/get_key")).status).toBe(404);
     expect((await call("/api/remote/get_remote_access")).status).toBe(404);
-    expect(await (await call("/api/host/get_host_abilities")).json()).toEqual({ admin: true, tables: ["files", "jobs", "status"] });
+    expect(await (await call("/api/host/get_host_abilities")).json()).toEqual({ admin: true, tables: ["files", "jobs", "status", "plugin_installs"] });
     expect(existsSync(join(folder, "accounts.db"))).toBe(true);
 
     const off = await remote("set_remote_access", [{ enabled: false, host: "127.0.0.1", port, certificate_file: "", key_file: "" }]);

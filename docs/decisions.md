@@ -562,7 +562,7 @@ Sync already lived entirely in X-App, yet moving to libp2p sync cost every app i
 fields apps declare and the wire between devices in one release, so each app was edited and every device had to be
 updated together. From now on an app declares only `ports.peer`, its tables and migrations, `synced_files`,
 `sync: false`, `data_name` and its NixOS `sync_port`. X-App keeps their meaning (a change is deprecated for a release
-first and never bundled with unrelated breaks), ships a sync change that needs nothing from apps as a minor release,
+first and never bundled with unrelated breaks), ships a sync change that needs nothing from apps as a patch release,
 answers the previous wire version beside a new one until the next breaking release (the version is in the libp2p
 protocol name, `/x-app/<app>/sync/<version>`), keeps refusing a peer on an older migration step, and fixes its own
 dependency problems itself. The details are in [The sync contract](connecting.md#the-sync-contract); the Application
@@ -596,3 +596,68 @@ desktop's daemon runner where there is one), which frees everything the native c
 descriptor by number from JavaScript was turned down: it is Linux-only and the native code may still use it. Programs
 the daemon starts get /dev/null over every inherited descriptor (`agent/child_descriptors`), as the daemon itself
 already did from Electron.
+
+## Sync stays in each app; there is no X-Link
+
+Decided 2026-12-19 (the user's choice). Proposed: an X-Link daemon, one per device, holding the device's identity,
+linking and connections for every X-app, with each app sending its changes through a channel of it and merging them
+itself.
+
+Each app keeps its own link process, its own sync port and its own connections, all of it X-App's code. Apps already
+declare their sync ports and sync on their own once linked, so linking a new device once per app costs the user little.
+
+**Why not.** An app runs on its own and needs no other X-app (the Application Standard's "Nothing is locked in"). A
+shared daemon would be something every app needs before it can sync, or would have to be embedded as well, which is two
+paths to keep working. It would also move working sync code out of X-App while X-App is being stabilised.
+
+**Ruled out.**
+
+- X-Link that also stores and merges the data: one place would hold everything and would have to know every app's
+  tables.
+- "Link once", where approving a device in one app links the other X-apps on it: each app would have to know that the
+  others exist, which is the same dependence in a smaller form, and fragile.
+
+**Where convergence belongs.** X-DE, whose shared runtime already holds one copy of X-App for every app, is the place
+for one identity and one connection per device.
+
+## Every feature's tables are a catalogue, and a format never touches the database
+
+Decided 2026-12-19 (the user's choice, [#581](https://github.com/x-tech-laboratories/X-App/issues/581)).
+
+Each feature of an app is a catalogue: its synced tables as they are, rows by column name. X-App exports and imports
+every catalogue as JSON and CSV with nothing declared, and runs every import through the same steps: the file is read
+into rows, each row is matched by its table's key, the rows that differ are shown, a backup is made, and the rows are
+written in one transaction. A format, JSON and CSV included, only turns tables into a file or a file into tables
+(`ExportFormat`, `ImportFormat` in `catalogues`).
+
+Settings has one "Import and export" section: a row per format with Export and Import…, a plugin's format one more row,
+and the settings file last (the user's choice, 2026-12-19). It replaced a row per catalogue placed with the page named
+for it: every app has the section, so one place is easier to find, and a plugin has an obvious place to appear.
+
+**Why.** X-App had no catalogue export at all; four apps carried their own copy of one and the rest had none, and no
+import anywhere backed up first. Taking the tables from the feature means an app cannot forget a catalogue, and keeping
+formats away from the database means the backup, the matching and the choice cannot be skipped by a format, whoever
+wrote it.
+
+**Ruled out.** A `catalogues` list each app declares: it is one more thing to forget, and the feature already says
+which tables are its own. Formats that write rows themselves, as the apps' importers do today: each would have to back
+up and ask by itself. A per-field choice in the first version: the choice is per row, as the standard asks, and the
+dialog shows the fields that differ.
+
+## Every app takes import and export plugins
+
+Decided 2026-12-19 (the user's choice, [#581](https://github.com/x-tech-laboratories/X-App/issues/581)).
+
+`export` and `import` are plugin kinds X-App defines for every app. A plugin provides an `ExportFormat` or an
+`ImportFormat`, the same contract JSON and CSV meet, and X-App runs it beside the data on the server, the desktop daemon
+and the phone, so the calls, MCP and Settings all reach its format. An app ships its subject's formats as built-in
+plugins (`define_app({ transfer_plugins })`); anyone adds another on the Plugins page. So every app now takes plugins:
+the plugins setting, the plugin_installs table and synced files for added zips come with no `plugin_kinds`.
+
+**Why.** "Nothing is locked in" asks that leaving be practical, which needs formats other programs read. As a framework
+guarantee no app has to be asked for it, and a missing format is a plugin anyone can write.
+
+**Ruled out.** Formats as code in each app: each would have to be asked for and would skip the shared import steps.
+Network importers such as Trakt as import plugins: they fetch with a sign-in rather than read a file, so they keep their
+own kind and feed the same import steps in their apps' own issues.
+

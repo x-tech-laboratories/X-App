@@ -121,7 +121,7 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
 - **Transports.** A desktop or server daemon listens on TCP for other daemons and on WebRTC-Direct (UDP, same port) for
   phones. A phone's page only dials out, over WebRTC-Direct; the daemon's certificate hash is part of its address, so
   the page needs no certificate trusted.
-- **Finding each other.** By mDNS on the local network, on a service tag of the app's own, so a device that moved is
+- **Finding each other.** By mDNS on the local network (libp2p's, on the service tag `_<app>._udp`), so a device that moved is
   reached again with no one typing an address. A phone, whose page cannot send mDNS, finds daemons through Android's
   NsdManager, on the `_<app>-sync._udp` service each daemon also announces with its WebRTC-Direct address. Every address a
   device has is tried in turn.
@@ -263,7 +263,7 @@ to a version bump and a rebuild for every app, and keeps devices on different re
 
 - **The fields keep their meaning.** Changing one is deprecated for at least one release first (the old form still
   accepted, with a warning) and never shipped together with unrelated breaking changes.
-- **A sync change that needs nothing from the app is a minor release,** so updating the dependency and rebuilding is
+- **A sync change that needs nothing from the app is a patch release,** so updating the dependency and rebuilding is
   the whole upgrade.
 - **Old and new devices keep syncing.** The wire version is in the stream's protocol name
   (`/x-app/<app>/sync/<version>`). A release that changes the wire answers and dials the previous version as well,

@@ -113,6 +113,14 @@ function sentence_case(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+// An item's standard one-line description (a table column) and Markdown notes (the form's last section), about subject.
+export function item_text_fields(subject: string) {
+  return {
+    description: { type: "text", label: "Description", hint: `One line on the ${subject}, shown in its table.` },
+    notes: { type: "markdown", label: "Notes", hint: `Longer notes on the ${subject}, as Markdown.` },
+  } as const satisfies Record<string, EntityField>;
+}
+
 // ── Entities ─────────────────────────────────────────────────────────────────
 
 export type EntityCall = "list" | "get" | "add" | "update" | "remove";

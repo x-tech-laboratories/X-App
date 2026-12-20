@@ -26,7 +26,7 @@ import { find_servers } from "../sync_peer_discovery.ts";
 import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
 import { mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
-import { with_plugin_installs } from "./plugin_installs.ts";
+import { add_folder_transfer_plugins, with_plugin_installs } from "./plugin_installs.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import { register_synced_files } from "../server/synced_file_route.ts";
 import { notice_event, notice_withdrawn_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
@@ -343,6 +343,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       emit: (event, data) => changes.send(JSON.stringify(data), { event }),
     });
   }
+  await add_folder_transfer_plugins(app, join(profile, "plugins"));
   // Devices signed in from elsewhere follow the restored data too.
   opened.on_restore({ before: () => services.before_restore?.(), after: async () => {
     await services.after_restore?.();

@@ -34,7 +34,11 @@ Forms and settings are one structure.
   databases". Which databases is a Settings matter.
 - **Descriptions** stay as a concept, kept for what a label cannot say; most rows need none.
 - **Description and Notes.** An item with free text has two fields: Description, one line, shown as a table column and
-  searched; and Notes, rich text in its own section at the end of the form, never a column.
+  searched; and Notes, rich text in its own section at the end of the form, never a column. An item gets both; an entry
+  keeps one line. An item is something kept and looked up again, such as a food, a recipe or an exercise; an entry is a
+  line logged against one, such as a grocery line, a body reading or a photo, whose note is already the one line a
+  description would be, so a second field there is only clutter. Where a setting copies an item's text into an entry,
+  such as a grocery line starting from its food, it copies the Description, the one line that fits.
 - **Number settings** use the −/+ stepper everywhere.
 
 Ruled out: labels above controls, a grid of equal-share fields, and placeholders standing in for descriptions.

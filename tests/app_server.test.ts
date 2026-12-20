@@ -612,7 +612,7 @@ describe("app server tools", () => {
     await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } });
     const { tools: listed } = (await mcp("tools/list")) as { tools: { name: string }[] };
 
-    expect(listed.map((each) => each.name)).toEqual(["count_notes", "list_backups", "create_backup", "get_backup_schedule"]);
+    expect(listed.map((each) => each.name)).toEqual(["count_notes", "list_added_plugins", "list_backups", "create_backup", "get_backup_schedule"]);
     expect(await mcp("tools/call", { name: "count_notes", arguments: {} })).toMatchObject({ content: [{ text: "0" }] });
     expect((await call("list_notes", [])).statusCode).toBe(200);
   });

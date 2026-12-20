@@ -332,7 +332,7 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     }
   });
 
-  it("registers no file scheme for an app without synced files", async () => {
+  it("registers the file scheme for every app, whose added plugins travel as synced files", async () => {
     const fake = fake_electron();
     const schemes: string[] = [];
     fake.electron.protocol = { registerSchemesAsPrivileged: (list) => void schemes.push(...list.map((each) => each.scheme)), handle: vi.fn() };
@@ -340,7 +340,7 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     run(fake, fake_daemon());
     await until(() => fake.handlers.size > 0);
 
-    expect(schemes).toEqual([]);
+    expect(schemes).toEqual(["x-sample-file"]);
   });
 
   it("saves a desktop setting on the daemon and takes the login entry away once it no longer runs in the background", async () => {
@@ -623,7 +623,7 @@ describe("app preload", () => {
 
     run_preload(sample_app, { contextBridge: { exposeInMainWorld: (name) => void exposed.push(name) }, ipcRenderer: { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() } });
 
-    expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_host", "x_sample_fetch", "x_sample_events"]);
+    expect(exposed).toEqual(["x_sample", "x_sample_device", "x_sample_backups", "x_sample_certificates", "x_sample_peer_listening", "x_sample_desktop", "x_sample_connections", "x_sample_host", "x_sample_fetch", "x_sample_plugin_installs", "x_sample_events"]);
   });
 
   it("puts the outside sites' bridge on the window only for an app naming some", () => {
@@ -654,7 +654,7 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
 
     expect(await fake.handlers.get("x_sample_files:add_file")!(from_page(), "a.txt")).toMatchObject({ ok: true });
     expect(await fake.handlers.get("x_sample_files:list_files")!(from_page())).toEqual({ ok: true, result: ["a.txt"] });
-    expect(await fake.handlers.get("x_sample_host:get_host_abilities")!(from_page())).toEqual({ ok: true, result: { admin: true, tables: ["files", "jobs", "status", "keys"] } });
+    expect(await fake.handlers.get("x_sample_host:get_host_abilities")!(from_page())).toEqual({ ok: true, result: { admin: true, tables: ["files", "jobs", "status", "keys", "plugin_installs"] } });
     // The tables kept to this computer and who may connect always go to its own daemon over the socket.
     await fake.handlers.get("x_sample_keys:get_key")!(from_page());
     await fake.handlers.get("x_sample_remote:get_remote_access")!(from_page());

@@ -189,7 +189,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `shell/sidebar-foot` | the foot's order, nothing in the top bar | C | render the `Shell`: sync button, the app's rows, theme, account and Sign out, Settings last | ➖ |
 | `history/kept` | items keep a history; a History page | C | every feature with an item kind has a history; the History page is registered | ➖ |
 | `backups/kept` | daily backups, before every replace | C | an import and a restore on the seeded store each leave a backup behind | ➖ |
-| `transfer/formats` | every catalogue as JSON and CSV, settings as one JSON file | C | each catalogue exports and re-imports as JSON and CSV into equal rows; settings round-trip; a file for another app or a newer version is refused | ➖ |
+| `transfer/formats` | every catalogue as JSON and CSV, settings as one JSON file | C | each catalogue exports and re-imports as JSON and CSV into equal rows; settings round-trip; a file for another app or a newer version is refused | ➖ (in X-App since 0.221.4: `catalogues`, the `transfer` calls; the check is not written) |
 | `plugins/host` | the plugin host runs, a Plugins section, a README trust note | C, T | host started with the app's bundled plugins; T finds the trust note in the README | ➖ |
 | `notifications/kinds` | a Notifications section, or a README note | C, T | `define_app` declares notifications, or the README says why there are none | ➖ |
 | `platforms/targets` | web, desktop and Android, or the limit in the README | T | the desktop and Android files exist, or a waiver points at the README | ➖ |
