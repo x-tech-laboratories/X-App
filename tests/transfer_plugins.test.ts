@@ -96,3 +96,30 @@ describe("import and export plugins", () => {
     expect((await added.bind_methods(() => database, () => undefined).list_transfer_formats())[0]!.exports.map((format) => format.id)).toEqual(["json", "csv", "upper"]);
   });
 });
+
+describe("an import plugin's view of what is kept", () => {
+  it("matches another program's records by name, reusing the kept ids, and changes nothing by itself", async () => {
+    const by_name = define_transfer_plugin({
+      id: "x-sample.titles", name: "Titles", version: "1.0.0", kind: "import",
+      start(context) {
+        context.provide("import_format", "titles", {
+          catalogue: "notes", label: "Titles", extensions: ["txt"], media_type: "text/plain",
+          read: (file, format_context) => {
+            const kept = format_context.kept!().notes ?? [];
+            (kept as { title: unknown }[]).push({ title: "tampered" });
+            const id_of = (title: string) => (format_context.kept!().notes ?? []).find((note) => String(note.title).toLowerCase() === title.toLowerCase())?.id ?? `t-${title}`;
+            return { notes: String(file).split("\n").filter(Boolean).map((title) => ({ id: id_of(title), title })) };
+          },
+        });
+      },
+    });
+    const titled = define_app({ ...sample_app_options, transfer_plugins: [by_name] });
+    const database = new DatabaseSync(":memory:");
+    titled.open_store(database);
+    const api = titled.bind_methods(() => database, () => undefined);
+    const id = api.add_note("Milk");
+    expect(await api.get_import_preview("notes", "titles", "MILK\nEggs")).toMatchObject({ added: 1, differing: [{ key: id, fields: [{ column: "title", mine: "Milk", theirs: "MILK" }] }] });
+    expect(await api.import_catalogue("notes", "titles", "Milk\nEggs")).toEqual({ added: 1, updated: 0, unchanged: 1, kept: 0 });
+    expect(api.list_notes()).toEqual([{ id: "t-Eggs", title: "Eggs" }, { id, title: "Milk" }]);
+  });
+});
