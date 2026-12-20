@@ -51,7 +51,7 @@ import { data_change_of, type DataChange, type PeerListeningMethods } from "../s
 import { keep_listening_for_peers, type PeerListeningControl } from "../sync_peer_listening.ts";
 import { route_of, type App, type HostKind } from "./define.ts";
 import { call_body_limit, call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
-import { with_plugin_installs } from "./plugin_installs.ts";
+import { add_folder_transfer_plugins, with_plugin_installs } from "./plugin_installs.ts";
 import { notice_event, notice_withdrawn_event, type AppNotice } from "./protocol.ts";
 import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 
@@ -629,6 +629,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
       emit: (event, data) => changes.send(JSON.stringify(data), { event }),
     });
   }
+  await add_folder_transfer_plugins(app, plugins_folder);
   opened.on_restore({ before: () => services.before_restore?.(), after: () => services.after_restore?.() });
   console.info(`${app.name} is serving ${address}/`);
 

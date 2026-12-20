@@ -93,7 +93,7 @@ describe("desktop host", () => {
     expect(await api.file_src!("a".repeat(64))).toBe(`x-sample-file://${"a".repeat(64)}`);
     expect(api.plugin_base).toBe("x-app-plugins://local/");
     expect(await api.read_plugin_file!("shelf/dist/web.js")).toBe("export default {};");
-    expect((await desktop_api(sample_app)).file_src).toBeUndefined();
+    expect((await desktop_api(sample_app)).file_src).toBeTypeOf("function");
   });
 
   it("sends the page's requests to its server's routes through the main process", async () => {
@@ -234,7 +234,7 @@ describe("web host", () => {
     await expect(api.file_src!("a".repeat(64))).resolves.toBe(`api/files/${"a".repeat(64)}`);
     expect(api.plugin_base).toBe("api/plugins/");
     await expect(api.media_src!("/api/stream/m1")).resolves.toBe("api/stream/m1");
-    expect(web_api(sample_app).file_src).toBeUndefined();
+    expect(web_api(sample_app).file_src).toBeTypeOf("function");
     const fetch = vi.fn(async () => new Response("[]"));
     vi.stubGlobal("fetch", fetch);
     await api.fetch!("api/repositories");

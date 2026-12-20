@@ -4,7 +4,9 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { load_plugin_folder } from "../plugin_folder.ts";
 import { plugin_installer } from "../plugin_install.ts";
+import type { TransferPlugin, TransferPluginApi } from "../transfer_plugins.ts";
 import { read_setting, write_setting } from "../settings.ts";
 import type { SqlDatabase } from "../sql.ts";
 import type { SyncFileStore } from "../sync_files.ts";
@@ -82,4 +84,12 @@ export async function with_plugin_installs(services: HostServices, options: Plug
       await level();
     },
   };
+}
+
+// The import and export plugins in the host's plugins folder, their server side, added to the app's; a broken one is left out.
+export async function add_folder_transfer_plugins(app: { add_transfer_plugins: (plugins: readonly TransferPlugin[]) => Promise<void> }, folder: string | null): Promise<void> {
+  if (!folder) return;
+  const loaded = await load_plugin_folder<TransferPluginApi>(folder, "server");
+  for (const problem of loaded.problems) console.error(`plugin ${problem.name}: ${problem.problem}`);
+  await app.add_transfer_plugins(loaded.plugins.filter((plugin) => plugin.kind === "import" || plugin.kind === "export"));
 }
