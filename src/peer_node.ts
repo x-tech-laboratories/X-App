@@ -132,8 +132,7 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
   const privateKey = await read_or_make_node_key(options.key_file);
   const host = options.host ?? "0.0.0.0";
   if (options.port !== null && options.port !== 0) {
-    // node-datachannel's IceUdpMuxListener often leaves its UDP socket bound after stop(), until the process ends, so a
-    // port an earlier node in this process listened on fails at once rather than being waited for.
+    // node-datachannel keeps a stopped node's WebRTC-Direct UDP socket until the process ends, so that fails at once.
     if (held_by_this_process(options.port).includes("udp")) throw new Error(`port ${options.port} is still held by this process's earlier sync node, whose WebRTC-Direct socket is only freed when the process ends`);
     await check_port_free(host, options.port);
   }
