@@ -402,7 +402,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     const catalogue = catalogue_of(catalogue_id);
     const format = format_of((await formats_of(database, catalogue)).imports, format_id, catalogue);
     const { content, name } = file_content(file);
-    return { catalogue, tables: await format.read(content, format_context(database, app_info, catalogue, name ? { file_name: name } : {})) };
+    return { catalogue, tables: await format.read(content, format_context(database, app_info, catalogue, { kept: true, ...(name ? { file_name: name } : {}) })) };
   }
 
   const transfer_methods: TransferMethods = {

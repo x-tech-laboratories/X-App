@@ -39,6 +39,8 @@ export interface FormatContext {
   // The picked file's name, such as "tasks.csv", where it is known.
   file_name?: string;
   now: Date;
+  // An import's read-only copy of the rows kept now, to match another program's records by name and reuse their ids.
+  kept?: () => Readonly<CatalogueTables>;
 }
 
 // A file as a format wrote it, where its extension and type depend on what it holds, such as one CSV or a zip of several.
@@ -206,12 +208,14 @@ function agree(mine: unknown, theirs: unknown): boolean {
 }
 
 // What a format is told of the catalogue: each table's key and the columns it carries.
-export function format_context(database: SqlDatabase, app: FormatContext["app"], catalogue: Catalogue, more: { file_name?: string; now?: Date } = {}): FormatContext {
+export function format_context(database: SqlDatabase, app: FormatContext["app"], catalogue: Catalogue, more: { file_name?: string; now?: Date; kept?: boolean } = {}): FormatContext {
+  let kept: CatalogueTables | null = null;
   return {
     app,
     catalogue: { id: catalogue.id, label: catalogue.label, tables: catalogue.tables.map((table) => ({ name: table.name, key_columns: [...table.key_columns], columns: columns_of(database, table).map((column) => column.name) })) },
     ...(more.file_name ? { file_name: more.file_name } : {}),
     now: more.now ?? new Date(),
+    ...(more.kept ? { kept: () => (kept ??= structuredClone(read_catalogue_tables(database, catalogue))) } : {}),
   };
 }
 
