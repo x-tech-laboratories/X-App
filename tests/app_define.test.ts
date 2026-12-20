@@ -500,3 +500,76 @@ describe("app theme", () => {
     expect(sample_app.setting_defaults).not.toHaveProperty("theme");
   });
 });
+
+// ============================================================================
+// Catalogues
+// ============================================================================
+
+describe("the catalogue calls", () => {
+  const bound = (database: DatabaseSync) => sample_app.bind_methods(() => database, () => undefined);
+
+  it("lists each feature's tables as a catalogue with JSON and CSV, and leaves the settings out", async () => {
+    expect(sample_app.catalogues.map((catalogue) => catalogue.id)).toEqual(["notes"]);
+    expect(await bound(open_database()).list_transfer_formats()).toEqual([{
+      catalogue: "notes",
+      label: "Notes",
+      tables: ["notes"],
+      exports: [{ id: "json", label: "JSON", description: "One file holding everything, which an import reads back exactly.", extensions: ["json"], media_type: "application/json" }, { id: "csv", label: "CSV", description: "One file a spreadsheet opens.", extensions: ["csv"], media_type: "text/csv" }],
+      imports: [{ id: "json", label: "JSON", description: "One file holding everything, which an import reads back exactly.", extensions: ["json"], media_type: "application/json" }, { id: "csv", label: "CSV", description: "One file a spreadsheet opens.", extensions: ["csv", "zip"], media_type: "text/csv" }],
+    }]);
+  });
+
+  it("exports a catalogue and imports it into equal rows, as JSON and as CSV", async () => {
+    for (const format of ["json", "csv"]) {
+      const from = open_database();
+      const calls = bound(from);
+      calls.add_note("Milk");
+      calls.add_note("Eggs");
+      const file = await calls.export_catalogue("notes", format);
+      expect(file.name).toMatch(new RegExp(`^x-sample-notes-\\d{4}-\\d\\d-\\d\\d\\.${format}$`));
+
+      const into = open_database();
+      expect(await bound(into).get_import_preview("notes", format, file)).toEqual({ added: 2, unchanged: 0, differing: [] });
+      expect(await bound(into).import_catalogue("notes", format, file)).toEqual({ added: 2, updated: 0, unchanged: 0, kept: 0 });
+      expect(bound(into).list_notes()).toEqual(calls.list_notes());
+    }
+  });
+
+  it("refuses an import while rows differ, until told which to keep", async () => {
+    const database = open_database();
+    const calls = bound(database);
+    const id = calls.add_note("Milk");
+    const file = await calls.export_catalogue("notes", "json");
+    await calls.rename_note(id, "Oat milk");
+    expect(await calls.get_import_preview("notes", "json", file.text)).toEqual({ added: 0, unchanged: 0, differing: [{ table: "notes", key: id, title: "Oat milk", fields: [{ column: "title", mine: "Oat milk", theirs: "Milk" }] }] });
+    await expect(calls.import_catalogue("notes", "json", file.text)).rejects.toThrow("1 row differs");
+    expect(await calls.import_catalogue("notes", "json", file.text, "theirs")).toEqual({ added: 0, updated: 1, unchanged: 0, kept: 0 });
+    expect(calls.list_notes()).toEqual([{ id, title: "Milk" }]);
+  });
+
+  it("names what it has when asked for a catalogue or format it lacks", async () => {
+    const calls = bound(open_database());
+    await expect(calls.export_catalogue("books", "json")).rejects.toThrow("X-Sample has no catalogue books; it has notes.");
+    await expect(calls.export_catalogue("notes", "ics")).rejects.toThrow("Notes has no format ics; it has json, csv.");
+  });
+
+  it("backs up before an import writes, and not when the file brings nothing new", async () => {
+    const { folder, data } = open_in_temp();
+    const calls = sample_app.bind_methods(data.database, () => undefined);
+    // The daily backup a first opening takes is not counted.
+    const backups = () => readdirSync(join(folder, "backups")).filter((name) => !name.includes("-auto")).length;
+    const file = { name: "notes.csv", text: "id,title\r\nn-9,From a file\r\n" };
+    const before = backups();
+    await calls.import_catalogue("notes", "csv", file);
+    expect(backups()).toBe(before + 1);
+    await calls.import_catalogue("notes", "csv", file);
+    expect(backups()).toBe(before + 1);
+    expect(calls.list_notes()).toEqual([{ id: "n-9", title: "From a file" }]);
+  });
+
+  it("records an imported row in the history, as any write", async () => {
+    const database = open_database();
+    await bound(database).import_catalogue("notes", "csv", "id,title\r\nn-7,Imported\r\n");
+    expect(note_history.read_versions(database, "n-7")).toHaveLength(1);
+  });
+});

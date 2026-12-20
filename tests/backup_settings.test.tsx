@@ -49,3 +49,11 @@ test("a backup is restored only after the confirm, and the page hears of it", as
   expect(device.restore_backup).toHaveBeenCalledWith(by_hand.name);
   expect(on_restored).toHaveBeenCalled();
 });
+
+test("a backup's Restore and delete sit together as the row's actions, so neither wraps under the other", async () => {
+  render(<BackupSettings device={fake_device()} data_name="tasks" />);
+
+  const restore = await screen.findByRole("button", { name: "Restore" });
+  expect(restore.parentElement?.className).toBe("row-actions");
+  expect(screen.getByRole("button", { name: /^Delete backup from/ }).parentElement).toBe(restore.parentElement);
+});

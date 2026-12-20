@@ -51,7 +51,7 @@ import { data_change_of, type DataChange, type PeerListeningMethods } from "../s
 import { keep_listening_for_peers, type PeerListeningControl } from "../sync_peer_listening.ts";
 import { route_of, type App, type HostKind } from "./define.ts";
 import { call_body_limit, call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
-import { with_plugin_installs } from "./plugin_installs.ts";
+import { add_folder_transfer_plugins, with_plugin_installs } from "./plugin_installs.ts";
 import { notice_event, notice_withdrawn_event, type AppNotice } from "./protocol.ts";
 import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 
@@ -112,6 +112,7 @@ export function open_app_database(app: App, path: string, backups_folder: string
   adopt_schedule_file(app, database, join(dirname(path), "backup-schedule.json"));
 
   const keeper = keep_backing_up(kept, () => app.read_backup_schedule(database));
+  const forget_import_backup = app.know_import_backup(() => database, async () => void (await kept.create()));
 
   // The file is tidied on opening and once a day, so space freed by pruning and clean-ups goes back to the disk.
   tidy_database(database);
@@ -131,6 +132,7 @@ export function open_app_database(app: App, path: string, backups_folder: string
     on_restore: (hooks) => void (restore_hooks = hooks),
     close: () => {
       keeper.stop();
+      forget_import_backup();
       clearInterval(tidy_timer);
       database.close();
     },
@@ -329,8 +331,8 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
       if (table_paths.some((table_path) => path.startsWith(table_path))) return "any";
       return options.routes?.needed?.(method, path, route) ?? "any";
     },
-    // A token is refused the calls only the user at the page may make; a read-only one may make the calls that only read.
-    call_of: calls_under("/api/call"),
+    // A token is refused the calls only the page may make; a read-only one may make those that only read, a host table's too.
+    call_of: calls_under("/api/call", ...table_paths),
     is_read_only: app.is_read_only,
     // Every page's dashboards are kept for the owner beside the app's own preferences.
     prefs: { ...app.account_prefs, keys: { dashboards: clean_page_dashboards, ...app.account_prefs?.keys } },
@@ -627,6 +629,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
       emit: (event, data) => changes.send(JSON.stringify(data), { event }),
     });
   }
+  await add_folder_transfer_plugins(app, plugins_folder);
   opened.on_restore({ before: () => services.before_restore?.(), after: () => services.after_restore?.() });
   console.info(`${app.name} is serving ${address}/`);
 

@@ -68,10 +68,10 @@ describe("an app that takes plugins", () => {
     expect(() => define_app({ ...sample_app_options, plugin_kinds: [{ id: "catalog", label: "Catalogues" }], settings: { plugins: { default: { a: {} } } } })).not.toThrow();
   });
 
-  it("leaves an app without plugin kinds as it was", () => {
+  it("gives an app that declares no plugin kinds added plugins too, for its import and export plugins", () => {
     const app = define_app(sample_app_options);
-    expect(app.host_tables[plugin_installs_table_name]).toBeUndefined();
-    expect(app.synced_files).toBeUndefined();
+    expect(app.host_tables[plugin_installs_table_name]).toBeDefined();
+    expect(app.synced_files?.folder).toBe("files");
   });
 });
 

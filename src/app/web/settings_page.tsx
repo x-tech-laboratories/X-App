@@ -20,7 +20,8 @@ import { PeerListeningSettings, SyncSettings } from "../../web/react/sync_settin
 import type { LocalNotificationsLike } from "../../phone_notices.ts";
 import { save_text } from "../../web/files.ts";
 import { attempt, attempt_value, toast } from "../../web/react/toasts.tsx";
-import type { App } from "../define.ts";
+import type { App, CatalogueFormats } from "../define.ts";
+import { TransferRows, use_transfer_formats } from "./catalogue_rows.tsx";
 import type { StartPhoneServices } from "./android.ts";
 import type { BackupFolder, DataPaths, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
 import { DensityRow } from "./density.tsx";
@@ -215,8 +216,8 @@ function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean })
   };
   return (
     <SettingRow label="Settings file" hint={with_secrets ? "Every setting but this device's own, with your keys and tokens for other services; keep the file private." : "Every setting but this device's own, such as its notifications; keys for other services stay out."}>
-      {secrets && <Switch label="Include keys and tokens" show_label checked={with_secrets} on_change={set_with_secrets} />}
-      <div className="button-list">
+      <div className="setting-actions">
+        {secrets && <Switch label="Include keys and tokens" show_label checked={with_secrets} on_change={set_with_secrets} />}
         <button type="button" onClick={() => void export_file()}>Export</button>
         <FileButton label="Import…" picker_label="Import settings" accept=".json,application/json" on_text={(text) => void import_file(text)} />
       </div>
@@ -225,7 +226,7 @@ function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean })
 }
 
 // A desktop window on a server's daemon, or a phone that keeps no data, works on the host's data, as a browser does.
-function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[] {
+function storage_category(pages: AppPages, is_admin: boolean, catalogues: readonly CatalogueFormats[]): SettingsCategory[] {
   const { app } = pages;
   const { backups, backup_folder, certificates, connections, desktop, device, host, local_mcp, notice_switches, peer_listening, remote_access } = page();
   const { data_name, name } = app;
@@ -238,7 +239,14 @@ function storage_category(pages: AppPages, is_admin: boolean): SettingsCategory[
     sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} link_scheme={app.link_scheme ?? app.id} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
   }
   if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
-  sections.push({ id: "settings-file", heading: "Import and export", hint: `Take ${name}'s settings to another device, or bring them back.`, content: <SettingsFile app_id={app.id} secrets={pages.exports_secrets === true} /> });
+  // A row per format, JSON, CSV and then each plugin's, and the settings file last.
+  const transfer_hint = catalogues.length > 0 ? `Take ${name}'s ${data_name} and settings anywhere as files, or bring them back.` : `Take ${name}'s settings to another device, or bring them back.`;
+  sections.push({ id: "settings-file", heading: "Import and export", hint: transfer_hint, content: (
+    <>
+      <TransferRows catalogues={catalogues} />
+      <SettingsFile app_id={app.id} secrets={pages.exports_secrets === true} />
+    </>
+  ) });
   if (backups && (!on_server || is_admin)) {
     const hint = backup_folder ? `This device's ${data_name}, kept in a folder of the phone's storage.` : on_server ? `The server's ${data_name}, kept in its data folder.` : `This device's ${data_name}, kept beside its database.`;
     // This computer's backups folder opens in the file manager.
@@ -298,6 +306,7 @@ export function merge_categories(categories: SettingsCategory[]): SettingsCatego
 
 export function SettingsView({ pages }: { pages: AppPages }) {
   const settings = use_settings();
+  const catalogues = use_transfer_formats();
   const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
 
   return (
@@ -319,7 +328,7 @@ export function SettingsView({ pages }: { pages: AppPages }) {
                 ...pages.pages
                   .map((each) => ({ heading: each.label, sections: each.settings?.(props) ?? [] }))
                   .filter((category) => category.sections.length > 0),
-                ...storage_category(pages, page().admin !== false),
+                ...storage_category(pages, page().admin !== false, catalogues),
               ])}
             />
           );

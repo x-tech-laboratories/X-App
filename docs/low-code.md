@@ -51,8 +51,10 @@ none of their own. The aim is less code overall, not a framework that holds ever
   To keep this from bloating, each behaviour carried over must be one an app uses today. A behaviour is dropped only
   after the user has agreed to it: the consolidation lists what it would drop and asks first, and what was dropped is
   recorded in the inventory row.
-- **Two variants or two users.** A capability is consolidated when two or more apps have a variant of it, or when an app
-  has it and another app is named that would use it. Something only one app needs stays in that app.
+- **Could another app ever use it.** Code belongs in X-App unless it will always be tied to one app's subject, judged
+  piece by piece: the question is whether another app could ever use it, not how many use it today. A piece with one
+  user names its expected next user in its README row. Where two or more apps have a variant, the variants are
+  consolidated as below.
 - **Distil before adding.** A capability goes into the framework only in its merged form, generalized from the app's own
   names, given its place in the metadata (a field type, a view, an action, a setting) where it has one, with tests and a
   README row.
