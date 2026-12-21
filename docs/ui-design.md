@@ -81,11 +81,12 @@ Ruled out: placeholders standing in for descriptions, and a grid of equal-share 
   is as wide as the largest number it can hold, from the range the app declares (four digits where it declares no
   maximum), so it does not change width while typing. Each stepper has its own width.
 - **Zero word:** a stepper whose 0 means "off" or "never" says so itself. The app declares the word (`zero_word`, such
-  as "Off" or "Never"), and the field shows it at 0 in place of the digit; stepping up from it gives the next step,
-  stepping down to 0 shows the word again, and typing 0 or the word gives 0. The field is wide enough for the word. The
-  description then needs no "zero means never" clause. While the word shows, the unit box is hidden, so the control is
-  −, the word and +; the field takes the unit's room, so the control is as wide at 0 as at any other number, and the unit
-  returns once the value is not 0. A select of units stays in place at 0.
+  as "Off" or "Never") on the one control that needs it, never app-wide, and the field shows it at 0 in place of the
+  digit; stepping up from it gives the next step, stepping down to 0 shows the word again, and typing 0 or the word
+  gives 0. The field is wide enough for the word. The description then needs no "zero means never" clause. While the
+  word shows, the unit box is hidden, so the control is −, the word and +; the field takes the unit's room, so the
+  control is as wide at 0 as at any other number, and the unit returns once the value is not 0. A select of units stays
+  in place at 0.
 
 ## Numbers and units
 
