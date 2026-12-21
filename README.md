@@ -14,6 +14,12 @@ host needs as well, such as X-Monitor's agent running its own monitors: `cron`, 
 and X-App's own paths re-export them, so an app's server and pages import them from either. An app packages its agent
 from a folder with its own `package.json` that depends on the agent package alone.
 
+## Layers
+
+X-App has three layers: the core, which runs an app; what apps declare; and how it is drawn and done. From 1.0 the
+core changes only after a deprecation and declarations grow only by adding, while the third layer is never promised and
+an app may supply its own. Until 1.0 nothing is promised except [the sync contract](docs/connecting.md#the-sync-contract).
+
 ## Modules
 
 | Import                                   | What it holds                                                                 |
