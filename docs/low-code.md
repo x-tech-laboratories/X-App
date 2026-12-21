@@ -36,10 +36,8 @@ X-Music is still on `@x-tech-laboratories/x-libs` 0.90 and moves onto X-App firs
 
 This is the plan's main aim (see [decisions](decisions.md#consolidate-and-distil-every-generic-feature)). The apps have
 grown overlapping versions of the same things: tables, pickers, filters, category trees, caches, importers. Each version
-has something the others lack. The framework keeps one version of each, distilled from all of them, and the apps keep
-no version of their own. What stays in an app is what it declares (its entities, forms and views) and the code of its
-own subject: taking input from its surroundings, working on data before it is shown or stored, and making changes
-outside the app. The aim is less code overall, not a framework that holds every app's code side by side.
+has something the others lack. The framework keeps one version of each, distilled from all of them. The aim is less
+code overall, not a framework that holds every app's code side by side.
 
 - **Group by capability, not by app.** [The inventory](low-code-inventory.md) lists each capability once, such as
   "category tree" or "table with grouping", with every variant the apps and X-App have of it.
