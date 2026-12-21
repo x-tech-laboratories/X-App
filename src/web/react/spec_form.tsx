@@ -178,7 +178,8 @@ export interface TableField<R, Row = Record<string, unknown>> extends FieldBase<
   new_row: (record: R) => Row;
   row_label: (row: Row) => string;
   add_label?: string;
-  row_form?: { title: (row: Row, adding: boolean) => string; spec: FormSpec<Row>; can_save?: (row: Row) => boolean };
+  // wide: false opens its dialog narrow; wide unless set.
+  row_form?: { title: (row: Row, adding: boolean) => string; spec: FormSpec<Row>; can_save?: (row: Row) => boolean; wide?: boolean };
   // A form for + alone, the rows still edited in place, such as picking a food before its amount; complete fills in
   // what follows from the answers, such as the food's own serving as the amount.
   add_form?: { title: string; spec: FormSpec<Row>; can_save?: (row: Row) => boolean; complete?: (row: Row, record: R) => Row };
@@ -462,7 +463,7 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
       />
       {editing && (editing.adding ? adding_form : form) && (() => {
         const shown = (editing.adding ? adding_form : form)!;
-        return <SpecDialog title={shown.title(editing.row, editing.adding)} spec={shown.spec} initial={editing.row} can_save={shown.can_save} on_save={(row) => keep(row)} on_cancel={() => set_editing(null)} />;
+        return <SpecDialog title={shown.title(editing.row, editing.adding)} spec={shown.spec} initial={editing.row} can_save={shown.can_save} on_save={(row) => keep(row)} on_cancel={() => set_editing(null)} wide={form?.wide} />;
       })()}
     </div>
   );
@@ -529,12 +530,12 @@ export function SpecTable<Row extends object>({ columns, row_label, on_change, .
 
 // ── Forms ────────────────────────────────────────────────────────────────────
 
-// The sections of a form for a record, every field drawn by its kind; change merges a patch into the record.
-export function SpecFields<R>({ spec, record, change }: { spec: FormSpec<R>; record: R; change: (patch: Partial<R>) => void }) {
+// The sections of a form for a record, every field drawn by its kind; change merges a patch, full_width drops the width cap.
+export function SpecFields<R>({ spec, record, change, full_width = false }: { spec: FormSpec<R>; record: R; change: (patch: Partial<R>) => void; full_width?: boolean }) {
   const base = useId();
   return (
     <FormFields>
-      <div className="form-sections">
+      <div className="form-sections" style={full_width ? { maxWidth: "none" } : undefined}>
         {spec.sections.map((section, index) => (
           <FormSection key={index} heading={section.heading}>
             {section.fields.map((field, place) => (

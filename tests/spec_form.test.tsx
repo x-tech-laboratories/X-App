@@ -4,7 +4,7 @@ import "../src/web/react/test_stubs.ts";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SpecDialog, SpecForm, type FormSpec } from "../src/web/react/spec_form.tsx";
+import { SpecDialog, SpecFields, SpecForm, type FormSpec } from "../src/web/react/spec_form.tsx";
 
 afterEach(cleanup);
 
@@ -118,6 +118,47 @@ describe("SpecForm", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Save" }).at(-1)!);
 
     expect(on_save.mock.calls[0]![0].portions).toEqual([{ id: "p1", amount: 1, unit: "bowl" }, { id: "new", amount: 2, unit: "scoop" }]);
+  });
+});
+
+describe("SpecForm row dialog width and SpecFields full width", () => {
+  const table_spec = (wide?: boolean): FormSpec<Food> => ({
+    sections: [{
+      heading: "Units",
+      fields: [{
+        kind: "table",
+        key: "portions",
+        columns: [{ kind: "text", key: "unit", label: "Unit" }],
+        new_row: () => ({ id: "new", amount: 1, unit: "" }),
+        row_label: (row: Portion) => row.unit || "unit",
+        add_label: "Add unit",
+        row_form: { title: (row: Portion, adding) => (adding ? "Add unit" : `Edit ${row.unit}`), spec: { sections: [{ heading: null, fields: [{ kind: "text", key: "unit", label: "Unit" }] }] }, wide },
+      }],
+    }],
+  });
+
+  it("opens the row dialog wide unless the row form sets wide false, for Edit and for +", () => {
+    render(<SpecForm spec={table_spec()} initial={food} on_save={() => {}} on_cancel={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit cup" }));
+    expect(screen.getByRole("dialog", { name: "Edit cup" }).className.split(" ")).toContain("wide");
+    cleanup();
+
+    render(<SpecForm spec={table_spec(false)} initial={food} on_save={() => {}} on_cancel={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit cup" }));
+    expect(screen.getByRole("dialog", { name: "Edit cup" }).className.split(" ")).not.toContain("wide");
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Edit cup" })).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add unit" }));
+    expect(screen.getByRole("dialog", { name: "Add unit" }).className.split(" ")).not.toContain("wide");
+  });
+
+  it("keeps the sections' width cap unless full_width drops it", () => {
+    const sections = () => screen.getByRole("textbox", { name: "Name" }).closest("section")!.parentElement!;
+    render(<SpecFields spec={spec} record={food} change={() => {}} />);
+    expect(sections().style.maxWidth).toBe("");
+    cleanup();
+
+    render(<SpecFields spec={spec} record={food} change={() => {}} full_width />);
+    expect(sections().style.maxWidth).toBe("none");
   });
 });
 
