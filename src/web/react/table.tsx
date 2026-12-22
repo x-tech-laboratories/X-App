@@ -535,10 +535,13 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const removes = Boolean(props.on_remove);
   const add_label = props.add_label ?? "Add row";
   const row_actions = props.row_actions;
-  const with_actions = useMemo(
-    () => removes || row_actions ? [...given_columns, actions_column<Row>(latest_props, row_actions, removes, props.actions_width)] : given_columns,
-    [given_columns, removes, row_actions, props.actions_width],
-  );
+  const with_actions = useMemo(() => {
+    // A column with an empty label and no id would have the empty id, which the table refuses; its place names it.
+    const named = given_columns.some((column) => column.id === undefined && column.label === "")
+      ? given_columns.map((column, index) => (column.id === undefined && column.label === "" ? { ...column, id: `column-${index + 1}` } : column))
+      : given_columns;
+    return removes || row_actions ? [...named, actions_column<Row>(latest_props, row_actions, removes, props.actions_width)] : named;
+  }, [given_columns, removes, row_actions, props.actions_width]);
   const rows = useMemo(() => groups ? groups.flatMap((group) => group.rows) : props.rows, [groups, props.rows]);
   // Quantity columns take Halon's number look; worked out from the first rows, and kept while the answer stays the same.
   const right_ids = useMemo(() => [...right_aligned(with_actions, rows.slice(0, 100))].join("\n"), [with_actions, rows]);

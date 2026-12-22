@@ -87,6 +87,13 @@ describe("sorting rules", () => {
 // ============================================================================
 
 describe("table headers", () => {
+  it("shows columns with an empty label and no id instead of throwing", () => {
+    const unlabelled: TableColumn<Task>[] = [...columns, { label: "", cell: () => "x" }, { label: "", cell: () => "y" }];
+    render(<DataTable columns={unlabelled} rows={tasks.slice(0, 1)} />);
+
+    expect(screen.getAllByRole("cell").map((cell) => cell.textContent).slice(-2)).toEqual(["x", "y"]);
+  });
+
   it("keeps the single sort, the phone labels and the header scope", () => {
     const on_sort = vi.fn();
     render(<DataTable columns={columns} rows={tasks} row_key={(task) => task.id} sorting={{ key: "Title", descending: false }} on_sort={on_sort} />);
