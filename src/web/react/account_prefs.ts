@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AccountsClient } from "../accounts.ts";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { checked_pref, type Validator } from "../prefs.ts";
 import { LoginNeeded } from "../states.ts";
 
@@ -72,7 +72,7 @@ export function use_account_pref<Value>(
       await change.client.set_pref(change.key, change.value, { keepalive });
       if (mounted.current) set_state((current) => ({ ...current, save_error: null }));
     } catch (error) {
-      report(describe_error(error));
+      report(describe_call_error(error));
       if (error instanceof LoginNeeded) throw error;
     }
   };
@@ -117,7 +117,7 @@ export function use_account_pref<Value>(
       set_state((state_now) => ({ ...state_now, status: "loaded", error: null }));
     }).catch((error: unknown) => {
       if (!current) return;
-      set_state((state_now) => ({ ...state_now, status: "failed", error: describe_error(error) }));
+      set_state((state_now) => ({ ...state_now, status: "failed", error: describe_call_error(error) }));
       if (error instanceof LoginNeeded) throw error;
     });
     return () => {

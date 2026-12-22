@@ -2,7 +2,7 @@
 // whenever a request anywhere throws LoginNeeded. It pairs with server/password_sign_in.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { LoginNeeded } from "../states.ts";
 
 // ── Session ──────────────────────────────────────────────────────────────────
@@ -61,7 +61,7 @@ export function LoginForm({ title, icon, log_in, on_login }: LoginFormProps) {
       await log_in(password.current!.value);
       on_login();
     } catch (error) {
-      set_message(describe_error(error));
+      set_message(describe_call_error(error));
       password.current?.select();
       set_busy(false);
     }

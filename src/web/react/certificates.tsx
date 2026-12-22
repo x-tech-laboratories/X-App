@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { certificate_problem_text, is_routine_problem, type CertificateCheck, type CertificateClient, type CertificateDetails } from "../../certificate_protocol.ts";
 import type { SyncDeviceClient } from "../../sync_protocol.ts";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { Dialog, open_dialog } from "./dialog.tsx";
 import { Facts, SettingRow } from "./layout.tsx";
 import { toast } from "./toasts.tsx";
@@ -46,7 +46,7 @@ export function CertificateDialog({ check, on_trust, on_close }: CertificateDial
       await on_trust();
       on_close(true);
     } catch (caught) {
-      set_error(describe_error(caught));
+      set_error(describe_call_error(caught));
       set_busy(false);
     }
   }
@@ -99,7 +99,7 @@ export function DaemonTrustDialog({ check, on_trust, on_close }: CertificateDial
       await on_trust();
       on_close(true);
     } catch (caught) {
-      set_error(describe_error(caught));
+      set_error(describe_call_error(caught));
       set_busy(false);
     }
   }

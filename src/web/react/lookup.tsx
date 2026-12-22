@@ -4,7 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { useState, type ReactNode } from "react";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { SearchBox } from "./controls.tsx";
 
 // ── Panel ────────────────────────────────────────────────────────────────────
@@ -45,7 +45,7 @@ export function LookupPanel<Result>({ label, results_label, search, failure_text
     try {
       set_found(await search(query));
     } catch (error) {
-      set_failure(failure_text(describe_error(error)));
+      set_failure(failure_text(describe_call_error(error)));
       set_found(null);
     } finally {
       set_searching(false);

@@ -15,7 +15,7 @@ import { put_file, type SyncFileStore } from "../../sync_files.ts";
 import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/sqlite_wasm.ts";
 import { local_sync_storage } from "../../web/sync_storage.ts";
 import { tidy_database, tidy_every_ms, type SqlDatabase } from "../../sql.ts";
-import { describe_error } from "../../web/errors.ts";
+import { describe_call_error } from "../../web/errors.ts";
 import { plain_words } from "../../sync_protocol.ts";
 import { toast } from "../../web/react/toasts.tsx";
 import { follow_device_link } from "../links.ts";
@@ -196,7 +196,7 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
     });
     if (!followed) return;
     if (typeof location !== "undefined") location.hash = "#/settings";
-    if (!followed.linked) toast(`Couldn't link: ${plain_words(describe_error(followed.error))}`, { tone: "bad" });
+    if (!followed.linked) toast(`Couldn't link: ${plain_words(describe_call_error(followed.error))}`, { tone: "bad" });
   };
   lifecycle.addListener("appUrlOpen", (event) => void follow_link(event.url));
   void lifecycle.getLaunchUrl?.().then((launch) => (launch?.url ? follow_link(launch.url) : undefined), () => {});

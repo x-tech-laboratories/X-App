@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { local_mcp_add_command, local_mcp_client_config, type LocalMcpClient, type LocalMcpSettings as Settings, type LocalMcpStatus } from "../../local_mcp_protocol.ts";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { ButtonGroup, NumberField, Switch } from "./controls.tsx";
 import { SettingRow } from "./layout.tsx";
 import { CopyButton } from "./copy_button.tsx";
@@ -42,7 +42,7 @@ export function LocalMcpSettings({ device, name, data_name = "read and change yo
     try {
       await device.set_local_mcp_settings(next);
     } catch (error) {
-      toast(describe_error(error), { tone: "bad" });
+      toast(describe_call_error(error), { tone: "bad" });
     }
     await refresh();
   }

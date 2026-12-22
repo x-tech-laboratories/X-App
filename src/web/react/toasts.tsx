@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 
 // ── Toasts ───────────────────────────────────────────────────────────────────
 
@@ -57,7 +57,7 @@ export function attempt(work: Promise<unknown>): void {
 
 // Shows anything thrown as a bad toast in plain words.
 export function show_error(error: unknown): void {
-  toast(describe_error(error), { tone: "bad" });
+  toast(describe_call_error(error), { tone: "bad" });
 }
 
 // Runs a call and gives back its answer, or undefined once its failure is shown; done, when given, is toasted on success.
