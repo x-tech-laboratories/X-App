@@ -100,7 +100,8 @@ For an app that watches many things, each on its own clock, and follows long run
 
 - `server/poller`: `new CyclePoller(() => items, log)` runs each `Watched` item's `cycle()` on its own timer, every
   `settings.interval`, or every `settings.job_poll` while `busy()` is true. `refresh(item)` runs a cycle now, and
-  `soon(item)` polls two seconds after an action so new output shows at once.
+  `soon(item)` polls two seconds after an action so new output shows at once. `await poller.stop()` starts no more
+  cycles and resolves once those running have finished, so the store can be closed after it.
 - `server/runs`: `follow_run(source, run_id, output_offset, sink, options)` copies a long run's new output from an agent
   into the app's `RunSink` and finishes it once the run ended. A failure leaves it `"unreachable"` to be followed
   again; only an agent that no longer knows the run ends it early. `describe` names a failing exit code and `translate`

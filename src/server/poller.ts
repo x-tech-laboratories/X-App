@@ -35,6 +35,8 @@ export class CyclePoller<Item extends Watched = Watched> {
   private readonly items: () => Iterable<Item>;
   private readonly log: PollerLog | null;
   private running = false;
+  // The cycles running now, so stop can wait for them.
+  private readonly in_flight = new Set<Promise<void>>();
 
   constructor(items: () => Iterable<Item>, log: PollerLog | null = null) {
     this.items = items;
@@ -46,10 +48,12 @@ export class CyclePoller<Item extends Watched = Watched> {
     for (const item of this.items()) void this.tick(item);
   }
 
-  stop(): void {
+  // Starts no more cycles, and resolves once those already running have settled, so a server can close its store after.
+  async stop(): Promise<void> {
     this.running = false;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    await Promise.allSettled(this.in_flight);
   }
 
   // Runs a cycle now, as a person asking for fresh facts, and starts the timer over from it.
@@ -63,7 +67,13 @@ export class CyclePoller<Item extends Watched = Watched> {
     this.schedule(item, soon_in_seconds);
   }
 
-  private async tick(item: Item, force_eval = false): Promise<void> {
+  private tick(item: Item, force_eval = false): Promise<void> {
+    const running = this.run_cycle(item, force_eval);
+    this.in_flight.add(running);
+    return running.finally(() => this.in_flight.delete(running));
+  }
+
+  private async run_cycle(item: Item, force_eval: boolean): Promise<void> {
     try {
       await item.cycle({ force_eval });
     } catch (error) {
