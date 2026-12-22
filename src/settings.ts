@@ -14,7 +14,7 @@ export type Settings = Record<string, unknown>;
 
 export interface SettingSpec {
   default?: unknown;
-  // Written only by the user at the app's own page, never by a token or an MCP client, and synced only between the user's own devices.
+  // Written only by the user at the app's own page, never by a token or an MCP client; synced like any other setting.
   user_only?: boolean;
   // This device's own, such as its backup schedule: never synced, exported or imported.
   local?: boolean;
@@ -182,7 +182,7 @@ export interface SettingsStore {
   local_keys: readonly string[];
   // The page_only_calls rule: a write of a user-only setting, an import holding one, or an export with secrets.
   is_user_only_call: (method: string, args: readonly unknown[]) => boolean;
-  // The device_only rule for register_sync_routes: a synced row holding a user-only setting.
+  // Deprecated, read by nothing since sync runs only between the owner's linked devices: a synced row holding a user-only setting.
   is_device_only: (change: { table: string; key: string }) => boolean;
   // One setting as stored, or its default where never set, secrets included.
   value_of: (database: SqlDatabase, key: string) => unknown;
