@@ -18,6 +18,7 @@ import type { FetchMethod, StreamCancelMethod, StreamChunk, StreamStartMethod } 
 import { define_events, type EventsBridge } from "../electron/events.ts";
 import type { History } from "../history.ts";
 import type { AccountPrefsOptions } from "../server/account_prefs.ts";
+import type { TokenScope } from "../server/account_store.ts";
 import type { ScopeSpec } from "../server/declared_tokens.ts";
 import type { McpListingMode } from "../server/mcp.ts";
 import { local_mcp_method_names, type LocalMcpMethods } from "../local_mcp_protocol.ts";
@@ -208,6 +209,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   mcp_listing?: McpListingMode;
   // The start of the server's access tokens, such as "cx" for cx_…; "xt" when not given.
   token_prefix?: string;
+  // Narrower tokens the owner may make, by id, each reading plus its calls, such as { add: { label: "Add", calls: ["add_item"] } }.
+  token_scopes?: Readonly<Record<string, TokenScope>>;
   // How many days of changes the history keeps until the user chooses; 365 unless set.
   history_days?: number;
   // The desktop app's own switches beside the base's, kept on the computer, such as which notifications it shows.
@@ -549,6 +552,12 @@ export function define_app<const Features extends readonly Feature[]>(options: A
 
   // The calls a spec marks page-only and the writes of settings only the user may change, which every host refuses a
   // token and an MCP client.
+  // A token scope may only name calls the app answers, its own or a host table's.
+  for (const [id, scope] of Object.entries(options.token_scopes ?? {})) {
+    const unknown = scope.calls.filter((call) => !Object.hasOwn(all_methods, call) && !Object.values(options.host_tables ?? {}).some((table) => Object.hasOwn(table.api, call)));
+    if (unknown.length > 0) throw new Error(`${options.name}'s token scope ${id} names ${unknown.join(", ")}, which the app has no call for.`);
+  }
+
   const page_only: PageOnlyCalls = page_only_calls(api_spec, { rule: settings_store.is_user_only_call, ...(options.page_only_refusal ? { refusal: options.page_only_refusal } : {}) });
 
   // The calls run on the database given as the caller given, telling on_change after each write so the other pages

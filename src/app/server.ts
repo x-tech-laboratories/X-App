@@ -516,6 +516,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     database: accounts_database,
     app_name: app.name,
     ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}),
+    ...(app.token_scopes ? { token_scopes: app.token_scopes } : {}),
     ...(config.token_days !== undefined ? { longest_token_days: config.token_days } : {}),
     owner_password: load_owner_password(`${prefix}_PASSWORD_HASH_FILE`, server_config.values.password_hash_file, config.admin_name?.toLowerCase()),
     declared_tokens: declared_tokens.filter((token) => token.signs_in),
