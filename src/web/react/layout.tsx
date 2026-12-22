@@ -197,9 +197,10 @@ export interface TabItem<Id extends string> {
   href?: string;
 }
 
+// A named group, not a navigation landmark: tabs within a page are not the site's navigation.
 export function Tabs<Id extends string>({ items, active, label = "Sections", on_select }: { items: TabItem<Id>[]; active: Id; label?: string; on_select?: (id: Id) => void }) {
   return (
-    <nav className="tabs" aria-label={label}>
+    <div className="tabs" role="group" aria-label={label}>
       {items.map((item) => {
         const tab_class = item.id === active ? "tab active" : "tab";
         const current = item.id === active ? "page" : undefined;
@@ -207,7 +208,7 @@ export function Tabs<Id extends string>({ items, active, label = "Sections", on_
           ? <a key={item.id} className={tab_class} href={item.href} aria-current={current}>{item.label}</a>
           : <button key={item.id} type="button" className={tab_class} aria-current={current} onClick={() => on_select?.(item.id)}>{item.label}</button>;
       })}
-    </nav>
+    </div>
   );
 }
 

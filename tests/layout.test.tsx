@@ -3,11 +3,11 @@ import "../src/web/react/test_stubs.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { Dialog } from "../src/web/react/dialog.tsx";
-import { Crumbs, FormFields, FormGroup, FormRow, FormSection, moved, PageHeading, PathText, RowActions, Section, SelectionBar, SettingRow, SettingsGroup, SettingsPage, Stack } from "../src/web/react/layout.tsx";
+import { Crumbs, FormFields, FormGroup, FormRow, FormSection, moved, PageHeading, PathText, RowActions, Section, SelectionBar, SettingRow, SettingsGroup, SettingsPage, Stack, Tabs } from "../src/web/react/layout.tsx";
 
 afterEach(cleanup);
 
@@ -191,6 +191,16 @@ describe("page heading level", () => {
 
     expect(screen.getByRole("heading", { level: 2, name: "Music folders" })).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+});
+
+describe("tabs", () => {
+  test("are a named group inside the page, not a navigation landmark", () => {
+    render(<Tabs label="Views" items={[{ id: "list", label: "List" }, { id: "board", label: "Board" }]} active="board" />);
+
+    expect(screen.queryByRole("navigation")).toBeNull();
+    const tabs = screen.getByRole("group", { name: "Views" });
+    expect(within(tabs).getByRole("button", { name: "Board" }).getAttribute("aria-current")).toBe("page");
   });
 });
 
