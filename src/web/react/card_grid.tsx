@@ -85,8 +85,7 @@ function by_reading_order(first: CardPlace, second: CardPlace): number {
   return first.y - second.y || first.x - second.x;
 }
 
-// Every card's place: the saved ones kept within the columns and each card's bounds, cards without one packed in rows
-// below them by their own default sizes, and all of them floated up to fill the gaps; dropped cards are left out.
+// Places saved cards within bounds, packs unplaced cards by their default sizes, and floats all cards up.
 export function place_cards(
   ids: string[],
   saved: CardPlace[],
