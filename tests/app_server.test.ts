@@ -475,6 +475,37 @@ describe("run_server for an app with synced files", { timeout: 30_000 }, () => {
   });
 });
 
+describe("token scopes an app declares", () => {
+  it("are offered at the Accounts page, and keep a token to reading and its scope's calls", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-scopes-"));
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), plugins_folder: join(folder, "plugins"), session_seconds: 600 }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const scoped = define_app({ ...sample_app_options, token_scopes: { add_notes: { label: "Add notes", calls: ["add_note"] } } }) as unknown as App;
+
+    running = await run_server(scoped, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file },
+    });
+    const signed_in = await running.server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
+    const cookies = Object.fromEntries(signed_in.cookies.map((each) => [each.name, each.value]));
+    expect((await running.server.inject({ url: "/api/account/token_scopes", cookies })).json()).toEqual([{ id: "add_notes", label: "Add notes", hint: "", calls: ["add_note"] }]);
+    const made = (await running.server.inject({ method: "POST", url: "/api/account/tokens", cookies, payload: { name: "adder", scope: "add_notes" } })).json() as { token: string };
+    const as_adder = { authorization: `Bearer ${made.token}` };
+
+    expect((await running.server.inject({ method: "POST", url: "/api/call/add_note", payload: ["Milk"], headers: as_adder })).statusCode).toBe(200);
+    expect((await running.server.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: as_adder })).statusCode).toBe(200);
+    expect((await running.server.inject({ method: "POST", url: "/api/call/clear_notes", payload: [], headers: as_adder })).statusCode).toBe(403);
+  });
+
+  it("may name only calls the app has", () => {
+    expect(() => define_app({ ...sample_app_options, token_scopes: { tidy: { label: "Tidy", calls: ["clear_notes", "burn_notes"] } } })).toThrow("X-Sample's token scope tidy names burn_notes, which the app has no call for.");
+  });
+});
+
 describe("run_server for an app whose server is the only copy", () => {
   it("keeps no sync peer, serves the config's theme openly, reads its tokens and hands its services the config file", async () => {
     const folder = mkdtempSync(join(tmpdir(), "x-libs-app-portal-"));

@@ -215,7 +215,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
         build: (password, https) =>
           build_server(app, {
             database: opened.database,
-            accounts: new AccountStore({ database: accounts_database, app_name: app.name, owner_password: password, ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}) }),
+            accounts: new AccountStore({ database: accounts_database, app_name: app.name, owner_password: password, ...(app.token_prefix ? { token_prefix: app.token_prefix } : {}), ...(app.token_scopes ? { token_scopes: app.token_scopes } : {}) }),
             web_folder,
             changes,
             backup_methods: opened.backup_methods,

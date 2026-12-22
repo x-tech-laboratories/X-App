@@ -128,6 +128,9 @@ An install has one owner. The page draws the sign-in form and Your account by it
 - **Programs**: tokens made on Your account, read-only unless the owner unticks that, sent as
   `Authorization: Bearer <token>`. `token_days` caps how long one lasts; `define_app`'s `token_prefix` sets how they
   start (`xt` unless set).
+  `define_app`'s `token_scopes`, such as `{ add_items: { label: "Add items", calls: ["add_item"] } }`, lets the owner
+  make a narrower token instead: it reads, and makes only the calls its scope names. A scope naming a call the app
+  does not have stops `define_app` with a message saying which.
 
 Sign-in attempts are limited per address and for the owner, and every refusal is `{ error }`, which the form shows as
 it is. Sign-in itself is `server/account_sign_in` on `server/account_store`.
