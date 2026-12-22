@@ -99,7 +99,7 @@ describe("dashboards", () => {
   it("shows each as a tab, the chosen one current, with its own cards", async () => {
     render(<Page start={[board("main", "Main", [{ id: "map", kind: "ready", name: "map" }]), board("other", "Other")]} />);
 
-    const tabs = screen.getByRole("navigation", { name: "Dashboards" });
+    const tabs = screen.getByRole("group", { name: "Dashboards" });
     expect(within(tabs).getByRole("button", { name: "Main" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByText("The map of hosts")).toBeTruthy();
 

@@ -22,7 +22,7 @@ test("a page view is a full dialog with its title, actions, Close and section ta
   expect(screen.getByRole("dialog", { name: "Settings" }).className).toContain("full");
   expect(screen.getByText("X-Music")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Merge" })).toBeTruthy();
-  const tabs = screen.getByRole("navigation", { name: "Settings sections" });
+  const tabs = screen.getByRole("group", { name: "Settings sections" });
   expect(tabs.querySelector('[aria-current="page"]')?.textContent).toBe("Library");
 
   fireEvent.click(screen.getByRole("button", { name: "Folders" }));
