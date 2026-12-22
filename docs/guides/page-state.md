@@ -1,5 +1,6 @@
 ---
 title: Shortcuts, stores and preferences
+description: Keyboard shortcuts, watches and stores, remembered view choices, and calling a server and following its changes.
 sidebar:
   order: 13
 ---

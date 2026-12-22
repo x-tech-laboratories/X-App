@@ -1,5 +1,6 @@
 ---
 title: Widgets
+description: A catalogue of the widgets the other guides do not cover, one or two lines each, and where to import them.
 sidebar:
   order: 12
 ---

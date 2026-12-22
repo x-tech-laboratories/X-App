@@ -1,5 +1,6 @@
 ---
 title: Services and jobs
+description: An app's services, what the host hands in, routes beside the calls, timers, polling, long runs and showing jobs.
 sidebar:
   order: 14
 ---

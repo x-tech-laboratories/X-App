@@ -1,5 +1,6 @@
 ---
 title: Media
+description: A player split into a play queue and an engine, streaming from a server, playlist files and drawing the player.
 sidebar:
   order: 18
 ---

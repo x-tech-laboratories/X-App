@@ -23,20 +23,20 @@ The guides below cover building an app with X-App, from a new app to keeping it 
 
 ## What the app draws
 
-- [Pages and the Shell](./pages.md)
-- [Forms and settings](./forms.md)
-- [Lists, tables, trees and boards](./lists.md)
-- [Widgets](./widgets.md)
-- [Shortcuts, stores and preferences](./page-state.md)
+- [Pages and the Shell](./pages.md): The sections an app names for its page, the frame X-App draws around them, the right pane and dashboards.
+- [Forms and settings](./forms.md): Forms written as a FormSpec, the field kinds, records as a table, an entity's default views and settings rows.
+- [Lists, tables, trees and boards](./lists.md): Tables, trees, boards and card grids, with selection, long lists, dragging, groups, filters and search.
+- [Widgets](./widgets.md): A catalogue of the widgets the other guides do not cover, one or two lines each, and where to import them.
+- [Shortcuts, stores and preferences](./page-state.md): Keyboard shortcuts, watches and stores, remembered view choices, and calling a server and following its changes.
 
 ## What the app does in its environment
 
-- [Services and jobs](./services-and-jobs.md)
-- [Notifications](./notifications.md)
-- [The computer](./the-computer.md)
-- [Other services](./other-services.md)
-- [Media](./media.md)
-- [Plugins](./plugins.md)
+- [Services and jobs](./services-and-jobs.md): An app's services, what the host hands in, routes beside the calls, timers, polling, long runs and showing jobs.
+- [Notifications](./notifications.md): Declaring and sending notifications, and how X-App shows them on the desktop, in server channels and on a phone.
+- [The computer](./the-computer.md): How an app runs programs, reads git and GitHub and acts on the desktop through a host table and agent modules.
+- [Other services](./other-services.md): Outside sites, addresses a user gives, model endpoints, MCP servers, webhooks, home automation and metrics.
+- [Media](./media.md): A player split into a play queue and an engine, streaming from a server, playlist files and drawing the player.
+- [Plugins](./plugins.md): Import and export plugins, an app's own plugins, the plugin host, adding a plugin and plugin folders.
 
 ## Where the app runs
 

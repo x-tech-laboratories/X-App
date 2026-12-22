@@ -1,5 +1,6 @@
 ---
 title: Notifications
+description: Declaring and sending notifications, and how X-App shows them on the desktop, in server channels and on a phone.
 sidebar:
   order: 15
 ---
