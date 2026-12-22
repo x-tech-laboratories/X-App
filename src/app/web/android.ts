@@ -11,7 +11,7 @@ import { phone_backups, type BackupFolderPlugin } from "../../phone_backups.ts";
 import { phone_certificates } from "../../phone_certificates.ts";
 import { phone_mesh, type LanDiscoveryPlugin } from "../../phone_mesh.ts";
 import { create_sync_peer, sync_device_methods } from "../../sync_peer.ts";
-import type { SyncFileStore } from "../../sync_files.ts";
+import { put_file, type SyncFileStore } from "../../sync_files.ts";
 import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/sqlite_wasm.ts";
 import { local_sync_storage } from "../../web/sync_storage.ts";
 import { tidy_database, tidy_every_ms, type SqlDatabase } from "../../sql.ts";
@@ -217,7 +217,7 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
         return name;
       },
     },
-    ...(synced ? { file_src } : {}),
+    ...(synced ? { file_src, put_file: (bytes: Uint8Array) => put_file(synced, bytes) } : {}),
     on_change: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

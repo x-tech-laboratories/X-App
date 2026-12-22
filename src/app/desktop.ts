@@ -34,6 +34,7 @@ import { create_main_fetch, create_main_stream_fetch, type FetchAnswer, type Fet
 import { with_site_headers } from "./outside_fetch.ts";
 import { no_server_text, server_headers, server_url } from "./server_fetch.ts";
 import { folder_file_store } from "../node_file_store.ts";
+import { put_file } from "../sync_files.ts";
 import { read_plugin_file } from "../plugin_folder.ts";
 import { file_scheme_of, host_ability_method_names, notice_event, read_desktop_settings, notice_is_on, notice_withdrawn_event, type AppNotice, type DaemonStatus, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
 
@@ -271,6 +272,19 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   function file_answer(request: Request): Promise<Response> {
     return is_here() ? file_response(synced_files!, request.url) : fetch_from_server(`files/${new URL(request.url).hostname}`);
   }
+  async function put_synced_file(base64: string): Promise<string> {
+    if (!synced_files) throw new Error("This app has no synced files.");
+    if (is_here()) return put_file(synced_files, Buffer.from(base64, "base64"));
+    const daemon = connections.current();
+    if (daemon?.kind !== "remote") throw new Error(no_server_text);
+    const reply = await fetch(`${daemon.address.replace(/\/+$/, "")}/api/files`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ base64 }),
+    });
+    if (!reply.ok) throw new Error((await reply.text()) || `Could not store file (${reply.status}).`);
+    return ((await reply.json()) as { name: string }).name;
+  }
 
   // The plugins' web files of the daemon the window works on: this computer's plugins folder, or the server's.
   async function read_plugin_web_file(path: string): Promise<string> {
@@ -501,6 +515,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         if (typeof path === "string" && path !== "") electron.shell.showItemInFolder?.(path);
       },
       read_plugin_file: read_plugin_web_file,
+      put_file: put_synced_file,
       show_data_path: async (which) => {
         if (which === "database") electron.shell.showItemInFolder?.(database_path);
         else await electron.shell.openPath?.(join(profile, "backups"));

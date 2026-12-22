@@ -71,6 +71,8 @@ export interface DesktopMethods {
   // One of the plugins' web files of the daemon the window works on, "index.json" listing their entries, as the
   // server's /api/plugins/ serves them; "" when there is none.
   read_plugin_file: (path: string) => string;
+  // Stores base64 bytes in the app's synced files and returns its hash name.
+  put_file: (base64: string) => string;
   // Which daemon this window talks to and whether it answers, for Daemon settings and the screen shown without one.
   get_daemon_status: () => DaemonStatus;
   // Starts this computer's daemon again, such as after it stopped, and reloads the windows once it answers.
@@ -115,7 +117,7 @@ export interface DataPaths {
   backups: string;
 }
 
-export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder", "pick_file", "pick_save_path", "show_in_folder", "read_plugin_file", "get_daemon_status", "start_own_daemon"] as const satisfies readonly (keyof DesktopMethods)[];
+export const desktop_method_names = ["get_desktop_settings", "set_desktop_setting", "quit_completely", "get_idle_seconds", "save_text_file", "set_window_theme", "get_data_paths", "show_data_path", "pick_folder", "pick_file", "pick_save_path", "show_in_folder", "read_plugin_file", "put_file", "get_daemon_status", "start_own_daemon"] as const satisfies readonly (keyof DesktopMethods)[];
 
 // The desktop page's scheme for the app's synced files, as <scheme>://<name>, such as x-notes-file://<name>.
 export function file_scheme_of(app_id: string): string {
@@ -229,6 +231,8 @@ export interface PageApi<Methods extends Record<keyof Methods, (...args: never[]
   // Where the page shows one of the app's synced files from, by its name, or "" while this device does not have it yet;
   // unset for an app without synced files.
   file_src?: (name: string) => Promise<string>;
+  // Stores bytes in the app's synced files and returns the SHA-256 file name to keep in a row; unset without synced files.
+  put_file?: (bytes: Uint8Array) => Promise<string>;
   // Where an <audio> or <video> element plays one of the server's media paths from, such as "/api/stream/<id>": the
   // path itself in a browser, whose sign-in it carries, and on a portal a link to the server carrying its own (the
   // server's media_prefixes); unset where no server streams, as on a desktop app keeping its own copy.

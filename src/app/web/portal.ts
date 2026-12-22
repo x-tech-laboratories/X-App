@@ -13,7 +13,7 @@ import { call_remote, follow_remote, type RemoteLink } from "../../web/remote_da
 import type { App } from "../define.ts";
 import { route_of_link } from "../links.ts";
 import { data_change_of, notice_event, notice_is_on, notice_withdrawn_event, type AppNotice, type DataChange, type PageApi } from "../protocol.ts";
-import { host_tables_of, read_host_abilities } from "./hosts.ts";
+import { bytes_to_base64, host_tables_of, read_host_abilities } from "./hosts.ts";
 import { server_fetch } from "../server_fetch.ts";
 import type { PhoneLifecycle } from "./android.ts";
 
@@ -121,6 +121,8 @@ export async function portal_api(app: App, options: PortalOptions): Promise<Page
     options.lifecycle.addListener("resume", () => announce());
   }
 
+  const remote_fetch = server_fetch(link.daemon, options.fetch ?? ((input, init) => fetch(input, init)));
+
   return {
     host: "android",
     calls: bridges.calls.web_rpc(rpc("call")) as PageApi["calls"],
@@ -132,7 +134,20 @@ export async function portal_api(app: App, options: PortalOptions): Promise<Page
       return `${daemon.address}${signed}`;
     },
     // The routes of the host this phone works on, with its token.
-    fetch: server_fetch(link.daemon, options.fetch ?? ((input, init) => fetch(input, init))),
+    fetch: remote_fetch,
+    ...(app.synced_files
+      ? {
+          put_file: async (bytes: Uint8Array) => {
+            const reply = await remote_fetch("/api/files", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ base64: bytes_to_base64(bytes) }),
+            });
+            if (!reply.ok) throw new Error((await reply.text()) || `Could not store file (${reply.status}).`);
+            return ((await reply.json()) as { name: string }).name;
+          },
+        }
+      : {}),
     device: null,
     // The host's backups, which only an admin there reaches.
     backups: abilities.admin ? bridges.backups.web_rpc(rpc("backups")) : null,

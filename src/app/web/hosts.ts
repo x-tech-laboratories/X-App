@@ -36,6 +36,26 @@ export function host_tables_of(app: Pick<App, "bridges">, abilities: HostAbiliti
   return Object.fromEntries(known.map((name) => [name, client_of(name) as NonNullable<PageApi["tables"]>[string]]));
 }
 
+// Encodes bytes as base64 in chunks so large files never exceed call-stack limits.
+export function bytes_to_base64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+  }
+  return btoa(binary);
+}
+
+async function upload_synced_file(fetcher: typeof fetch, path: string, bytes: Uint8Array): Promise<string> {
+  const reply = await fetcher(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ base64: bytes_to_base64(bytes) }),
+  });
+  if (!reply.ok) throw new Error((await reply.text()) || `Could not store file (${reply.status}).`);
+  return ((await reply.json()) as { name: string }).name;
+}
+
 // ── Web ──────────────────────────────────────────────────────────────────────
 
 // Relative, so a server behind a proxy under a folder keeps it.
@@ -128,7 +148,7 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     // The headless daemon's "Let other devices connect" and its port.
     ...(app.sync === false ? {} : { peer_listening: bridges.peer_listening.web_rpc((method, args) => post_call("api/peer_listening/", method, args)) as PeerListeningClient }),
     backups: bridges.backups.web_rpc((method, args) => post_call(backups_path, method, args)),
-    ...(app.synced_files ? { file_src: async (name: string) => `api/files/${encodeURIComponent(name)}` } : {}),
+    ...(app.synced_files ? { file_src: async (name: string) => `api/files/${encodeURIComponent(name)}`, put_file: (bytes: Uint8Array) => upload_synced_file(fetch, "api/files", bytes) } : {}),
     // The browser's own sign-in goes with the element's request, so the path plays as it is, from the page's base.
     media_src: async (path: string) => path.replace(/^\//, ""),
     plugin_base: "api/plugins/",
@@ -182,7 +202,7 @@ export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, 
     certificates: exposed[bridges.certificates.api_name] as CertificateClient,
     connections,
     desktop,
-    ...(app.synced_files && app.id ? { file_src: async (name: string) => `${file_scheme_of(app.id!)}://${name}` } : {}),
+    ...(app.synced_files && app.id ? { file_src: async (name: string) => `${file_scheme_of(app.id!)}://${name}`, put_file: (bytes: Uint8Array) => desktop.put_file(bytes_to_base64(bytes)) } : {}),
     plugin_base: desktop_plugin_base,
     read_plugin_file: (path) => desktop.read_plugin_file(path),
     // The routes of the server the window works on, sent on by the main process with this device's token.
