@@ -97,7 +97,17 @@ describe("create_logger", () => {
   it("makes child scopes under the parent's", () => {
     const seen: LogRecord[] = [];
     create_logger("play", parse_level_spec("debug"), (record) => seen.push(record)).child("mpv").debug("hello");
-    expect(seen[0]!.scope).toBe("play:mpv");
+    expect(seen[0]!.scope).toBe("play.mpv");
+  });
+
+  it("gives a child the level set for its parent's scope", () => {
+    const seen: LogRecord[] = [];
+    const child = create_logger("play", parse_level_spec("warn,play:debug"), (record) => seen.push(record)).child("mpv");
+
+    child.debug("written");
+
+    expect(seen.map((record) => record.message)).toEqual(["written"]);
+    expect(child.enabled("debug")).toBe(true);
   });
 });
 
