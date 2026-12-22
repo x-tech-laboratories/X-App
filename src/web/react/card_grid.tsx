@@ -4,7 +4,7 @@
 // through, keeps the layout as plain data the app saves, and covers dragging, resizing and compacting feature by
 // feature; X-App adds the keyboard path, the phone layout, placing new cards and Halon's markup.
 
-import { type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useState, type KeyboardEvent, type ReactNode } from "react";
 import ReactGridLayout, { moveElement, useContainerWidth, verticalCompactor, type Layout, type LayoutItem } from "react-grid-layout";
 import { DragIcon, Icon } from "./icons.tsx";
 import { use_phone } from "./phone.ts";
@@ -25,6 +25,53 @@ export interface CardSize {
   h: number;
 }
 
+// Per-card grid dimensions: its starting size and the smallest and largest it may be resized to.
+export interface CardSizing {
+  default?: CardSize;
+  min?: CardSize;
+  max?: CardSize;
+}
+
+// Compatible sizes on a 12-column grid that tile together cleanly without awkward gaps.
+export const card_sizes = {
+  compact: { default: { w: 3, h: 2 }, min: { w: 3, h: 2 } },
+  third: { default: { w: 4, h: 3 }, min: { w: 3, h: 2 } },
+  wide: { default: { w: 6, h: 2 }, min: { w: 4, h: 2 } },
+  half: { default: { w: 6, h: 4 }, min: { w: 4, h: 3 } },
+  tall: { default: { w: 4, h: 6 }, min: { w: 3, h: 4 } },
+  full: { default: { w: 12, h: 4 }, min: { w: 6, h: 3 } },
+} as const satisfies Record<string, CardSizing>;
+
+export interface CardBreakpoint {
+  min_width: number;
+  columns: number;
+}
+
+// Responsive column counts by container width: 12 on wide screens, 6 on medium, 1 on narrow.
+export const default_card_breakpoints: readonly CardBreakpoint[] = [
+  { min_width: 1024, columns: 12 },
+  { min_width: 640, columns: 6 },
+  { min_width: 0, columns: 1 },
+];
+
+// The column count for a measured grid width, or the fallback when no breakpoints are given.
+export function columns_for_width(width: number, fallback: number, breakpoints?: readonly CardBreakpoint[]): number {
+  if (!breakpoints || breakpoints.length === 0 || width <= 0) return fallback;
+  const sorted = [...breakpoints].sort((first, second) => second.min_width - first.min_width);
+  return sorted.find((point) => width >= point.min_width)?.columns ?? fallback;
+}
+
+function clamp_card(w: number, h: number, columns: number, sizing?: CardSizing): CardSize {
+  const min_w = Math.max(1, Math.min(sizing?.min?.w ?? 1, columns));
+  const max_w = Math.max(min_w, Math.min(sizing?.max?.w ?? columns, columns));
+  const min_h = Math.max(1, sizing?.min?.h ?? 1);
+  const max_h = sizing?.max?.h !== undefined ? Math.max(min_h, sizing.max.h) : Infinity;
+  return {
+    w: Math.max(min_w, Math.min(Math.round(w), max_w)),
+    h: Math.max(min_h, Math.min(Math.round(h), max_h)),
+  };
+}
+
 function as_layout(places: CardPlace[]): LayoutItem[] {
   return places.map(({ id, x, y, w, h }) => ({ i: id, x, y, w, h }));
 }
@@ -38,23 +85,40 @@ function by_reading_order(first: CardPlace, second: CardPlace): number {
   return first.y - second.y || first.x - second.x;
 }
 
-// Every card's place: the saved ones kept within the columns, cards without one added in rows below them, and all of
-// them floated up to fill the gaps; places of cards no longer given are dropped.
-export function place_cards(ids: string[], saved: CardPlace[], columns: number, default_size: CardSize): CardPlace[] {
+// Places saved cards within bounds, packs unplaced cards by their default sizes, and floats all cards up.
+export function place_cards(
+  ids: string[],
+  saved: CardPlace[],
+  columns: number,
+  default_size: CardSize,
+  sizing_of?: (id: string) => CardSizing | undefined,
+): CardPlace[] {
   const wanted = new Set(ids);
   const kept = saved
     .filter((place) => wanted.has(place.id))
     .map((place) => {
-      const w = Math.max(1, Math.min(Math.round(place.w), columns));
-      return { id: place.id, w, h: Math.max(1, Math.round(place.h)), x: Math.max(0, Math.min(Math.round(place.x), columns - w)), y: Math.max(0, Math.round(place.y)) };
+      const clamped = clamp_card(place.w, place.h, columns, sizing_of?.(place.id));
+      return { id: place.id, w: clamped.w, h: clamped.h, x: Math.max(0, Math.min(Math.round(place.x), columns - clamped.w)), y: Math.max(0, Math.round(place.y)) };
     });
   const placed = new Set(kept.map((place) => place.id));
-  const w = Math.max(1, Math.min(default_size.w, columns));
-  const per_row = Math.max(1, Math.floor(columns / w));
-  const bottom = kept.reduce((lowest, place) => Math.max(lowest, place.y + place.h), 0);
-  const added = ids
-    .filter((id) => !placed.has(id))
-    .map((id, index) => ({ id, w, h: default_size.h, x: (index % per_row) * w, y: bottom + Math.floor(index / per_row) * default_size.h }));
+  let cursor_x = 0;
+  let cursor_y = kept.reduce((lowest, place) => Math.max(lowest, place.y + place.h), 0);
+  let row_height = 0;
+  const added: CardPlace[] = [];
+  for (const id of ids) {
+    if (placed.has(id)) continue;
+    const sizing = sizing_of?.(id);
+    const chosen = sizing?.default ?? default_size;
+    const clamped = clamp_card(chosen.w, chosen.h, columns, sizing);
+    if (cursor_x > 0 && cursor_x + clamped.w > columns) {
+      cursor_x = 0;
+      cursor_y += row_height;
+      row_height = 0;
+    }
+    added.push({ id, x: cursor_x, y: cursor_y, w: clamped.w, h: clamped.h });
+    cursor_x += clamped.w;
+    row_height = Math.max(row_height, clamped.h);
+  }
   return as_places(verticalCompactor.compact(as_layout([...kept, ...added]), columns)).sort(by_reading_order);
 }
 
@@ -68,14 +132,18 @@ export interface CardStep {
 }
 
 // The places after one card moves or grows by a step, others moving out of its way and everything floating up.
-export function step_card(places: CardPlace[], id: string, step: CardStep, columns: number, min_size: CardSize): CardPlace[] {
+export function step_card(places: CardPlace[], id: string, step: CardStep, columns: number, min_size: CardSize, max_size?: CardSize): CardPlace[] {
   const layout = as_layout(places);
   const card = layout.find((item) => item.i === id);
   if (!card) return places;
   let next: Layout;
   if (step.w || step.h) {
-    const w = Math.max(min_size.w, Math.min(card.w + (step.w ?? 0), columns - card.x));
-    const h = Math.max(min_size.h, card.h + (step.h ?? 0));
+    const min_w = Math.max(1, Math.min(min_size.w, columns));
+    const max_w = Math.min(columns - card.x, max_size?.w ?? columns);
+    const w = Math.max(min_w, Math.min(card.w + (step.w ?? 0), Math.max(min_w, max_w)));
+    const min_h = Math.max(1, min_size.h);
+    const max_h = max_size?.h !== undefined ? Math.max(min_h, max_size.h) : Infinity;
+    const h = Math.max(min_h, Math.min(card.h + (step.h ?? 0), max_h));
     next = layout.map((item) => (item.i === id ? { ...item, w, h } : item));
   } else {
     const x = Math.max(0, Math.min(card.x + (step.x ?? 0), columns - card.w));
@@ -95,6 +163,74 @@ export function step_of_key(key: string, shift: boolean): CardStep | null {
   return shift ? { w: across, h: down } : { x: across, y: down };
 }
 
+// ── Saved layout ─────────────────────────────────────────────────────────────
+
+function read_places(storage_key: string, storage: Pick<Storage, "getItem"> | undefined): CardPlace[] {
+  try {
+    const raw = storage?.getItem(storage_key);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CardPlace =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as CardPlace).id === "string" &&
+        typeof (item as CardPlace).x === "number" &&
+        typeof (item as CardPlace).y === "number" &&
+        typeof (item as CardPlace).w === "number" &&
+        typeof (item as CardPlace).h === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+// Keeps a CardGrid's layout in localStorage, with a reset back to each card's default size and order.
+export function use_card_layout(storage_key: string, storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">): {
+  places: CardPlace[];
+  set_places: (next: CardPlace[]) => void;
+  reset: () => void;
+} {
+  const store = storage ?? (typeof localStorage !== "undefined" ? localStorage : undefined);
+  const [places, set_state] = useState<CardPlace[]>(() => read_places(storage_key, store));
+  const set_places = useCallback(
+    (next: CardPlace[]) => {
+      set_state(next);
+      try {
+        store?.setItem(storage_key, JSON.stringify(next));
+      } catch {
+        // Storage may be full or unavailable.
+      }
+    },
+    [storage_key, store],
+  );
+  const reset = useCallback(() => {
+    set_state([]);
+    try {
+      store?.removeItem(storage_key);
+    } catch {
+      // Storage may be unavailable.
+    }
+  }, [storage_key, store]);
+  return { places, set_places, reset };
+}
+
+// ── Card chrome ──────────────────────────────────────────────────────────────
+
+// A card inside a CardGrid: a pinned title row (with room for the drag handle) over a scrollable body.
+export function GridCard({ title, tools, children }: { title: string; tools?: ReactNode; children: ReactNode }) {
+  return (
+    <article className="dashboard-card" aria-label={title}>
+      <div className="dashboard-card-head">
+        <h3 className="dashboard-card-title" title={title}>{title}</h3>
+        {tools}
+      </div>
+      <div className="dashboard-card-body">{children}</div>
+    </article>
+  );
+}
+
 // ── Grid ─────────────────────────────────────────────────────────────────────
 
 interface CardGridProps<Item> {
@@ -110,10 +246,14 @@ interface CardGridProps<Item> {
   // Called once a card has been moved or resized, with every card's place.
   on_places_change: (places: CardPlace[]) => void;
   columns?: number;
+  // Optional width-based column counts (such as default_card_breakpoints).
+  breakpoints?: readonly CardBreakpoint[];
   // A row's height in pixels.
   row_height?: number;
   default_size?: CardSize;
   min_size?: CardSize;
+  // Per-card default, minimum, and maximum sizes; falls back to default_size and min_size.
+  size_of?: (item: Item) => CardSizing | undefined;
   // False shows the cards where they are, with no handles.
   editable?: boolean;
   // A fixed width in pixels instead of the space the grid is given, such as in tests.
@@ -124,22 +264,28 @@ const handle_class = "card-grid-handle";
 
 export function CardGrid<Item>({
   items, id_of, name_of, render_card, label, places, on_places_change,
-  columns = 12, row_height = 40, default_size = { w: 4, h: 4 }, min_size = { w: 2, h: 2 }, editable = true, width: fixed_width,
+  columns = 12, breakpoints, row_height = 40, default_size = { w: 4, h: 4 }, min_size = { w: 2, h: 2 }, size_of, editable = true, width: fixed_width,
 }: CardGridProps<Item>) {
   const phone = use_phone();
   const { width: measured, containerRef: container, mounted } = useContainerWidth();
   const width = fixed_width ?? measured;
-  const arranged = place_cards(items.map(id_of), places, columns, default_size);
+  const effective_columns = columns_for_width(width, columns, breakpoints);
   const by_id = new Map(items.map((item) => [id_of(item), item]));
+  const sizing_of = size_of ? (id: string) => {
+    const item = by_id.get(id);
+    return item ? size_of(item) : undefined;
+  } : undefined;
+  const arranged = place_cards(items.map(id_of), places, effective_columns, default_size, sizing_of);
 
   const on_key = (event: KeyboardEvent<HTMLButtonElement>, id: string) => {
     const step = step_of_key(event.key, event.shiftKey);
     if (!step) return;
     event.preventDefault();
-    on_places_change(step_card(arranged, id, step, columns, min_size));
+    const sizing = sizing_of?.(id);
+    on_places_change(step_card(arranged, id, step, effective_columns, sizing?.min ?? min_size, sizing?.max));
   };
 
-  if (phone) {
+  if (phone || effective_columns <= 1) {
     return (
       <ul className="card-grid is-phone" aria-label={label}>
         {arranged.map((place) => (
@@ -157,8 +303,18 @@ export function CardGrid<Item>({
       {(mounted || fixed_width !== undefined) && (
         <ReactGridLayout
           width={width}
-          layout={as_layout(arranged).map((item) => ({ ...item, minW: min_size.w, minH: min_size.h }))}
-          gridConfig={{ cols: columns, rowHeight: row_height }}
+          layout={as_layout(arranged).map((item) => {
+            const sizing = sizing_of?.(item.i);
+            const min = sizing?.min ?? min_size;
+            return {
+              ...item,
+              minW: Math.min(min.w, effective_columns),
+              minH: min.h,
+              ...(sizing?.max?.w !== undefined ? { maxW: Math.min(sizing.max.w, effective_columns) } : {}),
+              ...(sizing?.max?.h !== undefined ? { maxH: sizing.max.h } : {}),
+            };
+          })}
+          gridConfig={{ cols: effective_columns, rowHeight: row_height }}
           dragConfig={{ enabled: editable, handle: `.${handle_class}` }}
           resizeConfig={{ enabled: editable, handles: ["se"] }}
           compactor={verticalCompactor}

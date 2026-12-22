@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CardGrid, place_cards, step_card, step_of_key, type CardPlace } from "../src/web/react/card_grid.tsx";
+import { CardGrid, GridCard, card_sizes, columns_for_width, default_card_breakpoints, place_cards, step_card, step_of_key, use_card_layout, type CardPlace, type CardSizing } from "../src/web/react/card_grid.tsx";
 
 afterEach(cleanup);
 
@@ -147,5 +147,73 @@ describe("CardGrid", () => {
     } finally {
       window.matchMedia = before;
     }
+  });
+
+  it("packs heterogeneous cards by size_of and respects per-card min/max on keyboard resize", () => {
+    const sizes: Record<string, CardSizing> = {
+      a: { default: { w: 3, h: 2 }, min: { w: 3, h: 2 }, max: { w: 6, h: 4 } },
+      b: card_sizes.half,
+      c: card_sizes.compact,
+    };
+    const packed = place_cards(["a", "b", "c"], [], 12, size, (id) => sizes[id]);
+    expect(packed).toEqual([
+      { id: "a", x: 0, y: 0, w: 3, h: 2 },
+      { id: "b", x: 3, y: 0, w: 6, h: 4 },
+      { id: "c", x: 9, y: 0, w: 3, h: 2 },
+    ]);
+    const clamped = place_cards(["a", "b"], [{ id: "a", x: 0, y: 0, w: 1, h: 10 }], 12, size, (id) => sizes[id]);
+    expect(clamped[0]).toEqual({ id: "a", x: 0, y: 0, w: 3, h: 4 });
+    expect(step_card(clamped, "a", { w: 10, h: 10 }, 12, sizes.a!.min!, sizes.a!.max).find((p) => p.id === "a")).toMatchObject({ w: 6, h: 4 });
+  });
+
+  it("picks responsive columns by width and falls back to phone list at 1 column", () => {
+    expect(columns_for_width(1200, 12, default_card_breakpoints)).toBe(12);
+    expect(columns_for_width(800, 12, default_card_breakpoints)).toBe(6);
+    expect(columns_for_width(500, 12, default_card_breakpoints)).toBe(1);
+
+    render(
+      <CardGrid
+        items={notes}
+        id_of={(note) => note.id}
+        name_of={(note) => note.title}
+        render_card={(note) => <GridCard title={note.title} tools={<button type="button">Action</button>}><p>Body</p></GridCard>}
+        label="Narrow"
+        places={[]}
+        on_places_change={vi.fn()}
+        breakpoints={default_card_breakpoints}
+        width={500}
+      />,
+    );
+    expect(screen.getByRole("article", { name: "Plan" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Move/ })).toBeNull();
+  });
+
+  it("persists and resets layouts with use_card_layout", () => {
+    const data = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => void data.set(key, value),
+      removeItem: (key: string) => void data.delete(key),
+    };
+    function Harness() {
+      const { places, set_places, reset } = use_card_layout("test-grid", storage);
+      return (
+        <div>
+          <span data-testid="count">{places.length}</span>
+          <button type="button" onClick={() => set_places([{ id: "a", x: 0, y: 0, w: 6, h: 4 }])}>Save</button>
+          <button type="button" onClick={reset}>Reset</button>
+        </div>
+      );
+    }
+    const { unmount } = render(<Harness />);
+    expect(screen.getByTestId("count").textContent).toBe("0");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByTestId("count").textContent).toBe("1");
+    unmount();
+
+    render(<Harness />);
+    expect(screen.getByTestId("count").textContent).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByTestId("count").textContent).toBe("0");
   });
 });
