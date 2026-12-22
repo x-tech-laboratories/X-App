@@ -103,7 +103,8 @@ The choices that matter, all in `SiteConfig` in `site/model`:
 - `site`: the address the site is served at, for canonical links and `sitemap.xml`.
 - `sidebar`: entries of four kinds, `{ label, link }`, `{ slug }`, a group `{ label, items }` and a whole folder
   `{ label, autogenerate: { directory } }`, each label with `translations`. A folder is a page too: its row links to
-  its `index` page and folds the pages under it. Previous and next links follow the sidebar's order.
+  its `index` page and folds the pages under it. A group's `slug` makes its row link to that page in the same way,
+  and a `slug` that names no page fails the build. Previous and next links follow the sidebar's order.
 - `locales`: languages by key, `root` at the top and the others under `/<key>/`. A page missing in a language is shown
   in the default one with a notice and left out of that language's search. The frame's words come in English,
   Spanish, French, German, Portuguese and Italian, and `ui` adds or overrides them.

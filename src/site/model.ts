@@ -38,8 +38,10 @@ export interface SidebarPage extends Labelled {
   slug: string;
 }
 
+// Entries folded under one label, whose title opens the page `slug` names when given one.
 export interface SidebarGroup extends Labelled {
   label: string;
+  slug?: string;
   items: SidebarEntry[];
   collapsed?: boolean;
 }
@@ -292,8 +294,8 @@ function within_mount(at: string, entries: readonly SidebarEntry[]): SidebarEntr
   return entries.flatMap((entry): SidebarEntry[] => {
     if ("mount" in entry) return [];
     if ("link" in entry) return [entry.link.startsWith("/") && !entry.link.startsWith("//") ? { ...entry, link: `/${at}${entry.link}` } : entry];
+    if ("items" in entry) return [{ ...entry, ...(entry.slug !== undefined && { slug: under(entry.slug) }), items: within_mount(at, entry.items) }];
     if ("slug" in entry) return [{ ...entry, slug: under(entry.slug) }];
-    if ("items" in entry) return [{ ...entry, items: within_mount(at, entry.items) }];
     return [{ ...entry, autogenerate: { directory: under(entry.autogenerate.directory) } }];
   });
 }
@@ -321,14 +323,22 @@ export function build_sidebar(entries: readonly SidebarEntry[], routes: readonly
     return { kind: "group", label, ...(own && { href: with_base(base, own.path) }), items, collapsed };
   };
 
+  const page = (slug: string): Route => {
+    const route = by_slug.get(slug.replace(/^\/|\/$/g, ""));
+    if (!route) throw new Error(`The sidebar names the page "${slug}", which does not exist.`);
+    return route;
+  };
+
   const resolve = (entry: SidebarEntry): NavItem[] => {
     if ("link" in entry) return [{ kind: "link", label: label_in(entry, locale, entry.link), href: with_base(base, entry.link) }];
+    if ("items" in entry) {
+      const own = entry.slug === undefined ? undefined : page(entry.slug);
+      return [{ kind: "group", label: label_in(entry, locale, ""), ...(own && { href: with_base(base, own.path) }), items: entry.items.flatMap(resolve), collapsed: entry.collapsed ?? false }];
+    }
     if ("slug" in entry) {
-      const route = by_slug.get(entry.slug.replace(/^\/|\/$/g, ""));
-      if (!route) throw new Error(`The sidebar names the page "${entry.slug}", which does not exist.`);
+      const route = page(entry.slug);
       return [link_to(route, entry.label === undefined && entry.translations === undefined ? undefined : label_in(entry, locale, title_of(route)))];
     }
-    if ("items" in entry) return [{ kind: "group", label: label_in(entry, locale, ""), items: entry.items.flatMap(resolve), collapsed: entry.collapsed ?? false }];
     if ("mount" in entry) {
       const mount = mounts.find((candidate) => mount_at(candidate.at) === mount_at(entry.mount));
       if (!mount) return [];

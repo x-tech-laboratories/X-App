@@ -102,6 +102,9 @@ describe("mounted pages", () => {
       { kind: "link", label: "Download", href: "/projects/x-tasks/download/" },
     ] });
 
+    const grouped = mounted({ sidebar: [{ slug: "", label: "Home" }], mounts: [{ ...mount, sidebar: [{ label: "Guide", slug: "user", items: [{ slug: "user/tasks" }] }] }] });
+    expect(labels(page_data(grouped, plan_site(grouped), null).nav)).toEqual(["Home", ["X-Tasks", "/projects/x-tasks/", [["Guide", "/projects/x-tasks/user/", ["Tasks"]]]]]);
+
     const plain = mounted({ sidebar: undefined });
     expect(labels(page_data(plain, plan_site(plain), null).nav)).toEqual(["Home", "Projects", ["X-Tasks", "/projects/x-tasks/", [["User guide", "/projects/x-tasks/user/", ["Concepts", "Tasks"]]]]]);
   });
