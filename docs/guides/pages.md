@@ -1,0 +1,169 @@
+---
+title: Pages and the Shell
+sidebar:
+  order: 9
+---
+
+# Pages and the Shell
+
+An X-app's page is a list of sections. The app names each section and gives the view it draws; X-App draws the frame
+around them: the top bar, the sidebar, Settings, Your account, signing in, the theme and the pane on the right. How that
+frame looks and behaves is set in [UI design](../ui-design.md#pages); this guide covers what an app writes to fill it.
+
+## What the app writes
+
+Two files. `src/web/pages.tsx` lists the pages, and `src/web/main.tsx` hands them to `render_app`. This is what
+`x-app-new` writes for a new app:
+
+```ts
+// src/web/pages.tsx
+import type { AppPage } from "@x-tech-laboratories/x-app/app/web/app_page";
+
+import { NotesView } from "./notes/NotesView.tsx";
+
+export const pages: AppPage[] = [{ id: "notes", label: "Notes", view: () => <NotesView /> }];
+```
+
+```ts
+// src/web/main.tsx
+import "./app.css";
+import { render_app } from "@x-tech-laboratories/x-app/app/web/app_page";
+
+import { app } from "../app.ts";
+import { pages } from "./pages.tsx";
+
+void render_app({ app, pages });
+```
+
+A view reaches the data through the hooks `page_hooks` gives, typed with the app's own calls:
+
+```ts
+// src/web/api.ts
+import { page_hooks } from "@x-tech-laboratories/x-app/app/web/page";
+
+import type { AppMethods } from "../app.ts";
+
+export const { calls, page, use_data, use_settings } = page_hooks<AppMethods>();
+```
+
+`use_data((api) => api.list_notes())` loads once and loads again by itself whenever the data changes, here or on another
+device. `calls().add_note(title)` writes, and every view on the page reloads after it.
+
+## What X-App does
+
+`render_app` works out where it runs (a browser, the desktop window or the phone) and picks the matching way to reach the
+data. Then it draws:
+
+- the `Shell`, with the app's name and icon (`icon.svg` beside the page unless `brand_icon` names another) and one
+  sidebar row per page, in the order of the list;
+- a hash route per page, `#/notes`, opened from the sidebar, a link or the desktop app's tray; an empty route opens
+  the first page, or `default_page`;
+- the sidebar's foot: Sync on a device that syncs, then the theme, Your account (in a browser) and Settings;
+- Settings, with each page's own settings and the base app's sections (sync, backups, import and export, the daemon);
+- in a browser, the sign-in page first; on the desktop, a notice with Start it when the daemon does not answer;
+- the window's title, `<page> · <app>`;
+- a Plugins page after the app's own, when the app passes `plugins`.
+
+The sidebar's width can be dragged on wide screens and is remembered on the device (`default_sidebar_width`: 248 pixels,
+from 180 to 480). On a phone the sidebar becomes a menu.
+
+## A page's choices
+
+Each `AppPage` takes, beside `id`, `label` and `view`:
+
+- `icon`: once any page has one, every row shows its icon.
+- `use_badge`: a hook giving a count or word shown beside the row's label, such as "Inbox · 3".
+- `settings`: a function giving the page's own sections in Settings, as `{ id, heading, content }`.
+- `children`: its own pages, rows folding open under it, routed as `#/<page>/<child>`; the view gets the route's
+  parts after the page's id and draws the child.
+- `use_items`: a hook giving rows folding open under it, such as one row per paired device.
+- `in_sidebar: false` with `active_as`: a page reached only by its route, such as one item's page, which lights up
+  another row.
+- `title`: the window's title for the route's parts, such as "Job 12".
+- `view_key`: which route parts name one view, so moving between two routes of the same view keeps its state.
+- `dashboard`: dashboards each person arranges on the page (below).
+
+On the list itself, `render_app` takes `default_page`, `default_page_setting` (a setting naming the first page, picked
+by the user), `general_settings`, `settings_categories` and `brand_icon`.
+
+## Around the pages: `use_chrome`
+
+An app that needs more than rows of pages gives `use_chrome`, a hook called with the route's parts. It returns
+`sidebar` (content under the rows, such as a tree of tags), `tools` (in the top bar), `side_pane`, `contained` (only
+the page scrolls, for app-like pages), `main_class`, `around` (wraps the page, such as in a context), `bare` (the page
+alone, no frame) and `sidebar_width` (the app keeps the width in a setting of its own).
+
+X-Tasks keeps its pages out of the sidebar and draws its own sidebar and task pane through the chrome:
+
+```ts
+export const pages: readonly AppPage[] = [
+  { id: "tasks", label: "Tasks", in_sidebar: false, view: () => null },
+  { id: "task", label: "Task", in_sidebar: false, active_as: "tasks", view: () => null },
+];
+
+export const app_pages = { app, pages, default_page: "tasks", use_chrome: use_tasks_chrome, settings_categories: task_settings_categories };
+```
+
+## The pane on the right
+
+`side_pane` docks a pane beside the page, such as a picked item's details or an assistant. It takes a `title`, `open`,
+`on_open_change`, `content`, and optionally `head`, `tools` and a draggable `width` (360 pixels unless set). On a phone
+it covers the page. Pass it open or closed rather than leaving it out when it closes: while it is given, the page sits in
+its own box, and taking it away draws the page anew. `use_side_pane(pref_key)` keeps whether it is open in a pref.
+
+## A page's dashboards
+
+A page that declares `dashboard` gets dashboards each person builds from the data the app offers: cards that count,
+sum or chart rows, kept with the person's account, or on the device where no one signs in.
+
+```ts
+import type { AppPage } from "@x-tech-laboratories/x-app/app/web/app_page";
+
+const notes_page: AppPage = {
+  id: "notes",
+  label: "Notes",
+  view: () => <NotesView />,
+  dashboard: {
+    data_sources: [{
+      id: "notes",
+      label: "Notes",
+      fields: [{ id: "title", label: "Title", kind: "text" }],
+      load: async () => (await calls().list_notes()).map((note) => ({ id: note.id, title: note.title })),
+    }],
+  },
+};
+```
+
+A field's `kind` is `text`, `number` or `time`; a data set's `time_field` lets a card pick a period and group by hour,
+day, week or month. `ready_cards` adds cards the app draws itself, `initial` gives the dashboard a person starts with,
+and `place` puts the dashboards `above` the view (the default), `below` it, `inline` where the view draws
+`PageDashboardsHere`, or `only` in its place. The data loads again on every change and once a minute
+(`refresh_in_milliseconds`). A child page may declare its own.
+
+## Building blocks inside a view
+
+- `PageHeading` from `web/react/layout`: the page's title, with `subtitle`, `icon`, `banner` and `actions`.
+- `web/react/layout` also holds `Section`, `Tabs`, `Crumbs`, `Facts`, `Tiles`, `Cards`, `Toolbar`, `Stepper` and
+  `SelectionBar`; the [widgets](./widgets.md) guide lists them.
+- `PageView` from `web/react/page_view`: a full-window page over the app on a dialog, such as an item's properties,
+  with Close, actions and section tabs. Escape leads back out.
+- `use_route` (from `web/react/shell`) reads the hash route and follows its changes; `link(parts, query)` and
+  `replace_query(changes)` from `web/router` build a link and change a view's query without a new history entry.
+
+Forms and settings rows are in [forms](./forms.md); lists, tables and boards in [lists](./lists.md).
+
+The Application Standard's rules on the frame, styling and common features are on its
+[features page](https://x-tech-laboratories.github.io/standards/application/features/).
+
+## Modules
+
+- `app/web/app_page`: `render_app`, `AppPage`, `AppPages`, `AppChrome`, `PageDashboardsHere`, `default_sidebar_width`
+- `app/web/settings_page`: where `AppPage` and the Settings page are defined
+- `app/web/page`: `page_hooks`, `page`, `calls`, `use_data`, `use_settings`, `host_table`, `data_watch`
+- `app/web/page_dashboards`: `PageDashboard`, `PageDashboardsHere`
+- `dashboard`: data sets, cards and `run_card`
+- `web/react/dashboard`: `Dashboards`, `DataSource`, `ReadyCardKind`
+- `web/router`: `current_route`, `link`, `replace_query`
+- `web/react/shell`: `Shell`, `use_route`, `use_side_pane`, `ShellSidePane`
+- `web/react/page_view`: `PageView`
+- `web/react/layout`: `PageHeading` and the page's panels

@@ -1,0 +1,117 @@
+---
+title: Shortcuts, stores and preferences
+sidebar:
+  order: 13
+---
+
+# Shortcuts, stores and preferences
+
+A page keeps some state of its own beside the app's data: keyboard shortcuts, values several parts of the page read,
+and view choices remembered between visits. X-App gives each a small module, so an app does not wire up key listeners,
+redraw logic or local storage itself.
+
+## Keyboard shortcuts
+
+```ts
+import { use_shortcuts } from "@x-tech-laboratories/x-app/web/react/shortcuts";
+
+use_shortcuts([
+  { keys: "mod+z", run: undo },
+  { keys: "n", run: start_new_note },
+  { keys: "escape", run: clear_picks },
+]);
+```
+
+`use_shortcuts` listens on the window while the component is shown. Keys are joined by `+`, and `mod` is Ctrl, or Cmd
+on Apple devices. The first shortcut that matches runs, and the browser's own action for the keys is stopped. A
+shortcut stays quiet:
+
+- in text fields, selects and editable regions, unless it has `when: "always"`;
+- while a dialog or popover is open, unless it has `over_overlays: true`;
+- while an input method is composing text.
+
+`keep_default: true` lets the browser's action happen too. Letters and digits also match by their physical key, so
+Alt+A still matches on a Mac where it types "å". `describe_keys("mod+shift+z")` gives the keys as a person reads them:
+"Ctrl+Shift+Z", or "⌘⇧Z" on Apple devices.
+
+The Application Standard asks for a window that lists every shortcut an app registers (its
+[features page](https://x-tech-laboratories.github.io/standards/application/features/)). X-App has no such window
+yet; `use_shortcuts` keeps no list of what is registered.
+
+## Watches and stores
+
+A watch is a change counter: whatever changes a value bumps it, and only the components that read it draw again.
+
+```ts
+import { create_store, use_store } from "@x-tech-laboratories/x-app/web/react/store";
+
+// The notes picked on the page, read by the list and by the bar that acts on them.
+export const picked_notes = create_store<ReadonlySet<string>>(new Set());
+
+function PickedCount() {
+  const picked = use_store(picked_notes);
+  return <span>{picked.size} picked</span>;
+}
+
+picked_notes.update((current) => new Set([...current, note.id]));
+```
+
+- `web/store`: `create_store(initial)` gives a value with `get`, `set`, `update` and its `watch`.
+  `coalesce_in_milliseconds` redraws at most once per interval, for a value that changes many times a second.
+- `web/react/store`: `use_store(store)` reads the value and redraws on change.
+- `web/watch`: `create_watch()` gives a bare counter with `bump`, `version` and `subscribe`; `coalesce_bumps(watch,
+  interval)` lands bumps at a steady pace, such as for streamed tokens.
+- `web/react/watch`: `use_watch(watch)` redraws a component whenever the watch is bumped.
+
+The base app keeps one watch for the app's data, `data_watch` in `app/web/page`. It is bumped after each write the
+page makes and each change from another page or device, and every `use_data` loads again on it. `use_resource` in
+`web/react/states` takes any watch as `watch`, beside `refresh_in_milliseconds` for data that changes on its own.
+
+## Remembered view choices
+
+A view choice, such as a folded panel, a sort order or a tab, is kept in the browser's local storage on this device:
+
+```ts
+import { use_pref } from "@x-tech-laboratories/x-app/web/react/prefs";
+import { one_of } from "@x-tech-laboratories/x-app/web/prefs";
+
+const [view, set_view] = use_pref("x-notes.view", "list", one_of("list", "grid"));
+```
+
+`use_pref(key, initial, validate)` reads the value once when the component mounts and writes it on every change. A
+stored value that is corrupt, from an older version or of the wrong shape reads as `initial`. Without a validator, the
+stored value must at least have the initial value's type. `web/prefs` holds the reading and writing
+(`read_pref`, `write_pref`, `checked_pref`) and the validators `one_of`, `is_boolean` and `is_number_in`.
+
+A choice that should follow the person between devices is kept with their account instead:
+`use_account_pref(client, key, initial, validate)` from `web/react/account_prefs` reads it from the server, shows each
+change at once and saves shortly after, a burst of changes going as one write. A page's dashboards are kept this way.
+
+Settings that belong to the app rather than one view, and sync between devices, are the app's settings; see
+[forms](./forms.md) for their rows.
+
+## Calling a server and following its changes
+
+The base app makes the page's calls through `page_hooks` (see [pages](./pages.md)). Two lower modules are there for a
+page that talks to a server's JSON API itself:
+
+- `web/api`: `create_api(options)` gives a function `api(path, method, body)`. A body goes as JSON; a 401 throws
+  `LoginNeeded`, except on `open_paths` such as the login; a 204 is no answer; a refusal throws `ApiError` with the
+  server's own words, or plain words for a proxy's error page. `{ keepalive: true }` lets a last save outlive the page.
+- `web/events`: `follow_changes(path)` opens one EventSource on the server's change events and gives a `watch` bumped
+  on each change and again after a dropped stream is back, and the `client_id` to send back so the page is not told of
+  its own changes.
+
+X-App's own account calls (`web/accounts`) are built on `create_api`.
+
+## Modules
+
+- `web/react/shortcuts`: `use_shortcuts`, `Shortcut`, `describe_keys`, `matches_keys`, `is_apple_platform`
+- `web/watch`, `web/react/watch`: `create_watch`, `coalesce_bumps`, `use_watch`
+- `web/store`, `web/react/store`: `create_store`, `use_store`
+- `web/prefs`, `web/react/prefs`: `use_pref`, `read_pref`, `write_pref`, `one_of`, `is_boolean`, `is_number_in`
+- `web/react/account_prefs`: `use_account_pref`
+- `web/react/states`: `use_resource`
+- `app/web/page`: `data_watch`
+- `web/api`: `create_api`, `ApiError`
+- `web/events`: `follow_changes`
