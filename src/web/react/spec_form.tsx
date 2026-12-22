@@ -14,12 +14,13 @@ import { Dialog } from "./dialog.tsx";
 import { DialogButtons, FormButtons } from "./forms.tsx";
 import { EditIcon } from "./icons.tsx";
 import { ImagePicker } from "./image_picker.tsx";
-import { FormFields, FormRow, FormSection, SettingRow } from "./layout.tsx";
+import { FormFields, FormRow, FormSection, PageHeading, SettingRow } from "./layout.tsx";
 import { LookupPanel } from "./lookup.tsx";
 import { RowActionButton } from "./row_actions.tsx";
 import { Empty } from "./states.tsx";
 import { ComboField } from "./suggestions.tsx";
 import { DataTable, type DataTableProps, type TableColumn } from "./table.tsx";
+import { use_escape_back } from "./view_controls.tsx";
 
 // Tiptap loads only once a form shows formatted notes, so forms without them stay small.
 const RichText = lazy(async () => ({ default: (await import("./rich_text.tsx")).RichText }));
@@ -165,7 +166,7 @@ export interface LookupField<R, Result = unknown> extends FieldBase<R> {
 // record as their second argument, such as the units a food defines for a portion's Measured in.
 export type ColumnSpec<Row> =
   | ((Omit<TextField<Row>, "hint" | "hidden"> | Omit<DateField<Row>, "hint" | "hidden"> | Omit<NumberSpec<Row>, "hint" | "hidden"> | Omit<ChoiceField<Row>, "hint" | "hidden"> | Omit<SwitchSpec<Row>, "hint" | "hidden">) & { id?: string; width?: number; card_label?: false; align?: "left" | "right" })
-  | { kind: "computed"; id?: string; label: string; text: (row: Row) => string; width?: number; card_label?: false; align?: "left" | "right"; tree_paths?: (row: Row) => string[][] };
+  | { kind: "computed"; id?: string; label: string; text: (row: Row) => string; cell?: (row: Row) => ReactNode; width?: number; card_label?: false; align?: "left" | "right"; tree_paths?: (row: Row) => string[][] };
 
 // The record's list of sub-rows as a form table: + adds one, × removes one, grips move them. A row too rich for a line
 // opens row_form in a dialog from its Edit button, and + opens it for a new one.
@@ -596,8 +597,19 @@ export function SpecForm<R>({ spec, initial, on_save, on_cancel, can_save }: Spe
   );
 }
 
-// A form in a dialog: the sections, then Cancel and Save in the dialog's buttons.
-export function SpecDialog<R>({ title, subtitle, spec, initial, on_save, on_cancel, can_save, wide = true }: SpecFormProps<R> & { title: string; subtitle?: string; wide?: boolean }) {
+// A form in a dialog: the sections, then Cancel and Save in the dialog's buttons, with optional header actions and extra buttons.
+export function SpecDialog<R>({
+  title,
+  subtitle,
+  actions,
+  buttons,
+  spec,
+  initial,
+  on_save,
+  on_cancel,
+  can_save,
+  wide = true,
+}: SpecFormProps<R> & { title: string; subtitle?: string; actions?: ReactNode; buttons?: ReactNode; wide?: boolean }) {
   const [record, set_record] = useState(initial);
   const [saving, set_saving] = useState(false);
   const change = (patch: Partial<R>) => set_record((current) => ({ ...current, ...patch }));
@@ -612,7 +624,19 @@ export function SpecDialog<R>({ title, subtitle, spec, initial, on_save, on_canc
   }
 
   return (
-    <Dialog title={title} subtitle={subtitle} wide={wide} on_close={on_cancel} buttons={<DialogButtons can_save={!saving && (can_save ? can_save(record) : true)} on_save={() => void save()} on_cancel={on_cancel} />}>
+    <Dialog
+      title={title}
+      subtitle={subtitle}
+      actions={actions}
+      wide={wide}
+      on_close={on_cancel}
+      buttons={
+        <>
+          {buttons}
+          <DialogButtons can_save={!saving && (can_save ? can_save(record) : true)} on_save={() => void save()} on_cancel={on_cancel} />
+        </>
+      }
+    >
       <SpecFields spec={spec} record={record} change={change} />
     </Dialog>
   );
@@ -622,7 +646,7 @@ export function SpecDialog<R>({ title, subtitle, spec, initial, on_save, on_canc
 
 export interface SpecRecordsProps<Row> extends Omit<DataTableProps<Row>, "columns" | "row_label" | "row_actions" | "on_row_click" | "on_add" | "form" | "add_label"> {
   columns: ColumnSpec<Row>[];
-  // Names the row in its buttons and its dialog's title, such as "Edit Lunch".
+  // Names the row in its buttons and its form's title, such as "Edit Lunch".
   row_label: (row: Row) => string;
   // The form a row opens in, from its Edit button or a click on it, and that + opens for a new one.
   form?: FormSpec<Row>;
@@ -630,17 +654,29 @@ export interface SpecRecordsProps<Row> extends Omit<DataTableProps<Row>, "column
   // The fields the user changed, on Save; for a new record, adding is true and changes are every field the form set.
   // A switch column saves through it too.
   on_save?: (row: Row, changes: Partial<Row>, adding: boolean) => Promise<unknown> | void;
+  // Whether editing opens in a modal dialog (small records, quick changes) or inline in place of the table (main entities).
+  edit_mode?: "modal" | "inline";
   // The app's own dialog in place of the form, for a record a form spec cannot hold, such as one looked up online:
   // handed the row, or null for a new one, and the close that ends it; it saves by itself.
   dialog?: (row: Row | null, close: () => void) => ReactNode;
+  // The app's own inline editor in place of SpecForm, handed the row (or null for a new one) and close; implies inline mode.
+  editor?: (row: Row | null, close: () => void) => ReactNode;
+  // Optional header actions beside the inline form's heading when editing an existing record, such as HistoryButton.
+  editor_actions?: (row: Row, close: () => void) => ReactNode;
   // The record + starts from, such as one dated in the month on screen; without it the table has no +.
   new_row?: () => Row;
-  // The add dialog's title and the + button's name, such as "Add transaction".
+  // The add form's title and the + button's name, such as "Add transaction".
   add_label?: string;
   // The row's own buttons after Edit, such as History.
   row_actions?: (row: Row) => ReactNode;
   // What the table says while it has no rows, under its control row, such as "No grocery items yet".
   empty?: string;
+}
+
+// Wraps an inline record editor so Escape outside inputs returns to the table.
+function InlineEditor({ on_close, children }: { on_close: () => void; children: ReactNode }) {
+  use_escape_back(on_close);
+  return <>{children}</>;
 }
 
 // The width that holds a row's icon buttons on one line: Halon's row-height squares, the gap between them and the cell's
@@ -649,12 +685,30 @@ function actions_width_for(buttons: number): number {
   return 24 + 28 * buttons + 12 * (buttons - 1);
 }
 
-// A table of records shown as text, each opening its form in a dialog, so a row stays one line and fits on a phone.
+// A table of records shown as text, each opening its form in a dialog or inline, so a row stays one line and fits on a phone.
 // Keep columns the same array between draws, as with DataTable.
-export function SpecRecords<Row extends object>({ columns, row_label, form, can_save, on_save, dialog, new_row, add_label = "Add row", row_actions, actions_width, empty, ...rest }: SpecRecordsProps<Row>) {
+export function SpecRecords<Row extends object>({
+  columns,
+  row_label,
+  form,
+  can_save,
+  on_save,
+  edit_mode = "modal",
+  dialog,
+  editor,
+  editor_actions,
+  new_row,
+  add_label = "Add row",
+  row_actions,
+  actions_width,
+  empty,
+  ...rest
+}: SpecRecordsProps<Row>) {
   const [editing, set_editing] = useState<{ row: Row | null; adding: boolean } | null>(null);
   const latest = useRef({ row_label, row_actions, on_save });
   latest.current = { row_label, row_actions, on_save };
+  const inline = edit_mode === "inline" || Boolean(editor);
+  const close = () => set_editing(null);
   const drawn = useMemo(
     () =>
       columns.map((column): TableColumn<Row> => {
@@ -665,7 +719,9 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
         const cell =
           column.kind === "switch"
             ? (row: Row) => control(column as Control<Row>, row, (patch) => void latest.current.on_save?.({ ...row, ...patch }, patch, false), undefined, undefined, { name: `${latest.current.row_label(row)} ${column.label.toLowerCase()}` })
-            : (row: Row) => text(row) || "—";
+            : column.kind === "computed" && column.cell
+              ? column.cell
+              : (row: Row) => text(row) || "—";
         return {
           label: column.label,
           id: column.id ?? (column.kind === "computed" ? column.label : column.key),
@@ -701,7 +757,7 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
     set_editing(null);
   }
 
-  return (
+  const list = (
     <>
       <DataTable<Row>
         {...rest}
@@ -710,13 +766,26 @@ export function SpecRecords<Row extends object>({ columns, row_label, form, can_
         row_actions={buttons}
         actions_width={actions_width ?? actions_width_for(1 + (row_actions ? 1 : 0) + (rest.on_remove ? 1 : 0))}
         on_row_click={(row, event) => !(event.target as Element).closest("button, a, input, select") && set_editing({ row, adding: false })}
-        on_add={dialog ? () => set_editing({ row: null, adding: true }) : new_row && (() => set_editing({ row: new_row(), adding: true }))}
+        on_add={dialog || editor ? () => set_editing({ row: null, adding: true }) : new_row && (() => set_editing({ row: new_row(), adding: true }))}
         add_label={add_label}
       />
       {empty && rest.rows.length === 0 && !rest.groups && <Empty title={empty} />}
-      {editing && dialog && dialog(editing.row, () => set_editing(null))}
-      {editing && !dialog && form && editing.row && (
-        <SpecDialog title={editing.adding ? add_label : `Edit ${row_label(editing.row)}`} spec={form} initial={editing.row} can_save={can_save} on_save={save} on_cancel={() => set_editing(null)} />
+    </>
+  );
+
+  return (
+    <>
+      {inline ? <div hidden={Boolean(editing)}>{list}</div> : list}
+      {editing && inline && editor && <InlineEditor on_close={close}>{editor(editing.row, close)}</InlineEditor>}
+      {editing && inline && !editor && form && editing.row && (
+        <InlineEditor on_close={close}>
+          <PageHeading level={2} title={editing.adding ? add_label : `Edit ${row_label(editing.row)}`} actions={!editing.adding ? editor_actions?.(editing.row, close) : undefined} />
+          <SpecForm spec={form} initial={editing.row} can_save={can_save} on_save={save} on_cancel={close} />
+        </InlineEditor>
+      )}
+      {editing && !inline && dialog && dialog(editing.row, close)}
+      {editing && !inline && !dialog && form && editing.row && (
+        <SpecDialog title={editing.adding ? add_label : `Edit ${row_label(editing.row)}`} spec={form} initial={editing.row} can_save={can_save} on_save={save} on_cancel={close} />
       )}
     </>
   );

@@ -4,7 +4,7 @@ import "../src/web/react/test_stubs.ts";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SpecDialog, SpecFields, SpecForm, type FormSpec } from "../src/web/react/spec_form.tsx";
+import { SpecDialog, SpecFields, SpecForm, SpecRecords, type ColumnSpec, type FormSpec } from "../src/web/react/spec_form.tsx";
 
 afterEach(cleanup);
 
@@ -236,10 +236,91 @@ describe("SpecForm lookups, groups, footnotes and add forms", () => {
 });
 
 describe("SpecDialog", () => {
-  it("draws the form in a dialog with Cancel and Save", () => {
+  it("draws the form in a dialog with Cancel and Save, and optional header actions and extra buttons", () => {
     const on_cancel = vi.fn();
-    render(<SpecDialog title="Edit Oats" spec={spec} initial={food} on_save={() => {}} on_cancel={on_cancel} />);
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Edit Oats" })).getByRole("button", { name: "Cancel" }));
+    const on_delete = vi.fn();
+    render(
+      <SpecDialog
+        title="Edit Oats"
+        actions={<button type="button">History</button>}
+        buttons={<button type="button" onClick={on_delete}>Delete</button>}
+        spec={spec}
+        initial={food}
+        on_save={() => {}}
+        on_cancel={on_cancel}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Edit Oats" });
+    expect(within(dialog).getByRole("button", { name: "History" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(on_delete).toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(on_cancel).toHaveBeenCalled();
+  });
+});
+
+describe("SpecRecords inline editing", () => {
+  const columns: ColumnSpec<Food>[] = [
+    { kind: "text", key: "name", label: "Name" },
+    { kind: "computed", label: "Serving", text: (row) => `${row.size} ${row.unit}`, cell: (row) => <strong>{`${row.size} ${row.unit}`}</strong> },
+  ];
+
+  it("opens SpecForm inline in place of the table, preserves the table while hidden, and saves or cancels back", async () => {
+    const on_save = vi.fn();
+    render(
+      <SpecRecords<Food>
+        caption="Foods"
+        columns={columns}
+        rows={[food]}
+        row_label={(row) => row.name}
+        form={spec}
+        edit_mode="inline"
+        editor_actions={(row) => <button type="button">{`History of ${row.name}`}</button>}
+        new_row={() => ({ ...food, name: "" })}
+        add_label="Add food"
+        on_save={on_save}
+      />,
+    );
+
+    expect(screen.getByRole("cell", { name: "40 g" }).querySelector("strong")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit Oats" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Edit Oats" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "History of Oats" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Foods", hidden: true }).closest("[hidden]")).toBeTruthy();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Steel-cut oats" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(on_save).toHaveBeenCalledWith(expect.objectContaining({ name: "Steel-cut oats" }), { name: "Steel-cut oats" }, false);
+    expect((await screen.findByRole("table", { name: "Foods" })).closest("[hidden]")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add food" }));
+    expect(screen.getByRole("heading", { name: "Add food" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /History of/ })).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("heading", { name: "Add food" })).toBeNull();
+  });
+
+  it("renders a custom inline editor when editor is given", () => {
+    render(
+      <SpecRecords<Food>
+        caption="Foods"
+        columns={columns}
+        rows={[food]}
+        row_label={(row) => row.name}
+        add_label="Add food"
+        editor={(row, close) => (
+          <div>
+            <h2>{row ? `Custom ${row.name}` : "Custom new"}</h2>
+            <button type="button" onClick={close}>Done</button>
+          </div>
+        )}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add food" }));
+    expect(screen.getByRole("heading", { name: "Custom new" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("heading", { name: "Custom new" })).toBeNull();
   });
 });

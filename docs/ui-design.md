@@ -120,9 +120,12 @@ Ruled out: placeholders standing in for descriptions, and a grid of equal-share 
   (`view_tools`), Table / Grid / Cards, then Group and Columns. No icons in the Actions column's header. A page title sits
   as far above the row as the row sits above its table (`--space-6`). `toolbar={false}` only for a small table set in a
   page, with a comment; a form table's row holds only Add.
-- **Record tables** show rows as read-only text; clicking a row, or Add, opens the entity's form in a dialog. Only a
-  switch column ticks in place. An empty cell shows "—". A record's delete is the red bin, named Delete; only a form table
-  keeps the ×, named Remove, since it takes a row out of the list being edited.
+- **Record tables** show rows as read-only text; clicking a row, or Add, opens the entity's form — inline in place of
+  the table (`edit_mode="inline"`) for an app's main entities, and in a modal dialog (`edit_mode="modal"`) for small
+  records, settings and quick changes. Inline editing keeps the table mounted while hidden so scroll, search and
+  grouping stay intact on return. Only a switch column ticks in place. An empty cell shows "—". A record's delete is
+  the red bin, named Delete; only a form table keeps the ×, named Remove, since it takes a row out of the list being
+  edited.
 - **Words from the entity.** A record table's caption, Add label and empty text come from its entity's `label` and
   `plural_label` ("Grocery items", "Add grocery item", "No grocery items yet").
 - **Grouping by a tree column** nests a heading per level, each indented under its parent, folding on its own and
