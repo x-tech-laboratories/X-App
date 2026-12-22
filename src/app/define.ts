@@ -209,8 +209,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   mcp_listing?: McpListingMode;
   // The start of the server's access tokens, such as "cx" for cx_…; "xt" when not given.
   token_prefix?: string;
-  // The narrower tokens the owner may make at the Accounts page, by id, each reading plus the calls it names, such as
-  // { add_items: { label: "Add items", calls: ["add_item"] } }; a call the app does not have stops define_app.
+  // Narrower tokens the owner may make, by id, each reading plus its calls, such as { add: { label: "Add", calls: ["add_item"] } }.
   token_scopes?: Readonly<Record<string, TokenScope>>;
   // How many days of changes the history keeps until the user chooses; 365 unless set.
   history_days?: number;
