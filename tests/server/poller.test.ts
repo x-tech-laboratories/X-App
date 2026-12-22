@@ -72,6 +72,23 @@ describe("the poller", () => {
     expect(item.cycles).toEqual([false, true, false]);
   });
 
+  it("stops once the cycles already running have finished, so the store can be closed after", async () => {
+    let finish = (): void => undefined;
+    const steps: string[] = [];
+    const slow: Watched = { ...watched("slow"), cycle: () => new Promise<void>((resolve) => { finish = () => { steps.push("cycle done"); resolve(); }; }) };
+    const poller = new CyclePoller(() => [slow]);
+
+    poller.start();
+    const stopped = poller.stop().then(() => void steps.push("stopped"));
+    await Promise.resolve();
+    expect(steps).toEqual([]);
+    finish();
+    await stopped;
+
+    expect(steps).toEqual(["cycle done", "stopped"]);
+    await poller.stop();
+  });
+
   it("reports a failing cycle and keeps going, and starts nothing once stopped", async () => {
     vi.useFakeTimers();
     const failing: Watched = { ...watched("failing"), cycle: async () => { throw new Error("boom"); } };
