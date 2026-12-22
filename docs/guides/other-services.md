@@ -1,5 +1,6 @@
 ---
 title: Other services
+description: Outside sites, addresses a user gives, model endpoints, MCP servers, webhooks, home automation and metrics.
 sidebar:
   order: 17
 ---

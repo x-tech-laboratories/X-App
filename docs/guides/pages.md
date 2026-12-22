@@ -1,5 +1,6 @@
 ---
 title: Pages and the Shell
+description: The sections an app names for its page, the frame X-App draws around them, the right pane and dashboards.
 sidebar:
   order: 9
 ---

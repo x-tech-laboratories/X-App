@@ -1,5 +1,6 @@
 ---
 title: The computer
+description: How an app runs programs, reads git and GitHub and acts on the desktop through a host table and agent modules.
 sidebar:
   order: 16
 ---

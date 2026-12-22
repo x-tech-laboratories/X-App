@@ -1,5 +1,6 @@
 ---
 title: Lists, tables, trees and boards
+description: Tables, trees, boards and card grids, with selection, long lists, dragging, groups, filters and search.
 sidebar:
   order: 11
 ---

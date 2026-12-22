@@ -1,5 +1,6 @@
 ---
 title: Plugins
+description: Import and export plugins, an app's own plugins, the plugin host, adding a plugin and plugin folders.
 sidebar:
   order: 19
 ---

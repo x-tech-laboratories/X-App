@@ -1,5 +1,6 @@
 ---
 title: Forms and settings
+description: Forms written as a FormSpec, the field kinds, records as a table, an entity's default views and settings rows.
 sidebar:
   order: 10
 ---
