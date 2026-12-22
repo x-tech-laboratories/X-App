@@ -1,7 +1,7 @@
 // React controls drawn like the page's own: segmented choices, switches, search fields, selects, file buttons, and date, colour and tree pickers.
 
 import { createElement, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
-import { format_month, is_day, is_month, relative_day_label, shift_day, shift_month, this_month, today } from "../../dates.ts";
+import { format_day, format_month, is_day, is_month, relative_day_label, shift_day, shift_month, this_month, today } from "../../dates.ts";
 import { unit_name } from "../../units.ts";
 import { in_tree_order, path_names, type TreeItem } from "../tree.ts";
 import { read_picked } from "../files.ts";
@@ -486,7 +486,8 @@ export function PeriodStepper({ label, period, value, on_change, now, locale }: 
         <button type="button" aria-label={`Next ${period}`} onClick={() => shift(1)}>›</button>
       </div>
       <button type="button" disabled={value === current} onClick={() => on_change(current)}>{is_daily ? "Today" : "This month"}</button>
-      <span className="muted">{is_daily ? relative_day_label(value, now, locale) : format_month(value, locale)}</span>
+      {/* On the current day the button already says Today, so the label names the date instead. */}
+      <span className="muted">{is_daily ? (value === current ? format_day(value, locale) : relative_day_label(value, now, locale)) : format_month(value, locale)}</span>
     </div>
   );
 }
