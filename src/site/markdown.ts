@@ -52,6 +52,39 @@ export function rehype_base_links(base: string, links?: SiteLinks) {
   };
 }
 
+// Elements whose code is not made a link: one already, a code block, or a heading.
+const unlinked_tags = new Set(["a", "pre", "h1", "h2", "h3", "h4", "h5", "h6"]);
+
+// Makes inline code that names a module of the reference, whole and exactly, a link to its page, on the site's own pages to the site's reference and on a mount's pages to the mount's.
+export function rehype_module_links(base: string, links?: SiteLinks) {
+  return (tree: Root, file: { path?: string }): void => {
+    if (!links || !file.path) return;
+    const mount = mount_of(links, resolve(file.path));
+    // A reference's own pages link their modules already.
+    if (mount?.modules) return;
+    const reference = links.mounts.find((other) => other.modules?.of === (mount?.at ?? ""));
+    if (!reference?.modules) return;
+    const { at, modules } = reference;
+    const walk = (parent: Parent) => {
+      parent.children.forEach((node, index) => {
+        if (node.type === "element") {
+          const element = node as Element;
+          const [text] = element.children;
+          const page = element.tagName === "code" && element.children.length === 1 && text.type === "text" ? modules.files.get(text.value) : undefined;
+          const address = page === undefined ? undefined : links.pages.get(`${at}/${page}`);
+          if (address !== undefined) {
+            parent.children[index] = { type: "element", tagName: "a", properties: { href: with_base(base, address) }, children: [element] };
+            return;
+          }
+          if (unlinked_tags.has(element.tagName)) return;
+        } else if ((node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") && (node as unknown as { name: string | null }).name === "a") return;
+        if ("children" in node) walk(node as Parent);
+      });
+    };
+    walk(tree);
+  };
+}
+
 // The module and components a mounted MDX page may import: the framework's own, as on any page of the site.
 const mount_module = "@x-tech-laboratories/x-app/web/react/site";
 const mount_components = new Set(["Card", "CardGrid", "LinkCard", "Aside"]);
@@ -177,6 +210,7 @@ export function mdx_plugin(base: string, links?: SiteLinks): Plugin {
       [rehype_autolink_headings, { behavior: "append", properties: { className: ["heading-anchor"], ariaHidden: "true", tabIndex: -1, dataPagefindIgnore: "" }, content: { type: "text", value: "#" } }],
       [rehype_shiki, { theme: halon_code_theme, defaultLanguage: "text", fallbackLanguage: "text" }],
       [rehype_base_links, base, links],
+      [rehype_module_links, base, links],
     ],
   }) as Plugin;
 }

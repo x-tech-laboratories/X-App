@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { index_site, page_data, plan_site, with_mounts, write_entries, type SiteProject } from "../src/site/build.ts";
 import { fetch_commands, fetch_environment, fetch_repo_folder } from "../src/site/fetch.ts";
 import { linked_file, site_link, site_links } from "../src/site/links.ts";
-import { rehype_base_links, rehype_mount_guard } from "../src/site/markdown.ts";
+import { rehype_base_links, rehype_module_links, rehype_mount_guard } from "../src/site/markdown.ts";
 import { build_sidebar, type NavItem, type SiteConfig } from "../src/site/model.ts";
 import { render_page } from "../src/web/site/server.tsx";
 
@@ -348,6 +348,53 @@ describe("a mount's reference", () => {
     expect(() => mounted({ mounts: [{ ...with_reference, required: true }] })).toThrow(`The reference of the mount at "projects/x-tasks" (../X-Tasks/src) could not be read`);
     expect(() => mounted({ mounts: [with_reference] }, { require_mounts: true })).toThrow("could not be read");
     expect(() => mounted({ mounts: [{ ...with_reference, reference: { source: "../X-Tasks/src", base: "../up" } }] })).toThrow("must be a path inside the mount");
+  });
+});
+
+describe("module names in code", () => {
+  const source = (changes: Partial<SiteConfig>) => {
+    write("X-Tasks/src/durations.ts", "// Durations.\n\nexport const day = 1;\n");
+    write("X-Tasks/src/web/view.ts", "// A view.\n\nexport const view = 1;\n");
+    return mounted(changes);
+  };
+  const text = [
+    "Use `durations`, `@x/tasks/web/view` and `web/view`, not `web`, `durations.ts`, `day` or `durations `.",
+    "",
+    "## `durations`",
+    "",
+    "[`durations`](https://example.org/) and <a href=\"https://example.org/\">`web/view`</a>",
+    "",
+    "```ts",
+    "durations",
+    "```",
+  ].join("\n");
+
+  async function compiled(site: SiteProject, file: string, value = text) {
+    const links = site_links(site.content_folder, plan_site(site).pages, site.mounts);
+    const output = await compile({ value, path: file }, {
+      format: "md",
+      rehypePlugins: [[rehype_raw, { passThrough: [] }], [rehype_base_links, "/repo/", links], [rehype_module_links, "/repo/", links]],
+      jsx: true,
+    });
+    return String(output);
+  }
+  const hrefs = (page: string) => [...page.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
+
+  it("links a module's path or import path to its page in the site's reference, only where the code is the whole name", async () => {
+    const site = source({ sidebar: undefined, mounts: [], reference: { source: "../X-Tasks/src", package: "@x/tasks" } });
+    const page = await compiled(site, join(site.content_folder, "guide.md"));
+
+    expect(hrefs(page)).toEqual(["/repo/reference/durations/", "/repo/reference/web/view/", "/repo/reference/web/view/", "https://example.org/", "https://example.org/"]);
+    expect(page).toContain(`<_components.a href="/repo/reference/durations/"><_components.code>{"durations"}</_components.code></_components.a>`);
+  });
+
+  it("links a mount's pages to the mount's own reference, and leaves the reference's pages and the site's own as they are", async () => {
+    const site = source({ mounts: [{ ...mount, reference: { source: "../X-Tasks/src", package: "@x/tasks" } }] });
+    const value = "`durations` and `web/view`\n";
+
+    expect(hrefs(await compiled(site, join(root, "X-Tasks/docs/user/tasks.md"), value))).toEqual(["/repo/projects/x-tasks/reference/durations/", "/repo/projects/x-tasks/reference/web/view/"]);
+    expect(hrefs(await compiled(site, join(site.mounts![1].folder, "web/view.md"), value))).toEqual([]);
+    expect(hrefs(await compiled(site, join(site.content_folder, "projects.md"), value))).toEqual([]);
   });
 });
 

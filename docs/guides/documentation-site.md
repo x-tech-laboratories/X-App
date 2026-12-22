@@ -159,6 +159,11 @@ lies inside another's goes in that mount's group in the same way, unless the sid
 page at the same place, the mount's page wins. The source files are only parsed, never run, and a reference that
 cannot be read is left out with a warning like a mount, or fails the build when the mount is required.
 
+Inline code on a page that names a module of the reference, whole and exactly, such as `` `server/poller` `` or
+`` `@x-tech-laboratories/x-app/server/poller` ``, links to that module's reference page and still shows as code. The site's
+own pages link to its reference, and a mount's pages to the mount's. Code in code blocks, headings and links stays as
+it is.
+
 Nothing in a mounted folder runs. Its config, `package.json` and scripts are never read, its MDX keeps only imports of
 `Card`, `CardGrid`, `LinkCard` and `Aside`, HTML that runs code is left out, and symbolic links are not followed; the
 build names what it left out. A mount that cannot be read is left out with a warning, unless it has `required: true`
