@@ -34,7 +34,13 @@ jobs:
           # The agent package goes first, since X-App depends on its exact version.
           for folder in packages/agent .; do
             package="$(node -p "require('./$folder/package.json').name")@$(node -p "require('./$folder/package.json').version")"
-            if ! npm view "$package" version > /dev/null 2>&1; then echo "new=true" >> "$GITHUB_OUTPUT"; fi
+            if npm view "$package" version > /dev/null 2>&1; then
+              # Said in the run's summary, so a run that published nothing does not read as a release.
+              echo "$package is already on npm (built from $(npm view "$package" gitHead 2> /dev/null || echo "an unknown commit")); nothing to publish for it." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "::notice::$package is already on npm; this run publishes nothing for it."
+            else
+              echo "new=true" >> "$GITHUB_OUTPUT"
+            fi
           done
       - if: steps.version.outputs.new == 'true'
         run: npm ci

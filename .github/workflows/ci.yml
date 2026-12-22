@@ -26,6 +26,17 @@ jobs:
         run: |
           set -o pipefail
           node src/change_checks_cli.ts --base "origin/$GITHUB_BASE_REF" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Two pull requests can raise the version to the same number, each passing against the main it started from; the
+      # queue checks each against the main it lands on, so the second is sent back to raise it again.
+      - if: github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          number="${HEAD_REF#refs/heads/gh-readonly-queue/*/pr-}"
+          number="${number%%-*}"
+          git fetch --quiet origin "pull/$number/head:refs/queued/pr-$number"
+          scripts/queued_version_check.sh "$BASE" HEAD "refs/queued/pr-$number"
       - run: npm run coverage
       - run: git diff --exit-code vitest.config.ts
       - run: npm run lint
