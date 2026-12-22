@@ -165,17 +165,25 @@ export interface NativeHttp {
   }): Promise<{ status: number; headers: Record<string, string>; data: unknown }>;
 }
 
+// Capacitor writes a JSON body as the text given and drops one with no Content-Type, so JSON goes as text, the rest as a file.
+function native_body(body: Uint8Array<ArrayBuffer>, headers: HeaderList): { headers: HeaderList; data: string; dataType?: "file" } {
+  const type = headers.find(([name]) => name.toLowerCase() === "content-type")?.[1];
+  if (type?.toLowerCase().includes("application/json")) return { headers, data: new TextDecoder().decode(body) };
+  return { headers: type ? headers : [...headers, ["content-type", "application/octet-stream"]], data: base64_of_bytes(body), dataType: "file" };
+}
+
 // A phone's fetch of the sites with Android's own HTTP, which no cross-origin rule stops; the answer comes whole.
 export function phone_outside_fetch(http: NativeHttp, sites: OutsideSites): Fetch {
   return async (input, init) => {
-    const { request, headers, body } = await read_request(input, init);
+    const { request, headers: page_headers, body } = await read_request(input, init);
     const url = request.url;
     if (!is_allowed_url(url, { hosts: sites.hosts })) throw new TypeError(`Fetching ${url} is not allowed.`);
+    const { headers, ...sent } = body ? native_body(body, with_site_headers(page_headers, sites)) : { headers: with_site_headers(page_headers, sites) };
     const answer = await http.request({
       url,
       method: request.method,
-      headers: Object.fromEntries(with_site_headers(headers, sites)),
-      ...(body ? { data: base64_of_bytes(body), dataType: "file" as const } : {}),
+      headers: Object.fromEntries(headers),
+      ...sent,
       responseType: "arraybuffer",
     });
     const bytes =
