@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { Loaded, use_resource, type Resource } from "../src/web/react/states.tsx";
+import { Failure, Loaded, use_resource, type Resource } from "../src/web/react/states.tsx";
 import { create_watch } from "../src/web/watch.ts";
 
 afterEach(cleanup);
@@ -143,5 +143,13 @@ describe("Loaded by status", () => {
 
     rerender(<Loaded resource={{ ...loaded_null, status: "loading", loading: true }}>{(data) => <p>{data}</p>}</Loaded>);
     expect(screen.getByLabelText("Loading")).toBeTruthy();
+  });
+});
+
+describe("Failure", () => {
+  test("words a failed call as the rest of an app does, without Electron's wrapping", () => {
+    render(<Failure error={new Error("Error invoking remote method 'list': Error: The folder is gone")} retry={() => {}} />);
+
+    expect(screen.getByRole("alert").textContent).toContain("Could not load this: The folder is gone");
   });
 });

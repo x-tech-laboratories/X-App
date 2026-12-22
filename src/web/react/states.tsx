@@ -1,7 +1,7 @@
 // What a part of the page shows while it loads, when it has nothing, and when loading failed, and the hook that loads it.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { pass_login_needed } from "../states.ts";
 import type { Watch } from "../watch.ts";
 
@@ -27,7 +27,7 @@ export function Empty({ title, hint }: { title: string; hint?: ReactNode }) {
 export function Failure({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <div className="failure" role="alert">
-      <p>Could not load this: {describe_error(error)}</p>
+      <p>Could not load this: {describe_call_error(error)}</p>
       <button onClick={retry}>Retry</button>
     </div>
   );
