@@ -53,6 +53,8 @@ class Network {
   down = new Set<string>();
   // Origins whose answer is lost on the way back, after the device handled the call, as a call that times out.
   lost = new Set<string>();
+  // The most bytes a call or its answer carries in time, as a slow device; a bigger one times out.
+  most_bytes = Infinity;
 
   // Account calls a server answers at an origin, by path, such as /api/login.
   accounts = new Map<string, (path: string, body: unknown, token: string) => { status: number; json: unknown }>();
@@ -71,8 +73,9 @@ class Network {
     if (!device || this.down.has(url.origin)) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
     if (url.pathname.endsWith("/sync/peer/hello")) return new Response(JSON.stringify(device.hello()), { status: 200 });
     const headers = init?.headers as Record<string, string>;
+    if ((init!.body as Uint8Array).length > this.most_bytes) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
     const reply = await device.answer({ device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init!.body as Uint8Array) });
-    if (this.lost.has(url.origin)) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    if (this.lost.has(url.origin) || (reply.body as Uint8Array).length > this.most_bytes) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
     return new Response(reply.body as BodyInit, { status: reply.status });
   };
 }
@@ -184,6 +187,23 @@ describe("sync peer group", () => {
     expect(names(laptop.database)).toHaveLength(35);
     expect(names(desktop.database)).toEqual(names(laptop.database));
     expect(laptop.peer.get_status().pending_changes).toBe(0);
+  });
+
+  // A phone taking a long history can't finish a full page within a call's time; smaller pages, both ways, still get through.
+  it("sends smaller pages, both ways, to a device that runs out of time on a full one", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { changes_per_call: 200 });
+    const phone = device(network, "Phone", "https://phone.lan:3920/", { changes_per_call: 200 });
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    for (let index = 100; index < 300; index += 1) desktop.database.exec(`INSERT INTO lists VALUES ('d${index}', 'Desktop ${index}')`);
+    for (let index = 100; index < 250; index += 1) phone.database.exec(`INSERT INTO lists VALUES ('p${index}', 'Phone ${index}')`);
+    network.most_bytes = 6000;
+    await phone.peer.sync_now();
+
+    expect(names(phone.database)).toHaveLength(350);
+    expect(names(desktop.database)).toEqual(names(phone.database));
+    expect(phone.peer.get_status().peers.find((peer) => peer.name === "Desktop")?.error).toBe("");
   });
 
   it("introduces devices to each other and passes changes on through a device both reach", async () => {
