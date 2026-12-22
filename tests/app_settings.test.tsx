@@ -111,6 +111,7 @@ describe("app settings", () => {
       pick_save_path: vi.fn(async () => null),
       show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
+      put_file: vi.fn(async () => ""),
       get_daemon_status: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
       start_own_daemon: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
     };
@@ -148,6 +149,7 @@ describe("app settings", () => {
       pick_save_path: vi.fn(async () => null),
       show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
+      put_file: vi.fn(async () => ""),
       get_daemon_status: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
       start_own_daemon: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
     };
@@ -201,6 +203,7 @@ describe("app settings", () => {
       pick_save_path: vi.fn(async () => null),
       show_in_folder: vi.fn(async () => undefined),
       read_plugin_file: vi.fn(async () => ""),
+      put_file: vi.fn(async () => ""),
       get_daemon_status: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
       start_own_daemon: vi.fn(async () => ({ kind: "local" as const, name: "This computer", where: "/run/user/1000/x-sample.sock", answering: true, error: "" })),
     };
