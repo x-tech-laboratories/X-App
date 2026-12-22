@@ -503,6 +503,14 @@ describe("PeriodStepper", () => {
     fireEvent.click(screen.getByRole("button", { name: "Today" }));
     expect(on_change).toHaveBeenLastCalledWith("2026-06-10");
   });
+
+  test("names the current day by its date, not a second Today", () => {
+    render(<PeriodStepper label="Day" period="day" value="2026-06-10" on_change={vi.fn()} now={now} locale="en-US" />);
+
+    const group = screen.getByRole("group", { name: "Day" });
+    expect(group.textContent?.match(/Today/g)).toHaveLength(1);
+    expect(group.textContent).toContain("Jun 10, 2026");
+  });
 });
 
 describe("ColorPicker", () => {
