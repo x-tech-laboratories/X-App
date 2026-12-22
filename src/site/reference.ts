@@ -237,8 +237,7 @@ function shortened(text: string, node: Node): string {
   return `${text.slice(node.start, node.end).split("\n")[0].trimEnd()} …`;
 }
 
-// A declaration as its signature: a function up to its body, a class by its header and its members that others can
-// reach, and a type, interface or enum whole.
+// A function up to its body, a class by its header and public members, and a type, interface or enum whole.
 function signature_of(text: string, node: Node): string {
   const body = node.body as Node | null | undefined;
   if ((node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") && body) {
@@ -298,10 +297,11 @@ export function undocumented_exports(modules: readonly ReferenceModule[]): { mod
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 
-// A comment's text as Markdown: angle brackets outside code shown as written, and a start that Markdown would read
-// as a list, quote or heading kept as text.
-function as_markdown(text: string): string {
-  const escaped = text.split(/(`[^`]*`)/).map((part, index) => (index % 2 === 1 ? part : part.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"))).join("");
+// A comment as Markdown text: angle brackets outside code escaped, and a leading list, quote or heading mark too.
+function as_markdown(text: string, in_table = false): string {
+  const plain = (part: string) => part.replace(/\\/g, "\\\\").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const escaped = text.split(/(`[^`]*`)/).map((part, index) => (index % 2 === 1 ? part : plain(part))).join("");
+  if (in_table) return escaped.replace(/\|/g, "\\|");
   return escaped.replace(/^([#>+*-]|\d+[.)])/, "\\$1");
 }
 
@@ -389,7 +389,7 @@ function folder_page(reference: SiteReference, folder: string, modules: readonly
   if (own.length > 0) {
     lines.push("| Module | What it is |", "| --- | --- |");
     for (const module of own) {
-      const summary = module.summary ? as_markdown(first_sentence(module.summary)).replace(/\|/g, "\\|") : "";
+      const summary = module.summary ? as_markdown(first_sentence(module.summary), true) : "";
       lines.push(`| [\`${posix.basename(module.path)}\`](${relative_link(page, files.get(module.path)!)}) | ${summary} |`);
     }
     lines.push("");

@@ -46,8 +46,7 @@ export async function load_project(root: string): Promise<SiteProject> {
   return { root, config, base, content_folder: resolve(root, config.content ?? "content"), out_folder: join(root, "dist"), work_folder: join(root, ".x-site") };
 }
 
-// Writes the project's API reference, if it has one, and finds or fetches its mounts, leaving out those that cannot be
-// read with a warning unless they are required; the reference is shown as one more mount.
+// Writes the API reference as one more mount, then finds or fetches the mounts; an unreadable one warns unless required.
 export function with_mounts(project: SiteProject, options: MountOptions = {}): SiteProject {
   const { config } = project;
   const reference = config.reference && write_reference(config.reference, project.root, join(project.work_folder, "reference"));

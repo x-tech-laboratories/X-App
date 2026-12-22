@@ -27,8 +27,7 @@ export function parse_duration(text: string): number {
 
 export const default_unit = "minutes";
 
-// The units a duration may be written in,
-// from the smallest to the largest.
+${["// The units a duration may be written in,", "// from the smallest to the largest."].join("\n")}
 export type DurationUnit = "seconds" | "minutes" | "hours";
 
 // ── Writing ──────────────────────────────────────────────────────────────────
