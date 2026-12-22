@@ -76,6 +76,20 @@ export interface SiteMount extends Labelled {
   required?: boolean;
 }
 
+// API reference pages made from a folder of TypeScript source: a page per module, an index per folder, under `base`.
+export interface SiteReference extends Labelled {
+  // The source folder, relative to the site's folder, such as "../src".
+  source: string;
+  // Where the pages go in this site; "reference" when left out.
+  base?: string;
+  // The package each module's import path starts with, such as "@x-tech-laboratories/x-app".
+  package?: string;
+  // The sidebar group's label; "Reference" when left out.
+  label?: string;
+  // Starts the group folded; true when left out.
+  collapsed?: boolean;
+}
+
 export interface ExtraFile {
   // Where the file goes in the built site, such as "badges/owner/repo.json".
   path: string;
@@ -121,6 +135,8 @@ export interface SiteConfig {
   files?: () => ExtraFile[] | Promise<ExtraFile[]>;
   // Other repositories' docs shown as parts of this site.
   mounts?: SiteMount[];
+  // API reference pages made from TypeScript source, shown as a mount at its `base`.
+  reference?: SiteReference;
 }
 
 export function define_site(config: SiteConfig): SiteConfig {
