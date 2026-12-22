@@ -1,0 +1,182 @@
+---
+title: The desktop
+description: How three one-line files give an app its desktop window, its background daemon, its tray and its packages.
+sidebar:
+  order: 21
+---
+
+# The desktop
+
+On a computer an app is two programs: a daemon that holds the database, sync, backups and the app's own work, and a
+window that shows the page. The window talks to the daemon over a Unix socket with the same calls a browser makes to
+the server, and closing the window leaves the daemon running. X-App runs both; the app hands in Electron and its
+definition.
+
+## What the app writes
+
+`x-app-new` writes three entry points:
+
+```ts
+// src/daemon/main.ts
+import { run_daemon } from "@x-tech-laboratories/x-app/app/daemon";
+
+import { app } from "../app.ts";
+
+await run_daemon(app);
+```
+
+```ts
+// src/main/index.ts
+import * as electron from "electron";
+import { run_desktop } from "@x-tech-laboratories/x-app/app/desktop";
+
+import { app } from "../app.ts";
+
+run_desktop(app, electron, { main_dir: import.meta.dirname });
+```
+
+```ts
+// src/preload/index.ts
+import { contextBridge, ipcRenderer } from "electron";
+import { run_preload } from "@x-tech-laboratories/x-app/app/preload";
+
+import { app } from "../app.ts";
+
+run_preload(app, { contextBridge, ipcRenderer });
+```
+
+and `config/electron.vite.config.ts` (`desktop_vite_config()` from `config/electron_vite`), which builds them into
+`out/main`, `out/preload` and `out/renderer`. The app's icon is `resources/icon.svg`.
+
+## What X-App then does
+
+**The daemon.** Opening the app starts the daemon when none answers, running Electron's own binary as Node, so the
+package ships no second runtime. It listens on `$XDG_RUNTIME_DIR/<id>/daemon.sock`, which only its user can open, and
+logs to `~/.local/state/<id>/daemon.log`. One daemon runs per user and data file; a second one finds the socket
+answering and exits. Opening the app replaces a daemon a different build left running, such as one from before an
+upgrade. The daemon keeps the database in Electron's profile folder, with its backups, sync peers, trusted
+certificates and desktop settings beside it.
+
+**The window.** `run_desktop` opens one window (`electron/window`): Halon's background in the system's light or dark
+scheme, no menu bar, its size and place remembered in `window.json`, and only web and mail links leaving the app, in
+the browser. A second launch brings the window forward (`electron/app`), on the page its link names when the app has a
+`link_scheme`. The window opens while the daemon starts; the page's calls wait for it, and if it cannot start the
+window shows why with Start it and Try again.
+
+**The bridge.** `run_preload` exposes the app's calls, its host tables, backups, sync, connections and desktop calls to
+the page under the names the page looks for (`electron/bridge`), and the main process forwards them to the daemon
+(`daemon_router`). Errors cross as their own words. The daemon's change events reach every window, so each page
+refetches (`electron/events`).
+
+**Settings → Desktop app.** Three switches, each on unless the user turns it off:
+
+- *Show tray icon*: a tray menu (`electron/tray`) with the app's rows above Show, Quit and Quit completely. Closing the
+  window keeps the app in the tray.
+- *Keep running in the background*: off, the daemon stops 30 seconds after its last window has gone.
+- *Start at login*: an XDG autostart entry (`autostart`) runs `<app> --daemon`, which starts only the daemon. It is
+  written again on each start, so it follows a moved AppImage.
+
+Quit completely stops the daemon too.
+
+**Notices.** The daemon shows the app's notices through `notify-send`, each kind behind its own switch,
+`notify_<kind>` in `desktop_settings`, on unless declared otherwise.
+
+## Choices
+
+`run_desktop` takes, beside `main_dir`:
+
+- `default_size` and `min_size`. `default_size` may be a function of the screen's free area; `fit_window_size` from
+  `app/window_size` takes most of it. 1100 by 760 unless set.
+- `tray`: the app's own rows, read again on a timer and after every change. Its `call` reaches the daemon the window
+  works on, and `open` shows the window on a page:
+
+  ```ts
+  import type { AppTrayRows } from "@x-tech-laboratories/x-app/app/desktop";
+
+  import type { Note } from "../shared/notes/store.ts";
+
+  export const tray_rows: AppTrayRows = async ({ call, open }) => {
+    const notes = (await call("list_notes")) as Note[];
+    return {
+      tooltip: `X-Notes: ${notes.length} notes`,
+      rows: notes.slice(0, 5).map((note) => ({ kind: "item", label: note.title, run: () => open("#/notes") })),
+    };
+  };
+
+  run_desktop(app, electron, { main_dir: import.meta.dirname, default_size: { width: 1100, height: 700 }, tray: tray_rows });
+  ```
+
+- `external_schemes`, such as `["steam:"]`: links the window hands to the apps installed for them.
+- `route_of_link`: how the app's links map to pages, where `#/<path>` does not fit.
+- `daemon_env`: more of the daemon's environment.
+
+`run_daemon(app, env, { services, routes })` takes the app's own services and routes, as the server does.
+
+On `define_app`:
+
+- `desktop_settings`: the app's own switches beside the three, such as which notices show.
+- `local_mcp: { default_port }`: an MCP endpoint on 127.0.0.1 for AI clients on the same computer (`electron/mcp`),
+  served by the daemon. It is off until turned on in Settings, where the port is set and a token can be required.
+- `remote_access: true`: "Let other web UIs reach this daemon". The daemon then serves its calls on a network address
+  behind an owner's password set on this computer, over https only: with the user's own certificate files, or with a
+  self-signed certificate it makes once (`web_ui_certificate`), whose fingerprint Settings shows so a browser or a
+  phone trusts it on first use.
+- `desktop: "portal"`: the desktop app runs no daemon and keeps no data; it works on a server chosen under
+  Connections and keeps its switches in its profile.
+
+A window can also work on another daemon chosen under Settings → Connections (`connections`); its calls then go there
+with this device's token, and certificates the user chose to trust are kept per host (`certificates`). How devices
+and daemons find and link to each other is in [Connecting devices](../connecting.md).
+
+## A main process of the app's own
+
+The `electron/*` modules take Electron's own objects as arguments, so X-App does not depend on Electron, and an app
+that writes its main process itself uses them directly: `create_window`, `create_app_tray`, `define_bridge`,
+`define_events`, `hold_single_instance`, and `create_main_log` from `electron/log`, which joins the page's log lines to
+the main process's at the levels one setting gives, such as `X_NOTES_LOG=warn,page:debug`. `run_desktop` is built
+from the same pieces.
+
+## Development runs
+
+`npm run dev` sets `<PREFIX>_USER_DATA=dev-data/desktop`. Any profile other than the user's own gets its own socket
+and log, so a dev or test run never reaches the installed app's daemon, and it never writes the login entry.
+
+## Packaging
+
+`config/electron-builder.mjs` exports X-App's preset, which builds an AppImage and a Flatpak:
+
+```ts
+import { electron_builder_config } from "@x-tech-laboratories/x-app/config/electron_builder";
+
+export default electron_builder_config({ id: "x-notes", name: "X-Notes", app_id: "com.xtechlaboratories.xnotes", comment: "X-Notes" });
+```
+
+The Flatpak keeps its data in `~/.config/<id>`, as the other builds do, so moving between them keeps the data, and may
+write the login entry. `categories`, `link_scheme` and `flatpak_permissions` add to it. Nix builds the desktop
+package with `x-app.lib.desktop_package`, and the NixOS module's `programs.<name>` installs it.
+
+The Application Standard's rules for the daemon and the desktop app are on its
+[Building page](https://x-tech-laboratories.github.io/standards/application/building/), and for packages and CI on its
+[Delivery page](https://x-tech-laboratories.github.io/standards/application/delivery/).
+
+## Modules
+
+- `app/desktop`
+- `app/preload`
+- `app/daemon`
+- `app/window_size`
+- `local_daemon`
+- `autostart`
+- `daemon_router`
+- `connections`
+- `certificates`
+- `web_ui_certificate`
+- `electron/window`
+- `electron/tray`
+- `electron/bridge`
+- `electron/events`
+- `electron/app`
+- `electron/log`
+- `electron/mcp`
+- `config/electron_vite`
+- `config/electron_builder`
