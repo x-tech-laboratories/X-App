@@ -151,7 +151,7 @@ function digest_of(fields: Record<string, unknown>, name: string, options: Decla
   }
   let secret: string | null = null;
   if (fields.token !== null && fields.token !== undefined) {
-    const command = options.new_token_command ? ` (from '${options.new_token_command}')` : "";
+    const command = options.new_token_command ? ` (from '${options.new_token_command}')` : " (\"sha256:\" and the token's SHA-256 in hex)";
     options.warn?.(`token ${JSON.stringify(name)} is written in plaintext in the config; use token_hash${command} or token_file instead.`);
     secret = String(fields.token);
   } else if (fields.token_file) {

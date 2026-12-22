@@ -34,6 +34,13 @@ describe("declared tokens", () => {
     expect(problems).toEqual(["warn: token \"cron\" is written in plaintext in the config; use token_hash (from 'app token new') or token_file instead."]);
   });
 
+  it("says how to write a token_hash where the app has no command that makes one", () => {
+    const problems: string[] = [];
+    const { new_token_command: _, ...without_command } = options(problems);
+    read_declared_tokens([{ name: "cron", scope: "push", token: secret }], without_command);
+    expect(problems).toEqual(["warn: token \"cron\" is written in plaintext in the config; use token_hash (\"sha256:\" and the token's SHA-256 in hex) or token_file instead."]);
+  });
+
   it("skips and explains every unusable entry", () => {
     const problems: string[] = [];
     const tokens = read_declared_tokens([
