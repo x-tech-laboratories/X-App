@@ -267,7 +267,7 @@ function FirstConnection({ pages }: { pages: AppPages }) {
   const { app } = pages;
   return (
     <Shell brand={app.name} brand_icon={pages.brand_icon ?? "icon.svg"} theme={theme_choice(local_theme_storage(`${app.id}-theme`))}>
-      <PageHeading title={`Connect to ${app.name}`} subtitle={`Use the ${app.name} daemon this phone works on, with its https address and owner password. Turn on Let other web UIs reach this daemon in its Daemon settings first.`} />
+      <PageHeading title={`Connect to ${app.name}`} subtitle={`This phone shows the ${app.data_name} of ${app.name} on a computer. On that computer, open ${app.name}'s Settings, then Daemon settings, and turn on Let other web UIs reach this daemon: it shows the https address and sets the owner password to enter here.`} />
       <ConnectionSettings client={connections!} certificates={certificates} placeholder={app.server_example} data_name={app.data_name} here="app" />
     </Shell>
   );
