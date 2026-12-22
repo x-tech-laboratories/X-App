@@ -11,6 +11,10 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # The queue's run reads the pull request's title.
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -37,6 +41,19 @@ jobs:
           number="${number%%-*}"
           git fetch --quiet origin "pull/$number/head:refs/queued/pr-$number"
           scripts/queued_version_check.sh "$BASE" HEAD "refs/queued/pr-$number"
+      # The squash merge makes the pull request's title the commit on main, and a retitle runs no pull_request check, so
+      # the queue checks the title as it is now.
+      - if: github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          number="${HEAD_REF#refs/heads/gh-readonly-queue/*/pr-}"
+          number="${number%%-*}"
+          title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .title)"
+          node src/change_checks_cli.ts --base "$BASE" --title="$title" title | tee -a "$GITHUB_STEP_SUMMARY"
       - run: npm run coverage
       - run: git diff --exit-code vitest.config.ts
       - run: npm run lint

@@ -241,6 +241,21 @@ describe("x-app-check", () => {
     expect((await run(["--base", base, "title"], folder)).out).toContain("- title: skipped");
   });
 
+  it("checks a title given with --title and no GitHub event, as the merge queue does, never printing a secret in it", async () => {
+    const { folder, base, git } = make_repository();
+    writeFileSync(join(folder, "b.ts"), "const b = 1;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feat: b\n\nAssisted-by: Claude Code");
+    const token = `ghp_${"a".repeat(36)}`;
+
+    const result = await run(["--base", base, `--title=feat: add ${token}`, "title"], folder);
+
+    expect(result.code).toBe(1);
+    expect(result.out).toContain("the title holds a GitHub token");
+    expect(result.out).not.toContain(token);
+    expect((await run(["--base", base, "--title=-x", "title"], folder)).out).toContain('"-x" is not a Conventional Commit');
+  });
+
   it("prints one JSON object with --json", async () => {
     const { folder, base, git } = make_repository();
     writeFileSync(join(folder, "b.ts"), "debugger;\n");
