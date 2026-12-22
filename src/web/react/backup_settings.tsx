@@ -3,7 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import type { Backup, BackupClient, BackupSchedule } from "../../backup_protocol.ts";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { size } from "../format.ts";
 import { Switch, NumberField } from "./controls.tsx";
 import { confirm_dialog } from "./dialog.tsx";
@@ -43,7 +43,7 @@ export function BackupSettings({ device, data_name = "data", on_restored, folder
     try {
       await work();
     } catch (error) {
-      toast(describe_error(error), { tone: "bad" });
+      toast(describe_call_error(error), { tone: "bad" });
     }
     await refresh();
   }

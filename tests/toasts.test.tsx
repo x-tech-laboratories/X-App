@@ -84,6 +84,17 @@ describe("attempt", () => {
     expect(screen.getByText("The disk is full.")).toBeTruthy();
     expect(screen.queryByText("saved")).toBeNull();
   });
+
+  test("shows a failed call without Electron's wrapping", async () => {
+    render(<Toasts />);
+
+    await act(async () => {
+      attempt(Promise.reject(new Error("Error invoking remote method 'save': Error: The folder is gone.")));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("The folder is gone.")).toBeTruthy();
+  });
 });
 
 describe("attempt_value and succeeds", () => {

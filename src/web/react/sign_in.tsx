@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SignInRefused, type AccountsClient, type Me, type SignInInfo } from "../accounts.ts";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { current_route } from "../router.ts";
 import { LoginNeeded } from "../states.ts";
 
@@ -96,7 +96,7 @@ export function SignInForm({ client, title, icon, on_signed_in }: SignInFormProp
       if (error instanceof SignInRefused && error.code_needed && !asks_code) {
         set_asks_code(true);
       } else {
-        set_message(describe_error(error));
+        set_message(describe_call_error(error));
         (asks_code ? code : password).current?.select();
       }
       set_busy(false);
