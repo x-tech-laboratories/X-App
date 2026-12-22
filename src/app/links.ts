@@ -12,12 +12,22 @@ export function app_link(scheme: string, route: string): string {
   return `${scheme}://${route.replace(/^#?\/?/, "")}`;
 }
 
+// What encodeURIComponent leaves as it is, the "/" between parts, and a well-formed escape, so any item_link reads back.
+const link_path = /^(?:[a-z0-9/_.!~*'()-]|%[0-9a-f]{2})*$/i;
+
 // The page's route a link names, such as "#/note/<id>", or null when the text is not one of the app's links.
 export function route_of_link(scheme: string, text: string): string | null {
   const prefix = `${scheme.toLowerCase()}://`;
   if (!text.toLowerCase().startsWith(prefix)) return null;
   const path = text.slice(prefix.length).replace(/\/+$/, "");
-  return /^[a-z0-9/_-]*$/i.test(path) ? `#/${path}` : null;
+  if (!link_path.test(path)) return null;
+  // The page's router decodes each part, so an escape that is no UTF-8 would stop it.
+  try {
+    path.split("/").forEach((part) => decodeURIComponent(part));
+  } catch {
+    return null;
+  }
+  return `#/${path}`;
 }
 
 // ── Linking a phone ──────────────────────────────────────────────────────────

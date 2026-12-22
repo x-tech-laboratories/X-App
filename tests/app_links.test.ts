@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { addresses_of_device_link, app_link, device_link, follow_device_link, route_of_link } from "../src/app/links.ts";
+import { item_link } from "../src/items.ts";
 
 it("makes a page's link in the app's scheme and reads the route back", () => {
   expect(app_link("x-notes", "#/note/n1")).toBe("x-notes://note/n1");
@@ -12,6 +13,20 @@ it("takes no other scheme's link, and nothing that is not a plain path", () => {
   expect(route_of_link("x-notes", "https://example.org")).toBeNull();
   expect(route_of_link("x-notes", "--hidden")).toBeNull();
   expect(route_of_link("x-notes", "x-notes://note/<script>")).toBeNull();
+});
+
+it("opens the page of an item link whatever its id holds, the id read back whole", () => {
+  for (const id of ["a1", "note:2026/12", "a.b~c", "it's (draft)!", "zürich & co", "100%"]) {
+    const link = item_link("x-tasks", "task", id);
+    expect(app_link("x-tasks", `#/task/${encodeURIComponent(id)}`)).toBe(link);
+    const route = route_of_link("x-tasks", link);
+    expect(route).not.toBeNull();
+    // As the page's router reads a route: split on "/", then each part decoded.
+    expect(route!.replace(/^#\//, "").split("/").map(decodeURIComponent)).toEqual(["task", id]);
+  }
+  expect(route_of_link("x-tasks", "x-tasks://task/a%2")).toBeNull();
+  expect(route_of_link("x-tasks", "x-tasks://task/a%zz")).toBeNull();
+  expect(route_of_link("x-tasks", "x-tasks://task/a%C3")).toBeNull();
 });
 
 describe("a computer's code for a phone", () => {
