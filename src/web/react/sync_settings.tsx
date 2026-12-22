@@ -9,7 +9,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
 import { device_link, format_device_id, is_multiaddr, is_relayed_address, peer_id_of, plain_address, plain_addresses, plain_words, read_typed_address, server_address, typed_address_text, sync_port_range, type DeviceKind, type FoundDevice, type InviteView, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
-import { describe_error } from "../errors.ts";
+import { describe_call_error } from "../errors.ts";
 import { Badge, StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
 import { Switch } from "./controls.tsx";
@@ -43,7 +43,7 @@ const kind_text: Record<DeviceKind, string> = { computer: "Computer", phone: "Ph
 // Strips what Electron adds in front of an error that crossed from the main process, and puts any multiaddr in it as
 // its IP address and port.
 function error_text(error: unknown): string {
-  return plain_words(describe_error(error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
+  return plain_words(describe_call_error(error));
 }
 
 // When something last synced, in words: "just now", "5 minutes ago", "today at 14:05", "yesterday at 18:20", or the
