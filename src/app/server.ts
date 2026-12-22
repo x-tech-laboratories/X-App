@@ -503,7 +503,13 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const declare_tokens = (from: Readonly<Record<string, unknown>>): DeclaredToken[] => {
     const declared = app.declared_tokens;
     if (!declared) return [];
-    return read_declared_tokens(from[declared.key], { scopes: declared.scopes, ...(declared.limit_key ? { limit_key: declared.limit_key } : {}), new_token_command: `${app.id} token new` });
+    return read_declared_tokens(from[declared.key], {
+      scopes: declared.scopes,
+      ...(declared.limit_key ? { limit_key: declared.limit_key } : {}),
+      // Said in the server's log, so a token entry that is skipped, or kept in plain text, is not left unnoticed.
+      warn: (message) => console.warn(`${declared.key}: ${message}`),
+      error: (message) => console.error(`${declared.key}: ${message}`),
+    });
   };
   let declared_tokens = declare_tokens(config as unknown as Record<string, unknown>);
   const accounts = new AccountStore({

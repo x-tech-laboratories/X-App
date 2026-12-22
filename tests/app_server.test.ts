@@ -514,6 +514,16 @@ describe("run_server for an app whose server is the only copy", () => {
     context!.reread_declared_tokens({ tokens: [] });
     expect((await running.server.inject({ method: "POST", url: "/api/call/list_notes", payload: [], headers: as_scraper })).statusCode).toBe(401);
     expect(context!.declared_tokens()).toEqual([]);
+
+    // A skipped entry and a token in plain text are said, never silently dropped, and the advice names no command.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    context!.reread_declared_tokens({ tokens: [{ name: "nameless scope" }, { name: "plain", scope: "push", token: "p".repeat(40) }] });
+    expect(error.mock.calls.flat().join("\n")).toContain('token "nameless scope" has scope ""');
+    const warned = warn.mock.calls.flat().join("\n");
+    expect(warned).toContain('token "plain" is written in plaintext');
+    expect(warned).not.toContain("token new");
+    expect(context!.declared_tokens().map((token) => token.name)).toEqual(["plain"]);
   });
 });
 
