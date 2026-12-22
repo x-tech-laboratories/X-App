@@ -299,9 +299,13 @@ export function undocumented_exports(modules: readonly ReferenceModule[]): { mod
 
 // A comment as Markdown text: angle brackets outside code escaped, and a leading list, quote or heading mark too.
 function as_markdown(text: string, in_table = false): string {
-  const plain = (part: string) => part.replace(/\\/g, "\\\\").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const escaped = text.split(/(`[^`]*`)/).map((part, index) => (index % 2 === 1 ? part : plain(part))).join("");
-  if (in_table) return escaped.replace(/\|/g, "\\|");
+  const html = (part: string) => part.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // In a table cell a bar is its character reference, and a code span holding one becomes a code element.
+  const bars = (part: string) => (in_table ? part.replace(/\|/g, "&#124;") : part);
+  const plain = (part: string) => bars(html(part.replace(/\\/g, "\\\\")));
+  const code = (part: string) => (in_table && part.includes("|") ? `<code>${bars(html(part.slice(1, -1)))}</code>` : part);
+  const escaped = text.split(/(`[^`]*`)/).map((part, index) => (index % 2 === 1 ? code(part) : plain(part))).join("");
+  if (in_table) return escaped;
   return escaped.replace(/^([#>+*-]|\d+[.)])/, "\\$1");
 }
 
