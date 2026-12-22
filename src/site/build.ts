@@ -17,6 +17,7 @@ import {
   type Frontmatter, type NavItem, type PageData, type Route, type SiteConfig, type SourcePage,
 } from "./model.ts";
 import { load_mounts, mounted_pages, mounted_public_files, type LoadedMount, type MountOptions } from "./mounts.ts";
+import { undocumented_exports, write_reference, type WrittenReference } from "./reference.ts";
 import { messages_for } from "./ui_strings.ts";
 
 // ── The project ──────────────────────────────────────────────────────────────
@@ -33,6 +34,8 @@ export interface SiteProject {
   work_folder: string;
   // The mounts whose folders were found, once `load_mounts` has run.
   mounts?: LoadedMount[];
+  // The API reference, once its pages are written.
+  reference?: WrittenReference;
 }
 
 export async function load_project(root: string): Promise<SiteProject> {
@@ -43,9 +46,12 @@ export async function load_project(root: string): Promise<SiteProject> {
   return { root, config, base, content_folder: resolve(root, config.content ?? "content"), out_folder: join(root, "dist"), work_folder: join(root, ".x-site") };
 }
 
-// Finds or fetches the project's mounts, leaving out those that cannot be read with a warning unless they are required.
+// Writes the API reference as one more mount, then finds or fetches the mounts; an unreadable one warns unless required.
 export function with_mounts(project: SiteProject, options: MountOptions = {}): SiteProject {
-  return { ...project, mounts: load_mounts(project.config, project.root, project.work_folder, options) };
+  const { config } = project;
+  const reference = config.reference && write_reference(config.reference, project.root, join(project.work_folder, "reference"));
+  const mounts = reference ? [...(config.mounts ?? []), reference.mount] : config.mounts;
+  return { ...project, ...(reference && { reference }), mounts: load_mounts({ ...config, mounts }, project.root, project.work_folder, options) };
 }
 
 // ── The plan: every page, its address and the files it uses ──────────────────
@@ -375,6 +381,11 @@ export async function build_site(root: string, log: (line: string) => void = con
   }
   for (const extra of (await project.config.files?.()) ?? []) write_file(join(project.out_folder, extra.path), extra.content);
   log(`Wrote ${plan.routes.length} pages to ${relative(process.cwd(), project.out_folder) || "."}.`);
+  if (project.reference) {
+    const { modules, pages } = project.reference;
+    const exported = modules.reduce((count, module) => count + module.exports.filter((entry) => entry.kind !== "re-export").length, 0);
+    log(`Wrote ${pages} reference pages for ${modules.length} modules; ${undocumented_exports(modules).length} of their ${exported} exports have no comment.`);
+  }
 
   if (project.config.search !== false) log(`Indexed ${await index_site(project.out_folder)} pages for search.`);
   // A link to a Markdown file that is not there is left as written and named here, not failing the build, as an

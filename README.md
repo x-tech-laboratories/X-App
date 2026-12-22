@@ -929,6 +929,15 @@ so it reads without JavaScript and its search, outline, menus and theme work wit
   end of the build. Symbolic links in a mounted folder are not followed. A mount that cannot be fetched or read is
   left out with a warning, and nothing of it stays in the sidebar; `required: true`, or `x-app-site build
   --require-mounts` for every mount, fails the build instead.
+- **API reference**: `reference` makes a page per TypeScript module of a `source` folder, relative to the site's folder,
+  under `base` (`reference` when left out), titled by its import path, the `package` name in front: the module's opening
+  comment, then each export in the order written, with its signature as code, taken from the source up to its body, and
+  the `//` lines directly above it as its description; a `// ── Name ──` line starts a section, and a re-export links to
+  the module it comes from. Each folder gets an index page listing its modules by the first sentence of their comments,
+  and the pages are a "Reference" group in the sidebar, placed by `{ mount: "<base>" }`, and in the search like any
+  other. Tests, `.d.ts` files and JavaScript are left out. The build names how many exports have no comment, and
+  `undocumented_exports` from `site/reference` lists them. X-App's own `docs/` is such a site: `npm run build`, then
+  `node dist/site/cli.js build docs`.
 
 ```ts
 // site.config.ts
