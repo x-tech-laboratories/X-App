@@ -396,6 +396,14 @@ describe("app page on a phone that keeps no data", () => {
     expect(within(container).queryByText("Every note")).toBeNull();
   });
 
+  // The setting is on the computer: a phone that keeps no data has no Daemon settings of its own to turn it on in.
+  it("says the setting to turn on is on the computer, not the phone", async () => {
+    set_page_api({ host: "android", calls, device: null, backups: null, connections: connections(null), on_change: () => () => undefined });
+    const { container } = render(<AppView pages={portal_pages} />);
+
+    expect(await within(container).findByText(/On that computer, open X-Sample's Settings, then Daemon settings/)).toBeTruthy();
+  });
+
   it("opens on its pages once a computer is chosen", async () => {
     set_page_api({ host: "android", calls, device: null, backups: null, connections: connections("home"), on_change: () => () => undefined });
     render(<AppView pages={portal_pages} />);

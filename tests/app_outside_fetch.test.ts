@@ -140,6 +140,30 @@ describe("phone_outside_fetch", () => {
     expect(response.headers.has("content-length")).toBe(false);
   });
 
+  // Capacitor writes a JSON body as the text it is given, so base64 there would reach the site as the body itself.
+  it("sends a JSON body as its text, not as a base64 file", async () => {
+    const request = vi.fn<NativeHttp["request"]>(async () => ({ status: 200, headers: {}, data: "" }));
+    const outside_fetch = phone_outside_fetch({ request }, sites);
+
+    await outside_fetch("https://www.example.org/youtubei/v1/browse", { method: "POST", body: JSON.stringify({ browseId: "é" }), headers: { "Content-Type": "application/json" } });
+
+    const sent = request.mock.calls[0]![0];
+    expect(sent.data).toBe('{"browseId":"é"}');
+    expect(sent.dataType).toBeUndefined();
+  });
+
+  // Capacitor writes no body that has no Content-Type.
+  it("gives a body without a Content-Type one, so it is sent", async () => {
+    const request = vi.fn<NativeHttp["request"]>(async () => ({ status: 200, headers: {}, data: "" }));
+    const outside_fetch = phone_outside_fetch({ request }, sites);
+
+    await outside_fetch("https://media.example.org/videoplayback", { method: "POST", body: new Uint8Array([1, 2]) });
+
+    const sent = request.mock.calls[0]![0];
+    expect(sent.headers["content-type"]).toBe("application/octet-stream");
+    expect(sent).toMatchObject({ data: btoa(String.fromCharCode(1, 2)), dataType: "file" });
+  });
+
   it("gives back an answer Capacitor parsed as JSON as its text", async () => {
     const outside_fetch = phone_outside_fetch({ request: async () => ({ status: 200, headers: { "content-type": "application/json" }, data: { ok: true } }) }, sites);
 
