@@ -125,6 +125,7 @@ export function create_logger(scope: string, spec: SpecSource, sink: LogSink): L
     info: (message, data) => emit("info", message, data),
     debug: (message, data) => emit("debug", message, data),
     enabled: (level) => is_enabled(resolve_spec(spec), scope, level),
-    child: (child_scope) => create_logger(`${scope}:${child_scope}`, spec, sink),
+    // Dotted, as level_for reads it, so a child takes its parent's level unless it has its own.
+    child: (child_scope) => create_logger(`${scope}.${child_scope}`, spec, sink),
   };
 }
