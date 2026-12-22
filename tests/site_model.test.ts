@@ -141,6 +141,20 @@ describe("sidebar", () => {
 
   it("refuses a page that does not exist", () => {
     expect(() => build_sidebar([{ slug: "missing" }], routes, "root", "/")).toThrow("missing");
+    expect(() => build_sidebar([{ label: "More", slug: "missing", items: [] }], routes, "root", "/")).toThrow(`The sidebar names the page "missing", which does not exist.`);
+  });
+
+  it("links a group's title to the page its slug names, in that locale, and reads it before the group's items", () => {
+    const group = [{ label: "Start", translations: { es: "Inicio" }, slug: "/guides/", items: [{ slug: "guides/first" }, { slug: "guides/a" }] }];
+    const nav = build_sidebar(group, routes, "root", "/repo/");
+
+    expect(nav).toEqual([{ kind: "group", label: "Start", href: "/repo/guides/", collapsed: false, items: [
+      { kind: "link", label: "Zulu", href: "/repo/guides/first/" },
+      { kind: "link", label: "Alpha", href: "/repo/guides/a/" },
+    ] }]);
+    expect(neighbours(nav, "/repo/guides/")).toEqual({ next: { label: "Zulu", href: "/repo/guides/first/" } });
+    expect(neighbours(nav, "/repo/guides/first/").previous).toEqual({ label: "Start", href: "/repo/guides/" });
+    expect(build_sidebar(group, routes, "es", "/")[0]).toMatchObject({ label: "Inicio", href: "/es/guides/" });
   });
 
   it("finds the pages before and after one, skipping other sites", () => {

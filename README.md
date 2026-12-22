@@ -885,7 +885,8 @@ so it reads without JavaScript and its search, outline, menus and theme work wit
   site's own React components.
 - **Sidebar**: links, pages by slug, groups and whole folders (`autogenerate`), each label with `translations`; as in a
   notes tree, a folder is a page too: its row links to its `index` page, or to a page of the same name beside it, and
-  folds the pages under it from the arrow before its label, however deep; previous and next links follow its order.
+  folds the pages under it from the arrow before its label, however deep; a group's `slug` links its row to that page
+  the same way; previous and next links follow its order.
 - **Search**: a Pagefind index per language, its results by page and by heading; Ctrl+K or "/" opens it.
 - **Languages**: `locales` by key, `root` at the top and the others under `/<key>/`; a page missing in a language is shown in
   the default one with a notice and left out of that language's search; the frame's words come in English, Spanish, French,
