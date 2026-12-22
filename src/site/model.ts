@@ -74,6 +74,8 @@ export interface SiteMount extends Labelled {
   edit_link?: string;
   // Fails the build when the folder cannot be read, rather than leaving the pages out with a warning.
   required?: boolean;
+  // API reference pages under the mount, `source` a folder in the mounted repository, or relative to the site's folder.
+  reference?: SiteReference;
 }
 
 // API reference pages made from a folder of TypeScript source: a page per module, an index per folder, under `base`.
@@ -265,10 +267,23 @@ export function mounts_named(entries: readonly SidebarEntry[]): string[] {
   return entries.flatMap((entry) => ("mount" in entry ? [mount_at(entry.mount)] : "items" in entry ? mounts_named(entry.items) : []));
 }
 
-// The sidebar with each mount the entries do not place added at its end.
+// Whether a path is the folder or inside it.
+function within(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(`${folder}/`);
+}
+
+// The nearest other mount whose `at` holds this one's, inside whose group this one goes.
+export function parent_mount(at: string, mounts: readonly SiteMount[]): SiteMount | undefined {
+  const own = mount_at(at);
+  const holders = mounts.filter((mount) => mount_at(mount.at) !== own && within(own, mount_at(mount.at)));
+  return holders.sort((left, right) => mount_at(right.at).length - mount_at(left.at).length)[0];
+}
+
+// The sidebar with each mount the entries do not place added at its end, or at its parent mount's group's end.
 export function place_mounts(entries: readonly SidebarEntry[], mounts: readonly SiteMount[]): SidebarEntry[] {
   const named = new Set(mounts_named(entries));
-  return [...entries, ...mounts.filter((mount) => !named.has(mount_at(mount.at))).map((mount) => ({ mount: mount.at }))];
+  const unplaced = mounts.filter((mount) => !named.has(mount_at(mount.at)) && !parent_mount(mount.at, mounts));
+  return [...entries, ...unplaced.map((mount) => ({ mount: mount.at }))];
 }
 
 // A mount's own sidebar entries as this site's: slugs, folders and root links moved under `at`.
@@ -287,6 +302,10 @@ function within_mount(at: string, entries: readonly SidebarEntry[]): SidebarEntr
 export function build_sidebar(entries: readonly SidebarEntry[], routes: readonly Route[], locale: string, base: string, mounts: readonly SiteMount[] = []): NavItem[] {
   const own_routes = routes.filter((route) => route.locale === locale);
   const by_slug = new Map(own_routes.map((route) => [route.slug, route]));
+  const named = new Set(mounts_named(entries));
+  const nested = mounts.filter((mount) => parent_mount(mount.at, mounts)).map((mount) => mount_at(mount.at));
+  // A page of a mount inside another is listed in its own group, not in the folders around it.
+  const elsewhere = (slug: string, directory: string) => nested.some((at) => within(slug, at) && !within(directory, at));
   const shown = (slug: string): Route | undefined => {
     const route = by_slug.get(slug);
     return route && !route.page.frontmatter.sidebar?.hidden ? route : undefined;
@@ -315,9 +334,15 @@ export function build_sidebar(entries: readonly SidebarEntry[], routes: readonly
       if (!mount) return [];
       const at = mount_at(mount.at);
       const label = label_in(mount, locale, at);
-      if (!mount.sidebar) return [folder(at, label, mount.collapsed ?? false)];
+      const children = mounts.filter((other) => parent_mount(other.at, mounts) === mount && !named.has(mount_at(other.at))).flatMap((other) => resolve({ mount: other.at }));
       const own = shown(at);
-      return [{ kind: "group", label, ...(own && { href: with_base(base, own.path) }), items: within_mount(at, mount.sidebar).flatMap(resolve), collapsed: mount.collapsed ?? false }];
+      if (!mount.sidebar) {
+        const item = folder(at, label, mount.collapsed ?? false);
+        if (children.length === 0) return [item];
+        if (item.kind === "link") return [{ kind: "group", label, href: item.href, items: children, collapsed: mount.collapsed ?? false }];
+        return [{ ...item, items: [...item.items, ...children] }];
+      }
+      return [{ kind: "group", label, ...(own && { href: with_base(base, own.path) }), items: [...within_mount(at, mount.sidebar).flatMap(resolve), ...children], collapsed: mount.collapsed ?? false }];
     }
     const directory = entry.autogenerate.directory.replace(/^\/|\/$/g, "");
     return [folder(directory, label_in(entry, locale, directory), entry.collapsed ?? false)];
@@ -328,12 +353,12 @@ export function build_sidebar(entries: readonly SidebarEntry[], routes: readonly
     const prefix = directory === "" ? "" : `${directory}/`;
     const subfolders = new Set<string>();
     for (const route of own_routes) {
-      const rest = route.slug.startsWith(prefix) ? route.slug.slice(prefix.length) : "";
+      const rest = route.slug.startsWith(prefix) && !elsewhere(route.slug, directory) ? route.slug.slice(prefix.length) : "";
       if (rest.includes("/") && !route.page.frontmatter.sidebar?.hidden) subfolders.add(rest.split("/")[0]);
     }
     const places: { order: number; title: string; item: NavItem }[] = [];
     for (const route of own_routes) {
-      if (route.page.frontmatter.sidebar?.hidden || route.slug === directory || !route.slug.startsWith(prefix)) continue;
+      if (route.page.frontmatter.sidebar?.hidden || route.slug === directory || !route.slug.startsWith(prefix) || elsewhere(route.slug, directory)) continue;
       const rest = route.slug.slice(prefix.length);
       if (!rest.includes("/") && !subfolders.has(rest)) places.push({ order: order_of(route), title: title_of(route), item: link_to(route) });
     }

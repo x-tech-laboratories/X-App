@@ -260,6 +260,94 @@ describe("a mount that cannot be read", () => {
   });
 });
 
+describe("a mount's reference", () => {
+  const with_reference = { ...mount, reference: { source: "../X-Tasks/src", package: "@x/tasks" } };
+  const written = () => {
+    write("X-Tasks/src/durations.ts", "// Durations written as text.\n\n// How long a duration is.\nexport function parse_duration(text: string): number {\n  return Number(text);\n}\n");
+    write("X-Tasks/src/web/view.ts", "// A view.\n\nexport const view = 1;\n");
+  };
+
+  it("writes the reference pages under the mount, as pages of a mount of their own", () => {
+    written();
+    const site = mounted({ mounts: [with_reference] });
+    const plan = plan_site(site);
+
+    expect(plan.routes.map((route) => route.path).filter((path) => path.includes("/reference/"))).toEqual([
+      "/projects/x-tasks/reference/", "/projects/x-tasks/reference/durations/", "/projects/x-tasks/reference/web/", "/projects/x-tasks/reference/web/view/",
+    ]);
+    expect(new Set(plan.pages.filter((page) => page.slug.startsWith("projects/x-tasks/reference")).map((page) => page.mount))).toEqual(new Set(["projects/x-tasks/reference"]));
+    expect(site.mounts!.map((loaded) => loaded.at)).toEqual(["projects/x-tasks", "projects/x-tasks/reference"]);
+    expect(warnings).toEqual([]);
+
+    const links = site_links(site.content_folder, plan.pages, site.mounts);
+    const index = join(site.mounts![1].folder, "index.md");
+    expect(readFileSync(index, "utf8")).toContain("[`durations`](./durations.md)");
+    expect(site_link(links, index, "./durations.md")).toBe("/projects/x-tasks/reference/durations/");
+    expect(site_link(links, index, "./web/index.md")).toBe("/projects/x-tasks/reference/web/");
+    expect([...links.missing]).toEqual([]);
+  });
+
+  it("nests the reference's group, folded, at the end of the mount's group", () => {
+    written();
+    const site = mounted({ mounts: [with_reference] });
+    const page = page_data(site, plan_site(site), null);
+
+    expect(labels(page.nav)).toEqual(["Home", ["Projects", undefined, ["Projects", ["X-Tasks", "/projects/x-tasks/", [
+      ["User guide", "/projects/x-tasks/user/", ["Concepts", "Tasks"]],
+      ["Reference", "/projects/x-tasks/reference/", ["durations", ["web", "/projects/x-tasks/reference/web/", ["view"]]]],
+    ]]]]]);
+    const group = (item: NavItem, index: number) => (item.kind === "group" ? item.items[index] : undefined)!;
+    expect(group(group(page.nav[1], 1), 1)).toMatchObject({ label: "Reference", collapsed: true });
+
+    const own = mounted({ sidebar: [{ slug: "", label: "Home" }], mounts: [{ ...with_reference, sidebar: [{ slug: "user/tasks" }], reference: { ...with_reference.reference, base: "api", label: "API", collapsed: false } }] });
+    expect(labels(page_data(own, plan_site(own), null).nav)).toEqual(["Home", ["X-Tasks", "/projects/x-tasks/", ["Tasks", ["API", "/projects/x-tasks/api/", ["durations", ["web", "/projects/x-tasks/api/web/", ["view"]]]]]]]);
+
+    const placed = mounted({ sidebar: [{ slug: "", label: "Home" }, { mount: "projects/x-tasks/reference" }], mounts: [with_reference] });
+    expect(labels(page_data(placed, plan_site(placed), null).nav)).toEqual(["Home",
+      ["Reference", "/projects/x-tasks/reference/", ["durations", ["web", "/projects/x-tasks/reference/web/", ["view"]]]],
+      ["X-Tasks", "/projects/x-tasks/", [["User guide", "/projects/x-tasks/user/", ["Concepts", "Tasks"]]]],
+    ]);
+  });
+
+  it("fetches the reference's folder from the mount's repository, at its ref", () => {
+    written();
+    const fetched: unknown[] = [];
+    const fetch = (source: { repo: string; path?: string; ref?: string }, folder: string) => {
+      fetched.push([source, folder]);
+      return join(root, "X-Tasks", source.path!);
+    };
+    const repo = { ...with_reference, source: { repo: "x-tech-laboratories/X-Tasks", path: "docs", ref: "main" }, reference: { source: "src" } };
+    const site = with_mounts(project({ mounts: [repo] }), { fetch, warn: (line) => warnings.push(line) });
+
+    expect(fetched).toEqual([
+      [{ repo: "x-tech-laboratories/X-Tasks", path: "docs", ref: "main" }, join(site.work_folder, "mounts", "projects-x-tasks")],
+      [{ repo: "x-tech-laboratories/X-Tasks", path: "src", ref: "main" }, join(site.work_folder, "mount-references", "projects-x-tasks", "source")],
+    ]);
+    expect(plan_site(site).routes.map((route) => route.path)).toContain("/projects/x-tasks/reference/web/view/");
+    expect(warnings).toEqual([]);
+  });
+
+  it("leaves the mount's own page in place of a reference page at the same address", () => {
+    written();
+    write("X-Tasks/docs/reference/durations.md", "# Ours\n");
+    const plan = plan_site(mounted({ mounts: [with_reference] }), false, (line) => warnings.push(line));
+
+    expect(plan.pages.filter((page) => page.slug === "projects/x-tasks/reference/durations").map((page) => page.mount)).toEqual(["projects/x-tasks"]);
+    expect(warnings).toEqual(["The site has its own page at projects/x-tasks/reference/durations, so the mount's projects/x-tasks/reference/durations.md is left out."]);
+  });
+
+  it("leaves out a reference that cannot be read with a warning, keeping the mount, or fails when required", () => {
+    const site = mounted({ mounts: [with_reference] });
+
+    expect(site.mounts!.map((loaded) => loaded.at)).toEqual(["projects/x-tasks"]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/^The reference of the mount at "projects\/x-tasks" \(\.\.\/X-Tasks\/src\) could not be read: .*\nIts pages are left out\.$/s);
+    expect(() => mounted({ mounts: [{ ...with_reference, required: true }] })).toThrow(`The reference of the mount at "projects/x-tasks" (../X-Tasks/src) could not be read`);
+    expect(() => mounted({ mounts: [with_reference] }, { require_mounts: true })).toThrow("could not be read");
+    expect(() => mounted({ mounts: [{ ...with_reference, reference: { source: "../X-Tasks/src", base: "../up" } }] })).toThrow("must be a path inside the mount");
+  });
+});
+
 describe("a site without mounts", () => {
   it("plans and draws its pages as before", () => {
     const site = project({ mounts: undefined, sidebar: [{ slug: "", label: "Home" }, { slug: "projects" }] });

@@ -928,7 +928,11 @@ so it reads without JavaScript and its search, outline, menus and theme work wit
   that runs code (`<script>`, frames, plugins, `on*` handlers, `javascript:` addresses) are left out and named at the
   end of the build. Symbolic links in a mounted folder are not followed. A mount that cannot be fetched or read is
   left out with a warning, and nothing of it stays in the sidebar; `required: true`, or `x-app-site build
-  --require-mounts` for every mount, fails the build instead.
+  --require-mounts` for every mount, fails the build instead. A mount's `reference`, with the options of the site's
+  own, shows the mounted repository's API reference under `<at>/<base>`: its `source` is a folder of that repository,
+  fetched at the mount's `ref` as a second sparse clone, or for a `directory` mount a folder relative to the site's.
+  Its group, folded unless `collapsed: false`, goes at the end of the mount's group, as does any mount whose `at` lies
+  inside another's unless the sidebar places it; a reference that cannot be read is left out or fails as its mount would.
 - **API reference**: `reference` makes a page per TypeScript module of a `source` folder, relative to the site's folder,
   under `base` (`reference` when left out), titled by its import path, the `package` name in front: the module's opening
   comment, then each export in the order written, with its signature as code, taken from the source up to its body, and

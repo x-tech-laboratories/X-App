@@ -139,6 +139,25 @@ goes where a sidebar entry `{ mount: "<at>" }` puts it, or at the end, and lists
 mount has a `sidebar` of its own, whose slugs and folders are relative to the mount. Where the site has a page of its
 own at the same place, the site's page wins.
 
+A site's `reference: { source, base, package, label, collapsed }` makes API reference pages from a folder of
+TypeScript source. A mount's `reference`, with the same options, does it for the mounted repository, under the mount:
+
+```ts
+mounts: [{
+  at: "projects/x-app",
+  label: "X-App",
+  source: { repo: "x-tech-laboratories/X-App", path: "docs", ref: "main" },
+  reference: { source: "src", package: "@x-tech-laboratories/x-app" },
+}],
+```
+
+For a `repo` mount, `source` is a folder in that repository, fetched with the same `ref` as a second sparse clone; for
+a `directory` mount, it is relative to the site's folder. The pages go under `<at>/<base>` (`base` is `reference` when
+left out), and their group, folded unless `collapsed: false`, goes at the end of the mount's group. A mount whose `at`
+lies inside another's goes in that mount's group in the same way, unless the sidebar places it. Where the mount has a
+page at the same place, the mount's page wins. The source files are only parsed, never run, and a reference that
+cannot be read is left out with a warning like a mount, or fails the build when the mount is required.
+
 Nothing in a mounted folder runs. Its config, `package.json` and scripts are never read, its MDX keeps only imports of
 `Card`, `CardGrid`, `LinkCard` and `Aside`, HTML that runs code is left out, and symbolic links are not followed; the
 build names what it left out. A mount that cannot be read is left out with a warning, unless it has `required: true`
