@@ -53,7 +53,7 @@ export class CyclePoller<Item extends Watched = Watched> {
     this.running = false;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
-    await Promise.allSettled([...this.in_flight]);
+    await Promise.allSettled(this.in_flight);
   }
 
   // Runs a cycle now, as a person asking for fresh facts, and starts the timer over from it.
