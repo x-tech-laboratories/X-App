@@ -215,6 +215,8 @@ export interface PeerExchangeRequest {
   up_to_seq: number;
   // Set when the changes are one page and more follow; absent from a device older than paging.
   more?: boolean;
+  // The most changes the caller takes back in one answer, smaller after a call ran out of time; absent from older ones.
+  page?: number;
   // Set when the changes make the other's data match this device's, as after a restore, so it keeps a copy first.
   replaces: boolean;
   peers: PeerRecord[];

@@ -21,6 +21,7 @@ import {
   type PeerCallName,
   type PeerCalls,
   type PeerExchangeRequest,
+  type PeerExchangeResponse,
   type PeerIdentity,
   type PeerRecord,
   type PeerState,
@@ -133,6 +134,9 @@ export type SyncPeer = ReturnType<typeof create_sync_peer>;
 // The device could not be reached at any of its addresses.
 export class PeerOffline extends Error {}
 
+// Every address was tried and the last ran out of time, as when the device is too slow to finish the call.
+class PeerTimedOut extends PeerOffline {}
+
 // The device answered, but refused the call.
 export class PeerRefused extends Error {}
 
@@ -150,10 +154,14 @@ interface Link {
   settled_files: Set<string>;
   // The address that answered last, and its place in the user's list for the device, or null when found automatically.
   reached: { address: string; rank: number | null } | null;
+  // How many changes go in one exchange with the device, smaller while it runs out of time; the full page unless set.
+  page?: number;
 }
 
 const call_timeout_ms = 30_000;
 const default_changes_per_call = 1000;
+// A page halves after an exchange that ran out of time, down to this, and doubles back after one that did not.
+const smallest_page = 25;
 const file_timeout_ms = 300_000;
 const wait_poll_ms = 500;
 const longest_wait_ms = 30_000;
@@ -198,6 +206,10 @@ export function schema_problem(mine: Record<string, number>, theirs: Record<stri
   if (behind) return `${name} keeps its data in an older layout; update it to sync`;
   if (ahead) return `this device keeps its data in an older layout than ${name}; update it to sync`;
   return null;
+}
+
+function is_timeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === "TimeoutError" || (error.cause instanceof Error && error.cause.name === "TimeoutError"));
 }
 
 function describe_failure(error: unknown): string {
@@ -447,7 +459,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (find_peer(peer.device)) link_of(peer.device).reached = { address, rank };
       return { result: answer.result as PeerCalls[Name]["result"], bytes: opened.bytes };
     }
-    throw new PeerOffline(`${peer.name} cannot be reached: ${describe_failure(failure)}`);
+    const Failure = is_timeout(failure) ? PeerTimedOut : PeerOffline;
+    throw new Failure(`${peer.name} cannot be reached: ${describe_failure(failure)}`);
   }
 
   // ── Exchanging ───────────────────────────────────────────────────────────
@@ -469,7 +482,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
     for (let more = true; more; replaces = false) {
       const state = engine.read_state(opened);
       const known = engine.read_peer(opened, peer.device);
-      const outgoing = engine.collect_changes_page(opened, known.sent_seq, known.site, changes_per_call);
+      const link = link_of(peer.device);
+      const page = link.page ?? changes_per_call;
+      const outgoing = engine.collect_changes_page(opened, known.sent_seq, known.site, page);
       const request: PeerExchangeRequest = {
         site: state.site,
         generation: state.generation,
@@ -477,12 +492,22 @@ export function create_sync_peer(options: SyncPeerOptions) {
         changes: outgoing.changes,
         up_to_seq: outgoing.up_to_seq,
         more: outgoing.more,
+        page,
         replaces,
         peers: group(),
         schema: schema_of(opened),
         links: board_entries(),
       };
-      const { result } = await call(peer, "exchange", request);
+      let result: PeerExchangeResponse;
+      try {
+        ({ result } = await call(peer, "exchange", request));
+      } catch (error) {
+        // A device too slow to take a page and send one back in time gets smaller pages, both ways, until it can.
+        if (!(error instanceof PeerTimedOut) || page <= smallest_page) throw error;
+        link.page = Math.max(smallest_page, Math.floor(page / 2));
+        continue;
+      }
+      link.page = Math.min(changes_per_call, page * 2);
       if (!is_change_list(result.changes)) throw new PeerRefused(`${peer.name} sent changes this device cannot read`);
       const problem = schema_problem(request.schema!, result.schema, peer.name, options.require_peer_schema === true);
       if (problem) throw new PeerRefused(problem);
@@ -1260,7 +1285,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
       const since = args.cursor?.generation === state.generation ? Number(args.cursor.seq) || 0 : 0;
-      const outgoing = engine.collect_changes_page(opened, since, args.site, changes_per_call);
+      const page = typeof args.page === "number" && args.page >= 1 ? Math.min(changes_per_call, Math.floor(args.page)) : changes_per_call;
+      const outgoing = engine.collect_changes_page(opened, since, args.site, page);
       engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: since });
       merge_roster(args.peers);
       merge_links(args.links);
