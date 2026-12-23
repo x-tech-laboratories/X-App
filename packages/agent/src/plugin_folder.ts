@@ -1,6 +1,6 @@
 // Plugins kept in a folder on disk: each in a subfolder whose package.json names, under "x-plugin", its built entry for each side of the app, such as { "server": "dist/server.js", "web": "dist/web.js" }.
 
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Plugin, PluginApi } from "./plugins.ts";
@@ -86,13 +86,26 @@ export function read_plugin_file(folder: string, path: string, side = "web"): st
   }
 }
 
+export interface LoadPluginFolderOptions {
+  // Imports an entry changed since it was last loaded afresh, under a query string of its time and size, instead of Node's cached module.
+  reload?: boolean;
+}
+
+// The URL an entry is imported from: with reload, one that changes when the file does, so Node imports the new code.
+function entry_url(file: string, reload: boolean): string {
+  const url = pathToFileURL(file).href;
+  if (!reload) return url;
+  const { mtimeMs, size } = statSync(file);
+  return `${url}?v=${mtimeMs}-${size}`;
+}
+
 // Imports each entry for the side; its default export, or an export named plugin, is the plugin.
-export async function load_plugin_folder<Api extends PluginApi = PluginApi>(folder: string, side: string): Promise<{ plugins: Plugin<Api>[]; problems: PluginProblem[] }> {
+export async function load_plugin_folder<Api extends PluginApi = PluginApi>(folder: string, side: string, options: LoadPluginFolderOptions = {}): Promise<{ plugins: Plugin<Api>[]; problems: PluginProblem[] }> {
   const { entries, problems } = plugin_entries(folder, side);
   const plugins: Plugin<Api>[] = [];
   for (const entry of entries) {
     try {
-      const module = (await import(pathToFileURL(entry.file).href)) as { default?: Plugin<Api>; plugin?: Plugin<Api> };
+      const module = (await import(entry_url(entry.file, options.reload ?? false))) as { default?: Plugin<Api>; plugin?: Plugin<Api> };
       const plugin = module.default ?? module.plugin;
       if (!plugin || typeof plugin.start !== "function") throw new Error(`Its ${side} entry exports no plugin.`);
       plugins.push(plugin);
