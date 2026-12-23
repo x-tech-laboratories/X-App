@@ -5,7 +5,7 @@
 
 import type { ApiSpec } from "../api_spec.ts";
 import { parse_duration } from "../durations.ts";
-import { has_permission_tables, permission_migrations, permission_owner, permission_tables, read_holders, read_published, remove_holder_grant, set_holder_grant, set_holder_template, this_device, type HolderPermissions } from "../permission_store.ts";
+import { forget_holder, has_permission_tables, permission_migrations, permission_owner, permission_tables, read_holders, read_published, remove_holder_grant, set_holder_grant, set_holder_template, this_device, type HolderPermissions } from "../permission_store.ts";
 import { base_permission_scopes, format_grant, is_permission_domain, is_permission_template, is_scope_id, parse_grant, permission_domains, permission_templates, read_grant, template_of, type Grant, type PermissionDomain, type PermissionScope, type PermissionScopes, type DevicePermissions, type PermissionTemplate } from "../permissions.ts";
 import type { SqlDatabase } from "../sql.ts";
 import type { Feature, StoreMethod } from "./define.ts";
@@ -45,6 +45,7 @@ export interface PermissionMethods {
   set_device_template: (database: SqlDatabase, device: string, template: PermissionTemplate) => DevicePermissions;
   set_device_grant: (database: SqlDatabase, device: string, grant: string, until?: string, confirm?: boolean) => DevicePermissions;
   remove_device_grant: (database: SqlDatabase, device: string, grant: string) => DevicePermissions;
+  unlist_device: (database: SqlDatabase, device: string) => DevicePermissions;
 }
 
 // The devices sync knows of, the ones the list names, and the ones that published a list, this device left out.
@@ -135,6 +136,11 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       remove_holder_grant(database, id, read.domain, read.scope);
       return one(database, id);
     },
+    unlist_device: (database, device) => {
+      const id = checked_device(database, device);
+      forget_holder(database, id);
+      return one(database, id);
+    },
   };
 
   const device_param = { name: "device", schema: { type: "string", description: "The other device's id, as list_device_permissions gives it." } };
@@ -162,6 +168,12 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
     remove_device_grant: {
       description: "Takes one grant away from another device by its domain and scope, such as commands.media or data; the device stays listed.",
       params: [device_param, { name: "grant", schema: { type: "string", description: "domain or domain.scope, such as commands.media." } }],
+      destructive: true,
+      page_only: true,
+    },
+    unlist_device: {
+      description: "Takes another device off this device's list with every grant it had, so it is allowed nothing here until it is given a template or a grant again.",
+      params: [device_param],
       destructive: true,
       page_only: true,
     },

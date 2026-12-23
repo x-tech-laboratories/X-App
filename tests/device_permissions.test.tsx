@@ -38,6 +38,7 @@ function memory_client(entries: DevicePermissions[], calls: string[] = []): Devi
       const others = store.get(device)!.grants.filter((each) => !(each.domain === grant.domain && each.scope === grant.scope));
       return regrade(device, [...others, { grant: format_grant(grant), ...grant }]);
     },
+    unlist_device: async (device) => (calls.push(`unlist ${device}`), store.set(device, { ...store.get(device)!, listed: false, template: null, grants: [] }), store.get(device)!),
     remove_device_grant: async (device, text) => {
       calls.push(`remove ${device} ${text}`);
       const [domain, scope] = text.split(".");
@@ -65,13 +66,13 @@ describe("the words", () => {
   it("says in one sentence what each choice lets a device do", () => {
     expect(choice_description("portable", "tasks")).toBe("May change your tasks and ask for everyday actions, but not settings or secrets.");
     expect(choice_description("read_only", "tasks")).toBe("May see your tasks and your devices, but change nothing.");
-    expect(choice_description("trusted", "tasks", false)).toBe("May do nothing here yet.");
+    expect(choice_description("nothing", "tasks")).toBe("Allowed nothing until you choose.");
   });
 
   it("says what the other device allows this one, from its published list", () => {
-    expect(allows_text(entry_for("a", "portable", "trusted"))).toBe("Allows this device: Trusted");
-    expect(allows_text({ allows_this_device: { template: null, grants: [] } })).toBe("Allows this device: Custom");
-    expect(allows_text(entry_for("a", "portable"))).toBe("Allows this device: not known yet");
+    expect(allows_text(entry_for("a", "portable", "trusted"))).toBe("It allows this device: Trusted");
+    expect(allows_text({ allows_this_device: { template: null, grants: [] } })).toBe("It allows this device: Custom");
+    expect(allows_text(entry_for("a", "portable"))).toBe("It allows this device: not known yet");
   });
 
   it("shows under a domain the scopes kept apart and any its grants name", () => {
@@ -90,12 +91,28 @@ describe("the device rows", () => {
     const select = await screen.findByRole("combobox", { name: "What Pixel 8 may do here" }) as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe("portable"));
     screen.getByText("May change your tasks and ask for everyday actions, but not settings or secrets.");
-    screen.getByText("Allows this device: Read-only");
-    expect([...select.options].map((option) => option.text)).toEqual(["Trusted", "Portable", "Managed", "Read-only", "Custom"]);
+    screen.getByText("It allows this device: Read-only");
+    expect([...select.options].map((option) => option.text)).toEqual(["Nothing", "Trusted", "Portable", "Managed", "Read-only", "Custom"]);
 
     fireEvent.change(select, { target: { value: "trusted" } });
     await waitFor(() => expect(calls).toEqual([`template ${phone.device} trusted`]));
     await screen.findByText("May do everything here, including change what your other devices may do.");
+  });
+
+  it("shows Nothing for a device this device does not list, and choosing Nothing takes a listed one off the list", async () => {
+    const calls: string[] = [];
+    const laptop: PeerStatus = { ...phone, device: "LAPTOP234567ABCD", name: "Old laptop", kind: "computer" };
+    const client = memory_client([entry_for(phone.device, "portable")], calls);
+    render(<><SyncSettings device={device_with(() => ({ ...off, peers: [phone, laptop] }))} data_name="tasks" permissions={{ client, scopes }} /><Dialogs /><Toasts /></>);
+
+    const unlisted = await screen.findByRole("combobox", { name: "What Old laptop may do here" }) as HTMLSelectElement;
+    expect(unlisted.value).toBe("nothing");
+    screen.getByText("Allowed nothing until you choose.");
+    const listed = screen.getByRole("combobox", { name: "What Pixel 8 may do here" }) as HTMLSelectElement;
+    await waitFor(() => expect(listed.value).toBe("portable"));
+    fireEvent.change(listed, { target: { value: "nothing" } });
+    await waitFor(() => expect(calls).toEqual([`unlist ${phone.device}`]));
+    await waitFor(() => expect(screen.getAllByText("Allowed nothing until you choose.")).toHaveLength(2));
   });
 
   it("opens Custom without changing anything, with a level per domain and per scope kept apart", async () => {

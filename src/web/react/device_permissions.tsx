@@ -17,6 +17,7 @@ export interface DevicePermissionsClient {
   set_device_template: (device: string, template: PermissionTemplate) => Promise<DevicePermissions>;
   set_device_grant: (device: string, grant: string) => Promise<DevicePermissions>;
   remove_device_grant: (device: string, grant: string) => Promise<DevicePermissions>;
+  unlist_device: (device: string) => Promise<DevicePermissions>;
 }
 
 // The calls and the app's scopes, which the Custom dialog lists under their domains.
@@ -25,11 +26,11 @@ export interface DevicePermissionsOptions {
   scopes: PermissionScopes;
 }
 
-// What the select shows: a template, or Custom for any other set.
-export type AllowChoice = PermissionTemplate | "custom";
+// What the select shows: Nothing for a device not listed, a template, or Custom for any other set.
+export type AllowChoice = "nothing" | PermissionTemplate | "custom";
 
 const template_order: PermissionTemplate[] = ["trusted", "portable", "managed", "read_only"];
-const choice_options: [AllowChoice, string][] = [...template_order.map((template): [AllowChoice, string] => [template, permission_templates[template].label]), ["custom", "Custom"]];
+const choice_options: [AllowChoice, string][] = [["nothing", "Nothing"], ...template_order.map((template): [AllowChoice, string] => [template, permission_templates[template].label]), ["custom", "Custom"]];
 const template_options: [PermissionTemplate, string][] = template_order.map((template) => [template, permission_templates[template].label]);
 
 const domain_text: Record<PermissionDomain, { label: string; hint: (data_name: string) => string }> = {
@@ -42,14 +43,15 @@ const domain_text: Record<PermissionDomain, { label: string; hint: (data_name: s
 const level_options: [PermissionLevel, string][] = permission_levels.map((level) => [level, level === "none" ? "None" : level.charAt(0).toUpperCase() + level.slice(1)]);
 
 // The choice a device's entry shows in the select.
-export function choice_of(entry: Pick<DevicePermissions, "template"> | undefined): AllowChoice {
-  return entry?.template ?? "custom";
+export function choice_of(entry: Pick<DevicePermissions, "template" | "listed"> | undefined): AllowChoice {
+  if (!entry?.listed) return "nothing";
+  return entry.template ?? "custom";
 }
 
 // One sentence on what the choice lets the device do here.
-export function choice_description(choice: AllowChoice, data_name: string, listed = true): string {
-  if (!listed) return "May do nothing here yet.";
+export function choice_description(choice: AllowChoice, data_name: string): string {
   switch (choice) {
+    case "nothing": return "Allowed nothing until you choose.";
     case "trusted": return "May do everything here, including change what your other devices may do.";
     case "portable": return `May change your ${data_name} and ask for everyday actions, but not settings or secrets.`;
     case "managed": return `May only change its own ${data_name} and use its own secrets, as a server that does work.`;
@@ -61,8 +63,8 @@ export function choice_description(choice: AllowChoice, data_name: string, liste
 // The other half of the link: what that device allows this one, from the list it published.
 export function allows_text(entry: Pick<DevicePermissions, "allows_this_device"> | undefined): string {
   const theirs = entry?.allows_this_device;
-  if (!theirs) return "Allows this device: not known yet";
-  return `Allows this device: ${theirs.template ? permission_templates[theirs.template].label : "Custom"}`;
+  if (!theirs) return "It allows this device: not known yet";
+  return `It allows this device: ${theirs.template ? permission_templates[theirs.template].label : "Custom"}`;
 }
 
 function error_toast(error: unknown): void {
@@ -74,8 +76,8 @@ function error_toast(error: unknown): void {
 export interface AllowSelectProps {
   name: string;
   entry: DevicePermissions | undefined;
-  // Called with the template picked; Custom calls on_custom instead and changes nothing by itself.
-  on_template: (template: PermissionTemplate) => void;
+  // Called with the template picked, or Nothing; Custom calls on_custom instead and changes nothing by itself.
+  on_template: (template: PermissionTemplate | "nothing") => void;
   on_custom: () => void;
 }
 

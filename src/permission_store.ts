@@ -238,7 +238,7 @@ export function adopt_linked_devices(database: SqlDatabase, devices: readonly st
   });
 }
 
-// Every device of the mesh this device does not list yet gets the default, so none is left with nothing by accident.
+// A device this one paired, linked or signed in with directly gets the default unless it is listed already.
 export function list_unlisted_devices(database: SqlDatabase, devices: readonly string[]): void {
   if (!has_permission_tables(database)) return;
   in_transaction(database, () => {

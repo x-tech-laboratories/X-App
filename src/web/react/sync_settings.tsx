@@ -113,7 +113,7 @@ export function reached_detail(peer: PeerStatus, peers: PeerStatus[]): string {
 interface RowAllow {
   entry: DevicePermissions | undefined;
   data_name: string;
-  on_template: (template: PermissionTemplate) => void;
+  on_template: (template: PermissionTemplate | "nothing") => void;
   on_custom: () => void;
 }
 
@@ -130,7 +130,7 @@ function PeerRow({ peer, peers, on_edit, on_remove, allow }: { peer: PeerStatus;
   if (!allow) return <SettingRow label={label} hint={hint}><Controls>{pill}{more}</Controls></SettingRow>;
   // The select, the state and the menu stay on one line, so the row keeps its shape at any width.
   const controls = <span style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", flexWrap: "nowrap" }}><AllowSelect name={peer.name} entry={allow.entry} on_template={allow.on_template} on_custom={allow.on_custom} />{pill}{more}</span>;
-  const described = choice_description(choice_of(allow.entry), allow.data_name, allow.entry?.listed !== false);
+  const described = choice_description(choice_of(allow.entry), allow.data_name);
   // The other half of the link sits under the row's own line, so neither is cut.
   return (
     <div className="setting-row">
@@ -175,7 +175,7 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
     if (!permissions) return undefined;
     const entry = allowed.find((each) => each.device === peer.device);
     const custom = () => open_dialog((close) => <CustomDialog name={peer.name} entry={entry ?? { device: peer.device, listed: false, template: null, grants: [], allows_this_device: null }} options={permissions} data_name={data_name} on_change={keep_entry} on_close={close} />);
-    const template = (picked: PermissionTemplate) => void permissions.client.set_device_template(peer.device, picked).then(keep_entry, (error: unknown) => toast(error_text(error), { tone: "bad" }));
+    const template = (picked: PermissionTemplate | "nothing") => void (picked === "nothing" ? permissions.client.unlist_device(peer.device) : permissions.client.set_device_template(peer.device, picked)).then(keep_entry, (error: unknown) => toast(error_text(error), { tone: "bad" }));
     return { entry, data_name, on_template: template, on_custom: custom };
   }
 

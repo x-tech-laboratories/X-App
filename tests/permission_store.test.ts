@@ -75,7 +75,7 @@ describe("a device's own list", () => {
 });
 
 describe("devices joining and leaving", () => {
-  it("gives every device not listed the default, leaving the ones listed alone", () => {
+  it("gives a device paired directly the default, leaving one listed already alone", () => {
     const database = open_database();
     set_holder_template(database, "glasses", "read_only");
     list_unlisted_devices(database, ["phone", "glasses"]);
@@ -114,7 +114,7 @@ describe("the permission calls", () => {
     expect(sample_app.is_read_only("list_device_permissions")).toBe(true);
     expect(sample_app.is_read_only("set_device_grant")).toBe(false);
     // Only the user at the page changes the list until tokens take grants; reading it stays open.
-    for (const name of ["set_device_template", "set_device_grant", "remove_device_grant"]) expect(sample_app.page_only.is_page_only(name)).toBe(true);
+    for (const name of ["set_device_template", "set_device_grant", "remove_device_grant", "unlist_device"]) expect(sample_app.page_only.is_page_only(name)).toBe(true);
     expect(sample_app.page_only.is_page_only("list_device_permissions")).toBe(false);
   });
 
@@ -139,6 +139,12 @@ describe("the permission calls", () => {
 
     expect(methods.remove_device_grant("phone", "commands.power").template).toBe("portable");
     expect(methods.remove_device_grant("phone", "devices:view").grants.map((grant) => grant.grant)).toEqual(["commands:use", "data:use"]);
+  });
+
+  it("takes a device off the list with every grant, so it is allowed nothing", () => {
+    const methods = calls(open_database()) as ReturnType<typeof calls> & { unlist_device: (device: string) => { listed: boolean; template: string | null; grants: unknown[] } };
+    methods.set_device_template("phone", "portable");
+    expect(methods.unlist_device("phone")).toMatchObject({ listed: false, template: null, grants: [] });
   });
 
   it("refuses what is not a grant, a scope no one declared, a template it does not know, and this device itself", () => {

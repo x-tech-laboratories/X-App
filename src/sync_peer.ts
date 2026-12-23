@@ -338,7 +338,6 @@ export function create_sync_peer(options: SyncPeerOptions) {
     }
     if (!changed) return;
     save_roster([...peers.values()]);
-    list_unlisted_devices(database(), active_peers().map((peer) => peer.device));
     refresh_links();
   }
 
@@ -348,7 +347,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     save_roster([...roster.filter((peer) => peer.device !== record.device), added]);
     const opened = database();
     engine.write_peer(opened, record.device, { claimed: engine.read_state(opened).claim_generation });
-    // Paired by a code or a server sign-in, it gets the default; linking then sets the template chosen.
+    // This device's own half of a direct pairing or sign-in gets the default; linking then sets the template chosen.
     list_unlisted_devices(opened, [record.device]);
     refresh_links();
   }
@@ -773,7 +772,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
     storage.write_server?.(null);
     give_back(server);
     const opened = database();
-    for (const peer of roster) if (peer.device !== me) engine.remove_peer(opened, peer.device);
+    for (const peer of roster) {
+      if (peer.device === me) continue;
+      engine.remove_peer(opened, peer.device);
+      forget_holder(opened, peer.device);
+    }
     save_roster(roster.filter((peer) => peer.device === me));
     for (const link of links.values()) link.waiting?.abort();
     links.clear();
@@ -1504,9 +1507,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (running) return;
     running = true;
     my_record();
-    // Devices linked before lists existed may still do everything, as they could then; any other unlisted one gets the default.
+    // Devices linked before lists existed may still do everything, as they could then; one met later through others gets nothing.
     adopt_linked_devices(database(), active_peers().map((peer) => peer.device));
-    list_unlisted_devices(database(), active_peers().map((peer) => peer.device));
     timers.push(setInterval(check_local_changes, local_check_ms), setInterval(() => void sync_now(), full_sync_ms));
     refresh_links();
     void sync_now();
