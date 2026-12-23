@@ -76,8 +76,9 @@ Removing something for good, so that history cannot bring it back, is Manage in 
 An app names the parts of a domain that should be granted apart from the rest, and says which are **sensitive**.
 
 - A grant without a scope reaches the ordinary scopes only. A sensitive scope needs a grant that names it, or Manage.
-- X-App declares two itself: `own` in Data (the rows a device writes about itself, and those addressed to it) and
-  `settings` in Data (sensitive).
+- A scope the app did not declare counts as sensitive, so a mistake in a name refuses rather than allows.
+- X-App declares three itself: `own` in Data (the rows a device writes about itself, and those addressed to it), `own`
+  in Secrets (the secrets a device keeps for its own work), and `settings` in Data (sensitive).
 - An app keeps this list short. A scope exists because someone would plausibly grant it apart from the rest.
 - A Data scope covers a whole table, or some of its rows. For rows, the table names a column whose value picks the
   scope, such as `private` on a task. The check reads that row and no other, so the app sets the column on child rows

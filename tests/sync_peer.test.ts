@@ -979,6 +979,51 @@ describe("what each side of a link allows the other", () => {
     expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
   });
 
+  it("gives a device paired by a code the default on each side, and forgets it once removed here", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const phone = keeps_lists(device(network, "Phone", null));
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
+    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
+
+    phone.peer.remove_device(desktop.peer.device);
+    expect(read_holder(phone.database, desktop.peer.device)).toBeNull();
+  });
+
+  it("gives a device met only through another device nothing", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const laptop = keeps_lists(device(network, "Laptop", null));
+    const phone = keeps_lists(device(network, "Phone", null));
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await laptop.peer.sync_now();
+    phone.database.exec("UPDATE permission_upgrade SET adopt_linked = 0");
+
+    phone.peer.start();
+    phone.peer.stop();
+    await phone.peer.sync_now();
+
+    expect(phone.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Laptop"]);
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
+    expect(read_holder(phone.database, laptop.peer.device)).toBeNull();
+  });
+
+  it("gives the server it signs in to the default, and forgets it on signing out", async () => {
+    const network = new Network();
+    const srv = server(network);
+    keeps_lists(srv);
+    const laptop = keeps_lists(device(network, "Laptop", null));
+    await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
+    expect(read_holder(laptop.database, srv.peer.device)?.template).toBe("portable");
+    expect(read_holder(srv.database, laptop.peer.device)?.template).toBe("portable");
+
+    await laptop.peer.sign_out_of_server();
+    expect(read_holder(laptop.database, srv.peer.device)).toBeNull();
+  });
+
   it("gives devices linked before lists existed Trusted when it starts", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop", "https://desktop.lan:3920/");

@@ -6,7 +6,7 @@
 // keep. It pairs with sync_peer, which runs wherever the app keeps its database: a desktop daemon, a headless daemon or
 // a phone's page. SyncButton is the same status as a sidebar row that syncs on a click.
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
 import { device_link, format_device_id, is_multiaddr, is_relayed_address, peer_id_of, plain_address, plain_addresses, plain_words, read_typed_address, server_address, typed_address_text, sync_port_range, type DeviceKind, type FoundDevice, type InviteView, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_call_error } from "../errors.ts";
@@ -14,6 +14,8 @@ import { Badge, StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
 import { Switch } from "./controls.tsx";
 import { CopyButton } from "./copy_button.tsx";
+import { AccessDialog, access_label, type DevicePermissionsOptions } from "./device_permissions.tsx";
+import type { DevicePermissions } from "../../permissions.ts";
 import { confirm_dialog, Dialog, open_dialog } from "./dialog.tsx";
 import { FormGroup, FormRow, RowActions, SettingRow } from "./layout.tsx";
 import { MenuButton } from "./menu_button.tsx";
@@ -34,6 +36,8 @@ export interface SyncSettingsProps {
   certificates?: CertificateClient;
   // The app's link scheme, such as "x-tasks", for the code a phone scans to link with this computer; no code unless set.
   link_scheme?: string;
+  // What this device allows each other device: a word on its row, and its Access dialog; neither shows unless set.
+  permissions?: DevicePermissionsOptions;
 }
 
 const tones = { off: "none", idle: "good", syncing: "info", offline: "warn", failed: "bad" } as const;
@@ -105,28 +109,54 @@ export function reached_detail(peer: PeerStatus, peers: PeerStatus[]): string {
   return `${where} · ${peer.reached.rank === null ? "found automatically" : `${ordinal(peer.reached.rank + 1)} address`}`;
 }
 
-function PeerRow({ peer, peers, on_edit, on_remove }: { peer: PeerStatus; peers: PeerStatus[]; on_edit: () => void; on_remove: () => void }) {
+// What this device allows a device: the word its row shows, and how to open its Access dialog.
+interface RowAccess {
+  label: string;
+  open: () => void;
+}
+
+function PeerRow({ peer, peers, on_edit, on_remove, access }: { peer: PeerStatus; peers: PeerStatus[]; on_edit: () => void; on_remove: () => void; access?: RowAccess }) {
   const reached = reached_detail(peer, peers);
   const synced = peer.last_synced_at ? `last synced ${synced_ago(peer.last_synced_at)}` : "not synced yet";
   const detail = [reached, synced, plain_words(peer.error)].filter(Boolean).join(" · ");
   const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} /></span>;
+  const hint = reached ? detail : detail.charAt(0).toUpperCase() + detail.slice(1);
+  const menu = [...(access ? [{ label: "Access…", run: access.open }] : []), { label: "Edit…", run: on_edit }, { label: "Remove", danger: true, run: on_remove }];
+  const controls = (
+    <Controls>
+      {access && <span className="setting-hint" title="What it may do on this device">{access.label}</span>}
+      <StatusPill tone={tones[peer.state]} busy={peer.state === "syncing"} label={state_text[peer.state]} />
+      <MenuButton label={`More for ${peer.name}`} glyph="⋯" items={menu} />
+    </Controls>
+  );
+  if (!access) return <SettingRow label={label} hint={hint}>{controls}</SettingRow>;
+  // A click anywhere on the row but its buttons opens the device's Access dialog, which the menu also opens.
+  const click = (event: MouseEvent<HTMLDivElement>) => {
+    if (!(event.target as Element).closest("button, a, input, select, [role='menu']")) access.open();
+  };
   return (
-    <SettingRow label={label} hint={reached ? detail : detail.charAt(0).toUpperCase() + detail.slice(1)}>
-      <Controls>
-        <StatusPill tone={tones[peer.state]} busy={peer.state === "syncing"} label={state_text[peer.state]} />
-        <MenuButton label={`More for ${peer.name}`} glyph="⋯" items={[{ label: "Edit…", run: on_edit }, { label: "Remove", danger: true, run: on_remove }]} />
-      </Controls>
-    </SettingRow>
+    <div className="setting-row" style={{ cursor: "pointer" }} onClick={click}>
+      <span className="setting-text">
+        <span className="setting-label">{label}</span>
+        <span className="setting-hint" title={hint}>{hint}</span>
+      </span>
+      {controls}
+    </div>
   );
 }
 
-export function SyncSettings({ device, subscribe, data_name = "data", extra, certificates, link_scheme }: SyncSettingsProps) {
+export function SyncSettings({ device, subscribe, data_name = "data", extra, certificates, link_scheme, permissions }: SyncSettingsProps) {
   const [status, set_status] = useState<SyncStatus | null>(null);
+  const [allowed, set_allowed] = useState<DevicePermissions[]>([]);
 
   // Read again on every change of the data, and every two seconds besides, since a link request answered on another
   // device or a sync finishing changes the status without changing the data.
   useEffect(() => {
-    const read = () => void device.get_sync_status().then(set_status, () => {});
+    const read = () => {
+      void device.get_sync_status().then(set_status, () => {});
+      // A host whose calls lack the list, such as one older than it, shows the rows as if every device had Nothing.
+      if (permissions) void Promise.resolve().then(() => permissions.client.list_device_permissions()).then(set_allowed, () => {});
+    };
     read();
     const timer = setInterval(read, SYNC_STATUS_POLL_MS);
     const unsubscribe = subscribe?.(read);
@@ -134,7 +164,36 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
       clearInterval(timer);
       unsubscribe?.();
     };
-  }, [device, subscribe]);
+  }, [device, subscribe, permissions]);
+
+  // One device's entry, as a change answered it, in place of the one read before.
+  const keep_entry = (entry: DevicePermissions) => set_allowed((entries) => [...entries.filter((each) => each.device !== entry.device), entry]);
+
+  function open_access(peer: Pick<PeerStatus, "device" | "name">): void {
+    if (!permissions) return;
+    open_dialog((close) => <AccessDialog name={peer.name} device={peer.device} options={permissions} data_name={data_name} on_change={keep_entry} on_close={close} />);
+  }
+
+  function access_of(peer: PeerStatus): RowAccess | undefined {
+    if (!permissions) return undefined;
+    return { label: access_label(allowed.find((each) => each.device === peer.device)), open: () => open_access(peer) };
+  }
+
+  // A device that joins while a link with it was in progress here was linked here, and given the default: say so once.
+  const known_devices = useRef<Set<string> | null>(null);
+  const linking_names = useRef(new Set<string>());
+  useEffect(() => {
+    if (!status) return;
+    for (const link of status.links ?? []) if (link.state !== "failed") linking_names.current.add(link.name);
+    const before = known_devices.current;
+    known_devices.current = new Set(status.peers.map((peer) => peer.device));
+    if (!before || !permissions) return;
+    for (const peer of status.peers) {
+      if (before.has(peer.device) || !linking_names.current.has(peer.name)) continue;
+      linking_names.current.delete(peer.name);
+      toast(`${peer.name} linked. It may do everyday things here.`, { tone: "good", action: { text: "Change", run: () => open_access(peer) } });
+    }
+  });
 
   function remove(peer: PeerStatus): void {
     confirm_dialog({
@@ -174,10 +233,10 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
       </SettingRow>
       {(status.invites ?? []).map((invite) => <InviteRow key={invite.id} invite={invite} device={device} on_status={set_status} />)}
       {links.map((link) => <LinkRow key={link.id} link={link} device={device} on_status={set_status} />)}
-      <SettingRow label={<strong>Your devices</strong>} hint={has_peers ? undefined : "No other devices yet."}>
+      <SettingRow label={<strong>Devices</strong>} hint={has_peers ? undefined : "No other devices yet."}>
         <button type="button" className="accent" onClick={link_a_device}>Link a device</button>
       </SettingRow>
-      {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} peers={status.peers} on_edit={() => open_dialog((close) => <DeviceDialog device={device} peer={peer} on_close={close} on_status={set_status} />)} on_remove={() => remove(peer)} />)}
+      {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} peers={status.peers} on_edit={() => open_dialog((close) => <DeviceDialog device={device} peer={peer} on_close={close} on_status={set_status} />)} on_remove={() => remove(peer)} {...(permissions ? { access: access_of(peer)! } : {})} />)}
       <FormGroup summary="Advanced">
         {extra}
         <SettingRow label="Device ID" hint={format_device_id(status.device)}>
