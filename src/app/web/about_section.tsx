@@ -51,23 +51,23 @@ export function AboutRows({ read, page = page_build_stamp() }: { read: () => Pro
   return (
     <>
       <SettingRow label={about_text.version}>
-        <span>{`${about.name} ${about.version}`}</span>
+        <span className="setting-actions">{`${about.name} ${about.version}`}</span>
       </SettingRow>
       <SettingRow label={about_text.build} hint={page_differs ? about_text.page_differs(build_words(page_differs).replace(/^Build/, "build")) : undefined}>
-        <span className="inline-row">
+        <span className="setting-actions">
           <span>{build_words(about)}</span>
           <CopyButton text={about_line(about)} label={about_text.copy} title={about_text.copy_title} copied_text={about_text.copied} />
         </span>
       </SettingRow>
       <SettingRow label={about_text.x_app}>
-        <span>{about.x_app_version ?? unknown_text}</span>
+        <span className="setting-actions">{about.x_app_version ?? unknown_text}</span>
       </SettingRow>
       <SettingRow label={about_text.license}>
-        <span>{about.license ?? unknown_text}</span>
+        <span className="setting-actions">{about.license ?? unknown_text}</span>
       </SettingRow>
       {about.repository && (
         <SettingRow label={about_text.source}>
-          <a href={about.repository} target="_blank" rel="noreferrer">{about.repository.replace(/^https?:\/\//, "")}</a>
+          <span className="setting-actions"><a href={about.repository} target="_blank" rel="noreferrer">{about.repository.replace(/^https?:\/\//, "")}</a></span>
         </SettingRow>
       )}
     </>
