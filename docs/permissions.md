@@ -254,8 +254,8 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     the sender calls, it is answered under a new generation, which makes it send everything again.
   - What a person will notice: a device takes a scope only from peers it lets write that scope. Two devices that pair
     both start Standard, so the settings and the sensitive scopes pass between them only once each allows the other.
-  - A row passed on by a peer is judged by that peer, not by the device that made it, until passing on by origin is
-    built (below): a row of a scope reaches a device only through peers it lets write that scope.
+  - A row passed on by a peer is judged by that peer, not by the device that made it: a row of a scope reaches a
+    device only through peers it lets write that scope.
   - A grant that waits for someone to accept (confirm) does not let a peer send or write rows: no one is there to
     accept a sync.
   - A device's published list is taken only from that device itself, or from a peer with Devices at Manage here; a
@@ -263,12 +263,10 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - A peer with Data at Manage and Devices at Manage is taken in exactly as before lists existed.
   - A peer's stale copy of a row that has left its view, written again or stamped newest by a restore, is refused, so
     the newer data on the other devices stays.
-  - Not yet: judging a row by the device it came from rather than the peer that passed it on (below), which needs a
-    map from the site a change carries to the device that made it. Until then a row of a scope reaches a device only
-    through peers it lets write that scope.
-- **Data, passed on.** A device passes a row of a sensitive scope on only to a device that the row's origin device
-  also lists for that scope; it reads that from the origin's published list (below). Rows of ordinary scopes travel
-  as far as each hop's own grants allow. This needs a row to name the device it came from.
+- **Data, passed on.** Each device's own list decides what it passes on, for every scope: a row travels as far as
+  each hop's grants allow, and no device consults the list of the device the row came from. To keep a scope from a
+  device, every device that holds the scope must not list that device for it; devices that follow the same device
+  have the same list, so among them this holds by itself.
 - **Files.** A file is named by the hash of its bytes and kept beside the rows that name it. An app ties each file to
   the rows that refer to it (`referenced` gives `{ name, table, key }`); a file named without a row counts as the
   ordinary part of Data.
