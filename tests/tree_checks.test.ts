@@ -29,7 +29,7 @@ function app_tree(files: Record<string, string | null> = {}): Tree {
     "nix/flake.nix": "",
     "nix/shell.nix": "",
     "resources/icon.svg": icon,
-    ".github/workflows/ci.yml": "on: [push, pull_request, merge_group]\nuses: x-tech-laboratories/X-App/.github/actions/app-ci@main\nuses: x-tech-laboratories/X-App/.github/actions/app-nix@main\n",
+    ".github/workflows/ci.yml": "on: [push, pull_request, merge_group]\npermissions:\n  contents: read\n  pull-requests: read\nuses: x-tech-laboratories/X-App/.github/actions/app-ci@main\nuses: x-tech-laboratories/X-App/.github/actions/app-nix@main\n",
     ".github/workflows/dependabot-auto-merge.yml": "",
     ".github/dependabot.yml": 'cooldown:\n  exclude: ["@x-tech-laboratories/*"]\n',
     ...files,
@@ -73,6 +73,7 @@ describe("tree checks", () => {
     expect(rules(tree_findings(app_tree({ ".github/workflows/ci.yml": "on: [push]\n", ".github/dependabot.yml": null, ".github/workflows/dependabot-auto-merge.yml": null })))).toEqual([
       "ci/workflow .github/workflows/ci.yml#merge_group",
       "ci/workflow .github/workflows/ci.yml#pull_request",
+      "ci/workflow .github/workflows/ci.yml#pull-requests: read",
       "ci/workflow .github/workflows/ci.yml#actions/app-ci@",
       "ci/workflow .github/workflows/ci.yml#actions/app-nix@",
       "ci/dependabot .github/dependabot.yml",
