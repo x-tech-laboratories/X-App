@@ -324,19 +324,19 @@ export function SettingRow({ label, hint, as_label = false, wide = false, class_
 }
 
 // A what-if field's hint once its value was typed over the one it comes from: a Changed badge with its own Reset.
-export function ChangedHint({ label, on_reset }: { label: string; on_reset: () => void }) {
+export function ChangedHint({ label, on_reset, words = { changed: "Changed", reset: "Reset" } }: { label: string; on_reset: () => void; words?: { changed: string; reset: string } }) {
   return (
     <span className="inline-row">
-      <Badge tone="info">Changed</Badge>
-      <button type="button" className="small" aria-label={`Reset ${label}`} onClick={on_reset}>Reset</button>
+      <Badge tone="info">{words.changed}</Badge>
+      <button type="button" className="small" aria-label={`${words.reset} ${label}`} onClick={on_reset}>{words.reset}</button>
     </span>
   );
 }
 
 // A setting another page sets, shown read-only with a link there, such as a target that follows the plan on Goals.
-export function FollowedRow({ label, value, value_label, source, href, note }: { label: ReactNode; value: ReactNode; value_label: string; source: ReactNode; href: string; note?: ReactNode }) {
+export function FollowedRow({ label, value, value_label, source, href, note, follows = "Follows" }: { label: ReactNode; value: ReactNode; value_label: string; source: ReactNode; href: string; note?: ReactNode; follows?: string }) {
   return (
-    <SettingRow label={label} hint={<>Follows <a href={href}>{source}</a>.{note && <> {note}</>}</>}>
+    <SettingRow label={label} hint={<>{follows} <a href={href}>{source}</a>{"."}{note && <> {note}</>}</>}>
       <span className="number" aria-label={value_label}>{value}</span>
     </SettingRow>
   );
