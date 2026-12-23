@@ -8,7 +8,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { SqlDatabase } from "./sql.ts";
-import type { MaySee, SyncEngine } from "./sync_engine.ts";
+import type { ApplyCheck, MaySee, SyncEngine } from "./sync_engine.ts";
 import { hash_bytes, is_file_name, type SyncFilesOptions } from "./sync_files.ts";
 import {
   is_change_list,
@@ -59,7 +59,7 @@ import {
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
-import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, published_at, read_holder, read_holders, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
+import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, published_at, read_holder, published_permissions_table, read_holders, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
 import { base_permission_scopes, check_permission, default_link_template, is_permission_template, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
@@ -518,7 +518,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const problem = schema_problem(request.schema!, result.schema, peer.name, options.require_peer_schema === true);
       if (problem) throw new PeerRefused(problem);
 
-      applied += engine.apply_changes(opened, result.changes);
+      applied += engine.apply_changes(opened, result.changes, writing_check(peer.device));
       // A device whose counter started again, as after its own restore, gets every change once more.
       restarted = known.generation !== "" && known.generation !== result.generation;
       engine.write_peer(opened, peer.device, {
@@ -580,6 +580,24 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const may: MaySee = (domain, scope) => check_permission(list, { holder: device, domain, level: "view", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
     const sees_everything = check_permission(list, { holder: device, domain: "data", level: "manage", at }, scopes) === "allowed" && may("devices", undefined);
     return sees_everything ? null : may;
+  }
+
+  // What the list lets the peer write here, at Use in a row's domain and scope; a published list only that device's own,
+  // or any with Devices at Manage. Null for a peer that may write everything, taken as before lists existed.
+  function writing_check(device: string): ApplyCheck | null {
+    const opened = database();
+    if (!has_permission_tables(opened)) return null;
+    const list = read_permission_list(opened);
+    const scopes = engine.permission_scopes ?? base_permission_scopes;
+    const at = Date.now();
+    const manages = (domain: "data" | "devices") => check_permission(list, { holder: device, domain, level: "manage", at }, scopes) === "allowed";
+    const manages_devices = manages("devices");
+    if (manages("data") && manages_devices) return null;
+    return {
+      sender: device,
+      may_write: ({ table, key, domain, scope }) =>
+        table === published_permissions_table ? key === device || manages_devices : check_permission(list, { holder: device, domain, level: "use", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed",
+    };
   }
 
   // One exchange with the device at a time; a call made while one runs waits for it.
@@ -1345,7 +1363,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const problem = schema_problem(mine, args.schema, find_peer(from.device)?.name ?? "that device", options.require_peer_schema === true);
       if (problem) throw new CallRefused(problem);
       if (args.replaces) await storage.back_up_before_replace();
-      const applied = engine.apply_changes(opened, args.changes);
+      const applied = engine.apply_changes(opened, args.changes, writing_check(from.device));
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
       const filter = sending_filter(from.device);
