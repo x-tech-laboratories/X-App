@@ -24,6 +24,10 @@ A **grant** gives a **holder** a **level** in a **domain**, for a **scope**, and
 - **Scope.** A named part of a domain that an app declares, such as X-Control's messages or its remote input. A grant
   without a scope covers every ordinary scope of its domain.
 - **On.** For commands, the devices the holder may ask: all, those with a given template, or named ones.
+- **Until.** A grant may carry an end time, after which it is gone, such as remote input for one hour.
+
+Written out, a grant is `domain.scope:level`, such as `commands.media:use` or `data:view`. Declarations and the Custom
+view use that form.
 
 Nothing is allowed without a grant.
 
@@ -51,7 +55,10 @@ The ladder is None, View, Use, Manage. Each level includes the ones before it.
 | Manage | May also restore, import, wipe and set how long history is kept | May also ask sensitive commands | May make, change and reveal secrets | May link and remove devices and change grants |
 
 A grant may carry **confirm**: the device asked shows the request and acts only when someone there accepts it. It is
-for sensitive commands on a device with a person at it.
+for sensitive commands on a device with a person at it. On a token it means the token proposes and the owner accepts
+in the app's page, which suits an AI client that should not change things unasked.
+
+Removing something for good, so that history cannot bring it back, is Manage in every domain.
 
 ## Scopes
 
@@ -61,6 +68,8 @@ An app names the parts of a domain that should be granted apart from the rest, a
 - X-App declares two itself: `own` in Data (the rows a device writes about itself, and those addressed to it) and
   `settings` in Data (sensitive).
 - An app keeps this list short. A scope exists because someone would plausibly grant it apart from the rest.
+- Data that decides what a command does is in a sensitive scope: a saved command, a host's configuration, a backup
+  job, an automation. Otherwise a holder that may only edit data could change what a trusted device later runs.
 
 For example, X-Control would declare:
 
@@ -70,6 +79,7 @@ For example, X-Control would declare:
 | Data | `notifications` | yes |
 | Data | `messages`, `contacts`, `calls` | yes |
 | Data | `clipboard` | yes |
+| Data | `commands` (the saved commands a device offers) | yes |
 | Commands | `find` (ring, ping), `media`, `volume` | no |
 | Commands | `share` (send a link or a file) | no |
 | Commands | `lock` | no |
@@ -109,7 +119,16 @@ not run on it.
   holder without the grant is ignored and recorded.
 - **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device whose Secrets grant covers it at Use.
 - **Devices.** A link, a removal or a changed grant counts only when it comes from a device with Devices at Manage.
+  A holder grants only what it holds itself, so managing devices is not a way to more than one has.
 - **Tokens.** The daemon a token was made on checks it at the API and over MCP, against the token's grants and its own.
+
+The page leaves out what its device may not do, but that is for tidiness: the check is the one above.
+
+## The record
+
+Each device keeps a record of the commands it acted on, the ones it refused, and every change to grants it accepted,
+with who asked and when. A device writes its record itself and no other device can change it. Commands at View reads
+the commands in it, Devices at View the grant changes.
 
 ## A lost device
 
