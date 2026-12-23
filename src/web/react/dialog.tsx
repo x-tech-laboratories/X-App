@@ -175,6 +175,11 @@ export function open_dialog(build: Builder): () => void {
   return close;
 }
 
+// Closes every dialog opened from anywhere, such as between tests.
+export function close_all_dialogs(): void {
+  publish([]);
+}
+
 export function confirm_dialog(options: ConfirmOptions): void {
   open_dialog((close) => <ConfirmDialog options={options} on_close={close} />);
 }

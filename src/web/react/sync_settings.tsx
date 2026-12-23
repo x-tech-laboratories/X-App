@@ -6,7 +6,7 @@
 // keep. It pairs with sync_peer, which runs wherever the app keeps its database: a desktop daemon, a headless daemon or
 // a phone's page. SyncButton is the same status as a sidebar row that syncs on a click.
 
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import type { CertificateClient } from "../../certificate_protocol.ts";
 import { device_link, format_device_id, is_multiaddr, is_relayed_address, peer_id_of, plain_address, plain_addresses, plain_words, read_typed_address, server_address, typed_address_text, sync_port_range, type DeviceKind, type FoundDevice, type InviteView, type LinkView, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../../sync_protocol.ts";
 import { describe_call_error } from "../errors.ts";
@@ -14,7 +14,7 @@ import { Badge, StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
 import { Switch } from "./controls.tsx";
 import { CopyButton } from "./copy_button.tsx";
-import { AccessDialog, access_label, type DevicePermissionsOptions } from "./device_permissions.tsx";
+import { AccessDialog, access_label, AccessSections, type DevicePermissionsOptions } from "./device_permissions.tsx";
 import type { DevicePermissions } from "../../permissions.ts";
 import { confirm_dialog, Dialog, open_dialog } from "./dialog.tsx";
 import { FormGroup, FormRow, RowActions, SettingRow } from "./layout.tsx";
@@ -179,22 +179,6 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
     return { label: access_label(allowed.find((each) => each.device === peer.device)), open: () => open_access(peer) };
   }
 
-  // A device that joins while a link with it was in progress here was linked here, and given the default: say so once.
-  const known_devices = useRef<Set<string> | null>(null);
-  const linking_names = useRef(new Set<string>());
-  useEffect(() => {
-    if (!status) return;
-    for (const link of status.links ?? []) if (link.state !== "failed") linking_names.current.add(link.name);
-    const before = known_devices.current;
-    known_devices.current = new Set(status.peers.map((peer) => peer.device));
-    if (!before || !permissions) return;
-    for (const peer of status.peers) {
-      if (before.has(peer.device) || !linking_names.current.has(peer.name)) continue;
-      linking_names.current.delete(peer.name);
-      toast(`${peer.name} linked. It may do everyday things here.`, { tone: "good", action: { text: "Change", run: () => open_access(peer) } });
-    }
-  });
-
   function remove(peer: PeerStatus): void {
     confirm_dialog({
       title: `Remove ${peer.name}?`,
@@ -214,7 +198,12 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
     : `Link another device to keep your ${data_name} the same on both.`;
   // A phone cannot draw a code a phone could use, as it is reached only through a relay; a computer or server can.
   const phone_code = link_scheme && status.kind !== "phone" ? { scheme: link_scheme, addresses: status.addresses } : null;
-  const link_a_device = () => open_dialog((close) => <LinkDialog device={device} in_group={has_peers} on_phone={status.kind === "phone"} phone_code={phone_code} certificates={certificates} on_close={close} on_status={set_status} />);
+  // The whole of linking happens in one dialog, from picking the device to what it may do here.
+  const open_link_flow = (start?: { tracked: LinkTracked; known: string[] }) => open_dialog((close) => (
+    <LinkFlowDialog device={device} in_group={has_peers} on_phone={status.kind === "phone"} phone_code={phone_code} certificates={certificates} data_name={data_name} on_close={close} on_status={set_status}
+      {...(permissions ? { permissions, on_access_change: keep_entry } : {})} {...(start ? { start } : {})} />
+  ));
+  const link_a_device = () => open_link_flow();
   const own_addresses = plain_addresses(status.addresses);
 
   return (
@@ -231,8 +220,8 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
           <button type="button" onClick={() => open_dialog((close) => <RenameDialog device={device} name={status.name} on_close={close} on_status={set_status} />)}>Rename</button>
         </Controls>
       </SettingRow>
-      {(status.invites ?? []).map((invite) => <InviteRow key={invite.id} invite={invite} device={device} on_status={set_status} />)}
-      {links.map((link) => <LinkRow key={link.id} link={link} device={device} on_status={set_status} />)}
+      {(status.invites ?? []).filter((invite) => invite.role === "received").map((invite) => <IncomingInviteRow key={invite.id} invite={invite} device={device} on_status={set_status} on_follow={open_link_flow} />)}
+      {links.filter((link) => link.role === "linked" && link.state === "waiting").map((link) => <IncomingLinkRow key={link.id} link={link} device={device} on_status={set_status} on_follow={open_link_flow} />)}
       <SettingRow label={<strong>Devices</strong>} hint={has_peers ? undefined : "No other devices yet."}>
         <button type="button" className="accent" onClick={link_a_device}>Link a device</button>
       </SettingRow>
@@ -407,64 +396,81 @@ function LinkCodeShown({ code }: { code: NonNullable<LinkView["code"]> }) {
   );
 }
 
-// What a link in progress says, on the device asking ("new") and on a device of the group ("linked").
-function link_words(link: LinkView): { label: string; hint: string } {
-  const { name } = link;
-  if (link.state === "failed" || link.error) return { label: link.role === "new" ? `Linking to ${name}` : `${name} wanted to link`, hint: `Linking failed. ${plain_words(link.error)}`.trim() };
-  if (link.state === "comparing") return { label: `Compare with ${name}`, hint: `Check that ${name} shows the same emoji in the same order, then press They match on both.` };
-  if (link.state === "accepted") return { label: `Compare with ${name}`, hint: `Waiting for ${name} to accept too.` };
-  if (link.state === "linked") return { label: `Linked with ${name}`, hint: "Linked." };
-  return link.role === "new"
-    ? { label: `Asking ${name}`, hint: `Open Sync on ${name}, or on any device linked to it, and press Compare codes. The request lasts 10 minutes.` }
-    : { label: `${name} wants to link`, hint: "It asked to join your devices. Only accept if it is yours." };
-}
+// The rows a request from another device draws in the card, the one part of linking that is not in the link dialog.
+const incoming_style = { paddingInline: "var(--space-4)", marginBlock: "var(--space-2)", borderRadius: "var(--radius-default)" } as const;
 
-// A request to link, drawn above the device list and marked so it is not missed.
-function LinkRow({ link, device, on_status }: { link: LinkView; device: SyncDeviceClient; on_status: (status: SyncStatus) => void }) {
-  const run = (call: Promise<SyncStatus>) => void call.then(on_status, (error: unknown) => toast(error_text(error), { tone: "bad" }));
-  const { label, hint } = link_words(link);
-  const waiting_here = link.role === "linked" && link.state === "waiting";
-  const cancel_text = link.state === "failed" ? "Close" : link.state === "comparing" ? "They don't match" : waiting_here ? "Decline" : "Cancel";
-  return (
-    <div className="picked" style={{ paddingInline: "var(--space-4)", marginBlock: "var(--space-2)", borderRadius: "var(--radius-default)" }}>
-      <SettingRow label={label} hint={hint}>
-        <span style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
-          {link.code && link.state !== "failed" && <LinkCodeShown code={link.code} />}
-          <Controls>
-            {waiting_here && <button type="button" className="accent" onClick={() => run(device.answer_link(link.id))}>Compare codes</button>}
-            <button type="button" onClick={() => run(device.cancel_link(link.id))}>{cancel_text}</button>
-            {link.state === "comparing" && <button type="button" className="accent solid" onClick={() => run(device.accept_link(link.id))}>They match</button>}
-          </Controls>
-        </span>
-      </SettingRow>
-    </div>
-  );
-}
+type FollowStart = (start: { tracked: LinkTracked; known: string[] }) => void;
 
-// An invite sent to a device outside the group, waiting for it to ask back, or one received, to Link or Ignore.
-function InviteRow({ invite, device, on_status }: { invite: InviteView; device: SyncDeviceClient; on_status: (status: SyncStatus) => void }) {
+// A device asking to link through this one: Compare codes opens the link dialog at the compare step.
+function IncomingLinkRow({ link, device, on_status, on_follow }: { link: LinkView; device: SyncDeviceClient; on_status: (status: SyncStatus) => void; on_follow: FollowStart }) {
   const [busy, set_busy] = useState(false);
-  const run = (accept: boolean) => {
+  const run = (call: Promise<SyncStatus>, then?: (status: SyncStatus) => void) => {
     set_busy(true);
-    void device.answer_invite(invite.id, accept).then(on_status, (error: unknown) => toast(error_text(error), { tone: "bad" })).finally(() => set_busy(false));
+    void call.then((status) => (on_status(status), then?.(status)), (error: unknown) => toast(error_text(error), { tone: "bad" })).finally(() => set_busy(false));
   };
-  const received = invite.role === "received";
   return (
-    <div className="picked" style={{ paddingInline: "var(--space-4)", marginBlock: "var(--space-2)", borderRadius: "var(--radius-default)" }}>
-      <SettingRow
-        label={received ? `${invite.name} asks you to link with it` : `Waiting for ${invite.name} to answer`}
-        hint={received
-          ? "Link asks to join its devices, and both then show a code to compare. Only link if it is yours."
-          : `${invite.name} shows your invite under Sync. Once it answers, both show a code to compare. The invite lasts 10 minutes.`}
-      >
+    <div className="picked" style={incoming_style}>
+      <SettingRow label={`${link.name} wants to link`} hint="It asked to join your devices. Only accept if it is yours.">
         <Controls>
-          {received && <button type="button" className="accent" disabled={busy} onClick={() => run(true)}>Link</button>}
-          <button type="button" disabled={busy} onClick={() => run(false)}>{received ? "Ignore" : "Cancel"}</button>
+          <button type="button" disabled={busy} onClick={() => run(device.cancel_link(link.id))}>Decline</button>
+          <button type="button" className="accent" disabled={busy} onClick={() => run(device.answer_link(link.id), (status) => on_follow({ tracked: { kind: "link", id: link.id, name: link.name }, known: status.peers.map((peer) => peer.device) }))}>Compare codes</button>
         </Controls>
       </SettingRow>
     </div>
   );
 }
+
+// An invite another device sent: Link asks to link back, and the link dialog follows it from there.
+function IncomingInviteRow({ invite, device, on_status, on_follow }: { invite: InviteView; device: SyncDeviceClient; on_status: (status: SyncStatus) => void; on_follow: FollowStart }) {
+  const [busy, set_busy] = useState(false);
+  const run = (accept: boolean) => {
+    set_busy(true);
+    void device.answer_invite(invite.id, accept).then((status) => {
+      on_status(status);
+      const asked = (status.links ?? []).find((link) => link.role === "new");
+      if (accept && asked) on_follow({ tracked: { kind: "link", id: asked.id, name: asked.name }, known: status.peers.map((peer) => peer.device) });
+    }, (error: unknown) => toast(error_text(error), { tone: "bad" })).finally(() => set_busy(false));
+  };
+  return (
+    <div className="picked" style={incoming_style}>
+      <SettingRow label={`${invite.name} asks you to link with it`} hint="Link asks to join its devices, and both then show a code to compare. Only link if it is yours.">
+        <Controls>
+          <button type="button" disabled={busy} onClick={() => run(false)}>Ignore</button>
+          <button type="button" className="accent" disabled={busy} onClick={() => run(true)}>Link</button>
+        </Controls>
+      </SettingRow>
+    </div>
+  );
+}
+
+// What the link dialog follows: an invite this device sent, or a link request on either side, by its id.
+export interface LinkTracked {
+  kind: "invite" | "link";
+  id: string;
+  name: string;
+}
+
+// Where a followed link stands in a status read now: still going (with a request to answer, once an invite came back
+// as one), linked with a device that was not known when it began, or failed in words.
+export type LinkProgress = { tracked: LinkTracked; answer?: string } | { linked: { device: string; name: string } } | { failed: string };
+
+export function follow_link(tracked: LinkTracked, known: readonly string[], status: SyncStatus): LinkProgress {
+  const joined = status.peers.find((peer) => !known.includes(peer.device) && peer.name === tracked.name);
+  if (tracked.kind === "invite") {
+    if ((status.invites ?? []).some((invite) => invite.id === tracked.id)) return { tracked };
+    const asked = (status.links ?? []).find((link) => link.role === "linked" && link.name === tracked.name && link.state === "waiting");
+    if (asked) return { tracked: { kind: "link", id: asked.id, name: asked.name }, answer: asked.id };
+    if (joined) return { linked: { device: joined.device, name: joined.name } };
+    return { failed: `${tracked.name} didn't answer the invite, or it ran out.` };
+  }
+  const link = (status.links ?? []).find((each) => each.id === tracked.id);
+  if (link && (link.state === "failed" || link.error)) return { failed: `Linking failed. ${plain_words(link.error)}`.trim() };
+  if (link && link.state !== "linked") return { tracked };
+  if (joined) return { linked: { device: joined.device, name: joined.name } };
+  return { failed: "The link was cancelled on the other device, or it ran out after 10 minutes." };
+}
+
+type LinkStep = { step: "choose" } | { step: "follow"; tracked: LinkTracked; known: string[] } | { step: "linked"; device: string; name: string } | { step: "failed"; error: string };
 
 const FOUND_DEVICES_POLL_MS = 1500;
 
@@ -488,11 +494,31 @@ interface PhoneCode {
   addresses: string[];
 }
 
-// The devices found on this network that are not linked yet, each asked to link with a click, and a field for an
-// address: an IP address or name, and a port when it isn't the app's sync port. A Device ID of a device found, or an
-// address pasted whole, is taken too, though nothing suggests either. A device already in a group invites the one picked
-// instead, which then asks to link back; the invite grants nothing. A computer also offers a code a phone scans.
-function LinkDialog({ device, in_group, on_phone, phone_code, certificates, on_close, on_status }: { device: SyncDeviceClient; in_group: boolean; on_phone: boolean; phone_code: PhoneCode | null; certificates: CertificateClient | undefined; on_close: () => void; on_status: (status: SyncStatus) => void }) {
+const LINK_POLL_MS = 1000;
+
+interface LinkFlowProps {
+  device: SyncDeviceClient;
+  in_group: boolean;
+  on_phone: boolean;
+  phone_code: PhoneCode | null;
+  certificates: CertificateClient | undefined;
+  data_name: string;
+  // What the device may do here once linked, shown in the last step; that step only says it is linked unless set.
+  permissions?: DevicePermissionsOptions;
+  on_access_change?: (entry: DevicePermissions) => void;
+  // A link to follow from the start, such as a request from another device answered in the card.
+  start?: { tracked: LinkTracked; known: string[] };
+  on_close: () => void;
+  on_status: (status: SyncStatus) => void;
+}
+
+// Linking in one dialog, each step in place of the last: the devices found on this network that are not linked yet,
+// each asked with a click, or an address typed (a device already in a group invites the one picked instead, which then
+// asks back; the invite grants nothing; a computer also offers a code a phone scans); then waiting for the other device;
+// then the codes to compare; then what the device may do here. Closing it before the end cancels the link.
+function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, data_name, permissions, on_access_change, start, on_close, on_status }: LinkFlowProps) {
+  const [step, set_step] = useState<LinkStep>(start ? { step: "follow", ...start } : { step: "choose" });
+  const [status, set_status] = useState<SyncStatus | null>(null);
   const [address, set_address] = useState("");
   const [problem, set_problem] = useState("");
   const [busy, set_busy] = useState(false);
@@ -500,11 +526,48 @@ function LinkDialog({ device, in_group, on_phone, phone_code, certificates, on_c
   const id = useId();
 
   useEffect(() => {
+    if (step.step !== "choose") return;
     const read = () => void device.list_found_devices().then(set_found, () => {});
     read();
     const timer = setInterval(read, FOUND_DEVICES_POLL_MS);
     return () => clearInterval(timer);
-  }, [device]);
+  }, [device, step.step]);
+
+  // While a link is followed, the status is read every second, here and for the card behind.
+  useEffect(() => {
+    if (step.step !== "follow") return;
+    let stopped = false;
+    const read = () => void device.get_sync_status().then((read_status) => {
+      if (stopped) return;
+      set_status(read_status);
+      on_status(read_status);
+    }, () => {});
+    read();
+    const timer = setInterval(read, LINK_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [device, step.step]);
+
+  useEffect(() => {
+    if (step.step !== "follow" || !status) return;
+    const next = follow_link(step.tracked, step.known, status);
+    if ("linked" in next) set_step({ step: "linked", ...next.linked });
+    else if ("failed" in next) set_step({ step: "failed", error: next.failed });
+    else if (next.tracked.kind !== step.tracked.kind || next.tracked.id !== step.tracked.id) {
+      set_step({ ...step, tracked: next.tracked });
+      if (next.answer) void device.answer_link(next.answer).then(on_status, (error: unknown) => set_step({ step: "failed", error: error_text(error) }));
+    }
+  }, [status]);
+
+  // Following begins from the status the first call answered, so the devices known then are not taken for the new one.
+  function follow(tracked: LinkTracked | undefined, answered: SyncStatus): void {
+    on_status(answered);
+    set_status(answered);
+    if (!tracked) return set_step({ step: "failed", error: "The other device didn't take the request; start again." });
+    set_step({ step: "follow", tracked, known: answered.peers.map((peer) => peer.device) });
+  }
 
   // What to ask at for what was typed: a found device's address for its Device ID, an https address as it is, and
   // otherwise the address, checked first, so a mistake is said here in plain words.
@@ -531,8 +594,15 @@ function LinkDialog({ device, in_group, on_phone, phone_code, certificates, on_c
   async function ask(target: string, typed: boolean, is_retry = false): Promise<void> {
     set_busy(true);
     try {
-      on_status(await (in_group ? device.invite_device(target) : device.start_linking(target)));
-      on_close();
+      if (in_group) {
+        const answered = await device.invite_device(target);
+        const sent = (answered.invites ?? []).filter((invite) => invite.role === "sent").at(-1);
+        follow(sent && { kind: "invite", id: sent.id, name: sent.name }, answered);
+      } else {
+        const answered = await device.start_linking(target);
+        const asked = (answered.links ?? []).find((link) => link.role === "new");
+        follow(asked && { kind: "link", id: asked.id, name: asked.name }, answered);
+      }
     } catch (error) {
       if (!is_retry && (await trusted_after_review(target))) return void (await ask(target, typed, true));
       if (typed) set_problem(error_text(error));
@@ -553,6 +623,70 @@ function LinkDialog({ device, in_group, on_phone, phone_code, certificates, on_c
   function show_code(code: PhoneCode): void {
     on_close();
     open_dialog((close) => <PhoneCodeDialog code={code} on_close={close} />);
+  }
+
+  // Taking back what is under way, so closing the dialog never leaves a link half made.
+  function cancel(): void {
+    if (step.step !== "follow") return;
+    const { tracked } = step;
+    void (tracked.kind === "invite" ? device.answer_invite(tracked.id, false) : device.cancel_link(tracked.id)).then(on_status, () => {});
+  }
+
+  function close(): void {
+    cancel();
+    on_close();
+  }
+
+  function run(call: Promise<SyncStatus>): void {
+    set_busy(true);
+    void call.then((answered) => (set_status(answered), on_status(answered)), (error: unknown) => set_step({ step: "failed", error: error_text(error) })).finally(() => set_busy(false));
+  }
+
+  const close_button = (text: string) => <button type="button" onClick={close}>{text}</button>;
+
+  if (step.step === "linked") {
+    return (
+      <Dialog title={step.name} subtitle={permissions ? "Linked. Choose what it may do on this device." : "Linked."} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>Done</button>}>
+        {permissions && <AccessSections name={step.name} device={step.device} options={permissions} data_name={data_name} {...(on_access_change ? { on_change: on_access_change } : {})} />}
+      </Dialog>
+    );
+  }
+
+  if (step.step === "failed") {
+    return (
+      <Dialog title="Link a device" on_close={on_close} buttons={<><button type="button" onClick={on_close}>Close</button><button type="button" className="accent" onClick={() => (set_problem(""), set_status(null), set_step({ step: "choose" }))}>Start again</button></>}>
+        <p className="tone-bad" role="alert">{step.error}</p>
+      </Dialog>
+    );
+  }
+
+  if (step.step === "follow") {
+    const { tracked } = step;
+    const link = tracked.kind === "link" ? (status?.links ?? []).find((each) => each.id === tracked.id) : undefined;
+    const name = tracked.name;
+    if (link?.code && (link.state === "comparing" || link.state === "accepted")) {
+      const comparing = link.state === "comparing";
+      const buttons = comparing
+        ? <><button type="button" disabled={busy} onClick={() => (cancel(), set_step({ step: "failed", error: "You said the codes don't match, so nothing was linked." }))}>They don't match</button><button type="button" className="accent solid" disabled={busy} onClick={() => run(device.accept_link(link.id))}>They match</button></>
+        : close_button("Cancel");
+      return (
+        <Dialog title={`Compare with ${name}`} subtitle={comparing ? `Check that ${name} shows the same emoji in the same order, then press They match on both.` : `Waiting for ${name} to accept too.`} on_close={close} buttons={buttons}>
+          <div style={{ display: "grid", justifyItems: "center", paddingBlock: "var(--space-4)" }}>
+            <LinkCodeShown code={link.code} />
+          </div>
+        </Dialog>
+      );
+    }
+    const waiting = tracked.kind === "invite"
+      ? `Waiting for ${name} to answer. It shows your invite under Sync; once it answers, both show a code to compare. The invite lasts 10 minutes.`
+      : link?.role === "new"
+        ? `Asking ${name}. Open Sync on ${name}, or on any device linked to it, and press Compare codes. The request lasts 10 minutes.`
+        : `Getting the code to compare with ${name}…`;
+    return (
+      <Dialog title="Link a device" on_close={close} buttons={close_button("Cancel")}>
+        <p className="setting-hint" role="status">{waiting}</p>
+      </Dialog>
+    );
   }
 
   const hint = on_phone

@@ -6,12 +6,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { base_permission_scopes, format_grant, read_grant, template_grants, template_of, type DevicePermissions, type PermissionScopes, type PermissionTemplate } from "../src/permissions.ts";
 import type { PeerStatus, SyncDeviceClient, SyncStatus } from "../src/sync_protocol.ts";
 import { access_choices, access_label, AccessDialog, allows_text, choice_description, scopes_shown, type DevicePermissionsClient } from "../src/web/react/device_permissions.tsx";
-import { Dialogs } from "../src/web/react/dialog.tsx";
+import { close_all_dialogs, Dialogs } from "../src/web/react/dialog.tsx";
 import { ContextMenus } from "../src/web/react/menus.tsx";
 import { SyncSettings } from "../src/web/react/sync_settings.tsx";
 import { Toasts } from "../src/web/react/toasts.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  close_all_dialogs();
+});
 
 const scopes: PermissionScopes = { ...base_permission_scopes, commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down" } } };
 
@@ -149,20 +152,27 @@ describe("the Access dialog", () => {
 });
 
 describe("linking", () => {
-  it("leaves the compare step as it was, and once the device joins says it may do everyday things, with Change opening its dialog", async () => {
-    const accepted: unknown[][] = [];
+  it("answers a request from another device in the link dialog: the codes, then what the device may do here, the default chosen", async () => {
     const code = { emoji: ["🐶", "🐱", "🦁", "🐎", "🦄", "🐷", "🐘"], numbers: [1234, 5678, 9012] };
-    let status: SyncStatus = { ...off, links: [{ id: "r1", role: "linked", name: "Pixel 8", state: "comparing", code, expires_at: "", error: "" }] };
+    const request = { id: "r1", role: "linked" as const, name: "Pixel 8", state: "waiting" as const, code: null, expires_at: "", error: "" };
+    let status: SyncStatus = { ...off, links: [request] };
+    const accepted: unknown[][] = [];
     const client = memory_client([entry_for(phone.device, "portable")]);
-    render(<><SyncSettings device={device_with(() => status, { accept_link: async (...args) => (accepted.push(args), (status = { ...off, peers: [phone] }), status) })} permissions={{ client, scopes }} /><Dialogs /><Toasts /></>);
+    const device = device_with(() => status, {
+      answer_link: async () => ((status = { ...off, links: [{ ...request, state: "comparing", code }] }), status),
+      accept_link: async (...args) => (accepted.push(args), (status = { ...off, peers: [phone] }), status),
+    });
+    render(<><SyncSettings device={device} permissions={{ client, scopes }} /><Dialogs /><Toasts /></>);
 
-    await screen.findByText("Compare with Pixel 8");
+    fireEvent.click(await screen.findByRole("button", { name: "Compare codes" }));
+    await screen.findByText("🐶 🐱 🦁 🐎 🦄 🐷 🐘");
     expect(screen.queryByRole("combobox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "They match" }));
     await waitFor(() => expect(accepted).toEqual([["r1"]]));
-    await screen.findByText("Pixel 8 linked. It may do everyday things here.");
-    expect(screen.getAllByText("Pixel 8 linked. It may do everyday things here.")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Change" }));
-    await waitFor(() => expect(screen.getAllByText("What this device may do on it")).toHaveLength(1));
+    await screen.findByText("Linked. Choose what it may do on this device.", {}, { timeout: 3000 });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Portable/ }) as HTMLInputElement).checked).toBe(true));
+    screen.getByText("What this device may do on it");
+    expect(screen.queryByText(/It may do everyday things here/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
   });
 });
