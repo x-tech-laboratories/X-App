@@ -5,7 +5,10 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { lookup } from "node:dns/promises";
+import { Agent, request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
+import { Readable } from "node:stream";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
 // ── Public addresses ─────────────────────────────────────────────────────────
 
@@ -78,7 +81,12 @@ export interface GuardOptions {
   ports_hint?: string;
   // Tests alone: addresses let through though not public, such as a fake server's on loopback.
   allow_address?: (address: string) => boolean;
+  // Tests alone: the authorities guarded_fetch checks a certificate against, the usual ones unless set.
+  ca?: string[];
 }
+
+// A host refused because it leads to an address that is not public, told apart from one that cannot be found.
+export class NotPublicAddress extends Error {}
 
 async function system_resolver(hostname: string): Promise<string[]> {
   return (await lookup(hostname, { all: true, verbatim: true })).map((found) => found.address);
@@ -123,7 +131,7 @@ export async function public_addresses(hostname: string, options: GuardOptions =
   }
   if (addresses.length === 0) throw new Error(`The host ${host} could not be found.`);
   const refused = addresses.find((address) => !is_public_address(address) && options.allow_address?.(address) !== true);
-  if (refused !== undefined) throw new Error(`${host} is not a public address (it leads to ${refused}), so it is not read: only pages on the public web are.`);
+  if (refused !== undefined) throw new NotPublicAddress(`${host} is not a public address (it leads to ${refused}), so it is not read: only pages on the public web are.`);
   return addresses;
 }
 
@@ -140,4 +148,51 @@ export function guarded_lookup(options: GuardOptions = {}): LookupFunction {
     );
   };
   return guarded as unknown as LookupFunction;
+}
+
+// ── Fetching ─────────────────────────────────────────────────────────────────
+
+const null_body_statuses = new Set([101, 204, 205, 304]);
+
+// The body as it arrives, unpacked from gzip, deflate or brotli as fetch would.
+function unpacked(answer: Readable, encoding: string | undefined): Readable {
+  const unpack = { gzip: createGunzip, "x-gzip": createGunzip, deflate: createInflate, br: createBrotliDecompress }[encoding?.trim().toLowerCase() ?? ""];
+  if (!unpack) return answer;
+  const body = unpack();
+  answer.on("error", (error) => body.destroy(error));
+  return answer.pipe(body);
+}
+
+// A fetch over https reaching only public addresses, checked as it connects; it answers a redirect without following it.
+export function guarded_fetch(options: GuardOptions = {}): typeof fetch {
+  const agent = new Agent({ keepAlive: true, lookup: guarded_lookup(options), ...(options.ca ? { ca: options.ca } : {}) });
+  return (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.protocol !== "https:") throw new TypeError(`Only https addresses are fetched, not ${url.href}.`);
+    if (isIP(url.hostname.replace(/^\[|\]$/g, ""))) await public_addresses(url.hostname, options);
+    const headers: Record<string, string[]> = {};
+    for (const [name, value] of init.headers instanceof Headers ? init.headers.entries() : Array.isArray(init.headers) ? init.headers : Object.entries(init.headers ?? {})) {
+      (headers[name.toLowerCase()] ??= []).push(String(value));
+    }
+    headers["accept-encoding"] ??= ["gzip, deflate, br"];
+    const body = init.body === undefined || init.body === null ? undefined : Buffer.from(init.body as Uint8Array);
+    return new Promise<Response>((resolve, reject) => {
+      const sent = request(url, { method: init.method ?? "GET", headers, agent, ...(init.signal ? { signal: init.signal } : {}) }, (answer) => {
+        const status = answer.statusCode ?? 0;
+        const answer_headers = new Headers();
+        for (let index = 0; index + 1 < answer.rawHeaders.length; index += 2) answer_headers.append(answer.rawHeaders[index]!, answer.rawHeaders[index + 1]!);
+        const bodiless = null_body_statuses.has(status) || init.method === "HEAD";
+        if (bodiless) answer.resume();
+        try {
+          const stream = bodiless ? null : (Readable.toWeb(unpacked(answer, answer.headers["content-encoding"])) as unknown as ReadableStream<Uint8Array>);
+          resolve(new Response(stream, { status, statusText: answer.statusMessage ?? "", headers: answer_headers }));
+        } catch (error) {
+          answer.destroy();
+          reject(error);
+        }
+      });
+      sent.once("error", reject);
+      sent.end(body);
+    });
+  }) as typeof fetch;
 }

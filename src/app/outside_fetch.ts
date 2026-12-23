@@ -5,7 +5,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { is_allowed_url, type HeaderList } from "../electron/fetch.ts";
+import { fetch_within_policy, is_allowed_url, is_refusal, type HeaderList } from "../electron/fetch.ts";
 
 // ── Sites ────────────────────────────────────────────────────────────────────
 
@@ -14,6 +14,8 @@ export interface OutsideSites {
   hosts: readonly string[];
   // Headers set on every request over whatever the page gave, such as { Origin: "https://www.example.com" }.
   headers?: Readonly<Record<string, string>>;
+  // Lets the server's route reach a listed host that leads to a loopback, private or link-local address, on purpose.
+  allow_private_addresses?: boolean;
 }
 
 // The page's headers with the sites' own set over them.
@@ -162,6 +164,8 @@ export interface NativeHttp {
     data?: string;
     dataType?: "file";
     responseType: "arraybuffer";
+    // Leaves a redirect unfollowed, answering with it.
+    disableRedirects?: boolean;
   }): Promise<{ status: number; headers: Record<string, string>; data: unknown }>;
 }
 
@@ -172,27 +176,32 @@ function native_body(body: Uint8Array<ArrayBuffer>, headers: HeaderList): { head
   return { headers: type ? headers : [...headers, ["content-type", "application/octet-stream"]], data: base64_of_bytes(body), dataType: "file" };
 }
 
-// A phone's fetch of the sites with Android's own HTTP, which no cross-origin rule stops; the answer comes whole.
-export function phone_outside_fetch(http: NativeHttp, sites: OutsideSites): Fetch {
-  return async (input, init) => {
-    const { request, headers: page_headers, body } = await read_request(input, init);
-    const url = request.url;
-    if (!is_allowed_url(url, { hosts: sites.hosts })) throw new TypeError(`Fetching ${url} is not allowed.`);
-    const { headers, ...sent } = body ? native_body(body, with_site_headers(page_headers, sites)) : { headers: with_site_headers(page_headers, sites) };
-    const answer = await http.request({
-      url,
-      method: request.method,
-      headers: Object.fromEntries(headers),
-      ...sent,
-      responseType: "arraybuffer",
-    });
+// One request with Android's HTTP, its redirects left for fetch_within_policy to check and follow.
+function native_send(http: NativeHttp): typeof fetch {
+  return (async (url: string, init: RequestInit) => {
+    const page_headers = init.headers as HeaderList;
+    const body = init.body as Uint8Array<ArrayBuffer> | undefined;
+    const { headers, ...sent } = body ? native_body(body, page_headers) : { headers: page_headers };
+    const answer = await http.request({ url, method: init.method ?? "GET", headers: Object.fromEntries(headers), ...sent, responseType: "arraybuffer", disableRedirects: true });
     const bytes =
-      NULL_BODY_STATUSES.has(answer.status) || request.method === "HEAD"
+      NULL_BODY_STATUSES.has(answer.status) || init.method === "HEAD"
         ? null
         : typeof answer.data === "string"
           ? bytes_of_base64(answer.data)
           : new TextEncoder().encode(JSON.stringify(answer.data ?? null));
     const answer_headers = Object.entries(answer.headers).filter(([name]) => !DROPPED_HEADERS.has(name.toLowerCase()));
     return new Response(bytes, { status: answer.status, headers: answer_headers });
+  }) as typeof fetch;
+}
+
+// A phone's fetch of the sites with Android's own HTTP, which no cross-origin rule stops; the answer comes whole.
+export function phone_outside_fetch(http: NativeHttp, sites: OutsideSites): Fetch {
+  return async (input, init) => {
+    const { request, headers, body } = await read_request(input, init);
+    const url = request.url;
+    if (!is_allowed_url(url, { hosts: sites.hosts })) throw new TypeError(`Fetching ${url} is not allowed.`);
+    const answer = await fetch_within_policy(native_send(http), { hosts: sites.hosts }, { url, method: request.method, headers: with_site_headers(headers, sites), ...(body ? { body } : {}) });
+    if (is_refusal(answer)) throw new TypeError(answer.refused);
+    return answer;
   };
 }

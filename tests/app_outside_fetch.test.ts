@@ -1,10 +1,15 @@
 // The page's requests to an app's outside sites: through the server's route for a browser, and with Android's HTTP on a phone.
 
+import { createServer as createHttpsServer } from "node:https";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
+
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { phone_outside_fetch, web_outside_fetch, with_site_headers, type NativeHttp } from "../src/app/outside_fetch.ts";
+import { phone_outside_fetch, web_outside_fetch, with_site_headers, type NativeHttp, type OutsideSites } from "../src/app/outside_fetch.ts";
 import { register_outside_route } from "../src/app/outside_route.ts";
+import type { GuardOptions } from "../src/server/address_guard.ts";
+import { make_web_ui_certificate } from "../src/web_ui_certificate.ts";
 
 const sites = { hosts: ["*.example.org"], headers: { Origin: "https://www.example.org" } };
 
@@ -24,7 +29,8 @@ describe("the server's outside route", () => {
   });
 
   // The route under /api on a listening server, and a browser's fetch posting to it.
-  async function serve(send: typeof fetch, failed?: (error: unknown) => void): Promise<ReturnType<typeof web_outside_fetch>> {
+  // Every listed name resolves to a public address unless a case says otherwise, so no test asks the network.
+  async function serve(send: typeof fetch | undefined, failed?: (error: unknown) => void, guard: GuardOptions = { resolve: async () => ["93.184.216.34"] }, served: OutsideSites = sites): Promise<ReturnType<typeof web_outside_fetch>> {
     server = Fastify();
     if (failed) {
       server.setErrorHandler((error, _request, reply) => {
@@ -32,7 +38,7 @@ describe("the server's outside route", () => {
         return reply.code(500).send();
       });
     }
-    await server.register(async (api) => register_outside_route(api, sites, send), { prefix: "/api" });
+    await server.register(async (api) => register_outside_route(api, served, send, guard), { prefix: "/api" });
     const address = await server.listen({ port: 0, host: "127.0.0.1" });
     return web_outside_fetch((path, init) => fetch(`${address}/${String(path)}`, init));
   }
@@ -144,11 +150,76 @@ describe("the server's outside route", () => {
     expect(send).toHaveBeenCalledTimes(21);
   });
 
+  it("refuses a listed name that leads to a loopback, private, link-local or metadata address, and never sends to it", async () => {
+    for (const address of ["127.0.0.1", "10.0.0.7", "169.254.169.254", "::1"]) {
+      const send = vi.fn(async () => new Response("inside"));
+      const outside_fetch = await serve(send, undefined, { resolve: async () => [address] });
+
+      await expect(outside_fetch("https://www.example.org/")).rejects.toThrow(new RegExp(`^www\\.example\\.org is not a public address \\(it leads to ${address.replaceAll(".", "\\.")}\\)`));
+      expect(send).not.toHaveBeenCalled();
+      await server!.close();
+    }
+  });
+
+  it("lets a private address through when the app allows it on purpose", async () => {
+    const send = vi.fn(async () => new Response("inside"));
+    const outside_fetch = await serve(send, undefined, { resolve: async () => ["10.0.0.7"] }, { ...sites, allow_private_addresses: true });
+
+    expect(await (await outside_fetch("https://nas.example.org/")).text()).toBe("inside");
+  });
+
+  it("checks the address of each redirect too", async () => {
+    const send = vi.fn(async () => new Response(null, { status: 302, headers: { location: "https://inside.example.org/" } }));
+    const outside_fetch = await serve(send, undefined, { resolve: async (host) => [host === "inside.example.org" ? "192.168.1.1" : "93.184.216.34"] });
+
+    await expect(outside_fetch("https://www.example.org/")).rejects.toThrow(/^inside\.example\.org is not a public address/);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("reaches a real site through its own guarded fetch, streaming the answer back", async () => {
+    const made = await make_web_ui_certificate("www.example.org", { dns: ["www.example.org"], ip: [] });
+    const site = createHttpsServer({ key: made.key, cert: made.cert }, (_request, response) => response.writeHead(200, { "content-type": "text/plain" }).end("from the site"));
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    const port = (site.address() as AddressInfo).port;
+    const outside_fetch = await serve(undefined, undefined, { resolve: async () => ["127.0.0.1"], allow_address: (address) => address === "127.0.0.1", ca: [made.cert] });
+
+    const response = await outside_fetch(`https://www.example.org:${port}/`);
+
+    expect([response.status, response.headers.get("content-type"), await response.text()]).toEqual([200, "text/plain", "from the site"]);
+    site.closeAllConnections();
+    site.close();
+  });
+
+  it("checks the address again as it connects, so a name that changes its answer is still refused", async () => {
+    const reached = vi.fn();
+    const inside = createTcpServer(reached);
+    await new Promise<void>((resolve) => inside.listen(0, "127.0.0.1", resolve));
+    const port = (inside.address() as AddressInfo).port;
+    let asked = 0;
+    // Public when the route asks, loopback when the connection does.
+    const outside_fetch = await serve(undefined, undefined, { resolve: async () => [asked++ === 0 ? "93.184.216.34" : "127.0.0.1"] });
+
+    await expect(outside_fetch(`https://www.example.org:${port}/`)).rejects.toThrow(/^www\.example\.org is not a public address \(it leads to 127\.0\.0\.1\)/);
+    expect(reached).not.toHaveBeenCalled();
+    inside.close();
+  });
+
+  it("keeps the site's request going while the browser waits for it", async () => {
+    const outside_fetch = await serve(async (_url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return new Response(init!.signal!.aborted ? "aborted" : "answered");
+    });
+
+    expect(await (await outside_fetch("https://www.example.org/slow")).text()).toBe("answered");
+  });
+
   it("ends the answer quietly when the browser leaves mid-answer", async () => {
     const failed = vi.fn();
     let reached = false;
+    let site_signal: AbortSignal | undefined;
     const outside_fetch = await serve(async (_url, init) => {
       const signal = init!.signal!;
+      site_signal = signal;
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new Uint8Array(64 * 1024));
@@ -166,6 +237,7 @@ describe("the server's outside route", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect(reached).toBe(true);
+    expect(site_signal!.aborted).toBe(true);
     expect(failed).not.toHaveBeenCalled();
   });
 
@@ -195,6 +267,7 @@ describe("phone_outside_fetch", () => {
       data: btoa(String.fromCharCode(9, 0, 200)),
       dataType: "file",
       responseType: "arraybuffer",
+      disableRedirects: true,
     });
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([0, 1, 255]));
     expect(response.headers.get("content-type")).toBe("application/x-protobuf");
@@ -231,6 +304,19 @@ describe("phone_outside_fetch", () => {
     const response = await outside_fetch("https://www.example.org/youtubei/v1/browse");
 
     expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it("asks Android not to follow redirects, follows one within the sites itself, and refuses one outside them", async () => {
+    const request = vi.fn<NativeHttp["request"]>(async ({ url }) =>
+      url === "https://www.example.org/go" ? { status: 302, headers: { Location: "https://cdn.example.org/v" }, data: "" }
+      : url === "https://www.example.org/out" ? { status: 307, headers: { Location: "https://192.168.1.1/" }, data: "" }
+      : { status: 200, headers: {} as Record<string, string>, data: btoa("there") });
+    const outside_fetch = phone_outside_fetch({ request }, sites);
+
+    expect(await (await outside_fetch("https://www.example.org/go")).text()).toBe("there");
+    expect(request.mock.calls.map(([options]) => [options.url, options.disableRedirects])).toEqual([["https://www.example.org/go", true], ["https://cdn.example.org/v", true]]);
+    await expect(outside_fetch("https://www.example.org/out")).rejects.toThrow("www.example.org redirected to https://192.168.1.1/, which is not allowed.");
+    expect(request).toHaveBeenCalledTimes(3);
   });
 
   it("refuses a site outside the app's", async () => {

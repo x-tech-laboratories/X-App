@@ -34,9 +34,22 @@ The page then calls `page().outside_fetch(url, init)` as it would `fetch`; it is
 Each host refuses a URL outside `hosts` (https only; `*.example.net` stands for every subdomain) and sets `headers`
 last, over the page's own, such as an `Origin` the site insists on that a page cannot set.
 
-The server follows a site's redirects itself, up to 20, and refuses one that leads outside `hosts` or to plain http, so
-no redirect takes it into its own network. A site that redirects to another host, such as a CDN, needs that host in
-`hosts` too.
+Every host follows a site's redirects itself, up to 20, and refuses one that leads outside `hosts` or to plain http
+(`fetch_within_policy` in `electron/fetch`; the phone asks Android's HTTP not to follow them). A site that redirects to
+another host, such as a CDN, needs that host in `hosts` too.
+
+The server also checks where each listed name leads: a host whose name resolves to a loopback, private, link-local or
+otherwise not public address, such as `169.254.169.254`, is refused with 403, on the first request and on every
+redirect, and checked again as the connection is made (`guarded_fetch` in `server/address_guard`), so a name that
+changes its answer still cannot take the server into its own network. An app whose page reaches a host on the server's
+own network on purpose says so:
+
+```ts
+outside: { hosts: ["nas.home.example"], allow_private_addresses: true },
+```
+
+The desktop app and the phone run on the user's own device, which may reach its own network, so they check only
+`hosts`.
 
 ## Addresses a user gives the server
 
