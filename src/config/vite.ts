@@ -14,6 +14,14 @@ export interface WebViteOptions {
   port: number;
 }
 
+// React in a chunk of its own, which changes far less often than the app and so stays cached across its releases.
+export const react_chunk = { name: "react", test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ };
+
+// semver's CommonJS files do nothing on load, so a page whose plugin host never runs leaves its 18 kB out.
+export function has_side_effects(id: string): boolean {
+  return !/[\\/]node_modules[\\/]semver[\\/]/.test(id);
+}
+
 // The page for a browser, with relative paths so a proxy can serve it under a folder; the dev page reaches the API
 // through the separately running server.
 export function web_vite_config({ port }: WebViteOptions): UserConfig {
@@ -22,7 +30,11 @@ export function web_vite_config({ port }: WebViteOptions): UserConfig {
     root: "src/web",
     base: "./",
     plugins: [react(), capacitor_stand_in()],
-    build: { outDir: "../../out/web", emptyOutDir: true },
+    build: {
+      outDir: "../../out/web",
+      emptyOutDir: true,
+      rolldownOptions: { output: { codeSplitting: { groups: [react_chunk] } }, treeshake: { moduleSideEffects: has_side_effects } },
+    },
     // With the slash, so the page's own src/web/api.ts is served by Vite rather than sent to the server.
     server: { proxy: { "/api/": server, "/login": server } },
   };
@@ -49,6 +61,6 @@ export function android_vite_config(): UserConfig {
     mode: "android",
     plugins: [react(), set_content_policy()],
     optimizeDeps: { exclude: ["@sqlite.org/sqlite-wasm"] },
-    build: { outDir: "../../out/android", emptyOutDir: true },
+    build: { outDir: "../../out/android", emptyOutDir: true, rolldownOptions: { treeshake: { moduleSideEffects: has_side_effects } } },
   };
 }
