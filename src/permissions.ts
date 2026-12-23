@@ -32,8 +32,7 @@ export function level_includes(held: PermissionLevel, wanted: PermissionLevel): 
 
 // ── Scopes ───────────────────────────────────────────────────────────────────
 
-// One named part of a domain an app declares; a sensitive one is reached only by a grant naming it, or by Manage.
-// wait, on a command scope, is how long a request waits for an offline device, such as "10m"; two minutes unless set.
+// A named part of a domain; wait, on a command scope, is how long a request waits for an offline device, such as "10m".
 export interface PermissionScope {
   sensitive?: boolean;
   label?: string;
@@ -43,8 +42,7 @@ export interface PermissionScope {
 // An app's scopes by domain and id, as define_app's permission_scopes takes them.
 export type PermissionScopes = { readonly [Domain in PermissionDomain]?: Readonly<Record<string, PermissionScope>> };
 
-// The scopes X-App declares for every app: the rows a device writes about itself and those addressed to it, and the
-// synced settings, which are sensitive.
+// X-App's own scopes: the rows about or addressed to a device itself, and the synced settings, which are sensitive.
 export const base_permission_scopes = {
   data: {
     own: { label: "Its own rows" },
@@ -66,8 +64,7 @@ export function is_sensitive_scope(scopes: PermissionScopes, domain: PermissionD
 
 // ── Grants ───────────────────────────────────────────────────────────────────
 
-// One entry of a list without its holder. until is an ISO time after which the grant is gone; confirm has this device
-// act only once someone at it accepts.
+// An entry without its holder; until is an ISO end time, and confirm waits for someone at this device to accept.
 export interface Grant {
   domain: PermissionDomain;
   level: PermissionLevel;
@@ -149,8 +146,7 @@ export function template_of(grants: readonly Grant[]): PermissionTemplate | null
 
 // ── The check ────────────────────────────────────────────────────────────────
 
-// A question put to a list: may this holder have this level in this domain, for this scope or for its ordinary part
-// when none is named, at this time.
+// May this holder have this level in this domain, for this scope or, with none named, its ordinary part, at this time.
 export interface PermissionAsk {
   holder: string;
   domain: PermissionDomain;
@@ -162,8 +158,7 @@ export interface PermissionAsk {
 // allowed, or allowed once someone at this device accepts (a grant with confirm), or refused.
 export type PermissionAnswer = "allowed" | "confirm" | "refused";
 
-// Whether a grant reaches the scope asked: a grant naming a scope reaches that scope only; one naming none reaches
-// the ordinary scopes and the ordinary part, and the sensitive scopes too when it is Manage.
+// A grant naming a scope reaches it alone; one naming none reaches the ordinary scopes, and sensitive ones as Manage.
 function reaches(grant: Grant, ask: PermissionAsk, scopes: PermissionScopes): boolean {
   if (grant.scope !== undefined) return grant.scope === ask.scope;
   if (ask.scope === undefined) return true;

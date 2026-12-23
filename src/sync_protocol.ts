@@ -523,8 +523,7 @@ export interface SyncDeviceMethods {
   start_linking: (address: string) => Promise<SyncStatus>;
   // On a member: takes up a waiting request, after which both screens show the same code.
   answer_link: (id: string) => SyncStatus;
-  // On either side, once the user saw the codes match; the device is linked once both sides accepted. The template is
-  // what this device gives the other one, Portable unless given; each side sets its own.
+  // Once the codes match, on each side, with the template it gives the other device (Portable unless given).
   accept_link: (id: string, template?: PermissionTemplate) => SyncStatus;
   cancel_link: (id: string) => SyncStatus;
   // Devices of this app on the local network that are not in the group, by name, to offer for linking.

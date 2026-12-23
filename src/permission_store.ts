@@ -13,8 +13,7 @@ import type { SyncedTable } from "./sync_engine.ts";
 export const permission_owner = "permissions";
 export const published_permissions_table = "published_permissions";
 
-// permission_holders and permission_grants are this device's list and never sync; permission_upgrade marks a
-// database whose already-linked devices have yet to be listed as Trusted, which the sync peer does once.
+// The holders and grants never sync; permission_upgrade marks devices linked earlier as still to be made Trusted.
 export const permission_migrations: readonly MigrationStep[] = [
   `CREATE TABLE permission_holders (
      holder TEXT PRIMARY KEY,
@@ -222,8 +221,7 @@ export function remove_holder_grant(database: SqlDatabase, holder: string, domai
 
 // ── Upgrade ──────────────────────────────────────────────────────────────────
 
-// Once, on a database made before lists existed: every device already linked gets Trusted, since until now every
-// peer could do everything. Devices this device lists already are left alone. Run by the sync peer as it starts.
+// Once, as the sync peer starts: devices linked before lists existed, which could do everything, get Trusted.
 export function adopt_linked_devices(database: SqlDatabase, devices: readonly string[]): void {
   if (!has_permission_tables(database)) return;
   const pending = database.prepare("SELECT adopt_linked FROM permission_upgrade WHERE id = 1").get() as { adopt_linked: number } | undefined;

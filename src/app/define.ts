@@ -213,9 +213,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   token_prefix?: string;
   // Narrower tokens the owner may make, by id, each reading plus its calls, such as { add: { label: "Add", calls: ["add_item"] } }.
   token_scopes?: Readonly<Record<string, TokenScope>>;
-  // The parts of each permission domain granted apart from the rest, by id, such as
-  // { commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } } }; X-App adds
-  // data.own and data.settings (sensitive) itself. See docs/permissions.md.
+  // Parts of each permission domain granted apart, such as { commands: { power: { sensitive: true, wait: "10m" } } }.
   permission_scopes?: PermissionScopes;
   // How many days of changes the history keeps until the user chooses; 365 unless set.
   history_days?: number;
