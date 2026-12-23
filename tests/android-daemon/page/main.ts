@@ -3,7 +3,9 @@
 import { App } from "@capacitor/app";
 
 import { prepare_phone_daemon } from "../../../src/app/web/phone_runtime_screen.tsx";
+import { web_api } from "../../../src/app/web/hosts.ts";
 import { phone_daemon_plugin } from "../../../src/phone_daemon.ts";
+import { test_app } from "../app/src/test_app.ts";
 
 const log = (step: string, value: unknown): void => console.warn(`XAPP_TEST ${step} ${JSON.stringify(value)}`);
 const root = document.getElementById("app")!;
@@ -20,6 +22,15 @@ async function run(): Promise<void> {
   const handshake = await phone_daemon_plugin.get_daemon({ wait_ms: 0 });
   const bare = await fetch(`http://127.0.0.1:${handshake.port}/health`, { cache: "no-store" }).then((reply) => reply.status, (error: unknown) => String(error));
   log("no_token", bare);
+  // The page's calls and event stream through web_api, as render_app wires them for a phone: "daemon" app.
+  const api = web_api(test_app, { base_url: `http://127.0.0.1:${handshake.port}`, token: handshake.token });
+  const changed = new Promise<unknown>((done) => api.on_change((change) => done(change)));
+  // The stream says hello before a change can reach it.
+  await new Promise((done) => setTimeout(done, 2000));
+  const calls = api.calls as unknown as { add_note: (title: string) => Promise<string>; list_notes: () => Promise<{ title: string }[]> };
+  await calls.add_note("from the page");
+  log("calls", { titles: (await calls.list_notes()).map((note) => note.title) });
+  log("event", await Promise.race([changed.then((change) => ({ changed: change ?? "all" })), new Promise((done) => setTimeout(() => done({ changed: "none in 15 s" }), 15_000))]));
   log("done", { pid: handshake.pid });
 }
 

@@ -93,20 +93,27 @@ interface PhoneStartOptions {
 }
 
 // Starts the daemon on its socket, then the front, whose port file tells the service the daemon is ready. When the
-// daemon stops, the process ends, since Node starts only once in a process and the service starts a new one.
+// daemon stops, the front closes so Node's loop ends and its start returns to the service, which records it and ends
+// the process, since Node starts only once in a process; anything still holding the loop open after a few seconds is
+// cut short with an exit.
 export async function run_phone_daemon(options: PhoneStartOptions): Promise<void> {
   const { app } = options;
   try {
     const given = start_options(options.argv, options.env);
     const paths = phone_daemon_paths(given.data_dir, app.id);
-    const daemon = await options.start(app, { ...paths, keep_running: true, on_stopped: () => process.exit(0), ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
+    let front: TokenFront | null = null;
+    const on_stopped = (): void => {
+      void front?.close();
+      setTimeout(() => process.exit(0), 5000).unref();
+    };
+    const daemon = await options.start(app, { ...paths, keep_running: true, on_stopped, ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
     if (!daemon) {
       console.error(`${app.id} daemon: another daemon already answers on ${paths.socket_path}`);
       process.exit(1);
     }
     const started = Date.now();
     const health = (): PhoneDaemonHealth => ({ app_id: given.app_id, pid: process.pid, versions: { ...process.versions }, sqlite: { version: process.versions.sqlite ?? "", file: paths.database_path }, uptime_ms: Date.now() - started });
-    const front = await start_token_front({ token: given.token, socket_path: paths.socket_path, health, ...(given.port_file ? { port_file: given.port_file } : {}) });
+    front = await start_token_front({ token: given.token, socket_path: paths.socket_path, health, ...(given.port_file ? { port_file: given.port_file } : {}) });
     console.log(`${app.id} daemon on 127.0.0.1:${front.port}, using ${paths.database_path}`);
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void daemon.shut_down());
   } catch (error) {

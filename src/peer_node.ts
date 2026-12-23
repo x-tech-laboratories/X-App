@@ -23,7 +23,6 @@ import { mdns } from "@libp2p/mdns";
 import { noise } from "@libp2p/noise";
 import { ping } from "@libp2p/ping";
 import { tcp } from "@libp2p/tcp";
-import { uPnPNAT } from "@libp2p/upnp-nat";
 import type { TransportCertificate } from "@libp2p/webrtc";
 import { yamux } from "@libp2p/yamux";
 import { createLibp2p } from "libp2p";
@@ -147,6 +146,9 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     ...(webrtc_direct ? [`/ip4/${host}/udp/${options.port}/webrtc-direct`] : []),
     ...(options.host === undefined ? [`/ip6/::/tcp/${options.port}`, ...(webrtc_direct ? [`/ip6/::/udp/${options.port}/webrtc-direct`] : [])] : []),
   ];
+  // A phone opens no port on a router: it moves between networks and is reached through a relay. Loaded only where it
+  // is used, as its SSDP library reads its own package.json, which a phone's daemon bundle does not carry.
+  const upnp = options.port !== null && options.open_router_port !== false && !is_phone_node() ? (await import("@libp2p/upnp-nat")).uPnPNAT() : null;
   // Loaded only when used, so a phone never loads the native addon.
   const webrtc = webrtc_direct ? [(await import("@libp2p/webrtc")).webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`) })] : [];
   const local_discovery = options.local_discovery !== false;
@@ -169,7 +171,7 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
       dcutr: dcutr(),
       // Relaying carries sync for a phone or a computer no one can reach, so it is not held to the default byte limit.
       relay: circuitRelayServer({ reservations: { applyDefaultLimit: false } }),
-      ...(options.port !== null && options.open_router_port !== false ? { upnp: uPnPNAT() } : {}),
+      ...(upnp ? { upnp } : {}),
     },
   });
   try {
