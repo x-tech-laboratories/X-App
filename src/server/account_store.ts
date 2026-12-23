@@ -53,6 +53,8 @@ export interface Token {
   last_used_epoch: number | null;
   // When it stops working, or null for never.
   expires_epoch: number | null;
+  // Its id in the list of what each holder may do, as server/token_access names it.
+  holder: string;
 }
 
 // A narrower kind of token the app offers beside full and read-only ones, such as one that may only add items: it reads
@@ -181,7 +183,9 @@ const schema = [`
     changed_epoch INTEGER NOT NULL,
     PRIMARY KEY (name, key)
   );
-`];
+`,
+// Each token's name in the app's list of what it may do, never reused; a token from before grants is marked old-.
+["ALTER TABLE account_tokens ADD COLUMN holder TEXT", "UPDATE account_tokens SET holder = 'old-' || lower(hex(randomblob(12))) WHERE holder IS NULL"]];
 
 type Row = Record<string, SqlValue>;
 
@@ -480,7 +484,7 @@ export class AccountStore {
 
   // A token that acts as the owner, shown once; only its digest is kept. A scoped token is read-only plus its scope's calls.
   // A program's unless `kind` says the device sign-in made it, which is always a full token.
-  create_token(fields: { name: unknown; read_only: unknown; scope?: unknown; days?: unknown; kind?: TokenKind }): { token: string; id: number; expires_epoch: number | null } {
+  create_token(fields: { name: unknown; read_only: unknown; scope?: unknown; days?: unknown; kind?: TokenKind }): { token: string; id: number; expires_epoch: number | null; holder: string } {
     const label = String(fields.name ?? "").trim();
     if (!label || label.length > 64) throw new AccountError("Give the token a name of up to 64 characters, such as what will use it.");
     const kind: TokenKind = fields.kind === "device" ? "device" : "program";
@@ -491,11 +495,12 @@ export class AccountStore {
     const now = now_seconds();
     const expires_epoch = days === null ? null : now + days * 86400;
     const token = `${this.token_prefix}_${randomBytes(32).toString("base64url")}`;
+    const holder = randomBytes(12).toString("hex");
     const id = this.run(
-      "INSERT INTO account_tokens (name, hash, owner, read_only, scope, kind, created_epoch, expires_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      label, digest(token), owner_name, scope !== null || fields.read_only !== false ? 1 : 0, scope, kind, now, expires_epoch,
+      "INSERT INTO account_tokens (name, hash, owner, read_only, scope, kind, created_epoch, expires_epoch, holder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      label, digest(token), owner_name, scope !== null || fields.read_only !== false ? 1 : 0, scope, kind, now, expires_epoch, holder,
     );
-    return { token, id, expires_epoch };
+    return { token, id, expires_epoch, holder: `token:${holder}` };
   }
 
   // How many days a new token lasts, or null for one that never ends.
@@ -522,10 +527,18 @@ export class AccountStore {
     return this.all("SELECT * FROM account_tokens WHERE owner = ? ORDER BY id", owner_name).map(token_of);
   }
 
-  // Revokes a token.
-  delete_token(id: number): void {
+  // One token by its id, or null.
+  token(id: number): Token | null {
+    const row = this.get("SELECT * FROM account_tokens WHERE id = ? AND owner = ?", id, owner_name);
+    return row ? token_of(row) : null;
+  }
+
+  // Revokes a token, answering its holder so what it was allowed goes too.
+  delete_token(id: number): string {
+    const found = this.token(id);
     const changed = this.run("DELETE FROM account_tokens WHERE id = ? AND owner = ?", id, owner_name);
-    if (changed === 0) throw new AccountError("No such token.", 404);
+    if (changed === 0 || found === null) throw new AccountError("No such token.", 404);
+    return found.holder;
   }
 
   // The token when it is valid, noting when it was last used.
@@ -635,6 +648,7 @@ function token_of(row: Row): Token {
     created_epoch: Number(row.created_epoch),
     last_used_epoch: row.last_used_epoch === null ? null : Number(row.last_used_epoch),
     expires_epoch: row.expires_epoch === null || row.expires_epoch === undefined ? null : Number(row.expires_epoch),
+    holder: `token:${String(row.holder ?? row.id)}`,
   };
 }
 

@@ -17,7 +17,9 @@ import fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerO
 import { openapi_document, positional_args, route_openapi_document, type MethodSpec } from "../api_spec.ts";
 import { keep_backing_up, type BackupMethods } from "../backups.ts";
 import { backup_method_names } from "../backups.ts";
-import { calls_under, register_accounts, type ProxySignIn } from "../server/account_sign_in.ts";
+import { calls_under, default_token_need, register_accounts, type ProxySignIn, type TokenNeed } from "../server/account_sign_in.ts";
+import { create_token_access } from "../server/token_access.ts";
+import type { Grant } from "../permissions.ts";
 import { read_declared_tokens, type DeclaredToken } from "../server/declared_tokens.ts";
 import { OidcClient, oidc_from_environment } from "../server/oidc.ts";
 import { caller_of, use_caller_scope } from "../caller.ts";
@@ -289,6 +291,20 @@ export const user_only_backup_calls: ReadonlySet<string> = new Set(["restore_bac
 // The device calls only the user at the page may make, as the permission writes are: asking another device and reading the answer.
 export const page_only_sync_calls: ReadonlySet<string> = new Set(["ask_device", "get_request"]);
 
+// What a token needs for a backup call: reading the list is View, making one Use, and the rest, kept to the page, Manage.
+export function backup_grants(method: string): Grant[] {
+  const level = method === "list_backups" || method === "get_backup_schedule" ? "view" : method === "create_backup" ? "use" : "manage";
+  return [{ domain: "data", level }];
+}
+
+// What a token needs for a call on this device's sync and its listening: View of the device list to read, Manage to change it.
+export function device_grants(method: string, is_read_only: (method: string) => boolean): Grant[] {
+  return [{ domain: "devices", level: is_read_only(method) ? "view" : "manage" }];
+}
+
+// Paths a token reaches with nothing more than signing in: what the page needs to start, and MCP, which checks each tool.
+const token_open_paths = new Set(["/api/theme", "/api/openapi.json", "/api/host/get_host_abilities", "/api/auth/info", "/api/mcp"]);
+
 export async function build_server(app: App, options: ServerOptions): Promise<FastifyInstance> {
   // A reverse proxy on this machine passes on the visitor's address and whether they came over https.
   const server = fastify({ forceCloseConnections: true, trustProxy: ["127.0.0.1", "::1"], ...(options.https ? { https: options.https } : {}) } as FastifyServerOptions);
@@ -313,6 +329,24 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
   // Whoever is signed in is the owner, or a program of theirs, which read-only and scoped tokens keep to less.
   const is_admin = (request: FastifyRequest): boolean => request.viewer !== null && request.viewer !== undefined;
   const reach: HostReach = { kind, from_network: true, is_admin };
+  // Each token is a holder in this device's own list; one made before grants is adopted with what it could do then.
+  const token_access = create_token_access({ database: options.database, scopes: app.permission_scopes, token_scope_grants: app.token_scope_grants });
+  for (const token of options.accounts.tokens()) token_access.grants_of(token);
+  const call_under = (path: string, prefix: string): string | null => {
+    const method = path.startsWith(prefix) ? path.slice(prefix.length) : "";
+    return /^[\w-]+$/.test(method) ? method : null;
+  };
+  // What a request needs of a token: a call what its table says, the device's own calls Devices, and the rest by its verb.
+  const token_needs = (request: FastifyRequest, path: string): TokenNeed | null => {
+    if (token_open_paths.has(path)) return null;
+    const call = [call_under(path, "/api/call/"), ...table_paths.map((table_path) => call_under(path, table_path))].find((each) => each !== null);
+    if (call) return { needs: app.grants_of_call(call), asked: call };
+    const device_call = call_under(path, "/api/sync/") ?? call_under(path, "/api/peer_listening/");
+    if (device_call) return { needs: device_grants(device_call, app.is_read_only), asked: device_call };
+    const backup_call = call_under(path, "/api/backups/");
+    if (backup_call) return { needs: backup_grants(backup_call), asked: backup_call };
+    return default_token_need(request, path);
+  };
   await register_accounts(server, {
     accounts: options.accounts,
     cookie_name: `${app.id.replaceAll("-", "_")}_session`,
@@ -341,6 +375,8 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
     // Every page's dashboards are kept for the owner beside the app's own preferences.
     prefs: { ...app.account_prefs, keys: { dashboards: clean_page_dashboards, ...app.account_prefs?.keys } },
     page_only: app.page_only,
+    token_access,
+    token_needs,
   });
 
   const { changes, database } = options;
@@ -375,6 +411,12 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
         is_read_only: (method) => method === "list_backups" || method === "get_backup_schedule" || app.is_read_only(method),
         page_only: app.mcp.page_only,
         listing: app.mcp.listing,
+        // A token runs a tool only with the grants the call needs, as it would post it.
+        refusal: (method, request) => {
+          const viewer = request.viewer;
+          if (viewer?.holder === undefined) return null;
+          return token_access.refusal(viewer.holder, viewer.grants ?? [], Object.hasOwn(backup_tools, method) ? backup_grants(method) : app.grants_of_call(method), method);
+        },
         call: async (method, args, request) => {
           if (!Object.hasOwn(backup_tools, method)) return tools.call(method, args, request);
           if (!is_admin(request)) throw new Error(`${method} needs a token.`);

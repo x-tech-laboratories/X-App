@@ -3,12 +3,13 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { useEffect, useState, type ReactNode } from "react";
-import type { AccountSession, AccountsClient, AccountToken, AccountTokenScope, Me } from "../accounts.ts";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { AccountSession, AccountsClient, AccountToken, AccountTokenAccess, AccountTokenAccessChange, AccountTokenScope, Me } from "../accounts.ts";
+import { base_permission_scopes, format_grant, read_grant, template_grants, template_of, type DevicePermissions, type PermissionScopes } from "../../permissions.ts";
+import { access_label, AccessSections, type DevicePermissionsClient, type DevicePermissionsOptions } from "./device_permissions.tsx";
 import { ApiError } from "../api.ts";
 import { age, stamp } from "../format.ts";
 import { Chip } from "./badges.tsx";
-import { Select } from "./controls.tsx";
 import { confirm_dialog, Dialog, open_dialog } from "./dialog.tsx";
 import { Facts, FormRow, PageHeading, Section } from "./layout.tsx";
 import { Empty, Loaded, use_resource } from "./states.tsx";
@@ -23,9 +24,19 @@ interface AccountViewProps {
   client: AccountsClient;
   // Runs after a change the rest of the page shows, such as turning the second factor on.
   on_change?: () => void;
+  // The app's permission scopes, which a token's Custom access lists; X-App's own unless set.
+  scopes?: PermissionScopes;
+  // The data in plain words, such as "notes", for the access choices' sentences; "data" unless set.
+  data_name?: string;
 }
 
-export function AccountView({ client, on_change }: AccountViewProps) {
+// What the token dialogs need beside the client.
+interface TokenSetting {
+  scopes: PermissionScopes;
+  data_name: string;
+}
+
+export function AccountView({ client, on_change, scopes = base_permission_scopes, data_name = "data" }: AccountViewProps) {
   const me = use_resource(client.me, [client]);
   const refresh = () => {
     void me.reload(true);
@@ -35,13 +46,13 @@ export function AccountView({ client, on_change }: AccountViewProps) {
     <div className="page">
       <PageHeading title="Your account" />
       <div className="stack">
-        <Loaded resource={me} lines={4}>{(who) => <AccountPanels client={client} who={who} refresh={refresh} />}</Loaded>
+        <Loaded resource={me} lines={4}>{(who) => <AccountPanels client={client} who={who} refresh={refresh} setting={{ scopes, data_name }} />}</Loaded>
       </div>
     </div>
   );
 }
 
-function AccountPanels({ client, who, refresh }: { client: AccountsClient; who: Me; refresh: () => void }) {
+function AccountPanels({ client, who, refresh, setting }: { client: AccountsClient; who: Me; refresh: () => void; setting: TokenSetting }) {
   return <>
     <Section title="You">
       <Facts rows={[
@@ -56,7 +67,7 @@ function AccountPanels({ client, who, refresh }: { client: AccountsClient; who: 
     {who.second_factor_needed && <p className="tone-bad" role="alert">This app needs a second factor. Until you set one up below, you can only look around.</p>}
     <Section title="Second factor"><TotpPanel key={String(who.totp_enabled)} client={client} enabled={who.totp_enabled} refresh={refresh} /></Section>
     <Section title="Where you are signed in"><SessionsPanel client={client} /></Section>
-    <Section title="Tokens"><OwnTokensPanel client={client} longest_days={who.longest_token_days ?? null} /></Section>
+    <Section title="Tokens"><OwnTokensPanel client={client} longest_days={who.longest_token_days ?? null} setting={setting} /></Section>
   </>;
 }
 
@@ -204,22 +215,23 @@ function use_token_scopes(client: AccountsClient): AccountTokenScope[] {
   return scopes;
 }
 
-function OwnTokensPanel({ client, longest_days }: { client: AccountsClient; longest_days: number | null }) {
+function OwnTokensPanel({ client, longest_days, setting }: { client: AccountsClient; longest_days: number | null; setting: TokenSetting }) {
   const tokens = use_resource(client.own_tokens, [client]);
   const scopes = use_token_scopes(client);
   const refresh = () => void tokens.reload(true);
   return (
     <div className="stack">
       <p className="muted small">A token acts for you in a device or script, sent as Authorization: Bearer &lt;token&gt;. Phones and desktop apps get one when they sign in.</p>
-      <div><button onClick={() => token_dialog(client, refresh, longest_days)}>Create token</button></div>
-      <Loaded resource={tokens} lines={2}>{(rows) => <TokensTable tokens={rows} scopes={scopes} revoke={(token) => client.delete_own_token(token.id)} refresh={refresh} />}</Loaded>
+      <div><button onClick={() => token_dialog(client, refresh, longest_days, setting)}>Create token</button></div>
+      <Loaded resource={tokens} lines={2}>{(rows) => <TokensTable tokens={rows} scopes={scopes} revoke={(token) => client.delete_own_token(token.id)} refresh={refresh} client={client} setting={setting} />}</Loaded>
     </div>
   );
 }
 
-// What a token may do, as its chip says: its scope's name, read only, device for a device's, or nothing for a program's full token.
+// What a token's chip says: device for a device's; from an older server without grants, its scope's name or read only.
 function token_chip(token: AccountToken, scopes: AccountTokenScope[]): string | null {
   if (token.kind === "device") return "device";
+  if (token.access) return null;
   if (token.scope) return scopes.find((scope) => scope.id === token.scope)?.label ?? token.scope;
   return token.read_only ? "read only" : null;
 }
@@ -229,18 +241,23 @@ interface TokensTableProps {
   scopes: AccountTokenScope[];
   revoke: (token: AccountToken) => Promise<void>;
   refresh: () => void;
+  client: AccountsClient;
+  setting: TokenSetting;
 }
 
-function TokensTable({ tokens, scopes, revoke, refresh }: TokensTableProps) {
+function TokensTable({ tokens, scopes, revoke, refresh, client, setting }: TokensTableProps) {
   if (tokens.length === 0) return <Empty title="No tokens." />;
+  const with_access = tokens.some((token) => token.access !== undefined);
   return (
     <DataTable<AccountToken> rows={tokens} row_key={(token) => token.id} caption="Tokens" columns={[
-      { label: "Name", cell: (token) => <>{token.name}{token_chip(token, scopes) !== null && <> <Chip>{token_chip(token, scopes)}</Chip></>}</> },
+      { label: "Name", cell: (token) => <span>{token.name}{token_chip(token, scopes) !== null && <> <Chip>{token_chip(token, scopes)}</Chip></>}</span> },
+      ...(with_access ? [{ label: "May", cell: (token: AccountToken) => (token.access ? access_label({ listed: true, template: token.access.template }) : "") }] : []),
       { label: "Created", cell: (token) => <span title={stamp(token.created_epoch)}>{age(token.created_epoch)}</span> },
       { label: "Last used", cell: (token) => token.last_used_epoch ? <Age epoch={token.last_used_epoch} /> : <span className="muted">never</span> },
       { label: "Expires", cell: (token) => token.expires_epoch ? <span title={stamp(token.expires_epoch)}>{token_expiry(token.expires_epoch)}</span> : <span className="muted">never</span> },
       {
-        id: "actions", label: "", class: "actions-cell", cell: (token) => (
+        id: "actions", label: "", class: "actions-cell", cell: (token) => (<div style={{ display: "inline-flex", gap: "var(--space-3)" }}>
+          {token.access && <button onClick={() => token_access_dialog(client, token, token.access!, refresh, setting)}>{access_text}</button>}
           <button className="danger" onClick={() => confirm_dialog({
             title: `Revoke ${token.name}?`,
             message: "Whatever uses it is refused from now on, and a device using it has to sign in again.",
@@ -251,7 +268,7 @@ function TokensTable({ tokens, scopes, revoke, refresh }: TokensTableProps) {
               refresh();
             },
           })}>Revoke</button>
-        ),
+        </div>),
       },
     ]} />
   );
@@ -262,29 +279,94 @@ function token_expiry(epoch: number): string {
   return epoch * 1000 <= Date.now() ? "expired" : new Date(epoch * 1000).toLocaleDateString();
 }
 
-function token_dialog(client: AccountsClient, refresh: () => void, longest_days: number | null = null): void {
-  open_dialog((close) => <TokenDialog client={client} refresh={refresh} close={close} longest_days={longest_days} />);
+// ── A token's access ─────────────────────────────────────────────────────────
+
+const access_text = "Access";
+const done_text = "Done";
+
+// The key the Access sections know a token by, which no device id takes.
+const token_key = "token";
+
+// A token's access in the shape a device's entry has, so the device dialog's sections show it.
+function token_entry(access: AccountTokenAccess): DevicePermissions {
+  return { device: token_key, listed: true, template: access.template, grants: access.grants, allows_this_device: null, followed: false, set_by: [] };
 }
 
-// What the token form offers when the app has scopes: reading only, each scope, or everything.
-const read_choice = ":read";
-const full_choice = ":full";
+const not_for_tokens = async (): Promise<DevicePermissions> => {
+  throw new Error("A token is revoked rather than unlisted, and follows nothing.");
+};
 
-function TokenDialog({ client, refresh, close, longest_days }: { client: AccountsClient; refresh: () => void; close: () => void; longest_days: number | null }) {
-  const scopes = use_token_scopes(client);
+// The Access sections' calls for a token, each change made by apply and the access it answers shown.
+function token_client(start: AccountTokenAccess, apply: (change: AccountTokenAccessChange, current: AccountTokenAccess) => Promise<AccountTokenAccess>): DevicePermissionsClient {
+  let current = start;
+  const save = async (change: AccountTokenAccessChange) => token_entry((current = await apply(change, current)));
+  return {
+    list_device_permissions: async () => [token_entry(current)],
+    set_device_template: (_token, template) => save({ template }),
+    set_device_grant: (_token, grant) => save({ grant }),
+    remove_device_grant: (_token, grant) => save({ remove: grant }),
+    unlist_device: not_for_tokens,
+    follow_device: not_for_tokens,
+    unfollow_device: not_for_tokens,
+  };
+}
+
+// A change worked out here, for a token not made yet, as the server would make it.
+function changed_access(current: AccountTokenAccess, change: AccountTokenAccessChange): AccountTokenAccess {
+  const key = (grant: { domain: string; scope?: string }) => `${grant.domain}.${grant.scope ?? ""}`;
+  const now = current.grants.map(({ grant: _written, ...grant }) => grant);
+  const next = "template" in change
+    ? template_grants(change.template)
+    : "grants" in change
+      ? change.grants.map(read_grant)
+      : "grant" in change
+        ? [...now.filter((grant) => key(grant) !== key(read_grant(change.grant))), read_grant(change.grant)]
+        : now.filter((grant) => key(grant) !== key(read_grant(change.remove.includes(":") ? change.remove : `${change.remove}:none`)));
+  return { template: template_of(next), grants: next.map((grant) => ({ grant: format_grant(grant), ...grant })) };
+}
+
+// A new token's access, View only until chosen otherwise.
+export const new_token_access: AccountTokenAccess = changed_access({ template: null, grants: [] }, { template: "view_only" });
+
+// One token's access in its own dialog, opened from its row and saved at once.
+function token_access_dialog(client: AccountsClient, token: AccountToken, access: AccountTokenAccess, refresh: () => void, setting: TokenSetting): void {
+  const options: DevicePermissionsOptions = { client: token_client(access, (change) => client.set_token_access(token.id, change)), scopes: setting.scopes };
+  open_dialog((close) => {
+    const done = () => {
+      close();
+      refresh();
+    };
+    return (
+      <Dialog title={token.name} on_close={done} buttons={<button type="button" className="accent" onClick={done}>{done_text}</button>}>
+        <AccessSections name={token.name} device={token_key} options={options} data_name={setting.data_name} holder_kind="token" />
+      </Dialog>
+    );
+  });
+}
+
+function token_dialog(client: AccountsClient, refresh: () => void, longest_days: number | null, setting: TokenSetting): void {
+  open_dialog((close) => <TokenDialog client={client} refresh={refresh} close={close} longest_days={longest_days} setting={setting} />);
+}
+
+function TokenDialog({ client, refresh, close, longest_days, setting }: { client: AccountsClient; refresh: () => void; close: () => void; longest_days: number | null; setting: TokenSetting }) {
   const [name, set_name] = useState("");
   const [days_text, set_days_text] = useState("");
-  const [read_only, set_read_only] = useState(true);
-  const [choice, set_choice] = useState(read_choice);
   const [message, set_message] = useState("");
-  const chosen_scope = scopes.find((scope) => scope.id === choice) ?? null;
+  // The choice is kept here until the token is made with it.
+  const [access, set_access] = useState(new_token_access);
+  const options = useMemo<DevicePermissionsOptions>(() => ({
+    client: token_client(new_token_access, async (change, current) => {
+      const next = changed_access(current, change);
+      set_access(next);
+      return next;
+    }),
+    scopes: setting.scopes,
+  }), [setting.scopes]);
 
   async function create(): Promise<void> {
     try {
       const days = days_text.trim() === "" ? null : Number(days_text);
-      const { token } = scopes.length === 0
-        ? await client.create_token(name, read_only, null, days)
-        : await client.create_token(name, choice !== full_choice, chosen_scope?.id ?? null, days);
+      const { token } = await client.make_token(name, access.template ? { template: access.template } : { grants: access.grants.map((grant) => grant.grant) }, days);
       close();
       refresh();
       show_once("Your new token", "Copy it now: the server keeps only a fingerprint of it and cannot show it again.", [token]);
@@ -302,20 +384,12 @@ function TokenDialog({ client, refresh, close, longest_days }: { client: Account
         <FormRow label="Name" id="token-name">
           <input id="token-name" type="text" placeholder="such as what will use it" autoFocus value={name} onChange={(event) => set_name(event.currentTarget.value)} />
         </FormRow>
-        {scopes.length === 0 ? (
-          <label className="check">
-            <input type="checkbox" checked={read_only} onChange={(event) => set_read_only(event.currentTarget.checked)} /> Read only
-          </label>
-        ) : (
-          <FormRow label="May" id="token-scope" hint={chosen_scope ? chosen_scope.hint || `Read, and ${chosen_scope.calls.join(", ")}.` : choice === full_choice ? "Everything you can do, except manage your account." : "Read, and change nothing."}>
-            <Select<string> id="token-scope" label="May" bare options={[[read_choice, "Only read"], ...scopes.map((scope): [string, string] => [scope.id, scope.label]), [full_choice, "Everything"]]} value={choice} on_change={set_choice} />
-          </FormRow>
-        )}
         <FormRow label="Lasts" id="token-days" hint={longest_days === null ? "Days until it stops working; empty for never." : `Days until it stops working, at most ${longest_days}; empty for ${longest_days}.`}>
           <input id="token-days" type="number" min={1} max={longest_days ?? undefined} step={1} value={days_text} onChange={(event) => set_days_text(event.currentTarget.value)} />
         </FormRow>
         <p className="tone-bad small" role="alert">{message}</p>
       </div>
+      <AccessSections name={name || "the new token"} device={token_key} options={options} data_name={setting.data_name} holder_kind="token" />
     </Dialog>
   );
 }

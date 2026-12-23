@@ -129,19 +129,48 @@ An install has one owner. The page draws the sign-in form and Your account by it
   believed only from `trusted_proxies`.
 - **Devices**: a desktop or phone app asks to be signed in and shows a code; the owner approves it on the server's page
   in a browser, and the device collects a token of its own.
-- **Programs**: tokens made on Your account, read-only unless the owner unticks that, sent as
-  `Authorization: Bearer <token>`. `token_days` caps how long one lasts; `define_app`'s `token_prefix` sets how they
-  start (`xt` unless set).
-  `define_app`'s `token_scopes`, such as `{ add_items: { label: "Add items", calls: ["add_item"] } }`, lets the owner
-  make a narrower token instead: it reads, and makes only the calls its scope names. A scope naming a call the app
-  does not have stops `define_app` with a message saying which.
+- **Programs**: tokens made on Your account, sent as `Authorization: Bearer <token>`. `token_days` caps how long one
+  lasts; `define_app`'s `token_prefix` sets how they start (`xt` unless set).
+
+### What a token may do
+
+A token takes the same grants as a device (see [Permissions](../permissions.md)): it is a holder in the list of the
+daemon or server it was made on, which checks it there and never syncs or publishes it. Your account lists each token
+with its access word (View only, Execute only, Standard, Full access or Custom), and its Access button opens the
+choice a device's Access dialog offers. A new token is View only unless the owner chooses otherwise; a device's sign-in
+token has Full access.
+
+Every API and MCP call is checked against the calling token's grants, refused with 403 and a plain reason, which the
+server also keeps (the newest twenty, `read_token_refusals`). No app marks its calls for this:
+
+- a call that only reads needs Data at View, any other Data at Use, in the scope of the tables its feature keeps
+  (every scope they are in, every scope a `row_scope` column can give included), or the ordinary part when it keeps
+  none, and Data at Manage when a table's scopes cannot be known; the synced settings are the sensitive scope
+  `settings`, and a host table's calls are the ordinary part;
+- exporting a catalogue reads every scope the catalogues' tables are in, and importing one is Data at Manage;
+- the device's own calls (`/api/sync/…`, `/api/peer_listening/…`, the permission list) are Devices, View to read and
+  Manage to change; listing backups is Data at View and making one Data at Use;
+- any other route needs Data at View for GET and Data at Use for anything else;
+- a call's spec may name its own grant, such as `grant: "data:manage"` or `["data.diary:use", "devices:view"]`, which
+  `define_app` refuses at start when it names a scope no one declared.
+
+The calls only the owner at the page may make stay refused to every token, Full access included.
+
+Tokens made before grants keep working: each is adopted once, when the server starts or the token is first used, with
+what it could do then. A full token takes Full access; a read-only token View in every part of Data, the sensitive
+scopes included, and the device list; a token kept to one of `define_app`'s `token_scopes` also the grants its calls
+need. `token_scopes` is deprecated: it is still read, and a page or script may still make a token with `scope`, but
+the account page offers the access choices instead. The upgrade marks the tokens it adopts; a later token whose grants
+are gone, as after restoring a backup of the database, comes back with Full access only if it was made with it and
+otherwise View only, to be set again on Your account.
 
 Sign-in attempts are limited per address and for the owner, and every refusal is `{ error }`, which the form shows as
 it is. Sign-in itself is `server/account_sign_in` on `server/account_store`.
 
 ### Tokens from the config
 
-A script's token can live in the config, so a NixOS config declares it. The app names the key and the scopes:
+A script's token can live in the config, so a NixOS config declares it. The app names the key and the scopes it
+still takes in the old form:
 
 ```ts
 export const app = define_app({
@@ -151,8 +180,15 @@ export const app = define_app({
 ```
 
 ```json
-{ "tokens": [{ "name": "dashboard", "scope": "reader", "token_hash": "sha256:<64 hex digits>" }] }
+{ "tokens": [
+  { "name": "dashboard", "grants": ["data:view", "devices:view"], "token_hash": "sha256:<64 hex digits>" },
+  { "name": "older", "scope": "reader", "token_hash": "sha256:<64 hex digits>" }
+] }
 ```
+
+An entry's `grants` say what it may do, written `domain:level` or `domain.scope:level`; an entry with a wrong one is
+skipped and said in the log. An entry without grants is read in the old form: a `signs_in` scope that is not
+`read_only` has Full access, and a `read_only` one reads as an adopted read-only token does.
 
 Each entry gives `token_hash`, `token_file` or `token` (plain text, which is warned about); only the digest is kept,
 and a token shorter than 16 characters is refused. A scope with `signs_in: false` is not a sign-in at all: only the

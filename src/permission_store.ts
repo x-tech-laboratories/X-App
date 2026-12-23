@@ -52,6 +52,14 @@ export const permission_migrations: readonly MigrationStep[] = [
    );
    ALTER TABLE permission_holders ADD COLUMN set_by TEXT;
    ALTER TABLE published_permissions ADD COLUMN follows TEXT NOT NULL DEFAULT '[]';`,
+  // The newest refusals of a token's calls, kept as sync keeps the changes it refused.
+  `CREATE TABLE permission_refusals (
+     id INTEGER PRIMARY KEY,
+     at TEXT NOT NULL,
+     holder TEXT NOT NULL,
+     asked TEXT NOT NULL,
+     reason TEXT NOT NULL
+   );`,
 ];
 
 // Only the published row syncs, to a peer allowed Devices at View.
@@ -228,7 +236,8 @@ function forget_ended(database: SqlDatabase, at: number): void {
 export function publish_permissions(database: SqlDatabase, at: number = Date.now()): void {
   const me = this_device(database);
   if (!me) return;
-  const listed = read_holders(database, at);
+  // A token's grants are this device's alone and never published.
+  const listed = read_holders(database, at).filter((holder) => holder.kind === "device");
   const holders = JSON.stringify(listed);
   const follows = JSON.stringify(followed_devices(database));
   const current = database.prepare(`SELECT holders, follows FROM ${published_permissions_table} WHERE device = ?`).get(me) as { holders: string; follows: string } | undefined;
@@ -290,6 +299,41 @@ export function remove_holder_grant(database: SqlDatabase, holder: string, domai
     if (database.prepare("SELECT 1 FROM permission_holders WHERE holder = ?").get(holder) !== undefined) mark_holder(database, holder, template_of(read_holder(database, holder)?.grants ?? []));
     publish_permissions(database);
   });
+}
+
+// ── Tokens ───────────────────────────────────────────────────────────────────
+
+// Gives a token exactly these grants, replacing what it had; grants of a token never change what is published.
+export function set_token_grants(database: SqlDatabase, holder: string, grants: readonly Grant[]): void {
+  in_transaction(database, () => {
+    ensure_holder(database, holder, "token");
+    database.prepare("DELETE FROM permission_grants WHERE holder = ?").run(holder);
+    for (const grant of grants) if (grant.level !== "none") write_grant(database, holder, grant);
+    mark_holder(database, holder, template_of(grants));
+  });
+}
+
+// Whether the list names the holder at all, as a token adopted or given grants is.
+export function is_listed(database: SqlDatabase, holder: string): boolean {
+  return database.prepare("SELECT 1 FROM permission_holders WHERE holder = ?").get(holder) !== undefined;
+}
+
+// A token's refused call, the newest twenty kept.
+export function record_token_refusal(database: SqlDatabase, holder: string, asked: string, reason: string): void {
+  database.prepare("INSERT INTO permission_refusals (at, holder, asked, reason) VALUES (?, ?, ?, ?)").run(new Date().toISOString(), holder, asked, reason);
+  database.exec("DELETE FROM permission_refusals WHERE id <= (SELECT max(id) - 20 FROM permission_refusals)");
+}
+
+export interface TokenRefusal {
+  at: string;
+  holder: string;
+  asked: string;
+  reason: string;
+}
+
+// The refused calls of tokens, newest first.
+export function read_token_refusals(database: SqlDatabase): TokenRefusal[] {
+  return (database.prepare("SELECT at, holder, asked, reason FROM permission_refusals ORDER BY id DESC").all() as unknown as TokenRefusal[]).map((row) => ({ ...row }));
 }
 
 // ── Devices joining and leaving ─────────────────────────────────────────────
