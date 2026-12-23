@@ -201,26 +201,69 @@ function read_trusted(file: string): TrustedCertificate[] {
 
 // Node's https trusts only its own list, so the system's authorities and the trusted certificates are added to it.
 // Reading and parsing the system's authorities takes about half a second on a phone, and most launches make no TLS
-// connection at all, so they are handed to Node just before its first one: tls.connect stands in once, then puts
-// itself back. Node's https and fetch both connect through it. After that first connection, changes apply at once.
+// connection at all, so tls.connect, which Node's https and fetch both use, hands them over just before the first one.
 let node_trust: string[] = [];
+
+// A trusted certificate holds only for its own host and only as itself, never as an authority signing others.
+interface NodePin {
+  host: string;
+  fingerprint: string;
+}
+
+let node_pins: NodePin[] = [];
 let node_connected = false;
-let waiting_for_connection = false;
+let connect_wrapped = false;
 
 function use_in_node(list: TrustedCertificate[]): void {
   node_trust = list.map((entry) => entry.pem);
-  if (node_connected) return apply_node_trust();
-  if (waiting_for_connection) return;
-  waiting_for_connection = true;
+  node_pins = list.flatMap((entry) => {
+    try {
+      return [{ host: entry.host.toLowerCase(), fingerprint: fingerprint_of(entry.pem) }];
+    } catch {
+      return [];
+    }
+  });
+  if (node_connected) apply_node_trust();
+  if (connect_wrapped) return;
+  connect_wrapped = true;
   const connect = tls.connect;
   tls.connect = function (this: unknown, ...args: unknown[]) {
-    tls.connect = connect;
-    node_connected = true;
-    apply_node_trust();
-    return (connect as (...given: unknown[]) => tls.TLSSocket).apply(this, args);
+    if (!node_connected) {
+      node_connected = true;
+      apply_node_trust();
+    }
+    return (connect as (...given: unknown[]) => tls.TLSSocket).apply(this, with_pin_check(args));
   } as typeof tls.connect;
 }
 
 function apply_node_trust(): void {
   tls.setDefaultCACertificates([...new Set([...tls.getCACertificates("bundled"), ...tls.getCACertificates("system"), ...node_trust])]);
+}
+
+// tls.connect's arguments with the pin check in its options; a caller with its own authorities is left alone.
+function with_pin_check(args: unknown[]): unknown[] {
+  const at = args.findIndex((arg) => typeof arg === "object" && arg !== null);
+  const given = (at === -1 ? {} : args[at]) as tls.ConnectionOptions;
+  if (given.ca !== undefined || given.secureContext !== undefined) return args;
+  const check_identity = given.checkServerIdentity ?? tls.checkServerIdentity;
+  const options: tls.ConnectionOptions = { ...given, checkServerIdentity: (host, peer) => check_identity(host, peer) ?? pin_problem(host, peer) };
+  const callback = args.findIndex((arg) => typeof arg === "function");
+  if (at !== -1) return args.with(at, options);
+  return callback === -1 ? [...args, options] : args.toSpliced(callback, 0, options);
+}
+
+// Why a chain that leads to a trusted certificate is refused, or undefined when it leads to none or is the one pinned.
+function pin_problem(host: string, peer: tls.PeerCertificate): Error | undefined {
+  if (node_pins.length === 0) return undefined;
+  const chain: string[] = [];
+  let current: DetailedPeerCertificate | undefined = peer as DetailedPeerCertificate;
+  while (current?.fingerprint256 && chain.length < 10) {
+    chain.push(current.fingerprint256);
+    if (current.issuerCertificate === current) break;
+    current = current.issuerCertificate;
+  }
+  if (!chain.some((fingerprint) => node_pins.some((pin) => pin.fingerprint === fingerprint))) return undefined;
+  const name = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  if (node_pins.some((pin) => pin.host === name && pin.fingerprint === chain[0])) return undefined;
+  return Object.assign(new Error(`${host}'s certificate is not the one trusted for it`), { code: "ERR_TLS_CERT_NOT_PINNED", host });
 }
