@@ -1,0 +1,89 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+
+import { apply_phone_daemon, phone_daemon_permissions, runtime_package } from "../src/app_android.ts";
+
+const stock_manifest = '<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n    <application\n        android:allowBackup="true">\n        <activity android:name=".MainActivity" />\n    </application>\n\n    <uses-permission android:name="android.permission.INTERNET" />\n</manifest>\n';
+
+// An app's folder with Capacitor's project laid down, its config naming the daemon or not.
+function android_app(daemon?: Record<string, unknown>, manifest = stock_manifest): { app: string; entry: string } {
+  const app = mkdtempSync(join(tmpdir(), "android-daemon-"));
+  writeFileSync(join(app, "capacitor.config.json"), JSON.stringify({ appId: "com.xtechlaboratories.xcontrol", appName: "X-Control", ...(daemon ? { plugins: { XLibsPhoneDaemon: daemon } } : {}) }));
+  mkdirSync(join(app, "android", "app", "src", "main"), { recursive: true });
+  writeFileSync(join(app, "android", "app", "src", "main", "AndroidManifest.xml"), manifest);
+  writeFileSync(join(app, "android", "gradle.properties"), "android.useAndroidX=true\n");
+  const entry = join(app, "entry.js");
+  writeFileSync(entry, "console.log('daemon');\n");
+  return { app, entry };
+}
+
+const manifest_of = (app: string) => readFileSync(join(app, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
+
+test("an app that does not turn the daemon on gets nothing", () => {
+  const { app, entry } = android_app();
+  expect(apply_phone_daemon(app, entry)).toBe(false);
+  expect(manifest_of(app)).toBe(stock_manifest);
+});
+
+test("an app that turns it on gets the service in its own process, the boot receiver, permissions, the runtime's package, the glue and the entry", () => {
+  const { app, entry } = android_app({ enabled: true });
+
+  expect(apply_phone_daemon(app, entry)).toBe(true);
+
+  const manifest = manifest_of(app);
+  expect(manifest).toContain('<service android:name="com.xtechlaboratories.xlibs.DaemonService" android:exported="false" android:process=":daemon" android:foregroundServiceType="connectedDevice" />');
+  expect(manifest).toContain('<receiver android:name="com.xtechlaboratories.xlibs.PhoneServiceBoot" android:exported="false">');
+  for (const permission of phone_daemon_permissions) expect(manifest).toContain(`<uses-permission android:name="${permission}" />`);
+  expect(manifest).toContain(`<queries>\n        <package android:name="${runtime_package}" />\n    </queries>\n    <application`);
+  // Inside the application, before it closes.
+  expect(manifest.indexOf("DaemonService")).toBeGreaterThan(manifest.indexOf("<application"));
+  expect(manifest.indexOf("DaemonService")).toBeLessThan(manifest.indexOf("</application>"));
+  expect(manifest).not.toContain("NODE_RUNTIME_MIN_VERSION");
+  expect(readFileSync(join(app, "android", "gradle.properties"), "utf8")).toMatch(/^android\.useAndroidX=true\n[\s\S]*^xAppPhoneDaemon=true$/m);
+  const assets = join(app, "android", "app", "src", "main", "assets", "x-app-daemon");
+  expect(readFileSync(join(assets, "main.mjs"), "utf8")).toBe("console.log('daemon');\n");
+  expect(readFileSync(join(assets, "version"), "utf8")).toMatch(/^[0-9a-f]{16}\n$/);
+});
+
+test("a second run changes nothing, and a new entry is copied with a new version", () => {
+  const { app, entry } = android_app({ enabled: true });
+  apply_phone_daemon(app, entry);
+  const first = manifest_of(app);
+  const version = join(app, "android", "app", "src", "main", "assets", "x-app-daemon", "version");
+  const first_version = readFileSync(version, "utf8");
+
+  expect(apply_phone_daemon(app, entry)).toBe(false);
+  expect(manifest_of(app)).toBe(first);
+  expect(readFileSync(join(app, "android", "gradle.properties"), "utf8").split("xAppPhoneDaemon=true")).toHaveLength(2);
+
+  writeFileSync(entry, "console.log('newer');\n");
+  expect(apply_phone_daemon(app, entry)).toBe(true);
+  expect(readFileSync(version, "utf8")).not.toBe(first_version);
+});
+
+test("the oldest runtime the app works with goes in its manifest, and follows the config when it changes", () => {
+  const { app, entry } = android_app({ enabled: true, minRuntimeVersion: 20 });
+  apply_phone_daemon(app, entry);
+  expect(manifest_of(app)).toContain('<meta-data android:name="com.xtechlaboratories.xlibs.NODE_RUNTIME_MIN_VERSION" android:value="20" />');
+
+  writeFileSync(join(app, "capacitor.config.json"), JSON.stringify({ appName: "X-Control", plugins: { XLibsPhoneDaemon: { enabled: true, minRuntimeVersion: 31 } } }));
+  apply_phone_daemon(app, entry);
+  const manifest = manifest_of(app);
+  expect(manifest).toContain('android:value="31"');
+  expect(manifest).not.toContain('android:value="20"');
+});
+
+test("a receiver and permissions the app already declares, such as for phone_service, are not added twice", () => {
+  const own = stock_manifest
+    .replace("    </application>", '        <receiver android:name="com.xtechlaboratories.xlibs.PhoneServiceBoot" android:exported="false" />\n    </application>')
+    .replace('<uses-permission android:name="android.permission.INTERNET" />', '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />');
+  const { app, entry } = android_app({ enabled: true }, own);
+
+  apply_phone_daemon(app, entry);
+
+  const manifest = manifest_of(app);
+  expect(manifest.split("PhoneServiceBoot")).toHaveLength(2);
+  expect(manifest.split("android.permission.WAKE_LOCK")).toHaveLength(2);
+});

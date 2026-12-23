@@ -1,0 +1,375 @@
+// The app's daemon on the phone: Node, loaded from the X-Tech Node runtime package, running the daemon entry the app
+// ships, in a foreground service of its own process (":daemon"), so it keeps running after the app's window closes.
+// Node starts once per process, so when it ends the service stops and its process ends with it; the next start gets a
+// fresh process. The page reaches the daemon over http on 127.0.0.1, at a port Node picks and with a token made at each
+// start, both of which the service writes to daemon.json for XLibsPhoneDaemon to hand the page.
+//
+// What the entry is given, which the app's real daemon keeps to:
+//   argv: node <filesDir>/x-app-daemon/main.mjs
+//   X_APP_DAEMON_TOKEN       the token every request must carry as "Authorization: Bearer <token>"
+//   X_APP_DAEMON_PORT_FILE   where it writes {"port": n} once it listens on 127.0.0.1
+//   X_APP_DATA_DIR           the folder its data lives in
+//   X_APP_ID                 the app's package name
+package com.xtechlaboratories.xlibs;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.content.res.AssetManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.Process;
+import android.system.Os;
+import android.util.Log;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.SecureRandom;
+
+public class DaemonService extends Service {
+
+    private static final String TAG = "XAppDaemon";
+
+    // ========================================================================
+    // Settings kept for the next start
+    // ========================================================================
+
+    static final String PREFERENCES_NAME = "x_libs_phone_daemon";
+    static final String TITLE_KEY = "title";
+    static final String TEXT_KEY = "text";
+    static final String START_AT_BOOT_KEY = "start_at_boot";
+    static final String RUNNING_KEY = "running";
+
+    private static final String CHANNEL_ID = "x_libs_phone_daemon";
+    private static final int NOTIFICATION_ID = 0x5844;
+
+    static SharedPreferences preferences(Context context) {
+        return context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
+    }
+
+    static void start(Context context) {
+        Intent intent = new Intent(context, DaemonService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent);
+        else context.startService(intent);
+    }
+
+    // ========================================================================
+    // Files
+    // ========================================================================
+
+    // The entry the app ships under assets/x-app-daemon, copied out whenever its version file changes.
+    static final String ENTRY_ASSETS = "x-app-daemon";
+    static final String ENTRY_FILE = "main.mjs";
+
+    static File code_folder(Context context) {
+        return new File(context.getFilesDir(), ENTRY_ASSETS);
+    }
+
+    static File run_folder(Context context) {
+        return new File(context.getFilesDir(), "x-app-daemon-run");
+    }
+
+    static File data_folder(Context context) {
+        return new File(context.getFilesDir(), "x-app-data");
+    }
+
+    static File handshake_file(Context context) {
+        return new File(run_folder(context), "daemon.json");
+    }
+
+    static File exit_file(Context context) {
+        return new File(run_folder(context), "last_exit.json");
+    }
+
+    static File log_file(Context context) {
+        return new File(run_folder(context), "node.log");
+    }
+
+    // The daemon's port and token while it runs: daemon.json when the process that wrote it is still this app's daemon.
+    static JSONObject read_handshake(Context context) {
+        try {
+            File file = handshake_file(context);
+            if (!file.exists()) return null;
+            JSONObject handshake = new JSONObject(read_text(file));
+            int pid = handshake.getInt("pid");
+            String command = read_text(new File("/proc/" + pid + "/cmdline")).replace("\0", "").trim();
+            return command.equals(context.getPackageName() + ":daemon") ? handshake : null;
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    static JSONObject read_last_exit(Context context) {
+        try {
+            File file = exit_file(context);
+            return file.exists() ? new JSONObject(read_text(file)) : null;
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    // ========================================================================
+    // Service
+    // ========================================================================
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Thread node;
+    private PowerManager.WakeLock awake;
+
+    private static native int start_node(String libnode, String[] args, String log_path);
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int start_id) {
+        SharedPreferences settings = preferences(this);
+        Notification notification = notification(settings.getString(TITLE_KEY, ""), settings.getString(TEXT_KEY, ""));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        else startForeground(NOTIFICATION_ID, notification);
+        settings.edit().putBoolean(RUNNING_KEY, true).apply();
+        if (node == null) {
+            keep_awake_a_moment();
+            // Node's main thread, with room for V8's stack.
+            node = new Thread(null, this::run_node, "x-app-node", 16L * 1024 * 1024);
+            node.start();
+        }
+        // Android starts the service again after it is killed, with the settings kept.
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (awake != null && awake.isHeld()) awake.release();
+        handshake_file(this).delete();
+        super.onDestroy();
+        // Node cannot be stopped and started again in one process, so the process ends with the service.
+        if (node != null) Process.killProcess(Process.myPid());
+    }
+
+    // Keeps the phone awake while Node starts, so a start at boot or from the background finishes.
+    private void keep_awake_a_moment() {
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (power == null || checkSelfPermission(android.Manifest.permission.WAKE_LOCK) != PackageManager.PERMISSION_GRANTED) return;
+        awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "x-libs:phone-daemon");
+        awake.setReferenceCounted(false);
+        awake.acquire(30_000);
+    }
+
+    // ========================================================================
+    // Node
+    // ========================================================================
+
+    private void run_node() {
+        File run = run_folder(this);
+        run.mkdirs();
+        handshake_file(this).delete();
+        File port_file = new File(run, "port.json");
+        port_file.delete();
+        int code;
+        String error = null;
+        try {
+            NodeRuntime.Status status = NodeRuntime.check(this);
+            Log.i(TAG, "runtime " + status);
+            String libnode = NodeRuntime.load(status);
+            File entry = copy_entry();
+            File data = data_folder(this);
+            data.mkdirs();
+            String token = new_token();
+            Os.setenv("X_APP_DAEMON_TOKEN", token, true);
+            Os.setenv("X_APP_DAEMON_PORT_FILE", port_file.getAbsolutePath(), true);
+            Os.setenv("X_APP_DATA_DIR", data.getAbsolutePath(), true);
+            Os.setenv("X_APP_ID", getPackageName(), true);
+            Os.setenv("TMPDIR", getCacheDir().getAbsolutePath(), true);
+            Os.setenv("HOME", getFilesDir().getAbsolutePath(), true);
+            new FileOutputStream(log_file(this)).close();
+            hand_over_when_listening(port_file, token, status);
+            String[] args = { "node", entry.getAbsolutePath() };
+            code = start_node(libnode, args, log_file(this).getAbsolutePath());
+            Log.i(TAG, "Node ended with " + code);
+            code = try_second_start(libnode, args, code);
+        } catch (Throwable failure) {
+            code = -1;
+            error = failure.toString();
+            Log.e(TAG, "the daemon could not start", failure);
+        }
+        record_exit(code, error);
+        main.post(this::stopSelf);
+    }
+
+    // Watches for the entry's port file and writes daemon.json, the page's handshake, once it is there.
+    private void hand_over_when_listening(File port_file, String token, NodeRuntime.Status status) {
+        Thread watcher = new Thread(() -> {
+            long until = System.currentTimeMillis() + 120_000;
+            while (System.currentTimeMillis() < until) {
+                try {
+                    if (port_file.exists()) {
+                        int port = new JSONObject(read_text(port_file)).getInt("port");
+                        JSONObject handshake = new JSONObject()
+                            .put("port", port)
+                            .put("token", token)
+                            .put("pid", Process.myPid())
+                            .put("started_at", System.currentTimeMillis())
+                            .put("runtime_version_code", status.version_code)
+                            .put("node_version", status.node_version == null ? "" : status.node_version);
+                        write_text_atomically(handshake_file(this), handshake.toString());
+                        Log.i(TAG, "listening on 127.0.0.1:" + port);
+                        if (awake != null && awake.isHeld()) awake.release();
+                        return;
+                    }
+                    Thread.sleep(50);
+                } catch (InterruptedException stop) {
+                    return;
+                } catch (Exception partly_written) {
+                    // Read again on the next round.
+                }
+            }
+            Log.w(TAG, "the daemon entry wrote no port within two minutes");
+        }, "x-app-node-handshake");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
+    // Whether Node can start a second time in one process, asked only by a test of a debuggable build, which leaves a file named try_second_start in the run folder. What happens is logged; a crash ends the process.
+    private int try_second_start(String libnode, String[] args, int first) {
+        File probe = new File(run_folder(this), "try_second_start");
+        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        if (!debuggable || !probe.exists()) return first;
+        probe.delete();
+        Log.i(TAG, "second start: calling node::Start again in process " + Process.myPid());
+        int again = start_node(libnode, args, log_file(this).getAbsolutePath());
+        Log.i(TAG, "second start: node::Start returned " + again);
+        return again;
+    }
+
+    private void record_exit(int code, String error) {
+        try {
+            JSONObject exit = new JSONObject().put("code", code).put("at", System.currentTimeMillis()).put("log", tail(log_file(this), 4000));
+            if (error != null) exit.put("error", error);
+            write_text_atomically(exit_file(this), exit.toString());
+        } catch (Exception ignored) {
+            // Nothing to keep the exit in.
+        }
+    }
+
+    private static String new_token() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        StringBuilder text = new StringBuilder();
+        for (byte each : bytes) text.append(String.format("%02x", each));
+        return text.toString();
+    }
+
+    // ========================================================================
+    // The entry's files
+    // ========================================================================
+
+    // Copies assets/x-app-daemon to the files folder when its version file differs from the copy's, and returns main.mjs.
+    private File copy_entry() throws IOException {
+        AssetManager assets = getAssets();
+        File folder = code_folder(this);
+        String shipped = read_asset(assets, ENTRY_ASSETS + "/version");
+        File kept = new File(folder, "version");
+        if (!kept.exists() || !read_text(kept).equals(shipped)) {
+            delete_tree(folder);
+            copy_assets(assets, ENTRY_ASSETS, folder);
+            Log.i(TAG, "copied the daemon entry, version " + shipped.trim());
+        }
+        File entry = new File(folder, ENTRY_FILE);
+        if (!entry.exists()) throw new IOException("the app ships no " + ENTRY_ASSETS + "/" + ENTRY_FILE);
+        return entry;
+    }
+
+    private static void copy_assets(AssetManager assets, String path, File target) throws IOException {
+        String[] children = assets.list(path);
+        if (children != null && children.length > 0) {
+            target.mkdirs();
+            for (String child : children) copy_assets(assets, path + "/" + child, new File(target, child));
+            return;
+        }
+        try (InputStream in = assets.open(path); OutputStream out = new FileOutputStream(target)) {
+            byte[] buffer = new byte[64 * 1024];
+            for (int read; (read = in.read(buffer)) > 0; ) out.write(buffer, 0, read);
+        }
+    }
+
+    private static void delete_tree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) delete_tree(child);
+        file.delete();
+    }
+
+    private static String read_asset(AssetManager assets, String path) {
+        try (InputStream in = assets.open(path)) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int read; (read = in.read(buffer)) > 0; ) bytes.write(buffer, 0, read);
+            return bytes.toString("UTF-8");
+        } catch (IOException missing) {
+            return "";
+        }
+    }
+
+    static String read_text(File file) throws IOException {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+    }
+
+    private static void write_text_atomically(File file, String text) throws IOException {
+        File part = new File(file.getPath() + ".part");
+        try (OutputStream out = new FileOutputStream(part)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+        if (!part.renameTo(file)) throw new IOException("could not write " + file);
+    }
+
+    private static String tail(File file, int length) {
+        try {
+            String text = read_text(file);
+            return text.length() <= length ? text : text.substring(text.length() - length);
+        } catch (IOException missing) {
+            return "";
+        }
+    }
+
+    // ========================================================================
+    // Notification
+    // ========================================================================
+
+    private Notification notification(String title, String text) {
+        String shown = title.isEmpty() ? getApplicationInfo().loadLabel(getPackageManager()).toString() : title;
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification.Builder builder;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Running in the background", NotificationManager.IMPORTANCE_MIN);
+            channel.setShowBadge(false);
+            manager.createNotificationChannel(channel);
+            builder = new Notification.Builder(this, CHANNEL_ID);
+        } else {
+            builder = new Notification.Builder(this);
+        }
+        builder.setContentTitle(shown).setContentText(text).setSmallIcon(getApplicationInfo().icon).setOngoing(true);
+        Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (open != null) builder.setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
+        return builder.build();
+    }
+}
