@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { Dialog } from "../src/web/react/dialog.tsx";
-import { Crumbs, FormFields, FormGroup, FormRow, FormSection, moved, PageHeading, PathText, RowActions, Section, SelectionBar, SettingRow, SettingsGroup, SettingsPage, Stack, Tabs } from "../src/web/react/layout.tsx";
+import { ChangedHint, Crumbs, FollowedRow, FormFields, FormGroup, FormRow, FormSection, moved, PageHeading, PathText, RowActions, Section, SelectionBar, SettingRow, SettingsGroup, SettingsPage, Stack, Tabs } from "../src/web/react/layout.tsx";
 
 afterEach(cleanup);
 
@@ -294,5 +294,23 @@ describe.runIf(sheet.includes("button.off-on"))("the card's rules, as Halon's sh
     expect([stack!, fieldset!.firstElementChild!, note!, last!].map((section) => lined(section, "top"))).toEqual([false, true, true, true]);
     expect(["Syntax", "Subtasks start with their parent's tags", "Last"].some((label) => lined(screen.getByText(label).closest(".setting-row")!, "bottom"))).toBe(false);
     style.remove();
+  });
+});
+
+describe("changed and followed values", () => {
+  test("a changed field shows a Changed badge with its own Reset", () => {
+    const on_reset = vi.fn();
+    render(<SettingRow label="Waist" hint={<ChangedHint label="Waist" on_reset={on_reset} />}>x</SettingRow>);
+    expect(screen.getByText("Changed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reset Waist" }));
+    expect(on_reset).toHaveBeenCalled();
+  });
+
+  test("a followed setting shows its value read-only with a link to where it is set", () => {
+    render(<FollowedRow label="Protein (g)" value="140 g" value_label="Protein target" source="the plan on Goals" href="#/goals" note="Until then, the preset's." />);
+    expect(screen.getByLabelText("Protein target").textContent).toBe("140 g");
+    expect(screen.getByRole("link", { name: "the plan on Goals" }).getAttribute("href")).toBe("#/goals");
+    expect(screen.getByText(/Until then, the preset's\./)).toBeTruthy();
+    expect(screen.queryByRole("spinbutton")).toBeNull();
   });
 });
