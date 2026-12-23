@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { define_app, define_feature } from "../../src/app/define.ts";
 import { build_server } from "../../src/app/server.ts";
-import { is_listed, publish_permissions, read_published, read_token_refusals, set_holder_template, set_token_grants } from "../../src/permission_store.ts";
+import { call_grants } from "../../src/app/call_grants.ts";
+import { forget_holder, is_listed, publish_permissions, read_published, read_token_refusals, set_holder_template, set_token_grants } from "../../src/permission_store.ts";
 import { read_grant, template_grants, type Grant } from "../../src/permissions.ts";
 import { AccountStore } from "../../src/server/account_store.ts";
 import { read_declared_tokens, token_hash } from "../../src/server/declared_tokens.ts";
@@ -37,10 +38,25 @@ const diary_feature = define_feature({
   },
 });
 
+// Chats whose kind picks a row's scope: a direct message is in the sensitive scope messages.
+const chats_feature = define_feature({
+  id: "chats",
+  migrations: ["CREATE TABLE chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL)"],
+  tables: [{ name: "chats", key_columns: ["id"], row_scope: { column: "kind", scopes: { dm: "messages" } } }],
+  methods: {
+    list_chats: (database: SqlDatabase) => database.prepare("SELECT id, kind, text FROM chats ORDER BY id").all(),
+    add_chat: (database: SqlDatabase, kind: string, text: string) => void database.prepare("INSERT INTO chats (id, kind, text) VALUES (?, ?, ?)").run(`chat-${text}`, kind, text),
+  },
+  api: {
+    list_chats: { description: "Every chat.", params: [] },
+    add_chat: { description: "Adds a chat.", params: [{ name: "kind", schema: { type: "string" } }, { name: "text", schema: { type: "string" } }] },
+  },
+});
+
 const app = define_app({
   ...sample_app_options,
-  features: [notes_feature, diary_feature],
-  permission_scopes: { data: { diary: { sensitive: true, label: "Diary" } } },
+  features: [notes_feature, diary_feature, chats_feature],
+  permission_scopes: { data: { diary: { sensitive: true, label: "Diary" }, messages: { sensitive: true, label: "Messages" } } },
   token_scopes: { add: { label: "Add notes", calls: ["add_note"] } },
 });
 
@@ -50,6 +66,7 @@ const backup_methods = { list_backups: vi.fn(async () => []), create_backup: vi.
 let server: FastifyInstance | null = null;
 let database: DatabaseSync;
 let accounts: AccountStore;
+let accounts_database: DatabaseSync;
 let cookie = "";
 
 afterEach(async () => {
@@ -60,7 +77,8 @@ afterEach(async () => {
 async function start(): Promise<void> {
   database = new DatabaseSync(":memory:");
   app.open_store(database);
-  accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Sample", owner_password: { hash: hash_password(password), identity: "admin" }, token_scopes: { add: { label: "Add notes", calls: ["add_note"] } } });
+  accounts_database = new DatabaseSync(":memory:");
+  accounts = new AccountStore({ database: accounts_database, app_name: "X-Sample", owner_password: { hash: hash_password(password), identity: "admin" }, token_scopes: { add: { label: "Add notes", calls: ["add_note"] } } });
   const sync = create_sync_peer({
     app: "x-sample",
     engine: app.sync_engine,
@@ -82,6 +100,13 @@ function token_with(grants: readonly Grant[]): string {
 }
 
 const grants = (...texts: string[]) => texts.map(read_grant);
+
+// A token as the migration left one made before grants: its holder marked old-.
+function old_token(fields: { name: string; read_only: boolean; scope?: string }): string {
+  const made = accounts.create_token(fields);
+  accounts_database.prepare("UPDATE account_tokens SET holder = ? WHERE id = ?").run(`old-${made.id}`, made.id);
+  return made.token;
+}
 
 function as_token(token: string) {
   return (call: string, args: unknown[] = []) => server!.inject({ method: "POST", url: `/api/call/${call}`, payload: args as never, headers: { authorization: `Bearer ${token}` } });
@@ -189,9 +214,9 @@ describe("a token's grants", () => {
 describe("tokens made before grants", () => {
   it("are adopted once with what they could do before", async () => {
     await start();
-    const full = as_token(accounts.create_token({ name: "laptop", read_only: false }).token);
-    const reader = as_token(accounts.create_token({ name: "reader", read_only: true }).token);
-    const adder = as_token(accounts.create_token({ name: "adder", read_only: true, scope: "add" }).token);
+    const full = as_token(old_token({ name: "laptop", read_only: false }));
+    const reader = as_token(old_token({ name: "reader", read_only: true }));
+    const adder = as_token(old_token({ name: "adder", read_only: true, scope: "add" }));
 
     expect((await full("add_entry", ["mine"])).statusCode).toBe(204);
     expect((await full("set_setting", ["currency", "EUR"])).statusCode).toBe(204);
@@ -221,6 +246,60 @@ describe("tokens made before grants", () => {
 // Made-up secrets for the config's tokens, given only as their digests.
 const report_bearer = "report-token-0123456789";
 const scraper_bearer = "scraper-token-0123456789";
+
+describe("a token whose grants are gone, as after a restore", () => {
+  it("comes back View only unless it was stored as a full token, and a token from before grants as it was adopted", async () => {
+    await start();
+    const make = async (payload: Record<string, unknown>) => (await server!.inject({ method: "POST", url: "/api/account/tokens", headers: { cookie }, payload })).json() as { token: string; holder: string };
+    const standard = await make({ name: "standard", template: "standard" });
+    const full = await make({ name: "full", template: "full_access" });
+    const reader = old_token({ name: "reader", read_only: true });
+    await as_token(reader)("list_notes");
+    for (const holder of [standard.holder, full.holder, ...accounts.tokens().filter((token) => token.name === "reader").map((token) => token.holder)]) forget_holder(database, holder);
+    const sync_status = (token: string) => server!.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers: { authorization: `Bearer ${token}` } });
+
+    expect((await as_token(standard.token)("list_notes")).statusCode).toBe(200);
+    expect((await as_token(standard.token)("add_note", ["no"])).statusCode).toBe(403);
+    expect((await as_token(standard.token)("list_entries")).statusCode).toBe(403);
+    expect((await sync_status(standard.token)).statusCode).toBe(403);
+    expect((await as_token(full.token)("add_entry", ["mine"])).statusCode).toBe(204);
+    expect((await as_token(reader)("list_entries")).statusCode).toBe(200);
+    expect((await sync_status(reader)).statusCode).toBe(200);
+  });
+
+  it("is never raised for a token asked for in the old form after grants", async () => {
+    await start();
+    const made = (await server!.inject({ method: "POST", url: "/api/account/tokens", headers: { cookie }, payload: { name: "reader", read_only: true } })).json() as { token: string; holder: string };
+    expect((await as_token(made.token)("list_entries")).statusCode).toBe(200);
+    forget_holder(database, made.holder);
+
+    expect((await as_token(made.token)("list_entries")).statusCode).toBe(403);
+    expect((await as_token(made.token)("list_notes")).statusCode).toBe(200);
+  });
+});
+
+describe("a table whose rows' scope comes from a column", () => {
+  it("needs a grant for every scope the column can give, at the call's level", async () => {
+    await start();
+    const viewer = as_token(token_with(template_grants("view_only")));
+    const named = as_token(token_with(grants("data:view", "data.messages:view")));
+    const standard = as_token(token_with(template_grants("standard")));
+    const writer = as_token(token_with(grants("data:use", "data.messages:use")));
+
+    expect((await viewer("list_chats")).statusCode).toBe(403);
+    expect((await named("list_chats")).statusCode).toBe(200);
+    expect((await named("add_chat", ["dm", "hi"])).statusCode).toBe(403);
+    expect((await standard("add_chat", ["dm", "hi"])).statusCode).toBe(403);
+    expect((await writer("add_chat", ["dm", "hi"])).statusCode).toBe(204);
+  });
+
+  it("needs Manage on Data when the scopes cannot be known", () => {
+    const history_only = define_feature({ id: "versions", migrations: [], tables: [{ name: "versions", key_columns: ["id"], access_of_item: { table: "elsewhere", item_column: "item", snapshot_column: "snapshot" } }], methods: { list_versions: () => [] }, api: { list_versions: { description: "Versions.", params: [] } } });
+    const needs = call_grants({ app: "X-Test", features: [history_only], scopes: {}, is_read_only: () => true });
+
+    expect(needs("list_versions")).toEqual([{ domain: "data", level: "manage" }]);
+  });
+});
 
 describe("tokens from the config", () => {
   it("take the grants their entry gives, and the old form what its scope let it do", async () => {

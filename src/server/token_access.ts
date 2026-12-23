@@ -36,6 +36,8 @@ export interface TokenAccessOptions {
 export interface TokenAccess {
   // The token's grants, adopting a token made before grants once with what it could do then.
   grants_of: (token: TokenHolder) => Grant[];
+  // Gives a token made in the old form, read_only or a scope, what that form let a token do.
+  adopt: (token: TokenHolder) => void;
   // A config token's grants: its own, or for the old form what its scope let it do.
   declared_grants: (token: DeclaredToken) => Grant[];
   // Why the holder may not do what is asked, recorded, or null when it may.
@@ -68,6 +70,16 @@ export function adopted_grants(token: Pick<TokenHolder, "read_only" | "scope">, 
   return merged([...read_only_grants(options.scopes), ...scoped]);
 }
 
+// A token made with grants whose holder is gone, as after a restore: Full access only if stored full, else View only.
+export function restored_grants(token: Pick<TokenHolder, "read_only" | "scope">): Grant[] {
+  return !token.read_only && token.scope === null ? template_grants("full_access") : [{ domain: "data", level: "view" }];
+}
+
+// Whether the token was made before grants, its holder marked so by the migration that named it.
+export function made_before_grants(holder: string): boolean {
+  return holder.startsWith("token:old-");
+}
+
 // One grant per domain and scope, the higher level kept.
 function merged(grants: readonly Grant[]): Grant[] {
   const ranks = ["none", "view", "use", "manage"];
@@ -96,7 +108,7 @@ export function create_token_access(options: TokenAccessOptions): TokenAccess {
   function grants_of(token: TokenHolder): Grant[] {
     if (!ready()) return [];
     const database = options.database();
-    if (!is_listed(database, token.holder)) set_token_grants(database, token.holder, adopted_grants(token, options));
+    if (!is_listed(database, token.holder)) set_token_grants(database, token.holder, made_before_grants(token.holder) ? adopted_grants(token, options) : restored_grants(token));
     return read_holder(database, token.holder)?.grants ?? [];
   }
 
@@ -107,6 +119,9 @@ export function create_token_access(options: TokenAccessOptions): TokenAccess {
 
   return {
     grants_of,
+    adopt: (token) => {
+      if (ready()) set_token_grants(options.database(), token.holder, adopted_grants(token, options));
+    },
     declared_grants: (token) => token.grants ?? (token.read_only ? read_only_grants(options.scopes) : template_grants("full_access")),
     refusal: (holder, grants, needs, asked) => {
       const list: PermissionEntry[] = grants.map((grant) => ({ holder, ...grant }));

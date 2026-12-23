@@ -536,6 +536,11 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       const full = chosen !== null && "template" in chosen && chosen.template === "full_access";
       const made = accounts.create_token({ name: body.name, read_only: chosen === null ? body.read_only : !full, scope: chosen === null ? body.scope : undefined, days: body.days });
       if (token_access !== null && chosen !== null) token_access.change({ holder: made.holder, read_only: !full, scope: null }, chosen);
+      // A token asked for in the old form takes what that form gave, now, so a later restore cannot raise it.
+      else if (token_access !== null) {
+        const token = accounts.token(made.id);
+        if (token !== null) token_access.adopt(token);
+      }
       return reply.code(201).send(made);
     });
 

@@ -144,7 +144,8 @@ Every API and MCP call is checked against the calling token's grants, refused wi
 server also keeps (the newest twenty, `read_token_refusals`). No app marks its calls for this:
 
 - a call that only reads needs Data at View, any other Data at Use, in the scope of the tables its feature keeps
-  (every scope they are in), or the ordinary part when it keeps none; the synced settings are the sensitive scope
+  (every scope they are in, every scope a `row_scope` column can give included), or the ordinary part when it keeps
+  none, and Data at Manage when a table's scopes cannot be known; the synced settings are the sensitive scope
   `settings`, and a host table's calls are the ordinary part;
 - exporting a catalogue reads every scope the catalogues' tables are in, and importing one is Data at Manage;
 - the device's own calls (`/api/sync/…`, `/api/peer_listening/…`, the permission list) are Devices, View to read and
@@ -159,7 +160,9 @@ Tokens made before grants keep working: each is adopted once, when the server st
 what it could do then. A full token takes Full access; a read-only token View in every part of Data, the sensitive
 scopes included, and the device list; a token kept to one of `define_app`'s `token_scopes` also the grants its calls
 need. `token_scopes` is deprecated: it is still read, and a page or script may still make a token with `scope`, but
-the account page offers the access choices instead.
+the account page offers the access choices instead. The upgrade marks the tokens it adopts; a later token whose grants
+are gone, as after restoring a backup of the database, comes back with Full access only if it was made with it and
+otherwise View only, to be set again on Your account.
 
 Sign-in attempts are limited per address and for the owner, and every refusal is `{ error }`, which the form shows as
 it is. Sign-in itself is `server/account_sign_in` on `server/account_store`.

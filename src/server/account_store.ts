@@ -184,8 +184,8 @@ const schema = [`
     PRIMARY KEY (name, key)
   );
 `,
-// Each token's name in the app's list of what it may do, never reused as a row's id may be.
-["ALTER TABLE account_tokens ADD COLUMN holder TEXT", "UPDATE account_tokens SET holder = lower(hex(randomblob(12))) WHERE holder IS NULL"]];
+// Each token's name in the app's list of what it may do, never reused; a token from before grants is marked old-.
+["ALTER TABLE account_tokens ADD COLUMN holder TEXT", "UPDATE account_tokens SET holder = 'old-' || lower(hex(randomblob(12))) WHERE holder IS NULL"]];
 
 type Row = Record<string, SqlValue>;
 

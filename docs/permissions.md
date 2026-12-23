@@ -1,6 +1,7 @@
 # Permissions
 
-**Status: design accepted, not built.** What each device of an install, and each token, is allowed to do. It adds to
+**Status: steps 1 to 4, 6 and 8 are built** (the lists, following, data checks, commands, secrets and tokens); 5 (the
+`stream` call), 7 (a daemon without a page) and 9 (the apps moving) are not. What each device of an install, and each token, is allowed to do. It adds to
 [Connecting devices](connecting.md): that plan makes every device a peer in one mesh, and today every peer may do
 everything. With this, a device does only what it was granted.
 
@@ -302,14 +303,19 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     at View to GET and Data at Use otherwise.
   - A call's spec may name its own grant instead (`grant: "data:manage"`); define_app refuses one naming a scope no
     one declared. When secrets are built, a call on a Secrets table is Secrets the same way.
-  - A row's scope picked by a column is not known before the call runs, so a call is judged by its tables' own
-    scopes; an app whose writing call could move a row into a sensitive scope names the grant on that call.
+  - A table whose rows' scope a column picks counts as every scope that column can give, its own included: a call on
+    it needs a grant for each, at the call's level. A table whose scopes cannot be known, such as one taking its
+    item's access from a table elsewhere, needs Data at Manage. An app narrows this by naming the grant on the call.
   - The calls only the owner at the page may make stay refused to every token, Full access included.
   - A new token is View only unless the owner chooses otherwise; a device's sign-in token has Full access.
   - A token made before grants is adopted once with what it could do: a full one Full access, a read-only one View in
     every part of Data, the sensitive scopes included, and Devices at View, and one kept to a `token_scopes` scope also
-    what its calls need. A token in the configuration takes `grants` in the written form; an entry of the old form is
-    read the same way by its scope.
+    what its calls need. The upgrade marks those tokens, so only they are adopted this way. A token in the
+    configuration takes `grants` in the written form; an entry of the old form is read the same way by its scope.
+  - A token's grants live in the daemon's database and the token in its accounts file, so restoring a backup of the
+    database can leave a token made later with no grants. Such a token comes back with Full access only if it was made
+    with Full access, and otherwise View only, on the ordinary part of Data alone. A restore can so lower a token's
+    access; set it again on the account page.
 
 The page leaves out what its device may not do on another, but that is for tidiness: the check is the one above.
 
