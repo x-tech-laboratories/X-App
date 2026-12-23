@@ -240,11 +240,10 @@ function apply_node_trust(): void {
   tls.setDefaultCACertificates([...new Set([...tls.getCACertificates("bundled"), ...tls.getCACertificates("system"), ...node_trust])]);
 }
 
-// tls.connect's arguments with the pin check in its options; a caller with its own authorities is left alone.
+// tls.connect's arguments with the pin check in its options, which come as the first object given or are added.
 function with_pin_check(args: unknown[]): unknown[] {
   const at = args.findIndex((arg) => typeof arg === "object" && arg !== null);
   const given = (at === -1 ? {} : args[at]) as tls.ConnectionOptions;
-  if (given.ca !== undefined || given.secureContext !== undefined) return args;
   const check_identity = given.checkServerIdentity ?? tls.checkServerIdentity;
   const options: tls.ConnectionOptions = { ...given, checkServerIdentity: (host, peer) => check_identity(host, peer) ?? pin_problem(host, peer) };
   const callback = args.findIndex((arg) => typeof arg === "function");
@@ -252,18 +251,22 @@ function with_pin_check(args: unknown[]): unknown[] {
   return callback === -1 ? [...args, options] : args.toSpliced(callback, 0, options);
 }
 
+const most_chain_certificates = 1000;
+
 // Why a chain that leads to a trusted certificate is refused, or undefined when it leads to none or is the one pinned.
 function pin_problem(host: string, peer: tls.PeerCertificate): Error | undefined {
   if (node_pins.length === 0) return undefined;
-  const chain: string[] = [];
+  const refused = Object.assign(new Error(`${host}'s certificate is not the one trusted for it`), { code: "ERR_TLS_CERT_NOT_PINNED", host });
+  // The whole chain, to the certificate that signs itself or one already seen; one longer than any real chain is refused.
+  const chain = new Set<string>();
   let current: DetailedPeerCertificate | undefined = peer as DetailedPeerCertificate;
-  while (current?.fingerprint256 && chain.length < 10) {
-    chain.push(current.fingerprint256);
-    if (current.issuerCertificate === current) break;
+  while (current?.fingerprint256 && !chain.has(current.fingerprint256)) {
+    if (chain.size === most_chain_certificates) return refused;
+    chain.add(current.fingerprint256);
     current = current.issuerCertificate;
   }
-  if (!chain.some((fingerprint) => node_pins.some((pin) => pin.fingerprint === fingerprint))) return undefined;
+  if (!node_pins.some((pin) => chain.has(pin.fingerprint))) return undefined;
   const name = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
-  if (node_pins.some((pin) => pin.host === name && pin.fingerprint === chain[0])) return undefined;
-  return Object.assign(new Error(`${host}'s certificate is not the one trusted for it`), { code: "ERR_TLS_CERT_NOT_PINNED", host });
+  if (node_pins.some((pin) => pin.host === name && pin.fingerprint === peer.fingerprint256)) return undefined;
+  return refused;
 }
