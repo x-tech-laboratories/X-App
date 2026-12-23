@@ -14,6 +14,7 @@
 # since the lock names them by ssh, which needs a key; and link_scheme, such as "codex", whose links the desktop opens.
 # desktop_path, such as pkgs: [ pkgs.libnotify ], puts programs the desktop app runs on its PATH, and state_name, such
 # as "x-tasks-server", keeps an older service's data folder /var/lib/<state_name> in place of /var/lib/<name>.
+# revision, such as self.rev or self.dirtyRev or null, is the commit the app's About section shows.
 # sources, such as [ "src/core" "src/monitors" ], are more folders the server runs from beside src/server and
 # src/shared, and programs, such as { x-monitor-agent = "src/agent/main.ts"; }, are more commands the package runs.
 # native_modules, such as [ "usocket" ], are npm packages with native code: built for Node in the server and WPE-Node
@@ -33,6 +34,14 @@ let
       npmRoot = app.src;
       fetcherOpts = builtins.mapAttrs (_: url: { inherit url; }) (app.git_dependencies or { });
     };
+
+  # The build's environment, with the About section's commit from the app's revision, as a store copy has no .git.
+  build_env =
+    app:
+    {
+      ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
+    }
+    // (if (app.revision or null) != null then { X_APP_COMMIT = app.revision; } else { });
 
   # Leaves out what only development needs. importNpmLock puts the original lock back, whose git entries npm would
   # fetch again, so prune runs on its copy; a git or folder dependency is linked from its store path, where Node would
@@ -132,7 +141,7 @@ in
       npmConfigHook = pkgs.importNpmLock.npmConfigHook;
       # npm unpacks a git dependency through its cache, so the cache must be writable.
       makeCacheWritable = (app.git_dependencies or { }) != { };
-      env.ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
+      env = build_env app;
 
       # npm's own node-gyp builds the native modules, which needs Python.
       nativeBuildInputs = [
@@ -200,7 +209,7 @@ in
       npmConfigHook = pkgs.importNpmLock.npmConfigHook;
       # npm unpacks a git dependency through its cache, so the cache must be writable.
       makeCacheWritable = (app.git_dependencies or { }) != { };
-      env.ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
+      env = build_env app;
 
       nativeBuildInputs = [
         pkgs.makeWrapper

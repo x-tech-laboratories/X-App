@@ -37,6 +37,7 @@ import { permission_scopes_of, permissions_feature, type PermissionMethods } fro
 import type { PermissionScopes } from "../permissions.ts";
 import { command_migrations, command_owner, command_tables, type CommandContext, type CommandSpec } from "../command_requests.ts";
 import type { HostServices } from "./services.ts";
+import { page_build_stamp, unknown_stamp, type About, type BuildStamp } from "./about.ts";
 import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
 
 // ── Features ─────────────────────────────────────────────────────────────────
@@ -520,7 +521,18 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   // Requests other devices make of this one and their results, which every app keeps, with X-App's own ping.
   const command_feature: Feature = { id: command_owner, migrations: command_migrations, tables: command_tables, methods: {}, api: {}, catalogue: false, commands: { ping: ping_command } };
 
-  const features: readonly Feature[] = [settings_feature, transfer_feature, permission_feature, command_feature, ...(options.features as readonly Feature[])];
+  // Which build answers: the page's own stamp until a daemon or server tells what it read at start (know_build).
+  let build: BuildStamp = page_build_stamp() ?? unknown_stamp;
+  const about_feature: Feature = {
+    id: "about",
+    migrations: [],
+    tables: [],
+    catalogue: false,
+    methods: { get_about: (): About => ({ name: options.name, version: options.version, ...build }) },
+    api: { get_about: { description: "Which build of the app answers: its name and version, the release build number and the commit it was built from (null where the build did not say), the X-App version inside it, its SPDX licence and its source repository.", params: [] } },
+  };
+
+  const features: readonly Feature[] = [settings_feature, transfer_feature, permission_feature, command_feature, about_feature, ...(options.features as readonly Feature[])];
   const commands = checked_commands(options.name, [...features.map((feature) => feature.commands ?? {}), options.commands ?? {}], permission_scopes);
 
   // What sync needs to answer requests: each command's scope, and its handler run with the host's database and services.
@@ -786,6 +798,8 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     // The commands other devices may ask of this one, X-App's ping included, and what sync answers them with.
     commands,
     sync_commands,
+    // A daemon or server tells which build it is, as read at start (build_stamp's read_build_stamp).
+    know_build: (stamp: BuildStamp): void => void (build = stamp),
     catalogues,
     plugin_kinds,
     // The host adds the plugins in its plugins folder, their server side, as added ones.
