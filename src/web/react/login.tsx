@@ -1,5 +1,6 @@
 // Signing in on the page: the owner's password form, and the session the page keeps, checked once at start and lost
 // whenever a request anywhere throws LoginNeeded. It pairs with server/password_sign_in.
+// Deprecated: no app uses it any more; web/react/sign_in's SignInForm and use_account take its place.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { describe_call_error } from "../errors.ts";
@@ -7,10 +8,10 @@ import { LoginNeeded } from "../states.ts";
 
 // ── Session ──────────────────────────────────────────────────────────────────
 
-// Checking until the first answer, then the login form, or open.
+// Deprecated, use web/react/sign_in's AccountState: checking until the first answer, then the login form, or open.
 export type Session = { state: "checking" } | { state: "login" } | { state: "open" };
 
-// The session as the check finds it; any later LoginNeeded left unhandled brings the login back.
+// Deprecated, use web/react/sign_in's use_account: the session as the check finds it, back to the login on a LoginNeeded.
 export function use_session(check: () => Promise<unknown>): [Session, (session: Session) => void] {
   const [session, set_session] = useState<Session>({ state: "checking" });
 
@@ -43,6 +44,7 @@ interface LoginFormProps {
   on_login: () => void;
 }
 
+// Deprecated, use web/react/sign_in's SignInForm.
 export function LoginForm({ title, icon, log_in, on_login }: LoginFormProps) {
   const password = useRef<HTMLInputElement>(null);
   const [message, set_message] = useState("");
