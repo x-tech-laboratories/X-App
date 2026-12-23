@@ -85,7 +85,6 @@
       "src/web/react/table.tsx": 1
     },
     "typescript(consistent-type-imports)": {
-      "src/entity.d.ts": 3,
       "tests/local_daemon.test.ts": 1,
       "tests/remote_access.test.ts": 1,
       "tests/server/config.test.ts": 1
