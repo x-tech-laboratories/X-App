@@ -1,7 +1,7 @@
 // The pieces a page is laid out with: the page heading, panels and groups of them, facts, tiles, cards, tabs, breadcrumbs, toolbars, steppers, settings pages and rows, and list row buttons.
 
 import { createContext, Fragment, useContext, useState, type MouseEvent, type ReactNode } from "react";
-import type { Tone } from "./badges.tsx";
+import { Badge, type Tone } from "./badges.tsx";
 import { format_count } from "../format.ts";
 import { Outline } from "./outline.tsx";
 import type { ItemGroup } from "../../grouping.ts";
@@ -321,6 +321,25 @@ export function SettingRow({ label, hint, as_label = false, wide = false, class_
     </span>
   );
   return as_label ? <label className={row_class}>{text}{children}</label> : <div className={row_class}>{text}{children}</div>;
+}
+
+// A what-if field's hint once its value was typed over the one it comes from: a Changed badge with its own Reset.
+export function ChangedHint({ label, on_reset, words = { changed: "Changed", reset: "Reset" } }: { label: string; on_reset: () => void; words?: { changed: string; reset: string } }) {
+  return (
+    <span className="inline-row">
+      <Badge tone="info">{words.changed}</Badge>
+      <button type="button" className="small" aria-label={`${words.reset} ${label}`} onClick={on_reset}>{words.reset}</button>
+    </span>
+  );
+}
+
+// A setting another page sets, shown read-only with a link there, such as a target that follows the plan on Goals.
+export function FollowedRow({ label, value, value_label, source, href, note, follows = "Follows" }: { label: ReactNode; value: ReactNode; value_label: string; source: ReactNode; href: string; note?: ReactNode; follows?: string }) {
+  return (
+    <SettingRow label={label} hint={<>{follows} <a href={href}>{source}</a>{"."}{note && <> {note}</>}</>}>
+      <span className="number" aria-label={value_label}>{value}</span>
+    </SettingRow>
+  );
 }
 
 // ── Forms ────────────────────────────────────────────────────────────────────

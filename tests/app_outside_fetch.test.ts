@@ -83,11 +83,83 @@ describe("the server's outside route", () => {
     await expect(outside_fetch("https://www.example.org/")).rejects.toThrow("Could not reach www.example.org: connection refused");
   });
 
+  it("keeps the site's request going while the browser waits for it", async () => {
+    const outside_fetch = await serve(async (_url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return new Response(init!.signal!.aborted ? "aborted" : "answered");
+    });
+
+    expect(await (await outside_fetch("https://www.example.org/slow")).text()).toBe("answered");
+  });
+
+  it("follows a site's redirect within the sites itself, and gives back where it led", async () => {
+    const sent: { url: string; init: RequestInit }[] = [];
+    const outside_fetch = await serve(async (url, init) => {
+      sent.push({ url: String(url), init: init! });
+      if (sent.length === 1) return new Response(null, { status: 302, headers: { location: "//cdn.example.org/video?n=2" } });
+      return new Response("video", { headers: { "content-type": "video/mp4" } });
+    });
+
+    const credentials = { authorization: "Bearer page", cookie: "session=page", "proxy-authorization": "Basic page" };
+    const response = await outside_fetch("https://www.example.org/watch", { headers: { ...credentials, accept: "video/*" } });
+
+    expect(await response.text()).toBe("video");
+    expect(sent.map(({ url }) => url)).toEqual(["https://www.example.org/watch", "https://cdn.example.org/video?n=2"]);
+    expect(sent.every(({ init }) => init.redirect === "manual")).toBe(true);
+    // The credentials go to the first site only, not on to another origin it redirects to.
+    const [first, second] = sent.map(({ init }) => new Headers(init.headers));
+    for (const name of Object.keys(credentials)) expect([first!.has(name), second!.has(name)]).toEqual([true, false]);
+    expect(second!.get("accept")).toBe("video/*");
+  });
+
+  it("refuses a redirect to a host outside the sites or to plain http, and never sends to it", async () => {
+    for (const location of ["https://169.254.169.254/latest/meta-data/", "http://www.example.org/", "https://localhost:8443/api/", "https://example.org.evil.net/"]) {
+      const sent: string[] = [];
+      const outside_fetch = await serve(async (url) => {
+        sent.push(String(url));
+        return new Response(null, { status: 307, headers: { location } });
+      });
+
+      await expect(outside_fetch("https://www.example.org/go")).rejects.toThrow(`www.example.org redirected to ${new URL(location).href}, which is not allowed.`);
+      expect(sent).toEqual(["https://www.example.org/go"]);
+      await server!.close();
+    }
+  });
+
+  it("turns a POST into a GET without its body on a 303, as fetch does, and keeps it on a 307", async () => {
+    const sent: RequestInit[] = [];
+    const outside_fetch = await serve(async (url, init) => {
+      sent.push(init!);
+      if (String(url).endsWith("/see")) return new Response(null, { status: 303, headers: { location: "/seen" } });
+      if (String(url).endsWith("/keep")) return new Response(null, { status: 307, headers: { location: "/kept" } });
+      return new Response("done");
+    });
+
+    await outside_fetch("https://www.example.org/see", { method: "POST", headers: { "content-type": "text/plain" }, body: "hi" });
+    expect(sent[1]!.method).toBe("GET");
+    expect(sent[1]!.body).toBeUndefined();
+    expect(new Headers(sent[1]!.headers).has("content-type")).toBe(false);
+
+    await outside_fetch("https://www.example.org/keep", { method: "POST", body: "hi" });
+    expect(sent[3]!.method).toBe("POST");
+    expect(new TextDecoder().decode(sent[3]!.body as Uint8Array)).toBe("hi");
+  });
+
+  it("stops a site that keeps redirecting", async () => {
+    const send = vi.fn(async () => new Response(null, { status: 302, headers: { location: "/again" } }));
+    const outside_fetch = await serve(send);
+
+    await expect(outside_fetch("https://www.example.org/again")).rejects.toThrow("www.example.org redirected more than 20 times.");
+    expect(send).toHaveBeenCalledTimes(21);
+  });
+
   it("ends the answer quietly when the browser leaves mid-answer", async () => {
     const failed = vi.fn();
     let reached = false;
+    let site_signal: AbortSignal | undefined;
     const outside_fetch = await serve(async (_url, init) => {
       const signal = init!.signal!;
+      site_signal = signal;
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new Uint8Array(64 * 1024));
@@ -105,6 +177,7 @@ describe("the server's outside route", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect(reached).toBe(true);
+    expect(site_signal!.aborted).toBe(true);
     expect(failed).not.toHaveBeenCalled();
   });
 

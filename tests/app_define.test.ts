@@ -46,7 +46,7 @@ describe("app store", () => {
 
     const versions = database.prepare("SELECT owner, version FROM schema_versions ORDER BY owner").all().map((row) => ({ ...row }));
 
-    expect(versions).toEqual([{ owner: "notes", version: 1 }, { owner: "settings", version: 1 }]);
+    expect(versions).toEqual([{ owner: "notes", version: 1 }, { owner: "permissions", version: 1 }, { owner: "settings", version: 1 }]);
   });
 
   it("takes the triggers off and puts them back inside a transaction, not a commit for each", () => {

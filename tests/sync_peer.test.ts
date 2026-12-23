@@ -8,6 +8,7 @@ import { put_file, type SyncFileStore } from "../src/sync_files.ts";
 import { create_sync_peer, normalise_address, schema_problem, sync_device_methods, type SyncPeer, type SyncPeerOptions } from "../src/sync_peer.ts";
 import { peer_device_header, peer_key_header, server_address, addresses_for_entry, known_from, read_typed_address, type DeviceAddresses, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
 import { encode_pairing_offer, open_sealed, seal } from "../src/sync_seal.ts";
+import { permission_migrations, permission_owner, read_holder } from "../src/permission_store.ts";
 
 // ── Devices ──────────────────────────────────────────────────────────────────
 
@@ -945,5 +946,94 @@ describe("a device's addresses, tried in order", () => {
     expect(read_typed_address("192.168.1.10").kind).toBe("ip");
     // With no peer ID known yet, the node dials the address bare and learns it in the handshake.
     expect(addresses_for_entry("192.168.1.10", known_from(["https://desktop.lan/"]), 23928)).toEqual(["/ip4/192.168.1.10/tcp/23928"]);
+  });
+});
+
+// ── Permissions ──────────────────────────────────────────────────────────────
+
+describe("what each side of a link allows the other", () => {
+  // The device's own list, as an app made with define_app keeps it.
+  function keeps_lists(each: Device): Device {
+    migrate(each.database, permission_migrations, { owner: permission_owner });
+    return each;
+  }
+
+  it("records the template each side chose on accepting, Portable unless it chose one", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const phone = keeps_lists(device(network, "Phone", null, { link_poll_ms: 5 }));
+
+    await phone.peer.start_linking("https://desktop.lan:3920");
+    const request = desktop.peer.get_status().links![0]!;
+    desktop.peer.answer_link(request.id);
+    await vi.waitFor(() => expect(phone.peer.get_status().links![0]!.code).not.toBeNull());
+    expect(() => phone.peer.accept_link(request.id, "owner" as never)).toThrow("is not a template");
+    phone.peer.accept_link(request.id, "read_only");
+    desktop.peer.accept_link(request.id);
+    await vi.waitFor(() => {
+      expect(phone.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Desktop"]);
+      expect(desktop.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Phone"]);
+    });
+
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("read_only");
+    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
+  });
+
+  it("gives a device paired by a code the default on each side, and forgets it once removed here", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const phone = keeps_lists(device(network, "Phone", null));
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
+    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
+
+    phone.peer.remove_device(desktop.peer.device);
+    expect(read_holder(phone.database, desktop.peer.device)).toBeNull();
+  });
+
+  it("gives a device met only through another device nothing", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const laptop = keeps_lists(device(network, "Laptop", null));
+    const phone = keeps_lists(device(network, "Phone", null));
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await laptop.peer.sync_now();
+    phone.database.exec("UPDATE permission_upgrade SET adopt_linked = 0");
+
+    phone.peer.start();
+    phone.peer.stop();
+    await phone.peer.sync_now();
+
+    expect(phone.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Laptop"]);
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
+    expect(read_holder(phone.database, laptop.peer.device)).toBeNull();
+  });
+
+  it("gives the server it signs in to the default, and forgets it on signing out", async () => {
+    const network = new Network();
+    const srv = server(network);
+    keeps_lists(srv);
+    const laptop = keeps_lists(device(network, "Laptop", null));
+    await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
+    expect(read_holder(laptop.database, srv.peer.device)?.template).toBe("portable");
+    expect(read_holder(srv.database, laptop.peer.device)?.template).toBe("portable");
+
+    await laptop.peer.sign_out_of_server();
+    expect(read_holder(laptop.database, srv.peer.device)).toBeNull();
+  });
+
+  it("gives devices linked before lists existed Trusted when it starts", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
+    const phone = device(network, "Phone", null);
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    keeps_lists(phone);
+
+    phone.peer.start();
+    phone.peer.stop();
+
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("trusted");
   });
 });

@@ -1,0 +1,260 @@
+# Permissions
+
+**Status: design accepted, not built.** What each device of an install, and each token, is allowed to do. It adds to
+[Connecting devices](connecting.md): that plan makes every device a peer in one mesh, and today every peer may do
+everything. With this, a device does only what it was granted.
+
+The **mesh** is the set of devices linked to each other. On screen it is "your devices".
+
+## Why
+
+- **A lost device.** A phone in the mesh can read and change all the app's data and, once devices can ask work of each
+  other, would be able to ask anything of every other device. Someone who takes the phone gets all of that.
+- **Hosts that only do work.** X-Nix, X-Backups and X-Monitor reach their hosts through agents: a host does what the
+  server tells it and can tell nobody anything. In one mesh of peers that property is lost unless a device can be
+  given less than the others.
+- **One vocabulary.** Tokens have their own three kinds today (full, read-only, and an app's `token_scopes`), the fleet
+  apps have agents with their own login, and devices have nothing. This replaces the three with one.
+
+## The model
+
+**Each device keeps its own list**: what it allows every other device, and every token made on it. No list belongs to
+the mesh, and no device's list is signed or approved by another. This is how Syncthing does it.
+
+- A link between two devices has two halves. Each device sets its own half: what it allows the other.
+- A device's list is changed at that device: on its page, or in its configuration file when it has no page. Another
+  device changes it only if this device [follows](#following) it.
+- Nothing has to vouch for a list, so there is no key for the mesh and nothing to recover when a device is lost.
+
+An entry in the list is a **grant**. It gives a **holder** a **level** in a **domain**, for a **scope**.
+
+- **Holder.** Another device, or a token made on this device. A token never has more than the device it was made on
+  could give.
+- **Domain.** What kind of thing the grant is about. There are four, the same in every app.
+- **Level.** How much the holder may do in that domain. There are four, the same ladder in every domain.
+- **Scope.** A named part of a domain that an app declares, such as X-Control's messages or its remote input. A grant
+  without a scope covers every ordinary scope of its domain.
+- **Until.** A grant may carry an end time, after which it is gone, such as remote input for one hour.
+
+Written out, a grant is `domain.scope:level`, such as `commands.media:use` or `data:view`. Declarations and the Custom
+view use that form.
+
+Nothing is allowed without a grant. A device the mesh knows but this device has not listed gets nothing from it.
+
+## Domains
+
+| Domain | What it covers |
+|---|---|
+| Data | The app's synced rows and files that this device holds |
+| Commands | Work asked of this device, and the live output or input that belongs to it |
+| Secrets | Keys, tokens and passwords this device keeps, such as a host's deploy key |
+| Devices | This device's list: the devices it knows and what it allows each |
+
+Settings that sync are Data, in a scope of their own. Live streams are not a domain: a stream is opened by a command,
+so the command's grant decides it.
+
+## Levels
+
+The ladder is None, View, Use, Manage. Each level includes the ones before it. Every cell says what the holder may do
+with this device.
+
+| Level | Data | Commands | Secrets | Devices |
+|---|---|---|---|---|
+| None | Is sent nothing | Sees and asks nothing | Never sent | Is shown nothing of the list |
+| View | Is sent the data; its changes are refused | Sees what was asked and the results | Sees that a secret exists, not its value | Sees the list and this device's state |
+| Use | Its changes are accepted | May ask ordinary commands | Is sent the value, to act with it | May propose a device, which someone at this device accepts |
+| Manage | May also restore, import, wipe and set how long history is kept | May also ask sensitive commands | May make, change and reveal secrets | May change the list. This is what [following](#following) gives |
+
+A grant may carry **confirm**: this device shows the request and acts only when someone at it accepts. It is for
+sensitive commands on a device with a person at it. On a token it means the token proposes and the owner accepts in
+the app's page, which suits an AI client that should not change things unasked.
+
+Removing something for good, so that history cannot bring it back, is Manage in every domain.
+
+## Scopes
+
+An app names the parts of a domain that should be granted apart from the rest, and says which are **sensitive**.
+
+- A grant without a scope reaches the ordinary scopes only. A sensitive scope needs a grant that names it, or Manage.
+- A scope the app did not declare counts as sensitive, so a mistake in a name refuses rather than allows.
+- X-App declares three itself: `own` in Data (the rows a device writes about itself, and those addressed to it), `own`
+  in Secrets (the secrets a device keeps for its own work), and `settings` in Data (sensitive).
+- An app keeps this list short. A scope exists because someone would plausibly grant it apart from the rest.
+- A Data scope covers a whole table, or some of its rows. For rows, the table names a column whose value picks the
+  scope, such as `private` on a task. The check reads that row and no other, so the app sets the column on child rows
+  too: a task filed in a private list carries the value itself.
+- A row that moves into a scope a peer is not given is sent to that peer as a deletion. What the peer already had
+  cannot be taken back.
+- Data that decides what a command does is in a sensitive scope: a saved command, a host's configuration, a backup
+  job, an automation. Otherwise a holder that may only edit data could change what a trusted device later runs.
+
+For example, X-Control would declare:
+
+| Domain | Scope | Sensitive |
+|---|---|---|
+| Data | `status` (battery, network, what is playing) | no |
+| Data | `notifications` | yes |
+| Data | `messages`, `contacts`, `calls` | yes |
+| Data | `clipboard` | yes |
+| Data | `commands` (the saved commands a device offers) | yes |
+| Commands | `find` (ring, ping), `media`, `volume` | no |
+| Commands | `share` (send a link or a file) | no |
+| Commands | `lock` | no |
+| Commands | `power` (suspend, shut down) | yes |
+| Commands | `run` (run a saved command) | yes |
+| Commands | `input` (touchpad, keyboard, presenter) | yes |
+| Commands | `send_message` | yes |
+
+## How long a request waits
+
+A request names the device that should act. If that device is off, the request waits, and each command scope says for
+how long.
+
+- The app sets the wait where it declares the scope. Pausing music is useless five minutes later; locking a lost
+  phone must still happen when the phone next connects, days later.
+- A scope that sets none waits two minutes.
+- The device asking may shorten the wait for one request, and never lengthen it.
+- The device asked decides whether a request has run out, by its own clock against the time in the signed request. A
+  sensitive command whose time looks wrong is refused and recorded.
+- The device asking sees the state of its request: waiting, done, refused, or ran out.
+
+X-Control, for example: `media`, `volume` and `input` two minutes; `power` and `run` ten minutes; `lock` and `find`
+seven days.
+
+## Templates
+
+A template is a named set of grants: what this device allows one other device. Choosing one is the usual way to set a
+device up; Custom shows every grant.
+
+| Template | Data | Commands | Secrets | Devices | Given to |
+|---|---|---|---|---|---|
+| Trusted | Manage | Manage | Manage | Manage | The owner's main computers |
+| Portable | Use, ordinary scopes | Use | None | View | Phones, glasses, anything that can be lost |
+| Managed | Use, `own` only | None | Use, its own | None | Servers and hosts that only do work |
+| Read-only | View, ordinary scopes | View | None | View | A wall display, a reporting token |
+
+- When two devices link with matching codes, each picks the template it gives the other, Portable unless it says
+  otherwise. The same screen offers to follow the other device.
+- A host without a page names in its configuration the device it follows. That device lists the host as Managed unless
+  it says otherwise.
+- Managed is what an agent is today. It is a template and nothing else: the same daemon, with these grants.
+
+## Following
+
+Allowing a new device on every other device one by one does not scale past a few. So a device can **follow** another:
+it takes its list from that device. Syncthing calls the followed device an introducer; following several devices, passing
+along, and not following each other are as Syncthing has them.
+
+- A device that follows T gives T the Trusted template and keeps its own list the same as T's. A device T adds, changes
+  or removes is added, changed or removed on every device that follows T.
+- T can give a follower entries of its own that differ from T's list, such as a deploy command allowed on one server
+  only.
+- A device may follow more than one device. An entry then lasts as long as any followed device lists it, at the most
+  any of them gives.
+- Following passes along: the device that T follows is followed by T's followers too.
+- Two devices do not follow each other. Each would keep giving the other back a device it had removed.
+- An entry made at this device for a device no followed device lists is left alone.
+- Following is chosen on the follower: on its page, or in its configuration file. It is ended the same way, and that
+  is always possible, whatever the followed device says.
+- Whoever holds the followed device holds its followers. Follow a computer that stays at home, not a phone.
+
+A typical mesh: the phone, the glasses and the servers follow the laptop. The laptop lists the phone and glasses as
+Portable and the servers as Managed. A new tablet is linked once, with the laptop, and every follower then allows it
+what the laptop does.
+
+## Removing a device
+
+A removal travels the same way as everything else in a list: to followers, and to nobody else.
+
+- A device removed on T is removed on every device that follows T, when each next connects to T.
+- A device that follows nobody is changed only at itself, so the removal is made there by hand.
+- No device acts on a removal from a device it does not follow, whatever else it allows that device. Trust is given
+  by following and nothing goes around it.
+
+## Where each grant is checked
+
+The device on the receiving end checks, every time, against its own list. A device that was taken or altered cannot
+skip a check that does not run on it, and cannot raise what it holds, since that is written on the other devices.
+
+- **Data, going out.** Before a device sends rows or files to a peer, it leaves out what its Data grants to that peer
+  do not cover. This needs sync to send a peer part of the data, which it cannot do today; it also answers the
+  connecting plan's open question about data too big for a phone.
+- **Data, coming in.** A device refuses a change from a peer whose Data grants do not cover that row at Use. The check
+  is made at every hop, so a row refused by one device is not passed on by it.
+- **Data, passed on.** A device passes a row of a sensitive scope on only to a device that the row's origin device
+  also lists for that scope; it reads that from the origin's published list (below). Rows of ordinary scopes travel
+  as far as each hop's own grants allow. This needs a row to name the device it came from.
+- **Commands.** A request is signed by the device asking. The device asked checks, when it is about to act, that it
+  grants the asker Commands for that scope, and that the request has not run out. A request from a holder without the
+  grant is ignored and recorded.
+- **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device this device grants Secrets at Use.
+- **Devices.** A change to this device's list from outside counts only from the device it follows, or from a holder
+  with Devices at Manage, who grants only what it holds here itself.
+- **Tokens.** The daemon a token was made on checks it at the API and over MCP, against the token's grants.
+
+The page leaves out what its device may not do on another, but that is for tidiness: the check is the one above.
+
+## What a device publishes
+
+Each device writes its list into a row that only it can write, and that row syncs to every device it gives Devices at
+View. The Devices page puts these rows together and shows the whole mesh: who allows whom what. The rows are for
+reading. A device acts on its own list only, never on another device's row.
+
+## The record
+
+Each device keeps a record of the commands it acted on, the ones it refused, and every change to its list, with who
+asked and when. A device writes its record itself and no other device can change it. Commands at View reads the
+commands in it, Devices at View the changes to the list.
+
+## A lost device
+
+- Until the owner notices, it can do what the other devices allow it and no more. As Portable: no sensitive commands,
+  no secrets, no changes to anyone's list, and none of the sensitive data was ever on it.
+- The owner removes it on the device the others follow, and each follower drops it when it next connects. On a device
+  that follows nobody, the owner removes it there.
+- A device that has not yet heard of the removal still allows it what it did.
+- What the lost device already received stays on it. That is the reason Portable is not sent sensitive scopes.
+- If the lost device is one that others follow, whoever holds it can change their lists. The owner ends the follow on
+  each follower, at its page or in its configuration. This is the reason to follow a computer that stays at home.
+
+## What an app declares
+
+Beside its tables and calls, an app states its scopes, and which scope each table and each command belongs to:
+
+```ts
+define_app({
+  permission_scopes: {
+    data: { status: {}, messages: { sensitive: true, label: "Messages" } },
+    commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } },
+  },
+  // a table names its Data scope; a command handler names its Commands scope
+});
+```
+
+A table or command with no scope is in its domain's ordinary part. Calls the page makes to its own daemon are not
+checked: the page and its daemon are one device.
+
+## What this replaces
+
+- `token_scopes`, and the full and read-only kinds of token: a token gets grants in the same four domains.
+- The agent package's own connection and login (`packages/agent`: hub, client, keys): a host is a device that follows
+  its admin device and is listed there as Managed. The code that does the work on a host stays, as handlers for
+  commands.
+- "Any linked device can approve a new one" in the connecting plan: a link sets what the two devices allow each
+  other, and the rest of the mesh allows the new device only by following or by its own choice.
+- It does not bring back users or roles. Grants belong to devices and tokens; an install still has one owner.
+
+## Building it
+
+Each step is its own X-App release, and nothing is removed until the apps have moved.
+
+1. Each device's list, the templates, the published row and the Devices page. Checked in linking first.
+2. Following.
+3. Data checks: sync sends a peer part of the data and refuses changes outside a peer's grants.
+4. Commands: the `requests` table and runner of the connecting plan, with the check, sent at once and not on the timer.
+5. The `stream` call over the peer connection, opened by a command.
+6. Secrets: kept out of sync and sent sealed.
+7. A daemon that runs without a page and takes the device it follows from its configuration.
+8. Tokens take the same grants; `token_scopes` is deprecated.
+9. The apps move: X-Control, X-Nix, X-Backups, X-Monitor. Then the agent package's connection and X-Control's KDE
+   Connect code are removed.
