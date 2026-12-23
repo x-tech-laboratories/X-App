@@ -396,6 +396,12 @@ function LinkCodeShown({ code }: { code: NonNullable<LinkView["code"]> }) {
   );
 }
 
+// The words of linking's buttons and steps, in one place.
+const link_text = {
+  decline: "Decline", compare: "Compare codes", ignore: "Ignore", link: "Link", done: "Done", close: "Close", again: "Start again",
+  no_match: "They don't match", match: "They match", cancel: "Cancel",
+};
+
 // The rows a request from another device draws in the card, the one part of linking that is not in the link dialog.
 const incoming_style = { paddingInline: "var(--space-4)", marginBlock: "var(--space-2)", borderRadius: "var(--radius-default)" } as const;
 
@@ -412,8 +418,8 @@ function IncomingLinkRow({ link, device, on_status, on_follow }: { link: LinkVie
     <div className="picked" style={incoming_style}>
       <SettingRow label={`${link.name} wants to link`} hint="It asked to join your devices. Only accept if it is yours.">
         <Controls>
-          <button type="button" disabled={busy} onClick={() => run(device.cancel_link(link.id))}>Decline</button>
-          <button type="button" className="accent" disabled={busy} onClick={() => run(device.answer_link(link.id), (status) => on_follow({ tracked: { kind: "link", id: link.id, name: link.name }, known: status.peers.map((peer) => peer.device) }))}>Compare codes</button>
+          <button type="button" disabled={busy} onClick={() => run(device.cancel_link(link.id))}>{link_text.decline}</button>
+          <button type="button" className="accent" disabled={busy} onClick={() => run(device.answer_link(link.id), (status) => on_follow({ tracked: { kind: "link", id: link.id, name: link.name }, known: status.peers.map((peer) => peer.device) }))}>{link_text.compare}</button>
         </Controls>
       </SettingRow>
     </div>
@@ -435,8 +441,8 @@ function IncomingInviteRow({ invite, device, on_status, on_follow }: { invite: I
     <div className="picked" style={incoming_style}>
       <SettingRow label={`${invite.name} asks you to link with it`} hint="Link asks to join its devices, and both then show a code to compare. Only link if it is yours.">
         <Controls>
-          <button type="button" disabled={busy} onClick={() => run(false)}>Ignore</button>
-          <button type="button" className="accent" disabled={busy} onClick={() => run(true)}>Link</button>
+          <button type="button" disabled={busy} onClick={() => run(false)}>{link_text.ignore}</button>
+          <button type="button" className="accent" disabled={busy} onClick={() => run(true)}>{link_text.link}</button>
         </Controls>
       </SettingRow>
     </div>
@@ -450,8 +456,7 @@ export interface LinkTracked {
   name: string;
 }
 
-// Where a followed link stands in a status read now: still going (with a request to answer, once an invite came back
-// as one), linked with a device that was not known when it began, or failed in words.
+// Where a followed link stands now: going on (with a request to answer once an invite came back), linked, or failed.
 export type LinkProgress = { tracked: LinkTracked; answer?: string } | { linked: { device: string; name: string } } | { failed: string };
 
 export function follow_link(tracked: LinkTracked, known: readonly string[], status: SyncStatus): LinkProgress {
@@ -512,10 +517,7 @@ interface LinkFlowProps {
   on_status: (status: SyncStatus) => void;
 }
 
-// Linking in one dialog, each step in place of the last: the devices found on this network that are not linked yet,
-// each asked with a click, or an address typed (a device already in a group invites the one picked instead, which then
-// asks back; the invite grants nothing; a computer also offers a code a phone scans); then waiting for the other device;
-// then the codes to compare; then what the device may do here. Closing it before the end cancels the link.
+// Linking in one dialog, each step in place of the last: pick or type the device, wait, compare, then its access.
 function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, data_name, permissions, on_access_change, start, on_close, on_status }: LinkFlowProps) {
   const [step, set_step] = useState<LinkStep>(start ? { step: "follow", ...start } : { step: "choose" });
   const [status, set_status] = useState<SyncStatus | null>(null);
@@ -533,7 +535,7 @@ function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, 
     return () => clearInterval(timer);
   }, [device, step.step]);
 
-  // While a link is followed, the status is read every second, here and for the card behind.
+  // While a link is followed, the status is read every second, here and for the card behind, and the step moves on.
   useEffect(() => {
     if (step.step !== "follow") return;
     let stopped = false;
@@ -541,6 +543,13 @@ function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, 
       if (stopped) return;
       set_status(read_status);
       on_status(read_status);
+      const next = follow_link(step.tracked, step.known, read_status);
+      if ("linked" in next) set_step({ step: "linked", ...next.linked });
+      else if ("failed" in next) set_step({ step: "failed", error: next.failed });
+      else if (next.tracked.kind !== step.tracked.kind || next.tracked.id !== step.tracked.id) {
+        set_step({ ...step, tracked: next.tracked });
+        if (next.answer) void device.answer_link(next.answer).then(on_status, (error: unknown) => set_step({ step: "failed", error: error_text(error) }));
+      }
     }, () => {});
     read();
     const timer = setInterval(read, LINK_POLL_MS);
@@ -548,18 +557,7 @@ function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, 
       stopped = true;
       clearInterval(timer);
     };
-  }, [device, step.step]);
-
-  useEffect(() => {
-    if (step.step !== "follow" || !status) return;
-    const next = follow_link(step.tracked, step.known, status);
-    if ("linked" in next) set_step({ step: "linked", ...next.linked });
-    else if ("failed" in next) set_step({ step: "failed", error: next.failed });
-    else if (next.tracked.kind !== step.tracked.kind || next.tracked.id !== step.tracked.id) {
-      set_step({ ...step, tracked: next.tracked });
-      if (next.answer) void device.answer_link(next.answer).then(on_status, (error: unknown) => set_step({ step: "failed", error: error_text(error) }));
-    }
-  }, [status]);
+  }, [device, step, on_status]);
 
   // Following begins from the status the first call answered, so the devices known then are not taken for the new one.
   function follow(tracked: LinkTracked | undefined, answered: SyncStatus): void {
@@ -646,7 +644,7 @@ function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, 
 
   if (step.step === "linked") {
     return (
-      <Dialog title={step.name} subtitle={permissions ? "Linked. Choose what it may do on this device." : "Linked."} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>Done</button>}>
+      <Dialog title={step.name} subtitle={permissions ? "Linked. Choose what it may do on this device." : "Linked."} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{link_text.done}</button>}>
         {permissions && <AccessSections name={step.name} device={step.device} options={permissions} data_name={data_name} {...(on_access_change ? { on_change: on_access_change } : {})} />}
       </Dialog>
     );
@@ -654,7 +652,7 @@ function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, 
 
   if (step.step === "failed") {
     return (
-      <Dialog title="Link a device" on_close={on_close} buttons={<><button type="button" onClick={on_close}>Close</button><button type="button" className="accent" onClick={() => (set_problem(""), set_status(null), set_step({ step: "choose" }))}>Start again</button></>}>
+      <Dialog title="Link a device" on_close={on_close} buttons={<><button type="button" onClick={on_close}>{link_text.close}</button><button type="button" className="accent" onClick={() => (set_problem(""), set_status(null), set_step({ step: "choose" }))}>{link_text.again}</button></>}>
         <p className="tone-bad" role="alert">{step.error}</p>
       </Dialog>
     );
@@ -667,8 +665,8 @@ function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, 
     if (link?.code && (link.state === "comparing" || link.state === "accepted")) {
       const comparing = link.state === "comparing";
       const buttons = comparing
-        ? <><button type="button" disabled={busy} onClick={() => (cancel(), set_step({ step: "failed", error: "You said the codes don't match, so nothing was linked." }))}>They don't match</button><button type="button" className="accent solid" disabled={busy} onClick={() => run(device.accept_link(link.id))}>They match</button></>
-        : close_button("Cancel");
+        ? <><button type="button" disabled={busy} onClick={() => (cancel(), set_step({ step: "failed", error: "You said the codes don't match, so nothing was linked." }))}>{link_text.no_match}</button><button type="button" className="accent solid" disabled={busy} onClick={() => run(device.accept_link(link.id))}>{link_text.match}</button></>
+        : close_button(link_text.cancel);
       return (
         <Dialog title={`Compare with ${name}`} subtitle={comparing ? `Check that ${name} shows the same emoji in the same order, then press They match on both.` : `Waiting for ${name} to accept too.`} on_close={close} buttons={buttons}>
           <div style={{ display: "grid", justifyItems: "center", paddingBlock: "var(--space-4)" }}>
@@ -683,7 +681,7 @@ function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, 
         ? `Asking ${name}. Open Sync on ${name}, or on any device linked to it, and press Compare codes. The request lasts 10 minutes.`
         : `Getting the code to compare with ${name}…`;
     return (
-      <Dialog title="Link a device" on_close={close} buttons={close_button("Cancel")}>
+      <Dialog title="Link a device" on_close={close} buttons={close_button(link_text.cancel)}>
         <p className="setting-hint" role="status">{waiting}</p>
       </Dialog>
     );
