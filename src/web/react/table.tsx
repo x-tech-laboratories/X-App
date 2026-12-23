@@ -233,8 +233,8 @@ export interface DataTableProps<Row> {
   on_row_click?: (row: Row, event: MouseEvent<HTMLTableRowElement>) => void;
   on_row_context_menu?: (row: Row, event: MouseEvent<HTMLTableRowElement>) => void;
   on_row_double_click?: (row: Row, event: MouseEvent<HTMLTableRowElement>) => void;
-  // Makes the rows focusable, the active one in the Tab order, and hands on their keys.
-  on_row_key_down?: (row: Row, event: KeyboardEvent<HTMLTableRowElement>) => void;
+  // Makes the rows focusable, the active one in the Tab order, and hands on their keys with how many rows a page holds.
+  on_row_key_down?: (row: Row, event: KeyboardEvent<HTMLTableRowElement>, page: { rows_per_page: number }) => void;
   // The row_key of the row Tab reaches, such as the keyboard cursor.
   active_row?: string | number;
   // Marks a row picked for assistive technology.
@@ -1268,7 +1268,7 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
     },
     double_click: (row, event) => props.on_row_double_click?.(row, event),
     context_menu: (row, event) => props.on_row_context_menu?.(row, event),
-    key_down: (row, event) => props.on_row_key_down?.(row, event),
+    key_down: (row, event) => props.on_row_key_down?.(row, event, { rows_per_page: rows_per_page() }),
     toggle: toggle_row,
     toggle_select: toggle_select_one,
     drag_start: row_drag_start,
@@ -1287,6 +1287,16 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
   const given_height = props.virtual && (phone ? props.virtual.card_height : props.virtual.row_height);
   const line_height = props.virtual ? given_height ?? (measures ? measured_height : undefined) : undefined;
   const wrap = useRef<HTMLDivElement>(null);
+
+  // How many rows Page Up and Page Down move: the rows that fit in what scrolls the table, less one kept in view.
+  function rows_per_page(): number {
+    const box = wrap.current;
+    const drawn = box?.querySelector("tbody > tr:not(.virtual-spacer, .group-row, .row-extra)")?.getBoundingClientRect().height;
+    const height = line_height ?? (drawn || FIRST_ROW_HEIGHT);
+    const scroller = box && box.scrollHeight > box.clientHeight ? box : scroller_of(box);
+    const view = scroller.clientHeight || window.innerHeight;
+    return Math.max(1, Math.floor(view / height) - 1);
+  }
 
   // A row moved by key gets its grip's focus back once it is drawn in its new place.
   useLayoutEffect(() => {
