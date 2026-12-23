@@ -1788,6 +1788,9 @@ export interface TableLayoutValue {
   column_order?: string[];
   column_widths?: Record<string, number>;
   hidden_columns?: string[];
+  // The column the rows are grouped by, null for none, and the keys of the groups folded shut.
+  group_by?: string | null;
+  collapsed_groups?: string[];
 }
 
 export interface UseTableLayoutOptions {
@@ -1808,10 +1811,15 @@ export interface TableLayoutProps {
   on_column_widths_change: (next: Record<string, number>, done: boolean) => void;
   hidden_columns: string[];
   on_hidden_columns_change: (next: string[]) => void;
+  group_by: string | null;
+  on_group_by_change: (next: string | null) => void;
+  collapsed_groups: string[];
+  on_collapsed_groups_change: (next: string[]) => void;
 }
 
 // Manages DataTable sorting, column order (preserving pinned start/end columns and merging new ones), live draft
-// column widths during resize (committing on release), and hidden columns against a persisted layout value.
+// column widths during resize (committing on release), hidden columns, grouping and folded groups against a persisted
+// layout value.
 export function use_table_layout({
   all_columns,
   default_visible,
@@ -1849,6 +1857,11 @@ export function use_table_layout({
     },
     hidden_columns,
     on_hidden_columns_change: (next) => on_change({ ...value, hidden_columns: next.filter((id) => !pinned.has(id)) }),
+    group_by: value.group_by ?? null,
+    // A new grouping starts with every group open, since the folded keys belong to the old one.
+    on_group_by_change: (next) => on_change({ ...value, group_by: next, collapsed_groups: [] }),
+    collapsed_groups: value.collapsed_groups ?? [],
+    on_collapsed_groups_change: (next) => on_change({ ...value, collapsed_groups: next }),
   };
 }
 
