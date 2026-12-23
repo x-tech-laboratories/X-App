@@ -645,7 +645,8 @@ in a closed pane goes back to what had it when the pane opened, else to main. Th
 title. While `side_pane` is given, main's children sit in a `.main-pane` box and a closed pane's column takes no room,
 so pass it open or closed rather than leaving it out, or main's children are drawn anew; mark a child that fills main
 `.fills` rather than giving main the `fill` class. `labels.close_side_pane` and `labels.resize_side_pane` put the
-buttons' names in another language.
+buttons' names in another language; the pane's own `close_label` and `resize_label` replace them for one pane, such as
+"Close details" for a pane titled "Task details", and reach a page through the `use_chrome` hook's `side_pane`.
 
 ## The page's widgets
 
