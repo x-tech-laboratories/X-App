@@ -662,7 +662,8 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 The widgets are React components, so a page renders with React through `createRoot` from `react-dom/client`; `Shell`
 holds the toasts, dialogs and menus that `toast`, `confirm_dialog` and `open_context_menu` open from anywhere. `DataTable`
 is drawn on `@tanstack/react-table` with Halon's markup; its sorting, column order, widths, hidden columns and open rows
-are props with change callbacks, so the app keeps them in its own settings, and a column's filter is the app's own
+are props with change callbacks, so the app keeps them in its own settings (`use_table_layout` turns one saved value,
+with the grouping and folded groups too, into those props), and a column's filter is the app's own
 content in a popover X-App opens from the column's funnel. A table left to itself still sorts by a click, filters each
 column whose cells are text by the words typed into its funnel, and groups the rows by a column picked from its Group rows
 button; a column's `text` names what it shows when its cell is not plain text, and `sortable`, `filterable` and
