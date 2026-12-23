@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { define_app, define_feature } from "../src/app/define.ts";
 import { create_history } from "../src/history.ts";
-import { forget_holder, read_published, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
+import { follow_device, forget_holder, read_holder, read_published, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
 import type { SqlDatabase } from "../src/sql.ts";
 import { mark_peer_for_resend, type ApplyCheck, type MaySee, type SyncedTable } from "../src/sync_engine.ts";
 import { put_file, type SyncFileStore } from "../src/sync_files.ts";
@@ -185,7 +185,6 @@ describe("what a device sends a peer", () => {
     forget_holder(desktop.database, phone.peer.get_status().device);
     set_holder_grant(desktop.database, phone.peer.get_status().device, { domain: "commands", level: "view" });
     fill(desktop);
-    const { follow_device, read_holder } = await import("../src/permission_store.ts");
     follow_device(phone.database, desktop.peer.get_status().device);
     await phone.peer.sync_now();
     expect(ids(phone.database, "lists")).toEqual([]);
@@ -829,5 +828,52 @@ describe("withdrawing a row a peer may no longer see", () => {
     desktop.database.exec(`UPDATE tokens SET device = '${id(laptop)}' WHERE id = 't1'`);
     await phone.peer.sync_now();
     expect(ids(phone.database, "tokens")).toEqual([]);
+  });
+});
+
+describe("withdrawing from a device a follow introduced", () => {
+  const id = (each: Device) => each.peer.get_status().device;
+  const queued = (holder: Device, peer: Device) => holder.database.prepare("SELECT (SELECT count(*) FROM sync_sent WHERE peer = ?) AS sent, (SELECT count(*) FROM sync_withdrawals WHERE peer = ?) AS withdrawals").get(id(peer), id(peer));
+
+  // The phone follows the desktop, which introduces the laptop; the laptop then takes the phone's own list.
+  async function introduced() {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    const laptop = device(network, "Laptop");
+    await paired(desktop, phone);
+    await paired(desktop, laptop);
+    follow_device(phone.database, id(desktop));
+    await phone.peer.sync_now();
+    await laptop.peer.sync_now();
+    trusts(laptop, phone);
+    write(phone.database, "INSERT INTO lists VALUES ('l9', 'Phone only', '')");
+    await laptop.peer.sync_now();
+    expect(ids(laptop.database, "lists")).toContain("l9");
+    expect(queued(phone, laptop)).toMatchObject({ withdrawals: 0 });
+    return { desktop, phone, laptop };
+  }
+
+  it("withdraws what the laptop was sent once its introducer drops it, and leaves nothing queued for it", async () => {
+    const { desktop, phone, laptop } = await introduced();
+    forget_holder(desktop.database, id(laptop));
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, id(laptop))).toBeNull();
+    await laptop.peer.sync_now();
+    expect(ids(laptop.database, "lists")).not.toContain("l9");
+    // The laptop says at its next exchange that it took them, and the queue empties.
+    await laptop.peer.sync_now();
+    expect(queued(phone, laptop)).toEqual({ sent: 0, withdrawals: 0 });
+  });
+
+  it("keeps a removed introduced device at No access with no sync records, so nothing is ever sent it", async () => {
+    const { phone, laptop } = await introduced();
+    phone.peer.remove_device(id(laptop));
+    expect(read_holder(phone.database, id(laptop))).toMatchObject({ grants: [] });
+    expect(queued(phone, laptop)).toEqual({ sent: 0, withdrawals: 0 });
+    await phone.peer.sync_now();
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, id(laptop))).toMatchObject({ grants: [] });
+    expect(queued(phone, laptop)).toEqual({ sent: 0, withdrawals: 0 });
   });
 });
