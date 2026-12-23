@@ -277,8 +277,9 @@ export interface InviteFrom extends PeerHello {
 export interface InviteView {
   id: string;
   role: "sent" | "received";
-  // The other device's name.
+  // The other device's name, and its id, which is the one to match it by.
   name: string;
+  device: string;
   kind?: DeviceKind;
   expires_at: string;
 }
@@ -411,6 +412,8 @@ export interface LinkView {
   role: "new" | "linked";
   // The other device's name, or the group member reached while no one has answered yet.
   name: string;
+  // The other device's id, as name is; once linked, the device linked with. Two devices may share a name, never an id.
+  device: string;
   state: LinkState;
   // The code both screens show, once both one-time keys are known.
   code: { emoji: string[]; numbers: number[] } | null;
