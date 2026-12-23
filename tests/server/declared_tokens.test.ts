@@ -34,6 +34,20 @@ describe("declared tokens", () => {
     expect(problems).toEqual(["warn: token \"cron\" is written in plaintext in the config; use token_hash (from 'app token new') or token_file instead."]);
   });
 
+  it("takes grants in their written form, signing in by them, and skips an entry with a wrong one", () => {
+    const problems: string[] = [];
+    const tokens = read_declared_tokens([
+      { name: "report", grants: ["data:view", "data.diary:view"], token_hash: token_hash(`${secret}-1`) },
+      { name: "limited", scope: "push", grants: ["data:use"], token_hash: token_hash(`${secret}-2`), monitors: ["web"] },
+      { name: "typo", grants: ["data:veiw"], token_hash: token_hash(`${secret}-3`) },
+      { name: "old", scope: "read", token_hash: token_hash(`${secret}-4`) },
+    ], options(problems));
+    expect(tokens.map((token) => [token.name, token.signs_in, token.read_only, token.grants?.map((grant) => `${grant.domain}${grant.scope ? `.${grant.scope}` : ""}:${grant.level}`) ?? null, token.limited_to])).toEqual([
+      ["report", true, true, ["data:view", "data.diary:view"], null], ["limited", true, false, ["data:use"], ["web"]], ["old", true, true, null, null],
+    ]);
+    expect(problems).toEqual(['error: token "typo" has "data:veiw" among its grants; write each as domain:level or domain.scope:level, such as "data:view"; skipping it']);
+  });
+
   it("says how to write a token_hash where the app has no command that makes one", () => {
     const problems: string[] = [];
     const { new_token_command: _, ...without_command } = options(problems);

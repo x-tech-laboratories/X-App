@@ -24,6 +24,8 @@ export interface MethodSpec {
   // Marks a call only the user may make, at the app's own page (a signed-in browser, or a desktop window through its
   // daemon's socket), such as approving what an assistant proposed: tokens are refused it and MCP never offers it.
   page_only?: boolean;
+  // What a token needs to make the call, written domain.scope:level such as "data:manage", in place of what is derived.
+  grant?: string | readonly string[];
 }
 
 // The names of a call's arguments in order, all that taking them by name needs; a `MethodSpec` is one.

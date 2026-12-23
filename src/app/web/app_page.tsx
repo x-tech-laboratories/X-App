@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
 import { AccountView } from "../../web/react/accounts.tsx";
+import type { PermissionScopes } from "../../permissions.ts";
 import { SyncCertificatePrompt } from "../../web/react/certificates.tsx";
 import { ConnectionSettings } from "../../web/react/connections.tsx";
 import { NoDaemon, use_daemon_answering } from "../../web/react/daemon_settings.tsx";
@@ -48,8 +49,8 @@ interface Account {
   sign_out: () => Promise<void>;
 }
 
-function AccountPage({ account }: { account: Account }) {
-  return <AccountView client={accounts} on_change={() => void account.refresh()} />;
+function AccountPage({ account, scopes, data_name }: { account: Account; scopes: PermissionScopes | undefined; data_name: string }) {
+  return <AccountView client={accounts} on_change={() => void account.refresh()} data_name={data_name} {...(scopes ? { scopes } : {})} />;
 }
 
 // Sync on a device that syncs, above the Shell's own theme, account and Settings rows.
@@ -189,7 +190,7 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
   });
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
   const own_view = shown ? with_dashboards(shown, rest, app.id, account ? accounts : null) : null;
-  const view = shown ? own_view : is_account ? <AccountPage account={account} /> : <SettingsView pages={pages} />;
+  const view = shown ? own_view : is_account ? <AccountPage account={account} scopes={app.permission_scopes} data_name={app.data_name} /> : <SettingsView pages={pages} />;
   const framed = <Fragment key={view_key}>{view}</Fragment>;
   if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}</>;
   return (
