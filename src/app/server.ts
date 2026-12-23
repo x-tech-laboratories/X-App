@@ -24,7 +24,7 @@ import { node_caller_scope } from "../node_caller_scope.ts";
 import { AccountStore, holds_accounts, move_accounts } from "../server/account_store.ts";
 import { register_call_table } from "../server/call_table.ts";
 import { register_open_cors } from "../server/cors.ts";
-import { read_server_config } from "../server/config.ts";
+import { is_loopback, read_server_config } from "../server/config.ts";
 import { register_canonical_paths } from "../server/canonical_paths.ts";
 import { read_channels, type Channel } from "../server/notify/channels.ts";
 import { register_security_headers } from "../server/security_headers.ts";
@@ -440,6 +440,26 @@ interface ServerConfig {
   // only from the trusted addresses, 127.0.0.1 and ::1 unless set.
   proxy_user_header?: string;
   trusted_proxies?: string[];
+  // The certificate and its key, in PEM files, to serve the page over https; plain http without them.
+  https_cert_file?: string;
+  https_key_file?: string;
+}
+
+// The certificate and key the config or <PREFIX>_HTTPS_CERT_FILE and <PREFIX>_HTTPS_KEY_FILE name, the variables winning.
+export function read_https_files(config: Pick<ServerConfig, "https_cert_file" | "https_key_file">, prefix: string, env: NodeJS.ProcessEnv): { cert: Buffer; key: Buffer } | null {
+  const cert_file = env[`${prefix}_HTTPS_CERT_FILE`] || config.https_cert_file;
+  const key_file = env[`${prefix}_HTTPS_KEY_FILE`] || config.https_key_file;
+  if (!cert_file && !key_file) return null;
+  if (!cert_file || !key_file) throw new Error(`https needs both a certificate and its key: set https_cert_file and https_key_file in the config, or ${prefix}_HTTPS_CERT_FILE and ${prefix}_HTTPS_KEY_FILE.`);
+  return { cert: readFileSync(cert_file), key: readFileSync(key_file) };
+}
+
+// What the server says at start when other devices reach its page over plain http, or null when that is not so.
+export function plain_http_warning(host: string, https: boolean, prefix: string): string | null {
+  if (https || is_loopback(host)) return null;
+  return `The page is served over plain http on ${host}, so other devices send passwords and data unencrypted. ` +
+    `Set https_cert_file and https_key_file in the config (or ${prefix}_HTTPS_CERT_FILE and ${prefix}_HTTPS_KEY_FILE), ` +
+    "or keep the host on 127.0.0.1 behind a reverse proxy on this machine that serves https.";
 }
 
 // A notice the server passes on through each of its channels; a channel that fails is only logged.
@@ -489,6 +509,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   });
 
   const config = JSON.parse(readFileSync(server_config.values.config!, "utf8")) as ServerConfig;
+  const https = read_https_files(config, prefix, options.env ?? process.env);
   const database_path = resolve(config.database);
   const opened = open_app_database(app, database_path, resolve(config.backups_folder));
 
@@ -581,9 +602,12 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     theme: read_server_theme(config.theme),
     plugins_folder,
     files,
+    ...(https ? { https } : {}),
   });
   const stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
   const address = await server.listen({ host: server_config.host, port: server_config.port });
+  const plain_http = plain_http_warning(server_config.host, https !== null, prefix);
+  if (plain_http) console.warn(plain_http);
   await listening?.start();
   sync?.start();
   const announcement = sync && config.sync_address && config.announce_on_network !== false

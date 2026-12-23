@@ -352,6 +352,21 @@ in
           description = "Port the page, API and sync listen on.";
         };
 
+        https = {
+          certFile = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            example = "/var/lib/acme/notes.example.org/fullchain.pem";
+            description = "PEM certificate to serve the page over https with, read through systemd's credentials; needs keyFile. Without it the page is plain http, which is fine on 127.0.0.1 behind a reverse proxy on this machine.";
+          };
+          keyFile = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            example = "/var/lib/acme/notes.example.org/key.pem";
+            description = "The certificate's PEM key, read through systemd's credentials.";
+          };
+        };
+
         syncAddress = mkOption {
           type = types.nullOr types.str;
           default = null;
@@ -516,6 +531,10 @@ in
               assertion = cfg.oidc.passwordSignIn || cfg.oidc.issuer != null;
               message = "services.${app.name}.oidc.passwordSignIn is off, so oidc.issuer must be set, or no one could sign in.";
             }
+            {
+              assertion = (cfg.https.certFile == null) == (cfg.https.keyFile == null);
+              message = "services.${app.name}.https needs both certFile and keyFile, or neither.";
+            }
           ];
 
           systemd.services.${app.name} = {
@@ -533,6 +552,10 @@ in
             }
             // lib.optionalAttrs (cfg.adminsFile != null) {
               "${app.env_prefix}_PASSWORD_HASH_FILE" = "%d/admins";
+            }
+            // lib.optionalAttrs (cfg.https.certFile != null) {
+              "${app.env_prefix}_HTTPS_CERT_FILE" = "%d/https-cert";
+              "${app.env_prefix}_HTTPS_KEY_FILE" = "%d/https-key";
             }
             // lib.optionalAttrs (cfg.oidc.issuer != null) {
               "${app.env_prefix}_OIDC_ISSUER" = cfg.oidc.issuer;
@@ -555,7 +578,11 @@ in
                 lib.optional (cfg.adminsFile != null) "admins:${cfg.adminsFile}"
                 ++ lib.optional (
                   cfg.oidc.issuer != null && cfg.oidc.clientSecretFile != null
-                ) "oidc-client-secret:${cfg.oidc.clientSecretFile}";
+                ) "oidc-client-secret:${cfg.oidc.clientSecretFile}"
+                ++ lib.optionals (cfg.https.certFile != null) [
+                  "https-cert:${cfg.https.certFile}"
+                  "https-key:${cfg.https.keyFile}"
+                ];
               Restart = "on-failure";
               RestartSec = "5s";
               UMask = "0077";
