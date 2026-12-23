@@ -7,9 +7,10 @@ sidebar:
 
 # The phone
 
-On Android an app is its own web page inside Capacitor. A phone cannot keep a Node daemon running, so the page does
-the daemon's work itself while it is open: it keeps its own SQLite database, answers its calls on it, backs it up and
-syncs it with the app's other devices. The app writes no phone code for any of that.
+On Android an app is its own web page inside Capacitor. Today the page does the daemon's work itself while it is
+open: it keeps its own SQLite database, answers its calls on it, backs it up and syncs it with the app's other devices.
+The app writes no phone code for any of that. An app can also run its own Node daemon on the phone, which is being
+built in steps: see [The app's own daemon](#the-apps-own-daemon).
 
 ## What the app writes
 
@@ -71,9 +72,41 @@ the foreground service) is part of every app's Android build.
   Android side (`phone_certificates`), which also lets the WebView reach them.
 - On coming back to the app it syncs at once and tidies the database once a day.
 
+## The app's own daemon
+
+An app can run the same kind of Node daemon on the phone as on a computer. Node is not inside the app: it comes from
+the X-Tech Node runtime, a separate package (`com.xtechlaboratories.noderuntime`) installed once and used by every
+X-app on the phone. An app opts in in two places: `phone: "daemon"` on `define_app`, and in `capacitor.config.json`:
+
+```json
+{ "plugins": { "XLibsPhoneDaemon": { "enabled": true, "minRuntimeVersion": 14 } } }
+```
+
+From it `x-app-android` adds the daemon's service, its permissions and the
+daemon entry to the Android project. `minRuntimeVersion` is the oldest runtime the app works with, as the runtime's
+version code; it is 14 (runtime v24.22.1.14) unless set.
+
+What X-App then does on the phone:
+
+- **Checks the runtime** before anything else (`prepare_phone_daemon`, run by `render_app`): that it is installed,
+  signed with the X-Tech release key, at least the app's minimum version, and built for Node 24 with N-API 8 or later.
+- **Shows one screen while it is not usable** (`RuntimeScreen`): Install when the runtime is missing or signed by
+  someone else, Update when it is too old or built for another Node. Install downloads the runtime's latest release
+  from GitHub and hands it to Android's installer; when the user has not yet let the app install apps, it opens that
+  setting first. The runtime is checked again each time the app comes back to the front.
+- **Starts the daemon** in a foreground service in a process of its own, which keeps running after the app closes and
+  starts at boot unless that is turned off.
+- **Reaches it** over http on `127.0.0.1`, at a port the system picks, with a token made for that start in every
+  request (`connect_phone_daemon`, `daemon_fetch`). Settings, About shows how the daemon is.
+
+This is the first step, and no app has opted in yet. The daemon it runs is X-App's own small entry
+(`phone_daemon_entry`), which only answers `GET /health` and `POST /stop`; the page still keeps its own copy of the
+data and does the work described above. The entry's opening comment lists what the service hands a daemon at its
+start (the token, the file to write its port to, the data folder, the app's id), which an app's real daemon keeps to.
+
 ## Work while the app is closed
 
-A phone has no daemon, so what must reach the user while the app is closed is handed to Android ahead of time.
+Without the daemon above, what must reach the user while the app is closed is handed to Android ahead of time.
 `render_app`'s `phone_services` loads the app's own phone work, only on a phone. X-Tasks hands Android its reminders
 with `keep_phone_notices`:
 
@@ -148,6 +181,9 @@ The Application Standard's rules for the Android app are on its
 - `config/vite`
 - `web/sqlite_wasm`
 - `phone_mesh`
+- `phone_daemon`
+- `phone_daemon_entry`
+- `app/web/phone_runtime_screen`
 - `phone_backups`
 - `phone_certificates`
 - `phone_notices`
