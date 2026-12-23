@@ -132,7 +132,7 @@ describe("asking another device", () => {
 
     const asked = phone.peer.ask_device(laptop.id, "count", { secret: "the garden key" });
     await desktop.peer.sync_now();
-    const relayed = desktop.database.prepare("SELECT sealed FROM requests WHERE id = ?").get(asked.id) as { sealed: string };
+    const relayed = desktop.database.prepare("SELECT sealed FROM command_requests WHERE id = ?").get(asked.id) as { sealed: string };
     expect(relayed.sealed).not.toContain("garden");
     expect(open_sealed(from_base64(relayed.sealed), public_of(phone), secret_of(desktop))).toBeNull();
     expect(open_sealed(from_base64(relayed.sealed), public_of(laptop), secret_of(desktop))).toBeNull();
@@ -173,8 +173,8 @@ describe("asking another device", () => {
 
     expect(state_of(phone, viewed)).toMatchObject({ state: "refused", reason: "Not allowed on this device." });
     expect(state_of(tablet, unlisted)?.state).toBe("waiting");
-    expect(desktop.database.prepare("SELECT id FROM requests").all().map((row) => (row as { id: string }).id)).toEqual([viewed.id]);
-    expect(app.sync_engine.read_refusals(desktop.database).latest.map((each) => [each.sender, each.table])).toContainEqual([tablet.id, "requests"]);
+    expect(desktop.database.prepare("SELECT id FROM command_requests").all().map((row) => (row as { id: string }).id)).toEqual([viewed.id]);
+    expect(app.sync_engine.read_refusals(desktop.database).latest.map((each) => [each.sender, each.table])).toContainEqual([tablet.id, "command_requests"]);
     expect(counted.length).toBe(before);
   });
 

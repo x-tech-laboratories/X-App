@@ -267,8 +267,8 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     its content.
   - The zips of plugins added by the owner belong to the synced settings, the sensitive scope `settings`.
   - A peer with Full access moves files exactly as before lists existed.
-- **Commands.** A request is a row of the synced table `requests` (who asks, who is asked, the command, its scope,
-  when it was asked and when it runs out), and its answer a row of `request_results` (the device that answered, done,
+- **Commands.** A request is a row of the synced table `command_requests` (who asks, who is asked, the command, its scope,
+  when it was asked and when it runs out), and its answer a row of `command_results` (the device that answered, done,
   refused, failed or ran out, and when). The arguments and the result travel sealed between the two devices with the
   same box as every peer call, which also repeats every column in the clear, so a device passing them on can neither
   read them nor change or forge them; no other key is needed.
@@ -276,6 +276,8 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     taken from any peer this device lists; a row this device is party to is taken only when its seal opens as the
     other device's, from any peer, Full access included; a result for a request to this device is never taken from
     elsewhere.
+  - Asking (`ask_device`) and reading the answer (`get_request`) are the page's alone: a token, over a server's
+    `/api/sync` or MCP, reaches neither until tokens take grants.
   - Asking writes the request and starts a sync toward the device asked at once, not on the timer; the device asked
     runs it when it arrives, and at start for any still waiting, then syncs the answer back at once.
   - The device asked checks, when it is about to act: that the asker is in its device list and the seal opens as its,
@@ -373,7 +375,7 @@ Each step is its own X-App release, and nothing is removed until the apps have m
 1. Each device's list, the templates, the published row and the Devices page. Checked in linking first.
 2. Following.
 3. Data checks: sync sends a peer part of the data and refuses changes outside a peer's grants.
-4. Commands: the `requests` and `request_results` tables and the runner of the connecting plan, sealed between the two
+4. Commands: the `command_requests` and `command_results` tables and the runner of the connecting plan, sealed between the two
    devices, with the check, sent at once and not on the timer; `ping` and the Ping button.
 5. The `stream` call over the peer connection, opened by a command.
 6. Secrets: kept out of sync and sent sealed.

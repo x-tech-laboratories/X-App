@@ -24,6 +24,8 @@ export interface CallTableOptions {
   // Each call's argument names in order, such as the app's `api_spec`, so a call also takes its arguments by name as
   // a JSON object; a call missing here takes only a list, and none does unless set.
   params?: Partial<Record<string, NamedParams>>;
+  // Why a call is refused to this caller, such as one only the user at the page may make; taken unless it says.
+  refusal?: (method: string, request: FastifyRequest) => string | null;
 }
 
 // ── Route ────────────────────────────────────────────────────────────────────
@@ -35,6 +37,8 @@ export function register_call_table(api: FastifyInstance, path: string, methods:
   api.post<{ Params: { method: string } }>(`${path}/:method`, route_options, async (request, reply) => {
     const { method } = request.params;
     if (!Object.hasOwn(methods, method)) return send_text(reply, 404, `no call named ${method}`);
+    const refused = options.refusal?.(method, request) ?? null;
+    if (refused !== null) return send_text(reply, 403, refused);
     const body: unknown = request.body ?? [];
     const spec = options.params && Object.hasOwn(options.params, method) ? options.params[method] : undefined;
     let args: unknown[];

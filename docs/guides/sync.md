@@ -79,7 +79,7 @@ define_app({
 });
 ```
 
-The page asks through the device's calls: `ask_device(device, command, args, wait)` sends the request at once and
+The page asks through the device's calls, which no token reaches: `ask_device(device, command, args, wait)` sends the request at once and
 gives its state, and `get_request(id)` gives it again (waiting, done, refused, failed or ran out, with the result on
 the device that asked). `ask_and_follow` and `follow_request` (`web/requests`) follow one to its end, and
 `use_request(client, id)` (`web/react/requests`) keeps a component's copy current. Every app has `ping`, which the

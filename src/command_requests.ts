@@ -16,12 +16,12 @@ import { from_base64, open_sealed, seal, to_base64 } from "./sync_seal.ts";
 
 // The owner the steps are counted under in schema_versions.
 export const command_owner = "command_requests";
-export const requests_table = "requests";
-export const results_table = "request_results";
+export const requests_table = "command_requests";
+export const results_table = "command_results";
 
 // The requests and their results sync; command_runs is this device's own record of what it was asked and did.
 export const command_migrations: readonly MigrationStep[] = [
-  `CREATE TABLE requests (
+  `CREATE TABLE command_requests (
      id TEXT PRIMARY KEY,
      from_device TEXT NOT NULL,
      to_device TEXT NOT NULL,
@@ -31,7 +31,7 @@ export const command_migrations: readonly MigrationStep[] = [
      expires_at INTEGER NOT NULL,
      sealed TEXT NOT NULL
    );
-   CREATE TABLE request_results (
+   CREATE TABLE command_results (
      id TEXT PRIMARY KEY,
      device TEXT NOT NULL,
      state TEXT NOT NULL,
