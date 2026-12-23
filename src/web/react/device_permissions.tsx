@@ -30,6 +30,9 @@ export interface DevicePermissionsOptions {
 export type AccessChoice = "no_access" | PermissionTemplate | "custom";
 
 // Every choice with its name and its one sentence, from the least a device may do to the most, Custom last.
+// A choice's sentence is shown whole, not cut at two lines as a row's hint is.
+const whole_sentence = { display: "block" } as const;
+
 export const access_choices: readonly { id: AccessChoice; label: string; sentence: (data_name: string) => string }[] = [
   { id: "no_access", label: "No access", sentence: () => "Gets nothing from this device until you choose." },
   { id: "view_only", label: "View only", sentence: (data_name) => `Sees your ${data_name} and what was done, and changes nothing.` },
@@ -165,7 +168,7 @@ export function AccessSections({ name, device, options, data_name, on_change }: 
             <input type="radio" name={group} value={each.id} checked={picked === each.id} disabled={!entry || busy} onChange={() => pick(each.id)} style={{ marginBlockStart: "0.2em" }} />
             <span className="setting-text">
               <span className="setting-label">{each.label}</span>
-              <span className="setting-hint">{each.sentence(data_name)}</span>
+              <span className="setting-hint" style={whole_sentence}>{each.sentence(data_name)}</span>
             </span>
           </label>
         ))}
