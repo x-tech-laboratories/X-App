@@ -583,8 +583,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return false;
   }
 
-  // Removes the rows a peer withdrew, each only when the sender may write it here and it holds nothing not yet sent back, with
-  // the triggers held off (is_applying) and its versions dropped, so nothing is recorded and the removal never travels on.
+  // Removes each withdrawn row the sender may write and that holds nothing unsent, triggers off and cells dropped, so nothing travels on.
   function apply_withdrawals(database: SqlDatabase, withdrawn: readonly WithdrawnRow[], from: { sender: string; site: string; sent_up_to: number; check: ApplyCheck | null }): { removed: number; refused: number } {
     return in_sync_transaction(database, () => {
       let removed = 0;
