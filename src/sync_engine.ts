@@ -6,6 +6,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import type { PermissionScopes } from "./permissions.ts";
 import type { SqlDatabase, SqlValue } from "./sql.ts";
 import type { SyncChange } from "./sync_protocol.ts";
 
@@ -23,6 +24,27 @@ export interface SyncedTable {
   map_columns?: string[];
   // Rows written once and never changed, such as an item's saved versions, keep one version for the whole row instead of one per column.
   rows_never_change?: boolean;
+  // What a peer needs to be sent the rows: View in this domain (data unless named) and scope (the ordinary part unless named).
+  access?: { domain?: AccessDomain; scope?: string };
+  // A column whose value, as a string, picks the row's scope from the map; any other value leaves the table's own scope.
+  row_scope?: { column: string; scopes: Readonly<Record<string, string>> };
+  // A versions table: each row takes its item's access, read from the snapshot JSON column, else from the item's row.
+  access_of_item?: { table: string; item_column: string; snapshot_column: string };
+}
+
+// The domains a synced row can need View in.
+export type AccessDomain = "data" | "devices";
+
+// Whether the peer being sent to may see rows of a domain and scope (the ordinary part when the scope is undefined).
+export type MaySee = (domain: AccessDomain, scope: string | undefined) => boolean;
+
+// Marks a peer to be sent everything again, as after its access changed, both when called and calling; versions absorb repeats.
+export function mark_peer_for_resend(database: SqlDatabase, device: string): void {
+  try {
+    database.prepare("UPDATE sync_peers SET sent_seq = 0, resend = 1 WHERE device = ?").run(device);
+  } catch {
+    // A database without sync tables has nothing to send again.
+  }
 }
 
 export interface SyncEngineOptions {
@@ -30,6 +52,8 @@ export interface SyncEngineOptions {
   tables: SyncedTable[];
   // Runs inside the transaction that applied changes from elsewhere, before it commits.
   after_apply?: (database: SqlDatabase) => void;
+  // The app's permission scopes, for the sync peer's check of what a peer may be sent.
+  permission_scopes?: PermissionScopes;
 }
 
 export interface SyncStateRow {
@@ -116,7 +140,9 @@ export const sync_schema_sql = `
     generation TEXT NOT NULL DEFAULT '',
     received_seq INTEGER NOT NULL DEFAULT 0,
     sent_seq INTEGER NOT NULL DEFAULT 0,
-    claimed TEXT NOT NULL DEFAULT ''
+    claimed TEXT NOT NULL DEFAULT '',
+    resend INTEGER NOT NULL DEFAULT 0,
+    answer_generation TEXT NOT NULL DEFAULT ''
   ) WITHOUT ROWID;`;
 
 // Columns a database made before peers synced lacks.
@@ -125,10 +151,18 @@ const added_state_columns = {
   claim_generation: "TEXT NOT NULL DEFAULT ''",
 };
 
+// Columns a database made before access checks lacks: a resend owed to the peer, and the generation it is answered under.
+const added_peer_columns = {
+  resend: "INTEGER NOT NULL DEFAULT 0",
+  answer_generation: "TEXT NOT NULL DEFAULT ''",
+};
+
 function add_missing_state_columns(database: SqlDatabase): void {
-  const present = (database.prepare("PRAGMA table_info(sync_state)").all() as { name: string }[]).map((column) => column.name);
-  for (const [column, type] of Object.entries(added_state_columns)) {
-    if (!present.includes(column)) database.exec(`ALTER TABLE sync_state ADD COLUMN ${column} ${type}`);
+  for (const [table, added] of [["sync_state", added_state_columns], ["sync_peers", added_peer_columns]] as const) {
+    const present = (database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((column) => column.name);
+    for (const [column, type] of Object.entries(added)) {
+      if (!present.includes(column)) database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
   }
 }
 
@@ -355,6 +389,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
   function forget_history(database: SqlDatabase): void {
     const generation = crypto.randomUUID();
     write_state(database, { generation, claim_generation: generation });
+    database.exec("UPDATE sync_peers SET answer_generation = ''");
   }
 
   // Whether the peer still has to be made to match a restore.
@@ -383,6 +418,26 @@ export function create_sync_engine(options: SyncEngineOptions) {
 
   function remove_peer(database: SqlDatabase, device: string): void {
     database.prepare("DELETE FROM sync_peers WHERE device = ?").run(device);
+  }
+
+  // Where to answer a calling peer from: its cursor, or the start, a resend under a generation of its own so a lost answer repeats.
+  function answer_cursor(database: SqlDatabase, device: string, cursor: { generation?: unknown; seq?: unknown } | undefined): { generation: string; since: number } {
+    const row = database.prepare("SELECT resend, answer_generation FROM sync_peers WHERE device = ?").get(device) as { resend: number; answer_generation: string } | undefined;
+    if (row?.resend) {
+      const generation = crypto.randomUUID();
+      database.prepare("UPDATE sync_peers SET resend = 0, answer_generation = ? WHERE device = ?").run(generation, device);
+      return { generation, since: 0 };
+    }
+    const generation = row?.answer_generation || read_state(database).generation;
+    return { generation, since: cursor?.generation === generation ? Number(cursor.seq) || 0 : 0 };
+  }
+
+  // Whether a peer's cursor has everything this device would answer it with now.
+  function cursor_is_current(database: SqlDatabase, device: string, cursor: { generation?: unknown; seq?: unknown } | undefined): boolean {
+    const row = database.prepare("SELECT resend, answer_generation FROM sync_peers WHERE device = ?").get(device) as { resend: number; answer_generation: string } | undefined;
+    const state = read_state(database);
+    if (row?.resend || cursor?.generation !== (row?.answer_generation || state.generation)) return false;
+    return state.last_seq <= Number(cursor.seq);
   }
 
   // Whether this copy holds changes the peer has not had, leaving out the ones it made itself.
@@ -416,8 +471,73 @@ export function create_sync_engine(options: SyncEngineOptions) {
       | undefined;
   }
 
-  // Values are read as they are now; a row since removed sends only that it is gone.
-  function cells_to_changes(database: SqlDatabase, cells: CellRow[]): SyncChange[] {
+  // ── Access ───────────────────────────────────────────────────────────────
+
+  // The scope a row is in: the one its scope column picks, else its table's own.
+  function scope_in(table: Table, values: Record<string, unknown> | undefined): string | undefined {
+    const own = table.access?.scope;
+    if (!table.row_scope || !values) return own;
+    const value = values[table.row_scope.column];
+    if (value === null || value === undefined) return own;
+    return Object.hasOwn(table.row_scope.scopes, String(value)) ? table.row_scope.scopes[String(value)] : own;
+  }
+
+  function snapshot_of(value: unknown): Record<string, unknown> | undefined {
+    try {
+      const parsed: unknown = typeof value === "string" ? JSON.parse(value) : undefined;
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Whether the peer may be sent the row (undefined once removed): its domain and scope, and every row it points at.
+  function may_send(database: SqlDatabase, table: Table, key: string, row: Record<string, unknown> | undefined, may: MaySee, memo: Map<string, boolean>): boolean {
+    const id = `${table.name}\u0000${key}`;
+    const known = memo.get(id);
+    if (known !== undefined) return known;
+    // A loop of foreign keys counts as allowed on its way round; each row on it is still checked itself.
+    memo.set(id, true);
+    const parents_allowed = (of: Table, of_key: string) => parents_of(database, of, of_key).every((parent) => may_send(database, parent.table, parent.key, read_row(database, parent.table, parent.key), may, memo));
+    const item = table.access_of_item ? tables_by_name.get(table.access_of_item.table) : undefined;
+    let allowed: boolean;
+    if (table.access_of_item && item) {
+      const item_key = row?.[table.access_of_item.item_column];
+      const item_row = item_key === undefined || item_key === null ? undefined : read_row(database, item, String(item_key));
+      const snapshot = snapshot_of(row?.[table.access_of_item.snapshot_column]);
+      const values = snapshot && item.row_scope && Object.hasOwn(snapshot, item.row_scope.column) ? snapshot : item_row;
+      allowed = may(item.access?.domain ?? "data", scope_in(item, values)) && (item_row === undefined || parents_allowed(item, String(item_key)));
+    } else {
+      allowed = may(table.access?.domain ?? "data", scope_in(table, row)) && (row === undefined || parents_allowed(table, key));
+    }
+    memo.set(id, allowed);
+    return allowed;
+  }
+
+  // The cells of the rows the peer may be sent, each whole so a row new to its view arrives complete; a hidden row sends nothing.
+  function visible_cells(database: SqlDatabase, cells: CellRow[], may: MaySee): CellRow[] {
+    const memo = new Map<string, boolean>();
+    const by_row = new Map<string, CellRow[]>();
+    for (const cell of cells) {
+      const row_id = `${cell.table_name}\u0000${cell.row_key}`;
+      by_row.set(row_id, [...(by_row.get(row_id) ?? []), cell]);
+    }
+    const visible: CellRow[] = [];
+    for (const row_cells of by_row.values()) {
+      const { table_name, row_key } = row_cells[0]!;
+      const table = tables_by_name.get(table_name);
+      if (!table) continue;
+      const row = read_row(database, table, row_key);
+      if (!may_send(database, table, row_key, row, may, memo)) continue;
+      if (!row) visible.push(...row_cells);
+      else visible.push(...(database.prepare("SELECT table_name, row_key, column_name, ts, site FROM sync_cells WHERE table_name = ? AND row_key = ?").all(table_name, row_key) as CellRow[]));
+    }
+    return visible;
+  }
+
+  // Values are read as they are now; a row since removed sends only that it is gone; given a peer's view, only rows it may see.
+  function cells_to_changes(database: SqlDatabase, all_cells: CellRow[], may?: MaySee | null): SyncChange[] {
+    const cells = may ? visible_cells(database, all_cells, may) : all_cells;
     const rows = new Map<string, Record<string, unknown> | undefined>();
     const changes: SyncChange[] = [];
 
@@ -445,12 +565,12 @@ export function create_sync_engine(options: SyncEngineOptions) {
   }
 
   // Every change after the cursor that another device should hear about, leaving out the ones it made itself.
-  function collect_changes_since(database: SqlDatabase, cursor: number, except_site: string): CollectedChanges {
+  function collect_changes_since(database: SqlDatabase, cursor: number, except_site: string, may?: MaySee | null): CollectedChanges {
     const { last_seq } = read_state(database);
     const cells = database
       .prepare("SELECT table_name, row_key, column_name, ts, site FROM sync_cells WHERE seq > ? AND seq <= ? AND site != ? ORDER BY seq")
       .all(cursor, last_seq, except_site) as CellRow[];
-    return { changes: cells_to_changes(database, cells), up_to_seq: last_seq };
+    return { changes: cells_to_changes(database, cells, may), up_to_seq: last_seq };
   }
 
   // The rows a row points at by its foreign keys, as synced tables and keys.
@@ -472,13 +592,13 @@ export function create_sync_engine(options: SyncEngineOptions) {
   }
 
   // About `limit` cells since the cursor, each row whole and with the rows it points at, so the receiver can add it on its own.
-  function collect_changes_page(database: SqlDatabase, cursor: number, except_site: string, limit: number): CollectedPage {
+  function collect_changes_page(database: SqlDatabase, cursor: number, except_site: string, limit: number, may?: MaySee | null): CollectedPage {
     const { last_seq } = read_state(database);
     const cut = database
       .prepare("SELECT seq FROM sync_cells WHERE seq > ? AND seq <= ? AND site != ? ORDER BY seq LIMIT 1 OFFSET ?")
       .get(cursor, last_seq, except_site, Math.max(1, limit) - 1) as { seq: number } | undefined;
     const more = cut !== undefined && database.prepare("SELECT 1 FROM sync_cells WHERE seq > ? AND seq <= ? AND site != ? LIMIT 1").get(cut.seq, last_seq, except_site) !== undefined;
-    if (!cut || !more) return { ...collect_changes_since(database, cursor, except_site), more: false };
+    if (!cut || !more) return { ...collect_changes_since(database, cursor, except_site, may), more: false };
 
     const cells = database
       .prepare("SELECT table_name, row_key, column_name, ts, site FROM sync_cells WHERE seq > ? AND seq <= ? AND site != ? ORDER BY seq")
@@ -499,11 +619,11 @@ export function create_sync_engine(options: SyncEngineOptions) {
       }
       rows.push(...parents_of(database, row.table, row.key));
     }
-    return { changes: cells_to_changes(database, cells), up_to_seq: cut.seq, more: true };
+    return { changes: cells_to_changes(database, cells, may), up_to_seq: cut.seq, more: true };
   }
 
   // Every row there is now, with its versions, enough to rebuild the data elsewhere.
-  function collect_snapshot(database: SqlDatabase): CollectedChanges {
+  function collect_snapshot(database: SqlDatabase, may?: MaySee | null): CollectedChanges {
     const { last_seq } = read_state(database);
     const changes: SyncChange[] = [];
 
@@ -514,7 +634,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
            WHERE table_name = ? AND row_key IN (SELECT ${key_sql(table, "row")} FROM "${table.name}" AS row WHERE ${filter_sql(table, "row")})`,
         )
         .all(table.name) as CellRow[];
-      changes.push(...cells_to_changes(database, cells));
+      changes.push(...cells_to_changes(database, cells, may));
     }
     return { changes, up_to_seq: last_seq };
   }
@@ -685,6 +805,9 @@ export function create_sync_engine(options: SyncEngineOptions) {
   }
 
   return {
+    permission_scopes: options.permission_scopes,
+    answer_cursor,
+    cursor_is_current,
     install,
     drop_triggers,
     stamp_existing_rows,

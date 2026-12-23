@@ -191,9 +191,24 @@ A removal travels the same way as everything else in a list: to followers, and t
 The device on the receiving end checks, every time, against its own list. A device that was taken or altered cannot
 skip a check that does not run on it, and cannot raise what it holds, since that is written on the other devices.
 
-- **Data, going out.** Before a device sends rows or files to a peer, it leaves out what its Data grants to that peer
-  do not cover. This needs sync to send a peer part of the data, which it cannot do today; it also answers the
-  connecting plan's open question about data too big for a phone.
+- **Data, going out.** Before a device sends rows to a peer, it leaves out what its list does not let that peer see:
+  a row goes only when the peer has View in the row's domain and scope, and may be sent every row it points at by its
+  foreign keys, so a peer never gets a row whose parent it lacks. The check is made in one place, as the sync engine
+  turns its changes into what it sends, so an exchange either way, a paged one, and the snapshot a restoring device
+  matches against all pass through it. A row sent under it goes whole, so a row that comes into view arrives with all
+  its values. A peer with Data at Manage and Devices at View is sent exactly what it was before lists existed.
+  - When what this device allows a peer changes in any way, the peer is sent everything again: from the start when
+    this device calls it, and once from the start when it calls (answered under a generation of its own, so a lost
+    answer is repeated). Rows it already has are absorbed by their versions.
+  - A row that leaves a peer's view is no longer sent; the peer keeps its copy. Nothing is sent as a deletion, since a
+    deletion recorded on the peer would travel on and remove the row on devices that may have it. Withdrawing a row
+    from a peer needs a message of its own that the peer applies without recording; it is not built yet.
+  - A restoring device matches its data only against what each peer shows it, so rows it was not shown are never
+    turned into deletions.
+  - A row's removal goes to a peer allowed the row's table, since the removed row's own scope can no longer be read.
+  - A peer with no access still gets the exchange itself (the device list, link requests, the data layout), wait, and
+    the linking calls; its list of changes is empty.
+  - Not yet: files, which still go to every peer.
 - **Data, coming in.** A device refuses a change from a peer whose Data grants do not cover that row at Use. The check
   is made at every hop, so a row refused by one device is not passed on by it.
 - **Data, passed on.** A device passes a row of a sensitive scope on only to a device that the row's origin device
@@ -244,9 +259,16 @@ define_app({
   },
   // a table names its Data scope; a command handler names its Commands scope
 });
+
+// A synced table's access: View in a domain (data unless named) and scope (the ordinary part unless named), and a
+// column whose value picks a row's scope, a value not in the map leaving the row in the table's own scope.
+{ name: "chats", key_columns: ["id"], access: { scope: "status" }, row_scope: { column: "kind", scopes: { dm: "messages" } } }
 ```
 
-A table or command with no scope is in its domain's ordinary part. Calls the page makes to its own daemon are not
+A table or command with no scope is in its domain's ordinary part. define_app refuses at start a table naming a scope
+no one declared. X-App's own tables: the synced settings are the sensitive Data scope `settings`; the published lists
+need Devices at View; a history's versions take their item's access, the scope read from the version's snapshot, or
+from the item's row when the snapshot lacks it, and are sent only while the item's parents may be. Calls the page makes to its own daemon are not
 checked: the page and its daemon are one device.
 
 ## What this replaces

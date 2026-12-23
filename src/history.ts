@@ -103,7 +103,8 @@ export function create_history<Snapshot>(options: HistoryOptions<Snapshot>) {
 
   // For the sync engine's tables, so every device has every version.
   // A version is never changed once saved, so it syncs as one value rather than one per column.
-  const synced_table: SyncedTable = { name: versions, key_columns: ["uid"], local_columns: ["id"], rows_never_change: true };
+  // A version goes to a peer only as its item would, by the scope its snapshot says the item was in.
+  const synced_table: SyncedTable = { name: versions, key_columns: ["uid"], local_columns: ["id"], rows_never_change: true, access_of_item: { table: item_table, item_column, snapshot_column: "snapshot" } };
 
   // ── Triggers ─────────────────────────────────────────────────────────────
 

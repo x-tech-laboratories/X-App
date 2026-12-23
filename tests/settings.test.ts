@@ -70,8 +70,8 @@ test("the store gathers defaults, user-only keys and this device's keys from eve
 
   expect(settings.defaults).toEqual({ "history.keep_days": 180, currency: "USD", action_policy: { send: "ask" }, backup_schedule: { keep: 14 }, "library.api_key": "", item_sources: [] });
   expect([...settings.user_only]).toEqual(["action_policy"]);
-  expect(settings.tables).toEqual([{ name: "settings", key_columns: ["key"], local_keys: ["backup_schedule"] }]);
-  expect(create_settings_store([common], { app }).tables).toEqual([{ name: "settings", key_columns: ["key"] }]);
+  expect(settings.tables).toEqual([{ name: "settings", key_columns: ["key"], access: { scope: "settings" }, local_keys: ["backup_schedule"] }]);
+  expect(create_settings_store([common], { app }).tables).toEqual([{ name: "settings", key_columns: ["key"], access: { scope: "settings" } }]);
 });
 
 test("a key two features declare is refused", () => {

@@ -151,6 +151,7 @@ export function read_settings_file(app: SettingsApp, file: unknown): Settings {
 export interface SettingsTable {
   name: "settings";
   key_columns: ["key"];
+  access: { scope: "settings" };
   local_keys?: readonly string[];
 }
 
@@ -264,7 +265,8 @@ export function create_settings_store(tables: readonly Record<string, SettingSpe
   return {
     id: settings_owner,
     migrations: [settings_migration],
-    tables: [local_keys.length > 0 ? { name: "settings", key_columns: ["key"], local_keys } : { name: "settings", key_columns: ["key"] }],
+    // The synced settings are the sensitive Data scope settings, sent only to a peer allowed it by name or by Manage.
+    tables: [{ name: "settings", key_columns: ["key"], access: { scope: "settings" }, ...(local_keys.length > 0 ? { local_keys } : {}) }],
     specs,
     defaults,
     user_only,

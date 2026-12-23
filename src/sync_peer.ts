@@ -8,7 +8,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { SqlDatabase } from "./sql.ts";
-import type { SyncEngine } from "./sync_engine.ts";
+import type { MaySee, SyncEngine } from "./sync_engine.ts";
 import { hash_bytes, is_file_name, type SyncFilesOptions } from "./sync_files.ts";
 import {
   is_change_list,
@@ -59,8 +59,8 @@ import {
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
-import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, published_at, read_holder, read_holders, receive_followed_list, record_linked_device } from "./permission_store.ts";
-import { default_link_template, is_permission_template, type PermissionTemplate } from "./permissions.ts";
+import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, published_at, read_holder, read_holders, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
+import { base_permission_scopes, check_permission, default_link_template, is_permission_template, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
 
@@ -488,7 +488,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const known = engine.read_peer(opened, peer.device);
       const link = link_of(peer.device);
       const page = link.page ?? changes_per_call;
-      const outgoing = engine.collect_changes_page(opened, known.sent_seq, known.site, page);
+      const outgoing = engine.collect_changes_page(opened, known.sent_seq, known.site, page, sending_filter(peer.device));
       const request: PeerExchangeRequest = {
         site: state.site,
         generation: state.generation,
@@ -564,6 +564,20 @@ export function create_sync_peer(options: SyncPeerOptions) {
         refreshing.delete(device);
       }
     }));
+  }
+
+  // ── What a peer may be sent ──────────────────────────────────────────────
+
+  // What the list lets the peer see; null for one that may see everything, or without lists, sent as before lists existed.
+  function sending_filter(device: string): MaySee | null {
+    const opened = database();
+    if (!has_permission_tables(opened)) return null;
+    const list = read_permission_list(opened);
+    const scopes = engine.permission_scopes ?? base_permission_scopes;
+    const at = Date.now();
+    const may: MaySee = (domain, scope) => check_permission(list, { holder: device, domain, level: "view", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
+    const sees_everything = check_permission(list, { holder: device, domain: "data", level: "manage", at }, scopes) === "allowed" && may("devices", undefined);
+    return sees_everything ? null : may;
   }
 
   // One exchange with the device at a time; a call made while one runs waits for it.
@@ -1332,31 +1346,30 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const applied = engine.apply_changes(opened, args.changes);
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
-      const since = args.cursor?.generation === state.generation ? Number(args.cursor.seq) || 0 : 0;
+      const { generation, since } = engine.answer_cursor(opened, from.device, args.cursor);
       const page = typeof args.page === "number" && args.page >= 1 ? Math.min(changes_per_call, Math.floor(args.page)) : changes_per_call;
-      const outgoing = engine.collect_changes_page(opened, since, args.site, page);
+      const outgoing = engine.collect_changes_page(opened, since, args.site, page, sending_filter(from.device));
       engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: since });
       merge_roster(args.peers);
       merge_links(args.links);
       if (applied > 0) options.on_remote_change?.();
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
       void refresh_follows().catch(() => {});
-      return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries() } };
+      return { result: { site: state.site, generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries() } };
     },
 
-    snapshot: async () => {
+    snapshot: async (_args: PeerCalls["snapshot"]["args"], from) => {
       const opened = database();
       const state = engine.read_state(opened);
-      const snapshot = engine.collect_snapshot(opened);
+      const snapshot = engine.collect_snapshot(opened, sending_filter(from.device));
       return { result: { site: state.site, generation: state.generation, changes: snapshot.changes, up_to_seq: snapshot.up_to_seq } };
     },
 
-    wait: async (args: PeerCalls["wait"]["args"]) => {
+    wait: async (args: PeerCalls["wait"]["args"], from) => {
       const until = Date.now() + Math.min(Number(args.wait_ms) || 0, longest_wait_ms);
       const board_at_start = board_version;
       for (;;) {
-        const state = engine.read_state(database());
-        if (args.cursor?.generation !== state.generation || state.last_seq > Number(args.cursor.seq)) return { result: { changed: true } };
+        if (!engine.cursor_is_current(database(), from.device, args.cursor)) return { result: { changed: true } };
         if (board_version !== board_at_start) return { result: { changed: true } };
         if (Date.now() >= until) return { result: { changed: false } };
         await sleep(wait_poll_ms);

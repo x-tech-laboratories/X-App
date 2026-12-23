@@ -5,7 +5,7 @@
 
 import { default_link_template, format_grant, grant_in_force, is_permission_domain, is_permission_level, level_rank, parse_grant, template_grants, template_named, template_of, type Grant, type HolderKind, type PermissionDomain, type PermissionEntry, type PermissionTemplate } from "./permissions.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "./sql.ts";
-import type { SyncedTable } from "./sync_engine.ts";
+import { mark_peer_for_resend, type SyncedTable } from "./sync_engine.ts";
 
 // ── Tables ───────────────────────────────────────────────────────────────────
 
@@ -54,8 +54,8 @@ export const permission_migrations: readonly MigrationStep[] = [
    ALTER TABLE published_permissions ADD COLUMN follows TEXT NOT NULL DEFAULT '[]';`,
 ];
 
-// Only the published row syncs.
-export const permission_tables: readonly SyncedTable[] = [{ name: published_permissions_table, key_columns: ["device"] }];
+// Only the published row syncs, to a peer allowed Devices at View.
+export const permission_tables: readonly SyncedTable[] = [{ name: published_permissions_table, key_columns: ["device"], access: { domain: "devices" } }];
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -226,14 +226,30 @@ function forget_ended(database: SqlDatabase, at: number): void {
 export function publish_permissions(database: SqlDatabase, at: number = Date.now()): void {
   const me = this_device(database);
   if (!me) return;
-  const holders = JSON.stringify(read_holders(database, at));
+  const listed = read_holders(database, at);
+  const holders = JSON.stringify(listed);
   const follows = JSON.stringify(followed_devices(database));
   const current = database.prepare(`SELECT holders, follows FROM ${published_permissions_table} WHERE device = ?`).get(me) as { holders: string; follows: string } | undefined;
   // An empty list is published only over one published before, so a device that lists nobody writes nothing to sync.
   if ((current?.holders === holders && current.follows === follows) || (current === undefined && holders === "[]" && follows === "[]")) return;
+  for (const device of changed_holders(current?.holders, listed)) mark_peer_for_resend(database, device);
   database
     .prepare(`INSERT INTO ${published_permissions_table} (device, holders, follows, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (device) DO UPDATE SET holders = excluded.holders, follows = excluded.follows, updated_at = excluded.updated_at`)
     .run(me, holders, follows, new Date(at).toISOString());
+}
+
+// The holders whose grants differ from the list published before, each to be sent everything again under its new view.
+function changed_holders(before: string | undefined, now: readonly HolderPermissions[]): string[] {
+  let was: HolderPermissions[] = [];
+  try {
+    was = before ? holders_from(JSON.parse(before)) : [];
+  } catch {
+    was = [];
+  }
+  const grants_of = (list: readonly HolderPermissions[]) => new Map(list.map((holder) => [holder.holder, JSON.stringify(holder.grants.map((grant) => `${format_grant(grant)} ${grant.until ?? ""} ${grant.confirm ? "confirm" : ""}`).sort())]));
+  const old_grants = grants_of(was);
+  const new_grants = grants_of(now);
+  return [...new Set([...old_grants.keys(), ...new_grants.keys()])].filter((device) => old_grants.get(device) !== new_grants.get(device));
 }
 
 // The template's grants in place of the holder's, inside a transaction the caller holds.
