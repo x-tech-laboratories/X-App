@@ -180,7 +180,7 @@ describe("permission_scopes", () => {
     expect(app.permission_scopes).toEqual({
       data: { own: { label: "Its own rows" }, settings: { sensitive: true, label: "Settings" } },
       secrets: { own: { label: "Its own secrets" } },
-      commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } },
+      commands: { ping: { label: "Check that it answers", wait: "15s" }, media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } },
     });
     expect(sample_app.permission_scopes.data).toEqual({ own: { label: "Its own rows" }, settings: { sensitive: true, label: "Settings" } });
   });

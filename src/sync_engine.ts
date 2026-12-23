@@ -35,10 +35,17 @@ export interface SyncedTable {
 }
 
 // The domains a synced row can need View in.
-export type AccessDomain = "data" | "devices";
+export type AccessDomain = "data" | "commands" | "devices";
+
+// The row a sending check is asked about, for a check that reads its values, such as which devices a request is between.
+export interface SentRow {
+  table: string;
+  key: string;
+  values: Record<string, unknown> | undefined;
+}
 
 // Whether the peer being sent to may see rows of a domain and scope (the ordinary part when undefined), about the device a row's device column names.
-export type MaySee = (domain: AccessDomain, scope: string | undefined, about?: string) => boolean;
+export type MaySee = (domain: AccessDomain, scope: string | undefined, about?: string, row?: SentRow) => boolean;
 
 // Whether the peer changes came from may write a row of a table, by its key, domain, scope and the device it is about.
 export type MayWrite = (row: { table: string; key: string; domain: AccessDomain; scope: string | undefined; about?: string }) => boolean;
@@ -47,6 +54,12 @@ export type MayWrite = (row: { table: string; key: string; domain: AccessDomain;
 export interface ApplyCheck {
   sender: string;
   may_write: MayWrite;
+}
+
+// A check on the values a row of some tables would hold once taken, made whoever sent it, Full access included, such as a seal that must open.
+export interface RowVet {
+  tables: ReadonlySet<string>;
+  takes: (row: { table: string; key: string; values: Record<string, unknown> }) => boolean;
 }
 
 // The changes refused from other devices: how many in all, and the newest few.
@@ -562,10 +575,10 @@ export function create_sync_engine(options: SyncEngineOptions) {
       const item_key = row?.[table.access_of_item.item_column];
       const item_row = item_key === undefined || item_key === null ? undefined : read_row(database, item, String(item_key));
       const { domain, scope, about } = access_in(database, table, row);
-      allowed = may(domain, scope, about) && (item_row === undefined || parents_allowed(item, String(item_key)));
+      allowed = may(domain, scope, about, { table: table.name, key, values: row }) && (item_row === undefined || parents_allowed(item, String(item_key)));
     } else {
       const { domain, scope, about } = access_in(database, table, row);
-      allowed = may(domain, scope, about) && (row === undefined || parents_allowed(table, key));
+      allowed = may(domain, scope, about, { table: table.name, key, values: row }) && (row === undefined || parents_allowed(table, key));
     }
     memo.set(id, allowed);
     return allowed;
@@ -892,7 +905,19 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return { count: refused_count, latest: latest.map((each) => ({ ...each })) };
   }
 
-  function apply_each_row(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck): number {
+  // Whether a vetted table takes the row as these changes would leave it; a removal is always taken.
+  function vet_takes(database: SqlDatabase, table: Table, key: string, changes: SyncChange[], vet: RowVet): boolean {
+    if (!vet.tables.has(table.name)) return true;
+    const held = read_row(database, table, key);
+    const current = new Map((database.prepare("SELECT column_name, ts, site FROM sync_cells WHERE table_name = ? AND row_key = ?").all(table.name, key) as CellRow[]).map((cell) => [cell.column_name, cell]));
+    const newer = changes.filter((change) => is_newer(change, current.get(change.column)));
+    if (newer.length === 0 || newer.some((change) => change.column === exists_column && change.value === 0)) return true;
+    const after: Record<string, unknown> = { ...held };
+    for (const change of changes.filter((each) => each.column !== exists_column && (!held || newer.includes(each)))) after[change.column] = change.value;
+    return vet.takes({ table: table.name, key, values: after });
+  }
+
+  function apply_each_row(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck, vet?: RowVet, sender?: string): number {
     const rows = new Map<string, { table: Table; key: string; changes: SyncChange[] }>();
     for (const change of changes) {
       const table = tables_by_name.get(change.table);
@@ -909,9 +934,9 @@ export function create_sync_engine(options: SyncEngineOptions) {
     // A row the sender may not write is refused whole, and a new row pointing at one refused goes with it.
     const refused = new Set<string>();
     for (const row of ordered_rows) {
-      if (check && !may_apply(database, row.table, row.key, row.changes, check, refused)) {
+      if ((check && !may_apply(database, row.table, row.key, row.changes, check, refused)) || (vet && !vet_takes(database, row.table, row.key, row.changes, vet))) {
         refused.add(`${row.table.name}\u0000${row.key}`);
-        record_refusal(database, check.sender, row.table.name, row.key);
+        record_refusal(database, check?.sender ?? sender ?? "", row.table.name, row.key);
         continue;
       }
       applied += apply_row_changes(database, row.table, known_columns.get(row.table)!, row.key, row.changes);
@@ -919,9 +944,9 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return applied;
   }
 
-  // Applies changes from another device as one transaction, given its sender only the rows it may write; returns how many were newer.
-  function apply_changes(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck | null): number {
-    return in_sync_transaction(database, () => apply_each_row(database, changes, check ?? undefined));
+  // Applies changes from another device as one transaction, given its sender only the rows it may write and the vetted rows their vet takes; returns how many were newer.
+  function apply_changes(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck | null, vet?: (RowVet & { sender: string }) | null): number {
+    return in_sync_transaction(database, () => apply_each_row(database, changes, check ?? undefined, vet ?? undefined, vet?.sender));
   }
 
   // Makes this copy win over a peer's, as after a restore: every value here is stamped newer than any either copy holds, and each row or

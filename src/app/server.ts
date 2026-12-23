@@ -580,6 +580,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     device_name: `${app.name} server on ${hostname()}`,
     device_kind: "always_on",
     sync_port: app.ports.peer,
+    // Requests other devices make of this server run here, with its database and services.
+    commands: app.sync_commands({ database: opened.database, services: () => services }),
     addresses: () => [...(listening?.addresses() ?? []), ...(config.sync_address ? [config.sync_address] : [])],
     peer_fetch: (address, path, init) => listening!.fetch(address, path, init),
     on_remote_change: () => {

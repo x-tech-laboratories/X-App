@@ -42,7 +42,7 @@ export interface PermissionScope {
 // An app's scopes by domain and id, as define_app's permission_scopes takes them.
 export type PermissionScopes = { readonly [Domain in PermissionDomain]?: Readonly<Record<string, PermissionScope>> };
 
-// X-App's own scopes: a device's own rows and secrets, and the synced settings, which are sensitive.
+// X-App's own scopes: a device's own rows and secrets, the synced settings, which are sensitive, and ping.
 export const base_permission_scopes = {
   data: {
     own: { label: "Its own rows" },
@@ -50,6 +50,9 @@ export const base_permission_scopes = {
   },
   secrets: {
     own: { label: "Its own secrets" },
+  },
+  commands: {
+    ping: { label: "Check that it answers", wait: "15s" },
   },
 } as const satisfies PermissionScopes;
 

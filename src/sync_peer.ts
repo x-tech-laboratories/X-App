@@ -8,7 +8,9 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { SqlDatabase } from "./sql.ts";
-import type { ApplyCheck, MaySee, SyncEngine } from "./sync_engine.ts";
+import type { AccessDomain, ApplyCheck, MaySee, RowVet, SyncEngine } from "./sync_engine.ts";
+import { command_table_names, command_vet, forget_ended, has_command_tables, parties_of, read_request, requests_to_run, run_request, write_request, type CommandContext, type CommandKeys, type RequestView } from "./command_requests.ts";
+import { parse_duration } from "./durations.ts";
 import { hash_bytes, is_file_name, type FileReference, type SyncFilesOptions } from "./sync_files.ts";
 import {
   is_change_list,
@@ -60,7 +62,7 @@ import {
   type SyncStatus,
 } from "./sync_protocol.ts";
 import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, published_at, read_holder, published_permissions_table, read_holders, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
-import { base_permission_scopes, check_permission, default_link_template, is_permission_template, type PermissionTemplate } from "./permissions.ts";
+import { base_permission_scopes, check_permission, default_link_template, is_permission_template, type PermissionScopes, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
 
@@ -116,6 +118,9 @@ export interface SyncPeerOptions {
   require_peer_schema?: boolean;
   // The most changes one exchange carries each way; more go in the exchanges that follow.
   changes_per_call?: number;
+  // The commands other devices may ask of this one: each one's scope (null for one the app lacks), and what runs it here,
+  // absent where this device only asks, such as a phone's page.
+  commands?: { scope_of: (command: string) => string | undefined | null; run?: (command: string, args: unknown, context: CommandContext) => unknown };
 }
 
 // A call as the listening side hands it over, from any transport.
@@ -518,7 +523,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const problem = schema_problem(request.schema!, result.schema, peer.name, options.require_peer_schema === true);
       if (problem) throw new PeerRefused(problem);
 
-      applied += engine.apply_changes(opened, result.changes, writing_check(peer.device));
+      applied += engine.apply_changes(opened, result.changes, writing_check(peer.device), arrival_vet(peer.device));
       // A device whose counter started again, as after its own restore, gets every change once more.
       restarted = known.generation !== "" && known.generation !== result.generation;
       engine.write_peer(opened, peer.device, {
@@ -533,7 +538,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
       more = !restarted && (outgoing.more || result.more === true);
       if (more) set_link(peer.device, { state: "syncing", last_synced_at: new Date().toISOString(), error: "" });
     }
-    if (applied > 0) options.on_remote_change?.();
+    if (applied > 0) {
+      options.on_remote_change?.();
+      void run_requests();
+    }
     if (await move_files(peer)) options.on_remote_change?.();
     set_link(peer.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
     await refresh_follows(peer.device);
@@ -577,14 +585,17 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const list = read_permission_list(opened);
     const scopes = engine.permission_scopes ?? base_permission_scopes;
     const at = Date.now();
-    const sees = (domain: "data" | "devices", scope: string | undefined) => check_permission(list, { holder: device, domain, level: "view", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
-    // A row about the peer itself is also in its domain's scope own for it.
-    const may: MaySee = (domain, scope, about) => sees(domain, scope) || (about === device && sees(domain, "own"));
-    const sees_everything = check_permission(list, { holder: device, domain: "data", level: "manage", at }, scopes) === "allowed" && may("devices", undefined);
+    const sees = (domain: AccessDomain, scope: string | undefined) => check_permission(list, { holder: device, domain, level: "view", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
+    // A row about the peer itself is also in its domain's scope own for it; a request or its result goes to the two devices it is between.
+    const may: MaySee = (domain, scope, about, row) => {
+      if (row && command_table_names.has(row.table) && parties_of(opened, row.table, row.key, row.values).includes(device)) return true;
+      return sees(domain, scope) || (about === device && sees(domain, "own"));
+    };
+    const sees_everything = check_permission(list, { holder: device, domain: "data", level: "manage", at }, scopes) === "allowed" && may("devices", undefined) && may("commands", undefined);
     return sees_everything ? null : may;
   }
 
-  // What the peer may write here: Use in a row's scope, or in own for a row about itself before and after; a published list its own unless Devices at Manage; null for everything.
+  // What the peer may write here: Use in a row's scope, or in own for a row about itself before and after; a published list its own unless Devices at Manage; a request or result from any device listed; null for everything.
   function writing_check(device: string): ApplyCheck | null {
     const opened = database();
     if (!has_permission_tables(opened)) return null;
@@ -594,11 +605,90 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const manages = (domain: "data" | "devices") => check_permission(list, { holder: device, domain, level: "manage", at }, scopes) === "allowed";
     const manages_devices = manages("devices");
     if (manages("data") && manages_devices) return null;
-    const uses = (domain: "data" | "devices", scope: string | undefined) => check_permission(list, { holder: device, domain, level: "use", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
+    const uses = (domain: AccessDomain, scope: string | undefined) => check_permission(list, { holder: device, domain, level: "use", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
+    const listed = list.some((entry) => entry.holder === device);
     return {
       sender: device,
-      may_write: ({ table, key, domain, scope, about }) => (table === published_permissions_table ? key === device || manages_devices : uses(domain, scope) || (about === device && uses(domain, "own"))),
+      may_write: ({ table, key, domain, scope, about }) => {
+        if (table === published_permissions_table) return key === device || manages_devices;
+        if (command_table_names.has(table)) return listed;
+        return uses(domain, scope) || (about === device && uses(domain, "own"));
+      },
     };
+  }
+
+  // ── Commands ─────────────────────────────────────────────────────────────
+
+  // This device's keys and every other one's, from the device list.
+  function command_keys(): CommandKeys {
+    return { me, secret_key: identity.secret_key, public_key_of: (device) => roster.find((peer) => peer.device === device && !peer.removed && device !== me)?.public_key };
+  }
+
+  // Requests and results this device is party to are taken only when their seal opens, whoever passes them on.
+  function arrival_vet(device: string): (RowVet & { sender: string }) | null {
+    return has_command_tables(database()) ? { ...command_vet(database, command_keys()), sender: device } : null;
+  }
+
+  // How long a scope's requests wait, from what the app declared.
+  function scope_wait_ms(scope: string | undefined): number | undefined {
+    const wait = scope === undefined ? undefined : (engine.permission_scopes as PermissionScopes | undefined)?.commands?.[scope]?.wait;
+    return wait === undefined ? undefined : parse_duration(wait, `commands.${scope}.wait`) * 1000;
+  }
+
+  // Sends a device what changed at once: directly when it can be reached, else through every device that can.
+  function sync_toward(device: string): void {
+    const peer = find_peer(device);
+    if (peer && addresses_of(peer).length > 0) void sync_with(device);
+    else void sync_now();
+  }
+
+  // Asks another device to run a command; the request waits as long as its scope says, or the shorter wait given.
+  function ask_device(device: string, command: string, args?: unknown, wait?: string): RequestView {
+    const opened = database();
+    if (!has_command_tables(opened)) throw new Error("This app keeps no requests.");
+    if (!find_peer(device)) throw new Error(`${device} is not one of this device's devices.`);
+    const scope = options.commands?.scope_of(command);
+    if (scope === null || !options.commands) throw new Error(`There is no command ${command}.`);
+    const wait_ms = wait === undefined ? undefined : parse_duration(wait, "wait") * 1000;
+    const id = write_request(opened, command_keys(), { to: device, command, scope, args: args ?? null, scope_wait_ms: scope_wait_ms(scope), ...(wait_ms !== undefined ? { wait_ms } : {}) });
+    sync_toward(device);
+    return read_request(opened, command_keys(), id)!;
+  }
+
+  function read_request_view(id: string): RequestView | null {
+    const opened = database();
+    return has_command_tables(opened) ? read_request(opened, command_keys(), id) : null;
+  }
+
+  // Runs what arrived for this device, one at a time, answering each asker at once; a call while it runs goes again after.
+  let running_requests: Promise<void> | null = null;
+  let run_again = false;
+  function run_requests(): Promise<void> {
+    const run = options.commands?.run;
+    if (!run || !has_command_tables(database())) return Promise.resolve();
+    if (running_requests) {
+      run_again = true;
+      return running_requests;
+    }
+    running_requests = (async () => {
+      do {
+        run_again = false;
+        for (const row of requests_to_run(database(), me)) {
+          const opened = database();
+          await run_request(database, command_keys(), row, {
+            list: has_permission_tables(opened) ? read_permission_list(opened) : [],
+            scopes: engine.permission_scopes ?? base_permission_scopes,
+            scope_of: options.commands!.scope_of,
+            run: (command, args, from) => Promise.resolve(run(command, args, { from, device: me, device_name: device_name() })),
+          });
+          options.on_remote_change?.();
+          sync_toward(row.from_device);
+        }
+      } while (run_again);
+    })().finally(() => {
+      running_requests = null;
+    });
+    return running_requests;
   }
 
   // ── What files a peer may have ───────────────────────────────────────────
@@ -1395,7 +1485,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const problem = schema_problem(mine, args.schema, find_peer(from.device)?.name ?? "that device", options.require_peer_schema === true);
       if (problem) throw new CallRefused(problem);
       if (args.replaces) await storage.back_up_before_replace();
-      const applied = engine.apply_changes(opened, args.changes, writing_check(from.device));
+      const applied = engine.apply_changes(opened, args.changes, writing_check(from.device), arrival_vet(from.device));
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
       const filter = sending_filter(from.device);
@@ -1406,7 +1496,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
       engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: since });
       merge_roster(args.peers);
       merge_links(args.links);
-      if (applied > 0) options.on_remote_change?.();
+      if (applied > 0) {
+        options.on_remote_change?.();
+        void run_requests();
+      }
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
       void refresh_follows().catch(() => {});
       return { result: { site: state.site, generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries() } };
@@ -1607,6 +1700,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
     options.on_status?.(get_status());
   }
 
+  function forget_ended_requests(): void {
+    const opened = database();
+    if (has_command_tables(opened)) forget_ended(opened);
+  }
+
   function check_local_changes(): void {
     const opened = database();
     for (const peer of active_peers()) if (engine.has_unsent_changes(opened, peer.device)) sync_soon(peer.device);
@@ -1619,9 +1717,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
     my_record();
     // Devices linked before lists existed may still do everything, as they could then; one met later through others gets nothing.
     adopt_linked_devices(database(), active_peers().map((peer) => peer.device));
-    timers.push(setInterval(check_local_changes, local_check_ms), setInterval(() => void sync_now(), full_sync_ms));
+    timers.push(setInterval(check_local_changes, local_check_ms), setInterval(() => (forget_ended_requests(), void sync_now()), full_sync_ms));
     refresh_links();
     void sync_now();
+    void run_requests();
   }
 
   function stop(): void {
@@ -1636,7 +1735,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer };
+  return { device: me, start, stop, sync_now, ask_device, get_request: read_request_view, run_requests, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -1661,5 +1760,7 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     invite_device: peer.invite_device,
     answer_invite: peer.answer_invite,
     set_device_addresses: peer.set_device_addresses,
+    ask_device: peer.ask_device,
+    get_request: peer.get_request,
   };
 }

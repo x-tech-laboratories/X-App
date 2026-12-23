@@ -124,6 +124,8 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     device_name: `${app.name} on ${hostname()}`,
     device_kind: "computer",
     sync_port: app.ports.peer,
+    // Requests other devices make of this computer run here, with its database and services.
+    commands: app.sync_commands({ database: opened.database, services: () => services }),
     addresses: () => listening.addresses(),
     peer_fetch: (address, path, init) => listening.fetch(address, path, init),
     on_remote_change: () => {

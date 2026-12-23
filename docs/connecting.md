@@ -193,8 +193,9 @@ to the daemon that does the work. Now:
 
 - The request is a row in a synced table: what to do, which device should do it, who asked, and its state (`waiting`,
   `running`, `done` or `failed`, with the result).
-- The asking device signs the request with its own key. The daemon named in the row checks that signature against the
-  mesh's device list before it does anything, so a row that arrived through other devices cannot be forged on the way.
+- The asking device seals the request to the device asked with its own key, the box every peer call uses. The daemon
+  named in the row opens it with the asker's key from the device list before it does anything, so a row that arrived
+  through other devices can be neither read nor forged on the way (see [Permissions](permissions.md), Commands).
 - The daemon named in the row picks it up when the row reaches it, does the work, and writes the state back. Every other
   copy sees the progress as it syncs. A request for a device that is offline waits and runs when that device is next
   reached, and the page says so ("Queued, runs when glass-xe is back").

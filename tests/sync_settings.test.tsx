@@ -40,6 +40,8 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     invite_device: async () => status(),
     answer_invite: async () => status(),
     set_device_addresses: async () => status(),
+    ask_device: async () => { throw new Error("asks nothing"); },
+    get_request: async () => null,
     ...overrides,
   };
 }
