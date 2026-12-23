@@ -63,8 +63,7 @@ function commit_of(text: string | undefined): { commit: string; dirty: boolean }
   return match ? { commit: match[1]!.toLowerCase(), dirty: match[2] !== undefined } : null;
 }
 
-// The stamp for the app whose package.json is in app_root: X_APP_COMMIT (Nix), else GITHUB_SHA (CI), else the checkout's
-// HEAD; X_APP_BUILD_NUMBER, else GITHUB_RUN_NUMBER on GitHub Actions; X-App's version from its own package.json.
+// The app's stamp: commit from X_APP_COMMIT (Nix), GITHUB_SHA (CI) or HEAD; build from X_APP_BUILD_NUMBER or the Actions run.
 export function stamp_from(env: Readonly<Record<string, string | undefined>>, app_root: string, run_git: RunGit = git): BuildStamp {
   const app = read_json(join(app_root, "package.json")) ?? {};
   let found = commit_of(env.X_APP_COMMIT) ?? commit_of(env.GITHUB_SHA);
@@ -103,8 +102,7 @@ function is_stamp(value: unknown): value is BuildStamp {
   return !!stamp && typeof stamp === "object" && typeof stamp.dirty === "boolean" && ["commit", "build", "x_app_version", "license", "repository"].every((key) => stamp[key as keyof BuildStamp] === null || typeof stamp[key as keyof BuildStamp] === "string");
 }
 
-// The running program's stamp: read now in a git checkout, as in development, where an older build.json may lie about;
-// else the build.json its build left beside it or in out/web; else whatever the environment says.
+// The running program's stamp: read now in a checkout, else the build.json beside it or in out/web, else from the environment.
 export function read_build_stamp(script: string | undefined = process.argv[1], env: Readonly<Record<string, string | undefined>> = process.env): BuildStamp {
   const here = script ? dirname(script) : process.cwd();
   const root = app_root_of(here) ?? process.cwd();

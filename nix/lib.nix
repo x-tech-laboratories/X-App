@@ -35,8 +35,7 @@ let
       fetcherOpts = builtins.mapAttrs (_: url: { inherit url; }) (app.git_dependencies or { });
     };
 
-  # The build's environment: the commit the About section shows, from the flake's revision an app passes as revision
-  # (such as self.rev or self.dirtyRev), since a store copy of the source has no .git to read it from.
+  # The build's environment, with the About section's commit from the app's revision, as a store copy has no .git.
   build_env =
     app:
     {
