@@ -517,6 +517,10 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # The merge queue's run reads the pull request's title, to check it as it lands.
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: x-tech-laboratories/X-App/.github/actions/app-ci@main
 

@@ -1,5 +1,5 @@
 name: X-app CI
-description: Builds an X-app, runs X-App's change checks on a pull request (advisories included), checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks.
+description: Builds an X-app, runs X-App's change checks on a pull request (advisories included) and the title check in the merge queue, checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks.
 
 inputs:
   extra-checks:
@@ -51,6 +51,26 @@ runs:
       shell: bash
       env:
         EXTRA_CHECKS: ${{ inputs.extra-checks }}
+    # In the merge queue, the pull request's title as it lands, since a retitle runs no pull_request check.
+    - if: github.event_name == 'merge_group'
+      run: |
+        if ! npx --no-install x-app-check --help | grep -q -- --title; then
+          echo "::notice::Title check skipped: update @x-tech-laboratories/x-app to run it"
+          exit 0
+        fi
+        number="${HEAD_REF#refs/heads/gh-readonly-queue/*/pr-}"
+        number="${number%%-*}"
+        if ! title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .title)"; then
+          echo "::warning::Title check skipped: the ci job needs permissions pull-requests: read to read pull request #$number"
+          exit 0
+        fi
+        set -o pipefail
+        npx --no-install x-app-check --base "$BASE" --title="$title" title | tee -a "$GITHUB_STEP_SUMMARY"
+      shell: bash
+      env:
+        BASE: ${{ github.event.merge_group.base_sha }}
+        HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        GH_TOKEN: ${{ github.token }}
     - run: npm run coverage
       shell: bash
     # A run that raised the coverage floor, or changed any other file, fails here until the change is committed.
