@@ -241,6 +241,28 @@ describe("secrets between devices", () => {
     expect(stored(laptop, key_setting)).toBe("changed while the laptop was older");
   });
 
+  it("resends everything once to a peer first heard to take secrets, then nothing, between two devices that call each other", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await desktop_and_laptop(network);
+    for (let round = 0; round < 2; round += 1) for (const each of [desktop, laptop]) await each.peer.sync_now();
+    // As if both were older than secrets until now: neither knows the other takes them.
+    desktop.database.prepare("UPDATE sync_peers SET takes_secrets = 0 WHERE device = ?").run(laptop.id);
+    laptop.database.prepare("UPDATE sync_peers SET takes_secrets = 0 WHERE device = ?").run(desktop.id);
+    desktop.resends.count = 0;
+    laptop.resends.count = 0;
+    for (let round = 0; round < 3; round += 1) for (const each of [desktop, laptop]) await each.peer.sync_now();
+    expect([desktop.resends.count, laptop.resends.count]).toEqual([1, 1]);
+
+    const rounds: number[] = [];
+    for (let round = 0; round < 4; round += 1) {
+      const before = desktop.ordinary.length + laptop.ordinary.length;
+      for (const each of [desktop, laptop]) await each.peer.sync_now();
+      rounds.push(desktop.ordinary.length + laptop.ordinary.length - before);
+    }
+    expect(rounds).toEqual([0, 0, 0, 0]);
+    expect(stored(laptop, key_setting)).toBe("the garden key");
+  });
+
   it("sends a secret column in a sensitive scope only to a peer given that scope by name, the row going as usual", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop");
