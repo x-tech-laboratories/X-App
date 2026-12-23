@@ -23,8 +23,8 @@ The **mesh** is the set of devices linked to each other. On screen it is "your d
 the mesh, and no device's list is signed or approved by another. This is how Syncthing does it.
 
 - A link between two devices has two halves. Each device sets its own half: what it allows the other.
-- A device's list is changed at that device: on its page, or in its configuration file when it has no page. Another
-  device changes it only if this device [follows](#following) it.
+- A device's list is changed at that device: on its page, or in its configuration file when it has no page. A device
+  this one [follows](#following) only adds and removes devices on it; what each may do is set here alone.
 - Nothing has to vouch for a list, so there is no key for the mesh and nothing to recover when a device is lost.
 
 An entry in the list is a **grant**. It gives a **holder** a **level** in a **domain**, for a **scope**.
@@ -64,7 +64,7 @@ with this device.
 | None | Is sent nothing | Sees and asks nothing | Never sent | Is shown nothing of the list |
 | View | Is sent the data; its changes are refused | Sees what was asked and the results | Sees that a secret exists, not its value | Sees the list and this device's state |
 | Use | Its changes are accepted | May ask ordinary commands | Is sent the value, to act with it | May propose a device, which someone at this device accepts |
-| Manage | May also restore, import, wipe and set how long history is kept | May also ask sensitive commands | May make, change and reveal secrets | May change the list. This is what [following](#following) gives |
+| Manage | May also restore, import, wipe and set how long history is kept | May also ask sensitive commands | May make, change and reveal secrets | May change the list |
 
 A grant may carry **confirm**: this device shows the request and acts only when someone at it accepts. It is for
 sensitive commands on a device with a person at it. On a token it means the token proposes and the owner accepts in
@@ -154,46 +154,60 @@ Full access, and Custom. The ids are `view_only`, `execute_only`, `standard` and
 
 ## Following
 
-Allowing a new device on every other device one by one does not scale past a few. So a device can **follow** another:
-it takes its list from that device. Syncthing calls the followed device an introducer; following several devices, passing
-along, and not following each other are as Syncthing has them.
+Linking each new device with every other device one by one does not scale past a few. So a device can **follow**
+another: it takes from that device which devices exist, and nothing else. Syncthing calls the followed device an
+introducer, and following works as its introducer does: "Once autoconfigured, device-specific settings will currently
+not receive any updates from an introducer".
 
-- A device that follows T gives T the Full access template and keeps its own list the same as T's. A device T adds, changes
-  or removes is added, changed or removed on every device that follows T.
-- T can give a follower entries of its own that differ from T's list, such as a deploy command allowed on one server
-  only.
-- A device may follow more than one device. An entry then lasts as long as any followed device lists it, at the most
-  any of them gives.
-- Following passes along: the device that T follows is followed by T's followers too.
-- Two devices do not follow each other. Each would keep giving the other back a device it had removed.
-- An entry made at this device for a device no followed device lists is left alone.
+- A device that follows T adds each device T lists and it does not, at Standard, the default for a linked device, marked
+  as introduced by T. It does not take what T allows that device: T may give a server Full access, and the follower
+  still gives it Standard until someone changes it there.
+- An introduced entry is the follower's own from then on. It is changed on the follower like any other, No access
+  included, and a later change on T of what that device may do there changes nothing on the follower.
+- The device's key comes with it, as for any device the mesh knows, so the two can sync without comparing codes.
+- T itself is given nothing for being followed: it keeps what the follower's list gives it, as any other device.
+- A device may follow more than one device. A device several of them list is added once and is marked as introduced by
+  each.
+- Following passes along: a device T was itself introduced to is in T's list, so T's followers are introduced to it too.
+- Two devices do not follow each other: a device whose published row says it follows this one cannot be followed. Each
+  would keep adding back a device the other had removed.
 - Following is chosen on the follower: on its page, or in its configuration file. It is ended the same way, and that
-  is always possible, whatever the followed device says.
-- Whoever holds the followed device holds its followers. Follow a computer that stays at home, not a phone.
-- A follower takes T's list from T itself, over the sealed connection between them (the `permission_list` call),
-  never from T's published row, which any device could write. T answers only a device its list names. The follower
-  asks after each sync with T, and whenever T's published row changes, the row being only a hint to ask; while T
-  cannot be reached, it keeps the last list it got.
-- An entry taken from T names T as the device that set it, and can be changed only on T; the follower's page shows
-  "Set by T". Stopping the follow keeps those entries as the follower's own. Removing or unlisting T itself on the
-  follower ends the follow and removes the entries only T gave.
-- Two devices do not follow each other: a device whose published row says it follows this one cannot be followed.
-- T keeps Full access on the follower while it is followed; it is changed there only by ending the follow.
-- Not yet: T giving one follower entries that differ from its own list.
+  is always possible, whatever the followed device says. Stopping the follow keeps the devices T introduced, which are
+  then no longer removed when T drops them.
+- A follower asks T which devices it lists from T itself, over the sealed connection between them (the
+  `permission_list` call), never from T's published row, which any device could write. T answers any device its list
+  names above No access, whatever its level, so that a host given Execute only, which has no Devices grant, can still
+  follow its admin device; the answer is only which devices T lists above No access, by id, with what T allows each
+  only when the follower has Devices at View on T, which the published row would show it anyway. The follower asks
+  after each sync with T, and whenever T's published row changes, the row being only a hint to ask; while T cannot be
+  reached, it keeps the last answer it got.
+- Whoever holds the followed device can add devices to its followers, and remove the ones it introduced; it cannot
+  raise what any device may do on them. Follow a computer that stays at home, not a phone.
 
-A typical mesh: the phone, the glasses and the servers follow the laptop. The laptop lists the phone and glasses as
-Standard and the servers as Execute only. A new tablet is linked once, with the laptop, and every follower then allows it
-what the laptop does.
+There are no entries T gives one follower and not another: T only says which devices exist, and each follower chooses
+what each may do.
+
+A typical mesh: the phone, the glasses and the servers follow the laptop. A new tablet is linked once, with the laptop,
+and every follower then lists it at Standard; a follower that should give it more or less is changed on that follower.
 
 ## Removing a device
 
-A removal travels the same way as everything else in a list: to followers, and to nobody else.
+A removal travels to followers, and to nobody else.
 
-- A device removed on T is removed on every device that follows T, when each next connects to T.
+- A device removed on T, or set there to No access, is removed on every device that follows T when each next asks T,
+  if T introduced it there and no other device it follows still lists it.
+- A device the follower linked itself is never removed by a device it follows, nor is a device it follows.
+- A device T introduced that the follower sets to No access, or removes, stays there at No access while T still lists
+  it: its entry is kept, still marked as introduced by T, with no grants, so it gets nothing and is not added again. A
+  follow never raises an entry the follower already has. It is removed once no device the follower follows lists it.
+- Removing or unlisting T itself on the follower ends the follow and removes the devices only T introduced.
 - A device that follows nobody is changed only at itself, so the removal is made there by hand.
 - No device acts on a removal from a device it does not follow, whatever else it allows that device. Trust is given
   by following and nothing goes around it.
 - A removal from T takes the device off the follower's list. It stays in the follower's sync until removed there.
+- A device that followed T under the earlier rule, which took T's levels as well, keeps every entry it took from T at
+  the level it had, now its own and marked as introduced by T; T keeps the Full access it was given then, as an
+  ordinary entry the follower may now change. Nothing is raised or lowered by the upgrade, and no migration runs.
 
 ## Where each grant is checked
 
@@ -279,8 +293,8 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     the newer data on the other devices stays.
 - **Data, passed on.** Each device's own list decides what it passes on, for every scope: a row travels as far as
   each hop's grants allow, and no device consults the list of the device the row came from. To keep a scope from a
-  device, every device that holds the scope must not list that device for it; devices that follow the same device
-  have the same list, so among them this holds by itself.
+  device, every device that holds the scope must not list that device for it. Following carries no levels, so this is
+  set on each of those devices; a device introduced by a follow comes at Standard, which is sent no sensitive scope.
 - **Files.** A file is named by the hash of its bytes and kept beside the rows that name it. An app ties each file to
   the rows that refer to it (`referenced` gives `{ name, table, key }`); a file named without a row counts as the
   ordinary part of Data.
@@ -343,8 +357,9 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     resend on first hearing `takes_secrets` is not repeated.
   - Not yet: View in Secrets showing that a secret exists without its value, and the secrets inside the plugins
     setting, which still travel with the settings in the sensitive Data scope `settings`.
-- **Devices.** A change to this device's list from outside counts only from the device it follows, or from a holder
-  with Devices at Manage, who grants only what it holds here itself.
+- **Devices.** A device this one follows may add devices to its list at Standard and remove the ones it introduced, and
+  nothing more; what a device may do here changes only here, or by a holder with Devices at Manage, who grants only
+  what it holds here itself.
 - **Tokens.** A token is a holder in the list of the daemon it was made on, with the same grants and the same choices
   (View only, Execute only, Standard, Full access, Custom). That daemon checks it on every API call and every MCP tool
   with the one check above; a token's grants never sync and are not published. A refusal is 403 with a plain reason,
@@ -392,13 +407,15 @@ commands in it, Devices at View the changes to the list.
 
 - Until the owner notices, it can do what the other devices allow it and no more. As Standard: no sensitive commands,
   no secrets, no changes to anyone's list, and none of the sensitive data was ever on it.
-- The owner removes it on the device the others follow, and each follower drops it when it next connects. On a device
-  that follows nobody, the owner removes it there.
+- The owner removes it on the device the others follow, and each follower that was introduced to it drops it when it
+  next asks. On a device that follows nobody, or that linked it itself, the owner removes it there.
+- Lowering what it may do, instead of removing it, is made on each device: following carries no levels.
 - A device that has not yet heard of the removal still allows it what it did.
 - What the lost device already received stays on it: a removed device gets no more exchanges, so nothing can be
   withdrawn from it. That is the reason Standard is not sent sensitive scopes.
-- If the lost device is one that others follow, whoever holds it can change their lists. The owner ends the follow on
-  each follower, at its page or in its configuration. This is the reason to follow a computer that stays at home.
+- If the lost device is one that others follow, whoever holds it can add devices to their lists at Standard and
+  remove the ones it introduced, though not raise what any may do. The owner ends the follow on each follower, at its
+  page or in its configuration. This is the reason to follow a computer that stays at home.
 
 ## What an app declares
 

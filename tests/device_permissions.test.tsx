@@ -22,7 +22,7 @@ const scopes: PermissionScopes = { ...base_permission_scopes, commands: { media:
 const written = (template: PermissionTemplate) => template_grants(template).map((grant) => ({ grant: format_grant(grant), ...grant }));
 
 function entry_for(device: string, template: PermissionTemplate, theirs: PermissionTemplate | null = null): DevicePermissions {
-  return { device, listed: true, template, grants: written(template), allows_this_device: theirs ? { template: theirs, grants: written(theirs) } : null, followed: false, set_by: [] };
+  return { device, listed: true, template, grants: written(template), allows_this_device: theirs ? { template: theirs, grants: written(theirs) } : null, followed: false, introduced_by: [], set_by: [] };
 }
 
 // A device's list kept in memory, as the page's calls answer it.
@@ -52,7 +52,7 @@ function memory_client(entries: DevicePermissions[], calls: string[] = []): Devi
       calls.push(`follow ${device}`);
       if (device === "REFUSES") throw new Error("That device follows this one, and two devices may not follow each other.");
       store.set(device, { ...store.get(device)!, followed: true });
-      return regrade(device, written("full_access"));
+      return store.get(device)!;
     },
     unfollow_device: async (device) => (calls.push(`unfollow ${device}`), store.set(device, { ...store.get(device)!, followed: false }), store.get(device)!),
   };
@@ -187,24 +187,22 @@ describe("linking", () => {
 });
 
 describe("following", () => {
-  it("follows a device from its dialog, showing its Full access as its one choice until the follow stops", async () => {
+  it("follows a device from its dialog, what it may do here staying as it was and still chosen here", async () => {
     const calls: string[] = [];
     const client = memory_client([entry_for(phone.device, "standard")], calls);
     render(<><AccessDialog name="Pixel 8" device={phone.device} options={{ client, scopes }} data_name="tasks" on_close={() => {}} /><Toasts /></>);
 
-    await screen.findByText("Take the list of devices and what each may do from it. It gets Full access here.");
+    await screen.findByText("Add the devices it knows here, and remove them when it does.");
     const follow = await screen.findByRole("switch", { name: "Follow this device" });
     await waitFor(() => expect(follow.getAttribute("aria-checked")).toBe("false"));
     fireEvent.click(follow);
     await waitFor(() => expect(calls).toEqual([`follow ${phone.device}`]));
-    await screen.findByText("It has Full access while you follow it.");
-    screen.getByText("Full access");
-    expect(screen.queryAllByRole("radio")).toEqual([]);
     await waitFor(() => expect(follow.getAttribute("aria-checked")).toBe("true"));
+    expect((screen.getByRole("radio", { name: /Standard/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: /View only/ }));
+    await waitFor(() => expect(calls).toEqual([`follow ${phone.device}`, `template ${phone.device} view_only`]));
     fireEvent.click(follow);
-    await waitFor(() => expect(calls).toEqual([`follow ${phone.device}`, `unfollow ${phone.device}`]));
-    await waitFor(() => expect((screen.getByRole("radio", { name: /Full access/ }) as HTMLInputElement).checked).toBe(true));
-    expect(screen.queryByText("It has Full access while you follow it.")).toBeNull();
+    await waitFor(() => expect(calls).toEqual([`follow ${phone.device}`, `template ${phone.device} view_only`, `unfollow ${phone.device}`]));
   });
 
   it("says in plain words why a device may not be followed", async () => {
@@ -214,14 +212,17 @@ describe("following", () => {
     await screen.findByText(/two devices may not follow each other/);
   });
 
-  it("shows who set an entry taken from a followed device, its choices fixed here", async () => {
-    const client = memory_client([{ ...entry_for(phone.device, "standard"), set_by: ["DESK234567ABCDEF"] }]);
+  it("shows which followed device introduced an entry, its choices still made here", async () => {
+    const calls: string[] = [];
+    const client = memory_client([{ ...entry_for(phone.device, "standard"), introduced_by: ["DESK234567ABCDEF"], set_by: ["DESK234567ABCDEF"] }], calls);
     const names: Record<string, string> = { DESK234567ABCDEF: "Desk" };
     render(<AccessDialog name="Pixel 8" device={phone.device} options={{ client, scopes }} data_name="tasks" name_of={(id) => names[id]} on_close={() => {}} />);
-    await screen.findByText("Set by Desk");
-    screen.getByText(/Stop following Desk to change it here\./);
-    screen.getByText("Standard");
-    expect(screen.queryAllByRole("radio")).toEqual([]);
+    await screen.findByText("Introduced by Desk");
+    screen.getByText(/It is removed here when Desk removes it\./);
+    expect(screen.queryByText(/Set by/)).toBeNull();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Standard/ }) as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("radio", { name: /Full access/ }));
+    await waitFor(() => expect(calls).toEqual([`template ${phone.device} full_access`]));
   });
 
   it("marks a followed device's row with a chip beside its name", async () => {

@@ -175,9 +175,11 @@ export interface DevicePermissions {
   grants: WrittenGrant[];
   // From that device's published list; null until its list names this device.
   allows_this_device: { template: PermissionTemplate | null; grants: WrittenGrant[] } | null;
-  // Whether this device follows it, taking its list from it.
+  // Whether this device follows it, taking from it which devices to add and remove.
   followed: boolean;
-  // The followed devices this entry was taken from, by id; empty for an entry made here.
+  // The followed devices that introduced this entry, by id; empty for one linked here, absent from a daemon on an earlier release.
+  introduced_by?: string[];
+  /** @deprecated The same as introduced_by: an entry is introduced by a followed device and changed here, no longer set by it. */
   set_by: string[];
 }
 
