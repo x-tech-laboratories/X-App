@@ -154,14 +154,14 @@ Full access, and Custom. The ids are `view_only`, `execute_only`, `standard` and
 
 Linking each new device with every other device one by one does not scale past a few. So a device can **follow**
 another: it takes from that device which devices exist, and nothing else. Syncthing calls the followed device an
-introducer, and following works as its introducer does: "Once autoconfigured, device-specific settings will currently not
-receive any updates from an introducer".
+introducer, and following works as its introducer does: "Once autoconfigured, device-specific settings will currently
+not receive any updates from an introducer".
 
 - A device that follows T adds each device T lists and it does not, at Standard, the default for a linked device, marked
   as introduced by T. It does not take what T allows that device: T may give a server Full access, and the follower
   still gives it Standard until someone changes it there.
-- An introduced entry is the follower's own from then on. It is changed on the follower like any other, and a later
-  change on T of what that device may do there changes nothing on the follower.
+- An introduced entry is the follower's own from then on. It is changed on the follower like any other, No access
+  included, and a later change on T of what that device may do there changes nothing on the follower.
 - The device's key comes with it, as for any device the mesh knows, so the two can sync without comparing codes.
 - T itself is given nothing for being followed: it keeps what the follower's list gives it, as any other device.
 - A device may follow more than one device. A device several of them list is added once and is marked as introduced by
@@ -174,11 +174,11 @@ receive any updates from an introducer".
   then no longer removed when T drops them.
 - A follower asks T which devices it lists from T itself, over the sealed connection between them (the
   `permission_list` call), never from T's published row, which any device could write. T answers any device its list
-  names, at any level, so that a host given Execute only, which has no Devices grant, can still follow its admin device;
-  the answer is only which devices T lists above No access, by id, with what T allows each only when the follower has
-  Devices at View on T, which the published row would show it anyway. The follower asks after each sync with T, and
-  whenever T's published row changes, the row being only a hint to ask; while T cannot be reached, it keeps the last
-  answer it got.
+  names above No access, whatever its level, so that a host given Execute only, which has no Devices grant, can still
+  follow its admin device; the answer is only which devices T lists above No access, by id, with what T allows each
+  only when the follower has Devices at View on T, which the published row would show it anyway. The follower asks
+  after each sync with T, and whenever T's published row changes, the row being only a hint to ask; while T cannot be
+  reached, it keeps the last answer it got.
 - Whoever holds the followed device can add devices to its followers, and remove the ones it introduced; it cannot
   raise what any device may do on them. Follow a computer that stays at home, not a phone.
 
@@ -195,8 +195,9 @@ A removal travels to followers, and to nobody else.
 - A device removed on T, or set there to No access, is removed on every device that follows T when each next asks T,
   if T introduced it there and no other device it follows still lists it.
 - A device the follower linked itself is never removed by a device it follows, nor is a device it follows.
-- A device removed by hand on a follower while T still lists it comes back at Standard the next time the follower asks
-  T, as Syncthing does with a device its introducer still has. To keep it off, remove it on T, or stop following T.
+- A device T introduced that the follower sets to No access, or removes, stays there at No access while T still lists
+  it: its entry is kept, still marked as introduced by T, with no grants, so it gets nothing and is not added again. A
+  follow never raises an entry the follower already has. It is removed once no device the follower follows lists it.
 - Removing or unlisting T itself on the follower ends the follow and removes the devices only T introduced.
 - A device that follows nobody is changed only at itself, so the removal is made there by hand.
 - No device acts on a removal from a device it does not follow, whatever else it allows that device. Trust is given

@@ -328,13 +328,15 @@ export function record_linked_device(database: SqlDatabase, device: string, temp
   set_holder_template(database, device, template);
 }
 
-// A device removed here loses what it was allowed; a followed one stops being followed, with the entries only it introduced.
+// A device removed here loses what it was allowed, an introduced one kept at No access; a followed one stops being followed, with the entries only it introduced.
 export function forget_holder(database: SqlDatabase, holder: string): void {
   if (!has_permission_tables(database)) return;
   in_transaction(database, () => {
+    const followed = followed_devices(database).includes(holder);
     database.prepare("DELETE FROM permission_grants WHERE holder = ?").run(holder);
-    database.prepare("DELETE FROM permission_holders WHERE holder = ?").run(holder);
-    if (followed_devices(database).includes(holder)) {
+    if (!followed && is_introduced(database, holder)) mark_holder(database, holder, null);
+    else database.prepare("DELETE FROM permission_holders WHERE holder = ?").run(holder);
+    if (followed) {
       database.prepare("DELETE FROM permission_follows WHERE device = ?").run(holder);
       for (const row of set_by_rows(database)) {
         const rest = row.set_by.filter((device) => device !== holder);
@@ -377,6 +379,16 @@ function set_by_rows(database: SqlDatabase): { holder: string; set_by: string[] 
   return rows.map((row) => ({ holder: row.holder, set_by: string_list(row.set_by) }));
 }
 
+// Whether a followed device introduced this holder, so that removing it here keeps it at No access.
+function is_introduced(database: SqlDatabase, holder: string): boolean {
+  return set_by_rows(database).some((row) => row.holder === holder && row.set_by.length > 0);
+}
+
+// Whether a holder is listed above No access, which an introduced entry kept with no grants is not.
+export function lists_above_none(holder: HolderPermissions | null | undefined): boolean {
+  return holder !== null && holder !== undefined && holder.grants.some((grant) => grant.level !== "none");
+}
+
 function write_set_by(database: SqlDatabase, holder: string, set_by: readonly string[]): void {
   database.prepare("UPDATE permission_holders SET set_by = ? WHERE holder = ?").run(set_by.length > 0 ? JSON.stringify([...set_by].sort()) : null, holder);
 }
@@ -397,7 +409,7 @@ function lists_device(holder: HolderPermissions, at: number): boolean {
   return holder.kind === "device" && (holder.grants.length === 0 || holder.grants.some((grant) => grant.level !== "none" && grant_in_force(grant, at)));
 }
 
-// Adds each device a followed device lists and this one does not, at the default, and removes the ones only gone followed devices introduced.
+// Adds each device a followed device lists and this one does not, at the default, never raising one listed here, and removes the ones no followed device lists.
 export function introduce_follows(database: SqlDatabase, at: number = Date.now()): void {
   const me = this_device(database);
   const follows = read_follows(database);

@@ -251,15 +251,18 @@ describe("following", () => {
     expect(summary(database)).toEqual([["tablet", "standard", "nas"], ["tv", "view_only", ""]]);
   });
 
-  it("introduces again a device removed here while the device followed still lists it", () => {
+  it("keeps a device removed here at No access while the device followed still lists it, and drops it once it does not", () => {
     const database = open_database();
     follow_device(database, "desk");
     receive_followed_list(database, "desk", list_of(["phone", "standard"]), "");
-    set_holder_template(database, "phone", "view_only");
     forget_holder(database, "phone");
-    expect(read_holder(database, "phone")).toBeNull();
     receive_followed_list(database, "desk", list_of(["phone", "full_access"]), "");
-    expect(summary(database)).toEqual([["phone", "standard", "desk"]]);
+    receive_followed_list(database, "desk", list_of(["phone", "standard"]), "");
+    expect(summary(database)).toEqual([["phone", "", "desk"]]);
+    expect(read_permission_list(database)).toEqual([]);
+    expect(calls(database).list_device_permissions()).toMatchObject([{ device: "phone", listed: false, template: null }]);
+    receive_followed_list(database, "desk", [], "");
+    expect(summary(database)).toEqual([]);
   });
 
   it("on stopping, keeps the entries as this device's own; on removing the device followed, drops the ones only it introduced", () => {

@@ -218,7 +218,7 @@ describe("following", () => {
     const names: Record<string, string> = { DESK234567ABCDEF: "Desk" };
     render(<AccessDialog name="Pixel 8" device={phone.device} options={{ client, scopes }} data_name="tasks" name_of={(id) => names[id]} on_close={() => {}} />);
     await screen.findByText("Introduced by Desk");
-    screen.getByText(/It is removed here when Desk removes it\. Set to No access here, it comes back at Standard while Desk still has it\./);
+    screen.getByText(/It is removed here when Desk removes it\./);
     expect(screen.queryByText(/Set by/)).toBeNull();
     await waitFor(() => expect((screen.getByRole("radio", { name: /Standard/ }) as HTMLInputElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("radio", { name: /Full access/ }));

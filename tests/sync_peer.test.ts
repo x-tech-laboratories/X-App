@@ -1087,6 +1087,34 @@ describe("what each side of a link allows the other", () => {
     expect(read_holder(phone.database, tablet.peer.device)?.template).toBe("standard");
   });
 
+  it("keeps an introduced device set to No access here at No access while the followed device lists it, and drops it once it does not", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const phone = keeps_lists(device(network, "Phone", "https://phone.lan:3920/"));
+    const laptop = keeps_lists(device(network, "Laptop", null));
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    follow_device(phone.database, desktop.peer.device);
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, laptop.peer.device)?.template).toBe("standard");
+
+    // Removing it here, as No access and the menu's Remove both do, keeps it introduced with nothing.
+    forget_holder(phone.database, laptop.peer.device);
+    set_holder_template(desktop.database, laptop.peer.device, "full_access");
+    await phone.peer.sync_now();
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, laptop.peer.device)).toMatchObject({ grants: [], introduced_by: [desktop.peer.device] });
+    // The laptop would take the row from the phone; it is the phone that sends nothing.
+    set_holder_template(laptop.database, phone.peer.device, "full_access");
+    phone.database.exec("INSERT INTO lists VALUES ('p1', 'Phone only')");
+    await laptop.peer.sync_now();
+    expect(names(laptop.database)).not.toContain("Phone only");
+
+    forget_holder(desktop.database, laptop.peer.device);
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, laptop.peer.device)).toBeNull();
+  });
+
   it("passes introductions along through a device that follows another", async () => {
     const network = new Network();
     const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));

@@ -61,7 +61,7 @@ import {
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
-import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, introduced_list, published_at, read_holder, published_permissions_table, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
+import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, introduced_list, lists_above_none, published_at, read_holder, published_permissions_table, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
 import { base_permission_scopes, check_permission, default_link_template, is_permission_template, type PermissionScopes, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
@@ -1613,7 +1613,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
     permission_list: async (_args: PeerCalls["permission_list"]["args"], from) => {
       const opened = database();
-      if (!has_permission_tables(opened) || !read_holder(opened, from.device)) throw new CallRefused("this device does not list that one, so it does not show it its list");
+      if (!has_permission_tables(opened) || !lists_above_none(read_holder(opened, from.device))) throw new CallRefused("this device does not list that one, so it does not show it its list");
       // Any device listed here is told which devices are listed; what each may do only with Devices at View, as the published row shows it.
       const sees_grants = check_permission(read_permission_list(opened), { holder: from.device, domain: "devices", level: "view", at: Date.now() }, engine.permission_scopes ?? base_permission_scopes) === "allowed";
       return { result: { holders: introduced_list(opened, sees_grants), follows: followed_devices(opened) } };

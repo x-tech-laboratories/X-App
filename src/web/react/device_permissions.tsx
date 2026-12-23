@@ -111,7 +111,7 @@ const names_text = (names: readonly string[]) => (names.length <= 1 ? (names[0] 
 // Which followed devices introduced an entry, and what removing it here does, by their names.
 export function introduced_by_text(names: readonly string[]): { introduced_by: string; removal: string } {
   const named = names_text(names);
-  return { introduced_by: `Introduced by ${named}`, removal: `It is removed here when ${named} removes it. Set to No access here, it comes back at Standard while ${named} still has it.` };
+  return { introduced_by: `Introduced by ${named}`, removal: `It is removed here when ${named} removes it.` };
 }
 
 /** @deprecated Use introduced_by_text: an entry is introduced by a followed device and changed here, no longer set by it. */
