@@ -16,6 +16,8 @@ const most_redirects = 20;
 const redirect_statuses = new Set([301, 302, 303, 307, 308]);
 // The headers that describe a body, dropped with it when a redirect turns the request into a GET.
 const body_headers = new Set(["content-encoding", "content-language", "content-location", "content-type", "content-length"]);
+// The headers that carry credentials, which a redirect to another origin does not take along, as Node's fetch does.
+const credential_headers = new Set(["authorization", "cookie", "proxy-authorization"]);
 
 interface SiteRequest {
   url: string;
@@ -45,13 +47,13 @@ async function send_within_sites(send: typeof fetch, sites: OutsideSites, first:
       return { code: 502, refused: `${new URL(url).host} redirected to an address that is not one.` };
     }
     if (!is_allowed_url(next.href, { hosts: sites.hosts })) return { code: 403, refused: `${new URL(url).host} redirected to ${next.href}, which is not allowed.` };
-    // As fetch does: a 303, or a 301 or 302 after a POST, goes on as a GET without the body; another origin gets no Authorization.
+    // As fetch does: a 303, or a 301 or 302 after a POST, goes on as a GET without the body; another origin gets no credentials.
     if ((response.status === 303 && method !== "GET" && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
       method = "GET";
       body = undefined;
       headers = headers.filter(([name]) => !body_headers.has(name.toLowerCase()));
     }
-    if (next.origin !== new URL(url).origin) headers = headers.filter(([name]) => name.toLowerCase() !== "authorization");
+    if (next.origin !== new URL(url).origin) headers = headers.filter(([name]) => !credential_headers.has(name.toLowerCase()));
     url = next.href;
   }
 }
