@@ -471,8 +471,7 @@ describe("what a device takes from a peer", () => {
 describe("the files a peer is sent and taken from", () => {
   const bytes = (text: string) => new TextEncoder().encode(text);
 
-  // The desktop's files: a picture of the ordinary list, one of the private list, and an added plugin's zip, which a
-  // setting names.
+  // The desktop's files: a picture of the ordinary list, one of the private list, and an added plugin's zip.
   async function fill_files(desktop: Device): Promise<{ ordinary: string; hidden: string; plugin: string }> {
     const ordinary = await put_file(desktop.files, bytes("shopping picture"));
     const hidden = await put_file(desktop.files, bytes("diary picture"));
