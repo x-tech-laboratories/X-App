@@ -98,18 +98,30 @@ const done_text = "Done";
 const may_do_here = "What it may do on this device";
 const may_do_there = "What this device may do on it";
 
-export interface AccessDialogProps {
+export interface AccessSectionsProps {
   name: string;
   device: string;
   options: DevicePermissionsOptions;
   data_name: string;
   // Told of each change, so the row shows it at once.
   on_change?: (entry: DevicePermissions) => void;
+}
+
+export interface AccessDialogProps extends AccessSectionsProps {
   on_close: () => void;
 }
 
-// One device's access: a choice saved as soon as it is picked, Custom's levels in place, and the other half of the link.
-export function AccessDialog({ name, device, options, data_name, on_change, on_close }: AccessDialogProps) {
+// One device's access in its own dialog, opened from its row.
+export function AccessDialog({ on_close, ...props }: AccessDialogProps) {
+  return (
+    <Dialog title={props.name} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
+      <AccessSections {...props} />
+    </Dialog>
+  );
+}
+
+// One device's access, a choice saved at once with Custom's levels in place; its own dialog and the link dialog show it.
+export function AccessSections({ name, device, options, data_name, on_change }: AccessSectionsProps) {
   const [entry, set_entry] = useState<DevicePermissions | null>(null);
   const [custom_open, set_custom_open] = useState(false);
   const [busy, set_busy] = useState(false);
@@ -145,7 +157,7 @@ export function AccessDialog({ name, device, options, data_name, on_change, on_c
 
   const picked: AccessChoice = custom_open ? "custom" : choice_of(entry ?? undefined);
   return (
-    <Dialog title={name} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
+    <>
       <h3 className="settings-heading">{may_do_here}</h3>
       <div role="radiogroup" aria-label={may_do_here}>
         {access_choices.map((each) => (
@@ -176,6 +188,6 @@ export function AccessDialog({ name, device, options, data_name, on_change, on_c
       )}
       <h3 className="settings-heading" style={{ marginBlockStart: "var(--space-5)" }}>{may_do_there}</h3>
       <p className="setting-hint">{entry ? allows_text(entry) : ""}</p>
-    </Dialog>
+    </>
   );
 }
