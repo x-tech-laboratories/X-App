@@ -449,8 +449,7 @@ function IncomingInviteRow({ invite, device, on_status, on_follow }: { invite: I
   );
 }
 
-// What the link dialog follows: an invite this device sent, or a link request on either side, by its id, with the other
-// device's id to match it by and its name to show.
+// What the link dialog follows: an invite sent or a link request, by its id, with the other device's id to match it by.
 export interface LinkTracked {
   kind: "invite" | "link";
   id: string;
