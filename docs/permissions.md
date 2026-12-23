@@ -1,6 +1,7 @@
 # Permissions
 
-**Status: design accepted, not built.** What each device of an install, and each token, is allowed to do. It adds to
+**Status: steps 1 to 4, 6 and 8 are built** (the lists, following, data checks, commands, secrets and tokens); 5 (the
+`stream` call), 7 (a daemon without a page) and 9 (the apps moving) are not. What each device of an install, and each token, is allowed to do. It adds to
 [Connecting devices](connecting.md): that plan makes every device a peer in one mesh, and today every peer may do
 everything. With this, a device does only what it was granted.
 
@@ -22,8 +23,8 @@ The **mesh** is the set of devices linked to each other. On screen it is "your d
 the mesh, and no device's list is signed or approved by another. This is how Syncthing does it.
 
 - A link between two devices has two halves. Each device sets its own half: what it allows the other.
-- A device's list is changed at that device: on its page, or in its configuration file when it has no page. Another
-  device changes it only if this device [follows](#following) it.
+- A device's list is changed at that device: on its page, or in its configuration file when it has no page. A device
+  this one [follows](#following) only adds and removes devices on it; what each may do is set here alone.
 - Nothing has to vouch for a list, so there is no key for the mesh and nothing to recover when a device is lost.
 
 An entry in the list is a **grant**. It gives a **holder** a **level** in a **domain**, for a **scope**.
@@ -63,7 +64,7 @@ with this device.
 | None | Is sent nothing | Sees and asks nothing | Never sent | Is shown nothing of the list |
 | View | Is sent the data; its changes are refused | Sees what was asked and the results | Sees that a secret exists, not its value | Sees the list and this device's state |
 | Use | Its changes are accepted | May ask ordinary commands | Is sent the value, to act with it | May propose a device, which someone at this device accepts |
-| Manage | May also restore, import, wipe and set how long history is kept | May also ask sensitive commands | May make, change and reveal secrets | May change the list. This is what [following](#following) gives |
+| Manage | May also restore, import, wipe and set how long history is kept | May also ask sensitive commands | May make, change and reveal secrets | May change the list |
 
 A grant may carry **confirm**: this device shows the request and acts only when someone at it accepts. It is for
 sensitive commands on a device with a person at it. On a token it means the token proposes and the owner accepts in
@@ -77,8 +78,9 @@ An app names the parts of a domain that should be granted apart from the rest, a
 
 - A grant without a scope reaches the ordinary scopes only. A sensitive scope needs a grant that names it, or Manage.
 - A scope the app did not declare counts as sensitive, so a mistake in a name refuses rather than allows.
-- X-App declares three itself: `own` in Data (the rows about a device), `own` in Secrets (the secrets a device keeps
-  for its own work), and `settings` in Data (sensitive).
+- X-App declares four itself: `own` in Data (the rows about a device), `own` in Secrets (the secrets about a device),
+  `settings` in Data (sensitive), and `settings` in Secrets (sensitive: the app's keys and passwords in Settings).
+  Of the templates only Full access reaches Secrets `settings`, through Manage.
 - A table whose rows are each about one device names the column holding that device's id. For that device, and only
   for it, such a row is also in the scope `own` of the table's domain, besides the scope it is in for everyone: a device
   given Data `own` at View is sent its own rows, and at Use writes them, even without the table's own scope. A row
@@ -152,46 +154,60 @@ Full access, and Custom. The ids are `view_only`, `execute_only`, `standard` and
 
 ## Following
 
-Allowing a new device on every other device one by one does not scale past a few. So a device can **follow** another:
-it takes its list from that device. Syncthing calls the followed device an introducer; following several devices, passing
-along, and not following each other are as Syncthing has them.
+Linking each new device with every other device one by one does not scale past a few. So a device can **follow**
+another: it takes from that device which devices exist, and nothing else. Syncthing calls the followed device an
+introducer, and following works as its introducer does: "Once autoconfigured, device-specific settings will currently
+not receive any updates from an introducer".
 
-- A device that follows T gives T the Full access template and keeps its own list the same as T's. A device T adds, changes
-  or removes is added, changed or removed on every device that follows T.
-- T can give a follower entries of its own that differ from T's list, such as a deploy command allowed on one server
-  only.
-- A device may follow more than one device. An entry then lasts as long as any followed device lists it, at the most
-  any of them gives.
-- Following passes along: the device that T follows is followed by T's followers too.
-- Two devices do not follow each other. Each would keep giving the other back a device it had removed.
-- An entry made at this device for a device no followed device lists is left alone.
+- A device that follows T adds each device T lists and it does not, at Standard, the default for a linked device, marked
+  as introduced by T. It does not take what T allows that device: T may give a server Full access, and the follower
+  still gives it Standard until someone changes it there.
+- An introduced entry is the follower's own from then on. It is changed on the follower like any other, No access
+  included, and a later change on T of what that device may do there changes nothing on the follower.
+- The device's key comes with it, as for any device the mesh knows, so the two can sync without comparing codes.
+- T itself is given nothing for being followed: it keeps what the follower's list gives it, as any other device.
+- A device may follow more than one device. A device several of them list is added once and is marked as introduced by
+  each.
+- Following passes along: a device T was itself introduced to is in T's list, so T's followers are introduced to it too.
+- Two devices do not follow each other: a device whose published row says it follows this one cannot be followed. Each
+  would keep adding back a device the other had removed.
 - Following is chosen on the follower: on its page, or in its configuration file. It is ended the same way, and that
-  is always possible, whatever the followed device says.
-- Whoever holds the followed device holds its followers. Follow a computer that stays at home, not a phone.
-- A follower takes T's list from T itself, over the sealed connection between them (the `permission_list` call),
-  never from T's published row, which any device could write. T answers only a device its list names. The follower
-  asks after each sync with T, and whenever T's published row changes, the row being only a hint to ask; while T
-  cannot be reached, it keeps the last list it got.
-- An entry taken from T names T as the device that set it, and can be changed only on T; the follower's page shows
-  "Set by T". Stopping the follow keeps those entries as the follower's own. Removing or unlisting T itself on the
-  follower ends the follow and removes the entries only T gave.
-- Two devices do not follow each other: a device whose published row says it follows this one cannot be followed.
-- T keeps Full access on the follower while it is followed; it is changed there only by ending the follow.
-- Not yet: T giving one follower entries that differ from its own list.
+  is always possible, whatever the followed device says. Stopping the follow keeps the devices T introduced, which are
+  then no longer removed when T drops them.
+- A follower asks T which devices it lists from T itself, over the sealed connection between them (the
+  `permission_list` call), never from T's published row, which any device could write. T answers any device its list
+  names above No access, whatever its level, so that a host given Execute only, which has no Devices grant, can still
+  follow its admin device; the answer is only which devices T lists above No access, by id, with what T allows each
+  only when the follower has Devices at View on T, which the published row would show it anyway. The follower asks
+  after each sync with T, and whenever T's published row changes, the row being only a hint to ask; while T cannot be
+  reached, it keeps the last answer it got.
+- Whoever holds the followed device can add devices to its followers, and remove the ones it introduced; it cannot
+  raise what any device may do on them. Follow a computer that stays at home, not a phone.
 
-A typical mesh: the phone, the glasses and the servers follow the laptop. The laptop lists the phone and glasses as
-Standard and the servers as Execute only. A new tablet is linked once, with the laptop, and every follower then allows it
-what the laptop does.
+There are no entries T gives one follower and not another: T only says which devices exist, and each follower chooses
+what each may do.
+
+A typical mesh: the phone, the glasses and the servers follow the laptop. A new tablet is linked once, with the laptop,
+and every follower then lists it at Standard; a follower that should give it more or less is changed on that follower.
 
 ## Removing a device
 
-A removal travels the same way as everything else in a list: to followers, and to nobody else.
+A removal travels to followers, and to nobody else.
 
-- A device removed on T is removed on every device that follows T, when each next connects to T.
+- A device removed on T, or set there to No access, is removed on every device that follows T when each next asks T,
+  if T introduced it there and no other device it follows still lists it.
+- A device the follower linked itself is never removed by a device it follows, nor is a device it follows.
+- A device T introduced that the follower sets to No access, or removes, stays there at No access while T still lists
+  it: its entry is kept, still marked as introduced by T, with no grants, so it gets nothing and is not added again. A
+  follow never raises an entry the follower already has. It is removed once no device the follower follows lists it.
+- Removing or unlisting T itself on the follower ends the follow and removes the devices only T introduced.
 - A device that follows nobody is changed only at itself, so the removal is made there by hand.
 - No device acts on a removal from a device it does not follow, whatever else it allows that device. Trust is given
   by following and nothing goes around it.
 - A removal from T takes the device off the follower's list. It stays in the follower's sync until removed there.
+- A device that followed T under the earlier rule, which took T's levels as well, keeps every entry it took from T at
+  the level it had, now its own and marked as introduced by T; T keeps the Full access it was given then, as an
+  ordinary entry the follower may now change. Nothing is raised or lowered by the upgrade, and no migration runs.
 
 ## Where each grant is checked
 
@@ -277,8 +293,8 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     the newer data on the other devices stays.
 - **Data, passed on.** Each device's own list decides what it passes on, for every scope: a row travels as far as
   each hop's grants allow, and no device consults the list of the device the row came from. To keep a scope from a
-  device, every device that holds the scope must not list that device for it; devices that follow the same device
-  have the same list, so among them this holds by itself.
+  device, every device that holds the scope must not list that device for it. Following carries no levels, so this is
+  set on each of those devices; a device introduced by a follow comes at Standard, which is sent no sensitive scope.
 - **Files.** A file is named by the hash of its bytes and kept beside the rows that name it. An app ties each file to
   the rows that refer to it (`referenced` gives `{ name, table, key }`); a file named without a row counts as the
   ordinary part of Data.
@@ -300,7 +316,7 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     other device's, from any peer, Full access included; a result for a request to this device is never taken from
     elsewhere.
   - Asking (`ask_device`) and reading the answer (`get_request`) are the page's alone: a token, over a server's
-    `/api/sync` or MCP, reaches neither until tokens take grants.
+    `/api/sync` or MCP, reaches neither, whatever its grants.
   - Asking writes the request and starts a sync toward the device asked at once, not on the timer; the device asked
     runs it when it arrives, and at start for any still waiting, then syncs the answer back at once.
   - The device asked checks, when it is about to act: that the asker is in its device list and the seal opens as its,
@@ -313,9 +329,65 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - The rows of both tables are removed a day after they end, by their answer or by running out, on every device.
   - Not yet: confirm, a token asking, and live output (the `stream` call).
 - **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device this device grants Secrets at Use.
-- **Devices.** A change to this device's list from outside counts only from the device it follows, or from a holder
-  with Devices at Manage, who grants only what it holds here itself.
-- **Tokens.** The daemon a token was made on checks it at the API and over MCP, against the token's grants.
+  - An app marks a secret where it declares the rest: a setting with `secret` (in its `secret_scope`, the sensitive
+    `settings` unless named), or a synced table's `secret_columns`, each column by its Secrets scope. A secret setting
+    is a row whole; a secret column is that one value of each row, the row itself going as the Data checks say.
+  - `own` means in Secrets what it means in Data. A secret column of a table with a device column is also in `own` for
+    the device its row is about, and only in its declared scope for every other device; a secret column of a table
+    without one, and a secret setting, is never in `own`. No secret declares `own` itself; define_app refuses it. So
+    Execute only, `secrets.own:use`, is sent the secrets about itself and no secret setting.
+  - The sending side leaves every secret out of the changes it sends, to every peer, Full access included, and the
+    receiving side refuses one that comes as an ordinary change, as from a device older than this, recording it with
+    the other refusals.
+  - Beside each exchange, either way, a device sends the secrets written since the peer's cursor that it may have:
+    Secrets at Use in each one's scope, a sensitive scope needing a grant naming it or Manage. They go as one list
+    sealed to that peer with the box every call uses, naming both devices, so a device that passes the exchange on, or
+    replays the list, can neither read it nor have it taken as another's. A device passes a secret on only as far as
+    each hop's own list allows, never through a device not allowed it.
+  - A secret is taken only from a peer given Secrets at Manage in its scope here ("may make, change"); any other is
+    refused and recorded, and the value here stays. The newest write wins, by the same time and site as a cell.
+  - Lowering what a peer may have stops further sends; what it has stays with it (see A lost device).
+  - A device says in each exchange that it takes secrets. One that does not, an older release, is sent none and
+    sends its secret settings as ordinary rows, which are refused. A peer first heard to take them is sent everything
+    again once, so it gets the secrets it missed.
+  - A secret column of a row the peer does not hold yet waits for the row: it arrives with the next resend.
+  - A withdrawn row goes with its secret cells. A secret setting is never withdrawn, by the sender or on arrival,
+    since only its sealed sends carry it; lowering access just stops them.
+  - A resend asked for again, after a withdrawal, carries the secrets from the start like any other; the one-time
+    resend on first hearing `takes_secrets` is not repeated.
+  - Not yet: View in Secrets showing that a secret exists without its value, and the secrets inside the plugins
+    setting, which still travel with the settings in the sensitive Data scope `settings`.
+- **Devices.** A device this one follows may add devices to its list at Standard and remove the ones it introduced, and
+  nothing more; what a device may do here changes only here, or by a holder with Devices at Manage, who grants only
+  what it holds here itself.
+- **Tokens.** A token is a holder in the list of the daemon it was made on, with the same grants and the same choices
+  (View only, Execute only, Standard, Full access, Custom). That daemon checks it on every API call and every MCP tool
+  with the one check above; a token's grants never sync and are not published. A refusal is 403 with a plain reason,
+  and the newest twenty are kept on the daemon with the token that was refused.
+  - What a call needs is derived, so no app marks every call: a call that only reads needs Data at View and any other
+    Data at Use, in every scope the tables of its feature are in, the ordinary part when it keeps none. The synced
+    settings are `settings`, sensitive. Exporting a catalogue needs View in every scope a catalogue's table is in, and
+    importing one Data at Manage. The device's own calls (sync, listening, the permission list) are Devices, View to
+    read and Manage to change. Listing backups is Data at View and making one Data at Use. Any other route needs Data
+    at View to GET and Data at Use otherwise.
+  - A call's spec may name its own grant instead (`grant: "data:manage"`); define_app refuses one naming a scope no
+    one declared.
+  - A call of a feature whose table has a secret column also needs Secrets in that column's scope: Use to read,
+    since the value comes back, and Manage to write. A catalogue export needs it for every such column. A secret
+    setting never needs it: every reader gets it hidden, and exporting it with its value is the page's alone.
+  - A table whose rows' scope a column picks counts as every scope that column can give, its own included: a call on
+    it needs a grant for each, at the call's level. A table whose scopes cannot be known, such as one taking its
+    item's access from a table elsewhere, needs Data at Manage. An app narrows this by naming the grant on the call.
+  - The calls only the owner at the page may make stay refused to every token, Full access included.
+  - A new token is View only unless the owner chooses otherwise; a device's sign-in token has Full access.
+  - A token made before grants is adopted once with what it could do: a full one Full access, a read-only one View in
+    every part of Data, the sensitive scopes included, and Devices at View, and one kept to a `token_scopes` scope also
+    what its calls need. The upgrade marks those tokens, so only they are adopted this way. A token in the
+    configuration takes `grants` in the written form; an entry of the old form is read the same way by its scope.
+  - A token's grants live in the daemon's database and the token in its accounts file, so restoring a backup of the
+    database can leave a token made later with no grants. Such a token comes back with Full access only if it was made
+    with Full access, and otherwise View only, on the ordinary part of Data alone. A restore can so lower a token's
+    access; set it again on the account page.
 
 The page leaves out what its device may not do on another, but that is for tidiness: the check is the one above.
 
@@ -335,13 +407,15 @@ commands in it, Devices at View the changes to the list.
 
 - Until the owner notices, it can do what the other devices allow it and no more. As Standard: no sensitive commands,
   no secrets, no changes to anyone's list, and none of the sensitive data was ever on it.
-- The owner removes it on the device the others follow, and each follower drops it when it next connects. On a device
-  that follows nobody, the owner removes it there.
+- The owner removes it on the device the others follow, and each follower that was introduced to it drops it when it
+  next asks. On a device that follows nobody, or that linked it itself, the owner removes it there.
+- Lowering what it may do, instead of removing it, is made on each device: following carries no levels.
 - A device that has not yet heard of the removal still allows it what it did.
 - What the lost device already received stays on it: a removed device gets no more exchanges, so nothing can be
   withdrawn from it. That is the reason Standard is not sent sensitive scopes.
-- If the lost device is one that others follow, whoever holds it can change their lists. The owner ends the follow on
-  each follower, at its page or in its configuration. This is the reason to follow a computer that stays at home.
+- If the lost device is one that others follow, whoever holds it can add devices to their lists at Standard and
+  remove the ones it introduced, though not raise what any may do. The owner ends the follow on each follower, at its
+  page or in its configuration. This is the reason to follow a computer that stays at home.
 
 ## What an app declares
 
@@ -365,11 +439,15 @@ define_app({
 
 // A table of rows each about one device names the column holding its id, so that device has them through own.
 { name: "device_status", key_columns: ["id"], device_column: "device" }
+
+// A column holding a secret names its Secrets scope; it syncs only sealed. A secret setting does the same.
+{ name: "hosts", key_columns: ["id"], secret_columns: { deploy_key: "deploy" } }
+settings: { "hosts.token": { secret: true, secret_scope: "deploy" } }
 ```
 
 A table or command with no scope is in its domain's ordinary part. A handler runs on the daemon or server of the device
 asked, never in a page, told the device that asked, this device's id and name, the database and the services.
-define_app refuses at start a table or command naming a scope no one declared, a command name a grant could not carry,
+define_app refuses at start a table, command or secret naming a scope no one declared, a command name a grant could not carry,
 and a command offered twice, and a device column in a domain with no `own` (Data has one; Devices does not); opening the store
 refuses a device column its table lacks. define_entity takes `device_column` as one of its fields, and the Drizzle
 helper `synced_tables` takes `device_columns` by table name.
@@ -377,7 +455,8 @@ helper `synced_tables` takes `device_columns` by table name.
 X-App's own command is `ping`, in the ordinary Commands scope `ping` ("Check that it answers"): the device answers
 with its name and its time. The Access dialog's Ping button asks it.
 
-X-App's own tables: the synced settings are the sensitive Data scope `settings`; the published lists need Devices at
+X-App's own tables: the synced settings are the sensitive Data scope `settings`, and a `secret` setting is in the
+sensitive Secrets scope `settings` unless it names another; the published lists need Devices at
 View; a history's versions take their item's access, the scope and the device read from the version's snapshot, or
 from the item's row when the snapshot lacks it, and are sent only while the item's parents may be. Calls the page makes
 to its own daemon are not checked: the page and its daemon are one device.
@@ -385,6 +464,7 @@ to its own daemon are not checked: the page and its daemon are one device.
 ## What this replaces
 
 - `token_scopes`, and the full and read-only kinds of token: a token gets grants in the same four domains.
+  `token_scopes` is deprecated and still read, a token kept to one adopted with the grants its calls need.
 - The agent package's own connection and login (`packages/agent`: hub, client, keys): a host is a device that follows
   its admin device and is listed there as Execute only. The code that does the work on a host stays, as handlers for
   commands.
@@ -402,8 +482,11 @@ Each step is its own X-App release, and nothing is removed until the apps have m
 4. Commands: the `command_requests` and `command_results` tables and the runner of the connecting plan, sealed between the two
    devices, with the check, sent at once and not on the timer; `ping` and the Ping button.
 5. The `stream` call over the peer connection, opened by a command.
-6. Secrets: kept out of sync and sent sealed.
+6. Secrets: kept out of sync and sent sealed. Built: secret settings and `secret_columns` leave ordinary sync both ways,
+   and go beside each exchange sealed to a peer given Secrets at Use, taken only from one given Manage; no new
+   migration step.
 7. A daemon that runs without a page and takes the device it follows from its configuration.
-8. Tokens take the same grants; `token_scopes` is deprecated.
+8. Tokens take the same grants, checked at the API and over MCP; tokens made before are adopted with what they could
+   do; `token_scopes` is deprecated. Built.
 9. The apps move: X-Control, X-Nix, X-Backups, X-Monitor. Then the agent package's connection and X-Control's KDE
    Connect code are removed.

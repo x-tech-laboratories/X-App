@@ -5,7 +5,8 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { page_only_calls, type ApiSpec, type PageOnlyCalls } from "../api_spec.ts";
+import { page_only_calls, type ApiSpec, type MethodSpec, type PageOnlyCalls } from "../api_spec.ts";
+import { call_grants } from "./call_grants.ts";
 import { backup_naming, default_backup_schedule, type BackupMethods, type Backups, type BackupNaming } from "../backups.ts";
 import type { BackupSchedule } from "../backup_protocol.ts";
 import { as_caller, type Caller } from "../caller.ts";
@@ -34,7 +35,7 @@ import type { OutsideSites } from "./outside_fetch.ts";
 import { hide_secrets, keep_secrets, type PluginKind, type PluginManifest, type PluginRecords } from "../plugins.ts";
 import { added_plugin_files, added_plugins_key, plugin_installs_table, plugin_installs_table_name, plugins_key } from "./plugin_installs_table.ts";
 import { permission_scopes_of, permissions_feature, type PermissionMethods } from "./permissions_feature.ts";
-import type { PermissionScopes } from "../permissions.ts";
+import type { Grant, PermissionScopes } from "../permissions.ts";
 import { command_migrations, command_owner, command_tables, type CommandContext, type CommandSpec } from "../command_requests.ts";
 import type { HostServices } from "./services.ts";
 import { page_build_stamp, unknown_stamp, type About, type BuildStamp } from "./about.ts";
@@ -90,6 +91,12 @@ function checked_table_access(app: string, tables: readonly SyncedTable[], scope
     if (table.device_column !== undefined) named.push("own");
     for (const scope of named) {
       if (!Object.hasOwn(scopes[domain] ?? {}, scope)) throw new Error(`${app}'s table ${table.name} names the ${domain} scope ${scope}, which no permission_scopes declares; declare it, such as permission_scopes: { ${domain}: { ${scope}: {} } }.`);
+    }
+    // A secret column or row, a secret setting among them, is in a Secrets scope the app or X-App declares.
+    for (const scope of new Set([...Object.values(table.secret_columns ?? {}), ...Object.values(table.secret_keys ?? {})])) {
+      // own is never declared: a secret column of a table with a device column is in it for the device its row is about.
+      if (scope === "own") throw new Error(`${app}'s table ${table.name} keeps a secret in the secrets scope own, which only a row's device column gives; name a scope of its own and a device_column.`);
+      if (!Object.hasOwn(scopes.secrets ?? {}, scope)) throw new Error(`${app}'s table ${table.name} keeps a secret in the secrets scope ${scope}, which no permission_scopes declares; declare it, such as permission_scopes: { secrets: { ${scope}: { sensitive: true } } }.`);
     }
   }
 }
@@ -256,7 +263,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   mcp_listing?: McpListingMode;
   // The start of the server's access tokens, such as "cx" for cx_…; "xt" when not given.
   token_prefix?: string;
-  // Narrower tokens the owner may make, by id, each reading plus its calls, such as { add: { label: "Add", calls: ["add_item"] } }.
+  // Deprecated, use a token's grants: narrower tokens by id, each reading plus its calls, still read and mapped onto grants.
   token_scopes?: Readonly<Record<string, TokenScope>>;
   // Parts of each permission domain granted apart, such as { commands: { power: { sensitive: true, wait: "10m" } } }.
   permission_scopes?: PermissionScopes;
@@ -295,8 +302,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // data, such as for an app whose one server holds everything; it keeps its own copy in a daemon unless set.
   desktop?: "daemon" | "portal";
   // "portal" makes the phone a window onto a daemon or server chosen under Connections, keeping no data of its own,
-  // such as for an app whose work needs a computer; a phone keeps its own synced copy unless set.
-  phone?: "device" | "portal";
+  // such as for an app whose work needs a computer; "daemon" also runs its daemon on the phone (phone_daemon); a phone keeps its own synced copy unless set.
+  phone?: "device" | "portal" | "daemon";
   // The preferences the owner keeps on the server, such as their dashboards, each key with its check, as
   // server/account_prefs reads them; none unless set.
   account_prefs?: AccountPrefsOptions;
@@ -492,7 +499,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
 
   const file_schema = { description: "The file: its text, or { name, text } or { name, base64 } as export_catalogue answers; the name tells a lone CSV's table." };
   const transfer_api: ApiSpec<TransferMethods> = {
-    list_transfer_formats: { description: `Each of ${options.name}'s catalogues with its tables and the formats it is exported in and imported from, by id, such as json and csv.`, params: [] },
+    list_transfer_formats: { description: `Each of ${options.name}'s catalogues with its tables and the formats it is exported in and imported from, by id, such as json and csv.`, params: [], grant: "data:view" },
     export_catalogue: {
       description: "One catalogue as a file in the format given: its name, media type, and its text or, for a zip, its bytes as base64. JSON is one file holding every table as rows by column name; CSV is one file per table, zipped when there are several.",
       params: [{ name: "catalogue", schema: { type: "string", description: "The catalogue's id from list_transfer_formats." } }, { name: "format", schema: { type: "string", description: "The format's id, such as json." } }],
@@ -510,6 +517,8 @@ export function define_app<const Features extends readonly Feature[]>(options: A
         { name: "keep", schema: { description: "\"mine\", \"theirs\", or an object of them by \"<table>/<key>\"." }, optional: true },
       ],
       destructive: true,
+      // Importing is Manage, as restoring and wiping are.
+      grant: "data:manage",
     },
   };
   const transfer_feature: Feature = { id: transfer_owner, migrations: [], tables: [], methods: { ...transfer_methods } as unknown as Record<string, StoreMethod>, api: transfer_api as ApiSpec<Record<string, StoreMethod>> };
@@ -785,6 +794,22 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   })));
   const app_is_read_only = (method: string): boolean => route_reads.get(method) ?? is_read_only(method);
 
+  // What a token needs to make each call, the host tables' and MCP's own tools included, as server/token_access checks it.
+  const grants_of_call = call_grants({
+    app: options.name,
+    features,
+    others: Object.assign({}, tools?.api, ...Object.values(host_tables).map((table) => table.api)) as Record<string, MethodSpec>,
+    every_table_feature: transfer_owner,
+    scopes: permission_scopes,
+    is_read_only: app_is_read_only,
+  });
+
+  // Deprecated: a token scope's grants, read and every call it names at what that call needs, as an old token kept to it is adopted.
+  function token_scope_grants(id: string): Grant[] | null {
+    const scope = options.token_scopes?.[id];
+    return scope ? scope.calls.flatMap((call) => grants_of_call(call)) : null;
+  }
+
   // The table one of the host tables' calls belongs to, or null for any other call.
   function table_of_call(method: string, kind: HostKind): string | null {
     return tables_on(kind, true).find((name) => Object.hasOwn(host_tables[name]!.api, method)) ?? null;
@@ -832,6 +857,8 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     host_tables,
     tables_on,
     table_of_call,
+    grants_of_call,
+    token_scope_grants,
     host_table_path: host_table_route,
   };
 }

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { CopyButton } from "../../web/react/copy_button.tsx";
 import { SettingRow } from "../../web/react/layout.tsx";
 import { about_line, page_build_stamp, short_commit, unknown_text, type About, type BuildStamp } from "../about.ts";
+import { phone_daemon_words, type PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
 
 export const about_text = {
   heading: "About",
@@ -20,6 +21,7 @@ export const about_text = {
   copied: "Copied.",
   page_differs: (page: string) => `This window was built from ${page}; reload it to match.`,
   failed: "Could not ask which build answers.",
+  phone_daemon: "Daemon",
 };
 
 // The build number and commit in words, such as "Build 70, commit abc1234".
@@ -33,7 +35,7 @@ export function differing_page(about: BuildStamp, page: BuildStamp | null): Buil
   return page.commit !== about.commit || page.dirty !== about.dirty || page.build !== about.build ? page : null;
 }
 
-export function AboutRows({ read, page = page_build_stamp() }: { read: () => Promise<About>; page?: BuildStamp | null }) {
+export function AboutRows({ read, page = page_build_stamp(), phone_daemon }: { read: () => Promise<About>; page?: BuildStamp | null; phone_daemon?: PhoneDaemonCheck | undefined }) {
   const [about, set_about] = useState<About | null>(null);
   const [failed, set_failed] = useState(false);
   useEffect(() => {
@@ -59,6 +61,11 @@ export function AboutRows({ read, page = page_build_stamp() }: { read: () => Pro
           <CopyButton text={about_line(about)} label={about_text.copy} title={about_text.copy_title} copied_text={about_text.copied} />
         </span>
       </SettingRow>
+      {phone_daemon && (
+        <SettingRow label={about_text.phone_daemon}>
+          <span className={phone_daemon.answered ? "setting-actions" : "setting-actions tone-bad"}>{phone_daemon_words(phone_daemon)}</span>
+        </SettingRow>
+      )}
       <SettingRow label={about_text.x_app}>
         <span className="setting-actions">{about.x_app_version ?? unknown_text}</span>
       </SettingRow>

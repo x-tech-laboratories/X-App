@@ -5,7 +5,7 @@
 
 import type { ApiSpec } from "../api_spec.ts";
 import { parse_duration } from "../durations.ts";
-import { follow_device, followed_devices, forget_holder, has_permission_tables, permission_migrations, permission_owner, permission_tables, read_holders, read_published, remove_holder_grant, set_holder_grant, set_holder_template, this_device, unfollow_device, type HolderPermissions } from "../permission_store.ts";
+import { follow_device, followed_devices, forget_holder, has_permission_tables, lists_above_none, permission_migrations, permission_owner, permission_tables, read_holders, read_published, remove_holder_grant, set_holder_grant, set_holder_template, this_device, unfollow_device, type HolderPermissions } from "../permission_store.ts";
 import { base_permission_scopes, format_grant, is_permission_domain, is_permission_template, is_scope_id, parse_grant, permission_domains, permission_templates, read_grant, template_of, type Grant, type PermissionDomain, type PermissionScope, type PermissionScopes, type DevicePermissions, type PermissionTemplate } from "../permissions.ts";
 import type { SqlDatabase } from "../sql.ts";
 import type { Feature, StoreMethod } from "./define.ts";
@@ -81,20 +81,9 @@ function allowed_by(database: SqlDatabase, device: string): DevicePermissions["a
 }
 
 function device_permissions(database: SqlDatabase, device: string, holder: HolderPermissions | undefined, followed: readonly string[]): DevicePermissions {
-  return { device, listed: holder !== undefined, template: holder?.template ?? null, grants: written(holder?.grants ?? []), allows_this_device: allowed_by(database, device), followed: followed.includes(device), set_by: holder?.set_by ?? [] };
-}
-
-// An entry taken from a followed device changes only there, or here once this device stops following it.
-function checked_own(database: SqlDatabase, device: string): string {
-  const set_by = read_holders(database).find((holder) => holder.holder === device)?.set_by ?? [];
-  if (set_by.length > 0) throw new Error(`What ${device} may do here is set by the device this one follows (${set_by.join(", ")}); change it there, or stop following that device to change it here.`);
-  return device;
-}
-
-// A followed device has Full access while it is followed; unlisting it, which ends the follow, stays open.
-function checked_unfollowed(database: SqlDatabase, device: string): string {
-  if (followed_devices(database).includes(device)) throw new Error(`${device} has Full access while this device follows it; stop following it to change what it may do here.`);
-  return checked_own(database, device);
+  // An introduced entry kept with no grants is at No access, though its row stays.
+  const listed = holder !== undefined && (lists_above_none(holder) || (holder.introduced_by ?? []).length === 0);
+  return { device, listed, template: holder?.template ?? null, grants: written(holder?.grants ?? []), allows_this_device: allowed_by(database, device), followed: followed.includes(device), introduced_by: holder?.introduced_by ?? [], set_by: holder?.introduced_by ?? [] };
 }
 
 // A device other than this one, named by its id.
@@ -124,13 +113,13 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       return known_devices(database, holders).map((device) => device_permissions(database, device, holders.find((holder) => holder.holder === device), followed));
     },
     set_device_template: (database, device, template) => {
-      const id = checked_unfollowed(database, checked_device(database, device));
+      const id = checked_device(database, device);
       if (!is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use ${Object.keys(permission_templates).join(", ")}.`);
       set_holder_template(database, id, template);
       return one(database, id);
     },
     set_device_grant: (database, device, grant, until, confirm) => {
-      const id = checked_unfollowed(database, checked_device(database, device));
+      const id = checked_device(database, device);
       const read = read_grant(String(grant));
       checked_scope(read.domain, read.scope);
       let end: string | undefined;
@@ -144,7 +133,7 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       return one(database, id);
     },
     remove_device_grant: (database, device, grant) => {
-      const id = checked_unfollowed(database, checked_device(database, device));
+      const id = checked_device(database, device);
       const text = String(grant).trim();
       // The level is not needed to name a grant, so "commands.media" and "commands.media:use" both name it.
       const read = parse_grant(text.includes(":") ? text : `${text}:none`);
@@ -153,7 +142,7 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       return one(database, id);
     },
     unlist_device: (database, device) => {
-      const id = checked_own(database, checked_device(database, device));
+      const id = checked_device(database, device);
       forget_holder(database, id);
       return one(database, id);
     },
@@ -198,19 +187,19 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       page_only: true,
     },
     unlist_device: {
-      description: "Takes another device off this device's list with every grant it had, so it is allowed nothing here until it is given a template or a grant again. A device this one follows is then no longer followed.",
+      description: "Takes another device off this device's list with every grant it had, so it is allowed nothing here until it is given a template or a grant again. A device this one follows is then no longer followed. A device a followed device introduced stays here at no access while that device still lists it, so it is not added again, and goes once no followed device lists it.",
       params: [device_param],
       destructive: true,
       page_only: true,
     },
     follow_device: {
-      description: "Follows another device: it gets full_access here, and this device's list is kept the same as that device's own, which it asks that device for over sync. Each device that device lists gets here what it gives there, and an entry it changes or removes changes or goes here too; entries taken from it can be changed only there. Refused for a device that follows this one.",
+      description: "Follows another device, as Syncthing's introducer: each device it lists and this one does not is added here at standard, marked as introduced by it, and removed here once no followed device lists it any more. What each device may do here is this device's own and changes only here; the device followed keeps what it has. A device linked here directly is never removed by a follow. This device asks the followed one which devices it lists over sync. Refused for a device that follows this one.",
       params: [device_param],
       destructive: true,
       page_only: true,
     },
     unfollow_device: {
-      description: "Stops following another device. The entries taken from it stay as they are, now this device's own.",
+      description: "Stops following another device. The devices it introduced stay as they are, and are no longer removed when it drops them.",
       params: [device_param],
       page_only: true,
     },

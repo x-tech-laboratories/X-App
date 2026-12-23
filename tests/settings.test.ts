@@ -65,12 +65,12 @@ test("a database the apps made under the owner settings needs no new step", () =
 // Store
 // ============================================================================
 
-test("the store gathers defaults, user-only keys and this device's keys from every feature", () => {
+test("the store gathers defaults, user-only keys, this device's keys and the secret ones from every feature", () => {
   const settings = store();
 
   expect(settings.defaults).toEqual({ "history.keep_days": 180, currency: "USD", action_policy: { send: "ask" }, backup_schedule: { keep: 14 }, "library.api_key": "", item_sources: [] });
   expect([...settings.user_only]).toEqual(["action_policy"]);
-  expect(settings.tables).toEqual([{ name: "settings", key_columns: ["key"], access: { scope: "settings" }, local_keys: ["backup_schedule"] }]);
+  expect(settings.tables).toEqual([{ name: "settings", key_columns: ["key"], access: { scope: "settings" }, local_keys: ["backup_schedule"], secret_keys: { "library.api_key": "settings" } }]);
   expect(create_settings_store([common], { app }).tables).toEqual([{ name: "settings", key_columns: ["key"], access: { scope: "settings" } }]);
 });
 

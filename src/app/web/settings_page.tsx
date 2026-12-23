@@ -328,7 +328,7 @@ function storage_category(pages: AppPages, is_admin: boolean, catalogues: readon
     ) });
   }
   // Which build answers, last, the same in every app.
-  sections.push({ id: "about", heading: about_text.heading, hint: about_text.hint, content: <AboutRows read={read_about} /> });
+  sections.push({ id: "about", heading: about_text.heading, hint: about_text.hint, content: <AboutRows read={read_about} phone_daemon={page().phone_daemon} /> });
   return [{ heading: host === "web" ? "Server" : "This device", sections }];
 }
 

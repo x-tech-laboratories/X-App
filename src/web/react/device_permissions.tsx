@@ -1,8 +1,8 @@
 // What this device allows each of your other devices: the word a device's row shows, and the device's Access dialog,
 // with a choice from No access to Full access or Custom (whose levels per domain and per kept-apart scope open in
 // place), and what the other device allows this one. The words for the choices are kept in one table, access_choices.
-// On screen a grant is never named: a device "may" do things. The dialog also follows a device, and an entry taken from
-// a followed device shows who set it, its choices fixed here. See docs/permissions.md.
+// On screen a grant is never named: a device "may" do things. The dialog also follows a device, and an entry a followed
+// device introduced says which, its choices still made here. See docs/permissions.md.
 
 import { Fragment, useEffect, useId, useState } from "react";
 import { permission_domains, permission_levels, type DevicePermissions, type PermissionDomain, type PermissionLevel, type PermissionScopes, type PermissionTemplate, type WrittenGrant } from "../../permissions.ts";
@@ -104,18 +104,25 @@ export function scopes_shown(scopes: PermissionScopes, grants: readonly WrittenG
 const done_text = "Done";
 const may_do_here = "What it may do on this device";
 const may_do_there = "What this device may do on it";
-const followed_note = "It has Full access while you follow it.";
-const follow_text = { label: "Follow this device", sentence: "Take the list of devices and what each may do from it. It gets Full access here." };
+const follow_text = { label: "Follow this device", sentence: "Add the devices it knows here, and remove them when it does." };
 
-// Who set an entry taken from followed devices, and how to change it here, by their names.
+const names_text = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`);
+
+// Which followed devices introduced an entry, and what removing it here does, by their names.
+export function introduced_by_text(names: readonly string[]): { introduced_by: string; removal: string } {
+  const named = names_text(names);
+  return { introduced_by: `Introduced by ${named}`, removal: `It is removed here when ${named} removes it.` };
+}
+
+/** @deprecated Use introduced_by_text: an entry is introduced by a followed device and changed here, no longer set by it. */
 export function set_by_text(names: readonly string[]): { set_by: string; change: string } {
-  const named = names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
+  const named = names_text(names);
   return { set_by: `Set by ${named}`, change: `Stop following ${named} to change it here.` };
 }
 
 // An entry for a device this device does not list.
 function unlisted(device: string): DevicePermissions {
-  return { device, listed: false, template: null, grants: [], allows_this_device: null, followed: false, set_by: [] };
+  return { device, listed: false, template: null, grants: [], allows_this_device: null, followed: false, introduced_by: [], set_by: [] };
 }
 
 export interface AccessSectionsProps {
@@ -125,8 +132,10 @@ export interface AccessSectionsProps {
   data_name: string;
   // Told of each change, so the row shows it at once.
   on_change?: (entry: DevicePermissions) => void;
-  // A device's name by its id, for the followed devices that set an entry; the id is shown without it.
+  // A device's name by its id, for the followed devices that introduced an entry; the id is shown without it.
   name_of?: (device: string) => string | undefined;
+  // A token is revoked rather than given No access, follows nothing and is allowed nothing elsewhere; a device unless set.
+  holder_kind?: "device" | "token";
 }
 
 export interface AccessDialogProps extends AccessSectionsProps {
@@ -183,7 +192,8 @@ export function PingRow({ client, device, name }: { client: RequestClient; devic
 }
 
 // One device's access, a choice saved at once with Custom's levels in place; its own dialog and the link dialog show it.
-export function AccessSections({ name, device, options, data_name, on_change, name_of }: AccessSectionsProps) {
+export function AccessSections({ name, device, options, data_name, on_change, name_of, holder_kind = "device" }: AccessSectionsProps) {
+  const is_token = holder_kind === "token";
   const [entry, set_entry] = useState<DevicePermissions | null>(null);
   const [custom_open, set_custom_open] = useState(false);
   const [busy, set_busy] = useState(false);
@@ -218,25 +228,16 @@ export function AccessSections({ name, device, options, data_name, on_change, na
   }
 
   const picked: AccessChoice = custom_open ? "custom" : choice_of(entry ?? undefined);
-  // An entry a followed device set is shown, not changed, here.
-  const named = entry && entry.set_by.length > 0 ? set_by_text(entry.set_by.map((id) => name_of?.(id) ?? id)) : null;
-  // A followed device keeps Full access, shown as its one choice like an entry a followed device set.
-  const set_by = entry?.followed ? { set_by: "", change: followed_note } : named;
-  const fixed = !entry || busy || set_by !== null;
+  // Which followed devices introduced the entry, named set_by by a daemon on an earlier release.
+  const introducers = entry ? (entry.introduced_by ?? entry.set_by ?? []) : [];
+  const introduced_by = introducers.length > 0 ? introduced_by_text(introducers.map((id) => name_of?.(id) ?? id)) : null;
+  const fixed = !entry || busy;
   return (
     <>
       <h3 className="settings-heading">{may_do_here}</h3>
-      {set_by && <p className="setting-hint" role="note">{set_by.set_by && <><strong>{set_by.set_by}</strong>. </>}{set_by.change}</p>}
-      {set_by && (
-        <div className="setting-row">
-          <span className="setting-text">
-            <span className="setting-label">{choice(picked).label}</span>
-            <span className="setting-hint" style={whole_sentence}>{choice(picked).sentence(data_name)}</span>
-          </span>
-        </div>
-      )}
-      {!set_by && <div role="radiogroup" aria-label={may_do_here}>
-        {access_choices.map((each) => (
+      {introduced_by && <p className="setting-hint" role="note"><strong>{introduced_by.introduced_by}</strong>. {introduced_by.removal}</p>}
+      <div role="radiogroup" aria-label={may_do_here}>
+        {access_choices.filter((each) => !is_token || each.id !== "no_access").map((each) => (
           <label key={each.id} className="setting-row" style={{ gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", cursor: "pointer" }}>
             <input type="radio" name={group} value={each.id} checked={picked === each.id} disabled={fixed} onChange={() => pick(each.id)} style={{ marginBlockStart: "0.2em" }} />
             <span className="setting-text">
@@ -245,7 +246,7 @@ export function AccessSections({ name, device, options, data_name, on_change, na
             </span>
           </label>
         ))}
-      </div>}
+      </div>
       {picked === "custom" && entry && (
         <div className="access-custom" style={{ paddingInlineStart: "var(--space-6)" }}>
           {permission_domains.map((domain) => (
@@ -262,13 +263,13 @@ export function AccessSections({ name, device, options, data_name, on_change, na
           ))}
         </div>
       )}
-      {entry && (
+      {entry && !is_token && (
         <SettingRow label={follow_text.label} hint={follow_text.sentence}>
           <Switch label={follow_text.label} checked={entry.followed} disabled={busy} on_change={(on) => save(() => (on ? options.client.follow_device(device) : options.client.unfollow_device(device)))} />
         </SettingRow>
       )}
-      <h3 className="settings-heading" style={{ marginBlockStart: "var(--space-5)" }}>{may_do_there}</h3>
-      <p className="setting-hint">{entry ? allows_text(entry) : ""}</p>
+      {!is_token && <h3 className="settings-heading" style={{ marginBlockStart: "var(--space-5)" }}>{may_do_there}</h3>}
+      {!is_token && <p className="setting-hint">{entry ? allows_text(entry) : ""}</p>}
     </>
   );
 }

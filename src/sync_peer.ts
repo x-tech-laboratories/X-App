@@ -8,7 +8,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { SqlDatabase } from "./sql.ts";
-import type { AccessDomain, ApplyCheck, MaySee, RowVet, SyncEngine } from "./sync_engine.ts";
+import type { AccessDomain, ApplyCheck, MaySee, RowVet, SecretGrant, SyncEngine } from "./sync_engine.ts";
 import { command_table_names, command_vet, forget_ended, has_command_tables, parties_of, read_request, requests_to_run, run_request, write_request, type CommandContext, type CommandKeys, type RequestView } from "./command_requests.ts";
 import { parse_duration } from "./durations.ts";
 import { hash_bytes, is_file_name, type FileReference, type SyncFilesOptions } from "./sync_files.ts";
@@ -63,10 +63,11 @@ import {
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
-import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, published_at, read_holder, published_permissions_table, read_holders, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
+import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, introduced_list, lists_above_none, published_at, read_holder, published_permissions_table, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
 import { base_permission_scopes, check_permission, default_link_template, is_permission_template, type PermissionScopes, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
+import { open_secrets, seal_secrets } from "./sync_secrets.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -513,6 +514,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       // Asked to have all the peer's changes again, this device reads them from the start.
       const asked = engine.asked_again(opened, peer.device);
       engine.note_sent(opened, peer.device, outgoing.changes, filter);
+      const secrets = engine.takes_secrets(opened, peer.device) ? sealed_secrets_for(peer.device, peer.public_key, sent_from, outgoing.up_to_seq, known.site) : undefined;
       const taken = link.withdrawn_taken ?? [];
       const request: PeerExchangeRequest = {
         site: state.site,
@@ -529,6 +531,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
         ...(withdrawn.length > 0 ? { withdrawn } : {}),
         ...(taken.length > 0 ? { withdrawn_taken: taken } : {}),
         sent_from,
+        takes_secrets: true,
+        ...(secrets ? { secrets } : {}),
       };
       let result: PeerExchangeResponse;
       try {
@@ -549,6 +553,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       engine.withdrawals_delivered(opened, peer.device, without(withdrawn, kept));
       link.withdrawn_taken = [];
       applied += engine.apply_changes(opened, result.changes, writing_check(peer.device), arrival_vet(peer.device));
+      applied += take_secrets(peer.device, peer.public_key, result.secrets);
       // Rows the device no longer shows this one go here without a trace, judged against what this device sent it by now.
       if (is_withdrawn_list(result.withdrawn) && result.withdrawn.length > 0) {
         const sent_up_to = Math.max(outgoing.up_to_seq, engine.read_peer(opened, peer.device).sent_seq);
@@ -569,6 +574,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (asked > 0) engine.answered_again(opened, peer.device, asked);
       merge_roster(result.peers);
       merge_links(result.links);
+      if (result.takes_secrets === true && engine.heard_takes_secrets(opened, peer.device)) restarted = true;
       const start_over: boolean = result.send_again === true && sent_from > 0 && !started_over;
       started_over ||= start_over;
       more = (!restarted && (outgoing.more || result.more === true)) || start_over;
@@ -651,6 +657,36 @@ export function create_sync_peer(options: SyncPeerOptions) {
         return uses(domain, scope) || (about === device && uses(domain, "own"));
       },
     };
+  }
+
+  // ── Secrets ──────────────────────────────────────────────────────────────
+
+  // Which Secrets scopes the list lets the peer have (use) or set (manage), a secret about the peer in own too; every one on a device without lists.
+  function secret_grant(device: string, level: "use" | "manage"): SecretGrant {
+    const opened = database();
+    if (!has_permission_tables(opened)) return () => true;
+    const list = read_permission_list(opened);
+    const scopes = engine.permission_scopes ?? base_permission_scopes;
+    const at = Date.now();
+    const allowed = (scope: string) => check_permission(list, { holder: device, domain: "secrets", level, scope, at }, scopes) === "allowed";
+    return (scope, about) => allowed(scope) || (about === device && allowed("own"));
+  }
+
+  // The secrets after the cursor the peer may have, sealed to it; none when there are none for it.
+  function sealed_secrets_for(device: string, public_key: string, since: number, up_to_seq: number, except_site: string): string | undefined {
+    const changes = engine.collect_secrets(database(), since, up_to_seq, except_site, secret_grant(device, "use"));
+    return changes.length > 0 ? seal_secrets(changes, { me, secret_key: identity.secret_key, other: device, other_key: public_key }) : undefined;
+  }
+
+  // Takes the secrets the peer sealed to this device as far as it may set them; a seal that does not open as its is refused whole.
+  function take_secrets(device: string, public_key: string, sealed: unknown): number {
+    if (sealed === undefined) return 0;
+    const changes = typeof sealed === "string" ? open_secrets(sealed, { me, secret_key: identity.secret_key, other: device, other_key: public_key }) : null;
+    if (!changes) {
+      engine.record_refusal(database(), device, "secrets", "");
+      return 0;
+    }
+    return engine.apply_secrets(database(), changes, secret_grant(device, "manage"), device);
   }
 
   // ── Commands ─────────────────────────────────────────────────────────────
@@ -1521,13 +1557,15 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const problem = schema_problem(mine, args.schema, find_peer(from.device)?.name ?? "that device", options.require_peer_schema === true);
       if (problem) throw new CallRefused(problem);
       if (args.replaces) await storage.back_up_before_replace();
-      const applied = engine.apply_changes(opened, args.changes, writing_check(from.device), arrival_vet(from.device));
+      const applied = engine.apply_changes(opened, args.changes, writing_check(from.device), arrival_vet(from.device)) + take_secrets(from.device, from.key, args.secrets);
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
       if (is_withdrawn_list(args.withdrawn_taken)) engine.withdrawals_delivered(opened, from.device, args.withdrawn_taken);
       const filter = sending_filter(from.device);
       engine.catch_up_scope_moves(opened, from.device, filter !== null);
       const sent_before = engine.read_peer(opened, from.device).sent_seq;
+      // Heard here, after what was sent is read and before the cursor, so a first resend owed for secrets starts this answer.
+      if (args.takes_secrets === true) engine.heard_takes_secrets(opened, from.device);
       const { generation, since } = engine.answer_cursor(opened, from.device, args.cursor);
       // Rows the caller no longer shows this device go without a trace, judged against what this device sent it before.
       let withdrew = 0;
@@ -1545,6 +1583,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const page = typeof args.page === "number" && args.page >= 1 ? Math.min(changes_per_call, Math.floor(args.page)) : changes_per_call;
       const outgoing = engine.collect_changes_page(opened, since, args.site, page, filter);
       engine.note_sent(opened, from.device, outgoing.changes, filter);
+      const secrets = args.takes_secrets === true ? sealed_secrets_for(from.device, from.key, since, outgoing.up_to_seq, args.site) : undefined;
       // The generation kept is the one the caller answers under, which only its answers set; its own is taken only while none is known.
       const answered_under = engine.read_peer(opened, from.device).generation || args.generation;
       engine.write_peer(opened, from.device, { site: args.site, generation: answered_under, received_seq: args.up_to_seq, sent_seq: since });
@@ -1556,7 +1595,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       }
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
       void refresh_follows().catch(() => {});
-      return { result: { site: state.site, generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries(), ...(withdrawn.length > 0 ? { withdrawn } : {}), ...(kept.length > 0 ? { withdrawn_kept: kept } : {}), ...(send_again ? { send_again } : {}) } };
+      return { result: { site: state.site, generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries(), ...(withdrawn.length > 0 ? { withdrawn } : {}), ...(kept.length > 0 ? { withdrawn_kept: kept } : {}), ...(send_again ? { send_again } : {}), takes_secrets: true, ...(secrets ? { secrets } : {}) } };
     },
 
     snapshot: async (_args: PeerCalls["snapshot"]["args"], from) => {
@@ -1668,8 +1707,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
     permission_list: async (_args: PeerCalls["permission_list"]["args"], from) => {
       const opened = database();
-      if (!has_permission_tables(opened) || !read_holder(opened, from.device)) throw new CallRefused("this device does not list that one, so it does not show it its list");
-      return { result: { holders: read_holders(opened), follows: followed_devices(opened) } };
+      if (!has_permission_tables(opened) || !lists_above_none(read_holder(opened, from.device))) throw new CallRefused("this device does not list that one, so it does not show it its list");
+      // Any device listed here is told which devices are listed; what each may do only with Devices at View, as the published row shows it.
+      const sees_grants = check_permission(read_permission_list(opened), { holder: from.device, domain: "devices", level: "view", at: Date.now() }, engine.permission_scopes ?? base_permission_scopes) === "allowed";
+      return { result: { holders: introduced_list(opened, sees_grants), follows: followed_devices(opened) } };
     },
 
     file_put: async (args: PeerCalls["file_put"]["args"], from, bytes) => {

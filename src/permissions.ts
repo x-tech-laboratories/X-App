@@ -42,7 +42,7 @@ export interface PermissionScope {
 // An app's scopes by domain and id, as define_app's permission_scopes takes them.
 export type PermissionScopes = { readonly [Domain in PermissionDomain]?: Readonly<Record<string, PermissionScope>> };
 
-// X-App's own scopes: a device's own rows and secrets, the synced settings, which are sensitive, and ping.
+// X-App's own scopes: a device's own rows and secrets, the synced settings and their secrets, which are sensitive, and ping.
 export const base_permission_scopes = {
   data: {
     own: { label: "Its own rows" },
@@ -50,6 +50,7 @@ export const base_permission_scopes = {
   },
   secrets: {
     own: { label: "Its own secrets" },
+    settings: { sensitive: true, label: "The app's keys and passwords in Settings" },
   },
   commands: {
     ping: { label: "Check that it answers", wait: "15s" },
@@ -174,9 +175,11 @@ export interface DevicePermissions {
   grants: WrittenGrant[];
   // From that device's published list; null until its list names this device.
   allows_this_device: { template: PermissionTemplate | null; grants: WrittenGrant[] } | null;
-  // Whether this device follows it, taking its list from it.
+  // Whether this device follows it, taking from it which devices to add and remove.
   followed: boolean;
-  // The followed devices this entry was taken from, by id; empty for an entry made here.
+  // The followed devices that introduced this entry, by id; empty for one linked here, absent from a daemon on an earlier release.
+  introduced_by?: string[];
+  /** @deprecated The same as introduced_by: an entry is introduced by a followed device and changed here, no longer set by it. */
   set_by: string[];
 }
 

@@ -122,7 +122,7 @@
       "tests/tree_widget.test.tsx": 4
     },
     "x-app(no-literal-jsx-text)": {
-      "src/web/react/accounts.tsx": 22,
+      "src/web/react/accounts.tsx": 21,
       "src/web/react/backup_settings.tsx": 3,
       "src/web/react/certificates.tsx": 9,
       "src/web/react/connections.tsx": 6,

@@ -248,6 +248,9 @@ export interface PeerExchangeRequest {
   withdrawn_taken?: WithdrawnRow[];
   // The caller's own counter its changes start from, 0 when it sends everything again; absent from older ones.
   sent_from?: number;
+  // Set by a device that takes secrets sealed, and those it sends, sealed to the other; absent from one older than secrets.
+  takes_secrets?: boolean;
+  secrets?: string;
 }
 
 export interface PeerExchangeResponse {
@@ -265,6 +268,8 @@ export interface PeerExchangeResponse {
   withdrawn_kept?: WithdrawnRow[];
   // Set when the answering device asks the caller for all its changes again, as after it applied withdrawals from another device.
   send_again?: boolean;
+  takes_secrets?: boolean;
+  secrets?: string;
 }
 
 export interface PeerSnapshot {
@@ -291,7 +296,7 @@ export interface PeerCalls {
   // From a device of a group to one it found outside it: an invitation to ask to link, which grants nothing; the
   // device invited answers by sending an ordinary link request back. Either side ends an invite with `cancelled`.
   invite: { args: { id: string; from: InviteFrom; cancelled?: boolean }; result: { kept: boolean } };
-  // A device's own list and the devices it follows, answered only to a device it lists; followers mirror from this.
+  // The devices a device lists and the devices it follows, answered only to a device it lists; followers add and remove devices by it.
   permission_list: { args: Record<string, never>; result: { holders: unknown[]; follows: string[] } };
 }
 
