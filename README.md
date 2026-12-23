@@ -86,7 +86,7 @@ an app may supply its own. Until 1.0 nothing is promised except [the sync contra
 | `tree_checks` | The Application Standard's rules for a repository's files, read from the whole checkout (see [Tree checks](#tree-checks)): `tree_findings(tree)` gives each finding as `{ rule, file, line }` for a checkout given as its paths and a reader, and `is_x_app(tree)` tells an app on X-App's base from a library. |
 | `change_checks`, `change_checks_git`, `change_checks_cli` | Checks on a change that any repository's CI runs, as `x-app-check` (see [Change checks](#change-checks)): `commits` (Conventional Commits, the `Assisted-by` trailer in the organisation's repositories and nowhere else, no AI mention outside it), `secrets` (keys and tokens in added lines, commit messages and added `.env` files, naming only the kind and place, never the value), `leftovers` (console logging, `debugger`, code commented out, a TODO without an issue), `comments` (a comment longer than one line, but for a file's overview), `descriptions` (a warning at a setting's or field's description longer than `description_max_length`, 150 characters; not run unless named), `coverage` (a floor lowered or code newly left out), `x-libs` (an import of a library X-App wraps) and `dependencies` (each new one named with its licence, failing a licence not allowed, read as SPDX by `spdx-satisfies`); each a pure function on a described `Change` giving `{ gate, outcome, findings }` with file:line, reading only the code around strings and regular expressions; `create_check_registry` for an app's own checks, `x_tech_options` the defaults, and `read_change` reading a change from git, its `base` resolved to a commit; `run_check_command` runs the command for an app with its own checks, defaults and name. |
 | `release_notes`, `upgrade_cli` | X-App's own release notes and `x-app-upgrade` (see [Keeping up with X-App](#keeping-up-with-x-app)): `notes_of` groups Conventional Commits under Breaking, Deprecated, Added, Fixed and Changed, `format_notes` and `parse_notes` write and read them as Markdown, `publish_missing_releases` makes a GitHub release `v<version>` for each version package.json held that has none, and `run_upgrade_command` prints the notes between an app's installed X-App and the latest from those releases. |
-| `certificates`, `certificate_protocol`, `electron/certificates` | Servers whose https certificate the device refuses, such as a home server's self-signed one: `check_certificate` reads the certificate and what is wrong with it (self-signed, unknown authority, wrong name, expired, not yet valid), `create_certificate_trust` keeps the ones the user trusts in a JSON file, each for its own host and exact fingerprint, re-checked before it is saved, and its `methods` are the page's calls; `trust_in_session` makes Chromium accept them in a session, the window's from the next start, and `trusting_fetch` sends the main process's requests, such as the sync client's, through a Chromium session made fresh each time the list changes, so a new choice holds at once; `use_in_node` also hands them to Node's own https, which then accepts a self-signed server whose name matches. |
+| `certificates`, `certificate_protocol`, `electron/certificates` | Servers whose https certificate the device refuses, such as a home server's self-signed one: `check_certificate` reads the certificate and what is wrong with it (self-signed, unknown authority, wrong name, expired, not yet valid), `create_certificate_trust` keeps the ones the user trusts in a JSON file, each for its own host and exact fingerprint, re-checked before it is saved, and its `methods` are the page's calls; `use_in_node` hands them to Node's own https, which then accepts a self-signed server whose name matches, at once and in every request after; the desktop's main process and its daemon both keep them so. `trust_in_session` and `trusting_fetch`, for Chromium sessions, are deprecated and used by nothing. |
 | `sync_file_storage`                      | `file_sync_storage({ file, back_up_before_replace })`: a sync peer's keys, paired devices and the name the user gave the device in a JSON file on Node, written only its owner can read (mode 0600, tightened on an existing file too), a missing or unreadable file read as none. |
 | `web/sync_storage`                       | `local_sync_storage({ key, back_up_before_replace })`: the same in a phone page's own local storage. `SyncDeviceMethods` and `sync_device_methods(peer)` in `sync_protocol` and `sync_peer` are the calls every app's bridge answers for its page. |
 | `backups`                                | Named backups of an app's data in any store, newest first, named by `backup_naming(prefix, extension)` after the time they were taken (`tasks-2026-06-10T09-30-00Z-auto.db`), with daily automatic ones on by default and the last 14 kept (`default_backup_schedule`); `keep_backing_up` takes them on a schedule the app keeps, `read_backup_schedule(saved)` reads a saved schedule back with the default where it is missing or damaged, and `BackupMethods` are the calls a page makes to whatever holds them. |
@@ -386,7 +386,8 @@ The rest of an app's files are short calls into X-App too:
   `app-nix@main` with the targets to build, its Dependabot workflow `app-dependabot-auto-merge@main`, and its weekly
   `x-app-upgrade.yml` workflow `app-upgrade-issue@main`, which keeps one "Update to X-App <version>" issue open while the
   app is behind, holding `x-app-upgrade`'s notes, and closes it once the app catches up. `app-ci` writes the same notes
-  into each run's summary. Every push to
+  into each run's summary. The `ci` job grants `pull-requests: read`, so its merge queue run checks the pull request's
+  title as it lands. Every push to
   `main` is a release: an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
   secrets, a desktop app's `linux` job runs `app-linux@main` for the AppImage and Flatpak bundle from
   `config/electron-builder.mjs`, and a `release` job after them runs `app-release@main`, which publishes them as the
@@ -643,7 +644,8 @@ in a closed pane goes back to what had it when the pane opened, else to main. Th
 title. While `side_pane` is given, main's children sit in a `.main-pane` box and a closed pane's column takes no room,
 so pass it open or closed rather than leaving it out, or main's children are drawn anew; mark a child that fills main
 `.fills` rather than giving main the `fill` class. `labels.close_side_pane` and `labels.resize_side_pane` put the
-buttons' names in another language.
+buttons' names in another language; the pane's own `close_label` and `resize_label` replace them for one pane, such as
+"Close details" for a pane titled "Task details", and reach a page through the `use_chrome` hook's `side_pane`.
 
 ## The page's widgets
 
@@ -660,7 +662,8 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 The widgets are React components, so a page renders with React through `createRoot` from `react-dom/client`; `Shell`
 holds the toasts, dialogs and menus that `toast`, `confirm_dialog` and `open_context_menu` open from anywhere. `DataTable`
 is drawn on `@tanstack/react-table` with Halon's markup; its sorting, column order, widths, hidden columns and open rows
-are props with change callbacks, so the app keeps them in its own settings, and a column's filter is the app's own
+are props with change callbacks, so the app keeps them in its own settings (`use_table_layout` turns one saved value,
+with the grouping and folded groups too, into those props), and a column's filter is the app's own
 content in a popover X-App opens from the column's funnel. A table left to itself still sorts by a click, filters each
 column whose cells are text by the words typed into its funnel, and groups the rows by a column picked from its Group rows
 button; a column's `text` names what it shows when its cell is not plain text, and `sortable`, `filterable` and
@@ -781,19 +784,18 @@ media_bridge.handle(ipcMain, { http_fetch: create_main_fetch({ hosts: ["api.exam
 const page_fetch = create_page_fetch((request) => window.x_media.http_fetch(request), { pinned_headers: { Origin: "https://example.com" } });
 ```
 
-A server with a self-signed or private certificate is reached once the user trusts it: the main process checks and
-keeps certificates with `create_certificate_trust`, Chromium honours them through `trust_in_session`, and the sync
-peer uses `trusting_fetch` so its requests go the same way. The page asks with `SyncCertificatePrompt`, or
-`with_certificate_prompt` around any other fetch.
+A server with a self-signed or private certificate is reached once the user trusts it: each Node process that talks
+to servers, the desktop's main process and its daemon, checks and keeps certificates with
+`create_certificate_trust({ file, use_in_node: true })`, which hands every trusted one to Node's https as soon as the
+list changes, so the sync peer's and the main process's requests take it at once. The page asks with
+`SyncCertificatePrompt`, or `with_certificate_prompt` around any other fetch.
 
 ```ts
 // shared
 export const certificate_bridge = define_bridge<CertificateMethods>("x_certificates", certificate_method_names);
 // main
-const trust = create_certificate_trust({ file: join(app.getPath("userData"), "trusted-certificates.json") });
-trust_in_session(session.defaultSession, trust.is_trusted);
+const trust = create_certificate_trust({ file: join(app.getPath("userData"), "trusted-certificates.json"), use_in_node: true });
 certificate_bridge.handle(ipcMain, trust.methods);
-const sync = create_sync_peer({ ...options, fetch: trusting_fetch(session, trust) });
 // web page
 <SyncCertificatePrompt device={window.x_sync} certificates={window.x_certificates} />
 ```
@@ -1023,7 +1025,8 @@ read as it was at the base so a change cannot loosen its own checks:
 
 The `app-ci` action runs it on every pull request, after `npm ci`, against the pull request's base branch. An app
 whose X-App predates `--json` gets a notice instead, until Dependabot updates it; one whose X-App predates `--also`
-runs the default checks without its `extra-checks`, with a notice.
+runs the default checks without its `extra-checks`, with a notice. In the merge queue it runs the `title` check on the
+queued pull request's title, since a retitle runs no pull request check and the title becomes the commit on `main`.
 
 An app with checks of its own, such as a firmware build, adds them to a registry and runs the same command from its
 own script:
@@ -1099,8 +1102,8 @@ rules for a repository's files, each finding named by its rule in [the conforman
   is no `CHANGELOG.md` and `ROADMAP.md` has no checkboxes (`tracking/files`).
 - An app on X-App's base (`src/app.ts` and a dependency on X-App): the standard script names (`layout/scripts`), the
   reference layout's files (`layout/files`), tool configs in `config/` and a root `tsconfig.json` of references only
-  (`layout/config-folder`), CI on X-App's `app-ci` and `app-nix` with `pull_request` and `merge_group`
-  (`ci/workflow`), the Dependabot auto-merge workflow (`ci/dependabot`), `resources/icon.svg` on the X-Tech hexagon
+  (`layout/config-folder`), CI on X-App's `app-ci` and `app-nix` with `pull_request`, `merge_group` and
+  `pull-requests: read` (`ci/workflow`), the Dependabot auto-merge workflow (`ci/dependabot`), `resources/icon.svg` on the X-Tech hexagon
   with a 64 by 64 viewBox and a title (`brand/icon`), and CSS under `src/` with no raw colours outside a `var()`
   fallback (`style/tokens-only`), no `box-shadow` (`style/flat-cards`) and no circular pictures
   (`style/no-circular-pictures`).

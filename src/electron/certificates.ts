@@ -1,5 +1,6 @@
 // Certificates the user chose to trust, honoured by Chromium's network stack: the window's own loads, and the main
 // process's requests when they go through trusting_fetch instead of Node's fetch, such as the sync client's.
+// Deprecated: nothing uses either; create_certificate_trust's use_in_node hands the certificates to Node's https at once.
 
 import { fingerprint_of } from "../certificates.ts";
 
@@ -37,7 +38,7 @@ const USE_CHROMIUM_VERDICT = -3;
 
 // ── Trusting ─────────────────────────────────────────────────────────────────
 
-// Accepts a certificate Chromium refuses only when the user trusted that exact one for that host; returns how to stop.
+// Deprecated, use create_certificate_trust's use_in_node. Accepts a certificate Chromium refuses only when the user trusted that exact one for that host; returns how to stop.
 export function trust_in_session(session: SessionLike, is_trusted: (host: string, fingerprint: string) => boolean): () => void {
   session.setCertificateVerifyProc((request, callback) => {
     if (request.errorCode === ACCEPT) return callback(USE_CHROMIUM_VERDICT);
@@ -52,7 +53,7 @@ export function trust_in_session(session: SessionLike, is_trusted: (host: string
 
 let next_partition = 0;
 
-// A fetch over Chromium for the sync client or create_main_fetch, moved to a fresh session whenever the trusted certificates change, since a session keeps refusing a certificate it once refused.
+// Deprecated, use create_certificate_trust's use_in_node. A fetch over Chromium for the sync client or create_main_fetch, moved to a fresh session whenever the trusted certificates change, since a session keeps refusing a certificate it once refused.
 export function trusting_fetch(sessions: SessionsLike, trust: TrustLike): typeof fetch {
   // Made at the first request, since Electron has no sessions before the app is ready.
   let session: FetchingSessionLike | null = null;
