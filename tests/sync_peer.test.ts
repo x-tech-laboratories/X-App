@@ -8,7 +8,7 @@ import { put_file, type SyncFileStore } from "../src/sync_files.ts";
 import { create_sync_peer, normalise_address, schema_problem, sync_device_methods, type SyncPeer, type SyncPeerOptions } from "../src/sync_peer.ts";
 import { peer_device_header, peer_key_header, server_address, addresses_for_entry, known_from, read_typed_address, type DeviceAddresses, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
 import { encode_pairing_offer, open_sealed, seal } from "../src/sync_seal.ts";
-import { follow_device, forget_holder, permission_migrations, permission_owner, read_holder, set_holder_template } from "../src/permission_store.ts";
+import { follow_device, forget_holder, permission_migrations, permission_owner, read_follows, read_holder, set_holder_template } from "../src/permission_store.ts";
 
 // ── Devices ──────────────────────────────────────────────────────────────────
 
@@ -1024,22 +1024,30 @@ describe("what each side of a link allows the other", () => {
     expect(read_holder(laptop.database, srv.peer.device)).toBeNull();
   });
 
-  it("mirrors the list of a device it follows, asked of that device, changes and removals included, and keeps the last list once refused", async () => {
+  it("introduces the devices a followed device lists at the default, asked of that device, and keeps what is chosen here", async () => {
     const network = new Network();
     const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
     const phone = keeps_lists(device(network, "Phone", null));
     const laptop = keeps_lists(device(network, "Laptop", null));
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
     await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    set_holder_template(desktop.database, laptop.peer.device, "full_access");
     follow_device(phone.database, desktop.peer.device);
 
     await phone.peer.sync_now();
-    expect(read_holder(phone.database, laptop.peer.device)).toMatchObject({ template: "standard", set_by: [desktop.peer.device] });
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("full_access");
+    // The laptop comes at the default, not at the Full access the desktop gives it; the desktop keeps what it had.
+    expect(read_holder(phone.database, laptop.peer.device)).toMatchObject({ template: "standard", introduced_by: [desktop.peer.device] });
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("standard");
 
-    set_holder_template(desktop.database, laptop.peer.device, "view_only");
+    set_holder_template(phone.database, laptop.peer.device, "view_only");
+    set_holder_template(desktop.database, laptop.peer.device, "execute_only");
     await phone.peer.sync_now();
-    expect(read_holder(phone.database, laptop.peer.device)?.template).toBe("view_only");
+    expect(read_holder(phone.database, laptop.peer.device)).toMatchObject({ template: "view_only", introduced_by: [desktop.peer.device] });
+    // The phone, given Devices at View, is told what each may do; given none, only which devices are listed.
+    expect(read_follows(phone.database)[0]?.holders?.find((holder) => holder.holder === laptop.peer.device)?.template).toBe("execute_only");
+    set_holder_template(desktop.database, phone.peer.device, "execute_only");
+    await phone.peer.sync_now();
+    expect(read_follows(phone.database)[0]?.holders?.find((holder) => holder.holder === laptop.peer.device)).toEqual({ holder: laptop.peer.device, kind: "device", template: null, grants: [] });
 
     forget_holder(desktop.database, laptop.peer.device);
     await phone.peer.sync_now();
@@ -1050,6 +1058,74 @@ describe("what each side of a link allows the other", () => {
     forget_holder(desktop.database, phone.peer.device);
     await phone.peer.sync_now();
     expect(read_holder(phone.database, laptop.peer.device)).toBeNull();
+  });
+
+  it("removes what a followed device drops, but not a device linked here, nor one another followed device lists", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const nas = keeps_lists(device(network, "NAS", "https://nas.lan:3920/"));
+    const phone = keeps_lists(device(network, "Phone", null));
+    const laptop = keeps_lists(device(network, "Laptop", null));
+    const tablet = keeps_lists(device(network, "Tablet", "https://tablet.lan:3920/"));
+    const tv = keeps_lists(device(network, "TV", null));
+    for (const each of [phone, laptop, tv]) await each.peer.pair_device(desktop.peer.create_pairing_code().code);
+    for (const each of [phone, laptop]) await each.peer.pair_device(nas.peer.create_pairing_code().code);
+    await phone.peer.pair_device(tablet.peer.create_pairing_code().code);
+    await tablet.peer.pair_device(desktop.peer.create_pairing_code().code);
+    follow_device(phone.database, desktop.peer.device);
+    follow_device(phone.database, nas.peer.device);
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, laptop.peer.device)?.introduced_by).toEqual([desktop.peer.device, nas.peer.device].sort());
+    expect(read_holder(phone.database, tv.peer.device)?.introduced_by).toEqual([desktop.peer.device]);
+    expect(read_holder(phone.database, tablet.peer.device)?.introduced_by).toBeUndefined();
+    set_holder_template(phone.database, laptop.peer.device, "view_only");
+
+    for (const each of [laptop, tv, tablet]) forget_holder(desktop.database, each.peer.device);
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, tv.peer.device)).toBeNull();
+    expect(read_holder(phone.database, laptop.peer.device)).toMatchObject({ template: "view_only", introduced_by: [nas.peer.device] });
+    expect(read_holder(phone.database, tablet.peer.device)?.template).toBe("standard");
+  });
+
+  it("passes introductions along through a device that follows another", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const laptop = keeps_lists(device(network, "Laptop", "https://laptop.lan:3920/"));
+    const phone = keeps_lists(device(network, "Phone", null));
+    const tv = keeps_lists(device(network, "TV", null));
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await tv.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await phone.peer.pair_device(laptop.peer.create_pairing_code().code);
+    follow_device(laptop.database, desktop.peer.device);
+    follow_device(phone.database, laptop.peer.device);
+
+    await laptop.peer.sync_now();
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, tv.peer.device)).toMatchObject({ template: "standard", introduced_by: [laptop.peer.device] });
+    expect(read_holder(phone.database, desktop.peer.device)).toMatchObject({ template: "standard", introduced_by: [laptop.peer.device] });
+
+    forget_holder(desktop.database, tv.peer.device);
+    await laptop.peer.sync_now();
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, tv.peer.device)).toBeNull();
+  });
+
+  it("keeps the entries and levels an earlier release mirrored, once it asks the followed device again", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const phone = keeps_lists(device(network, "Phone", null));
+    const laptop = keeps_lists(device(network, "Laptop", null));
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await laptop.peer.pair_device(desktop.peer.create_pairing_code().code);
+    // As 0.225.0 left the phone: the desktop at Full access while followed, the laptop mirrored at the desktop's level.
+    set_holder_template(phone.database, desktop.peer.device, "full_access");
+    set_holder_template(phone.database, laptop.peer.device, "view_only");
+    phone.database.prepare("UPDATE permission_holders SET set_by = ? WHERE holder = ?").run(JSON.stringify([desktop.peer.device]), laptop.peer.device);
+    phone.database.prepare("INSERT INTO permission_follows (device, holders, seen) VALUES (?, '[]', '')").run(desktop.peer.device);
+
+    await phone.peer.sync_now();
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("full_access");
+    expect(read_holder(phone.database, laptop.peer.device)).toMatchObject({ template: "view_only", introduced_by: [desktop.peer.device] });
   });
 
   it("gives devices linked before lists existed Full access when it starts", async () => {

@@ -190,7 +190,8 @@ describe("what a device sends a peer", () => {
     await phone.peer.sync_now();
     expect(ids(phone.database, "lists")).toEqual([]);
     expect(read_holder(phone.database, phone.peer.get_status().device)).toBeNull();
-    expect(read_holder(phone.database, desktop.peer.get_status().device)?.template).toBe("full_access");
+    // Following gives the desktop nothing more here than it had.
+    expect(read_holder(phone.database, desktop.peer.get_status().device)?.template).toBe("standard");
   });
 
   it("sends the rows held back once the peer may see them, both when it calls and when it is called", async () => {

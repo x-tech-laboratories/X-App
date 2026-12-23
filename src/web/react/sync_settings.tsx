@@ -122,7 +122,7 @@ function PeerRow({ peer, peers, on_edit, on_remove, access }: { peer: PeerStatus
   const reached = reached_detail(peer, peers);
   const synced = peer.last_synced_at ? `last synced ${synced_ago(peer.last_synced_at)}` : "not synced yet";
   const detail = [reached, synced, plain_words(peer.error)].filter(Boolean).join(" · ");
-  const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} />{access?.followed && <Badge title="This device takes its list of devices from it">{followed_text}</Badge>}</span>;
+  const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} />{access?.followed && <Badge title="This device adds the devices it knows">{followed_text}</Badge>}</span>;
   const hint = reached ? detail : detail.charAt(0).toUpperCase() + detail.slice(1);
   const menu = [...(access ? [{ label: "Access…", run: access.open }] : []), { label: "Edit…", run: on_edit }, { label: "Remove", danger: true, run: on_remove }];
   const controls = (

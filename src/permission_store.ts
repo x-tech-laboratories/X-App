@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { default_link_template, format_grant, grant_in_force, is_permission_domain, is_permission_level, level_rank, parse_grant, template_grants, template_named, template_of, type Grant, type HolderKind, type PermissionDomain, type PermissionEntry, type PermissionTemplate } from "./permissions.ts";
+import { default_link_template, format_grant, grant_in_force, is_permission_domain, is_permission_level, parse_grant, template_grants, template_named, template_of, type Grant, type HolderKind, type PermissionDomain, type PermissionEntry, type PermissionTemplate } from "./permissions.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "./sql.ts";
 import { mark_peer_for_resend, type SyncedTable } from "./sync_engine.ts";
 
@@ -44,7 +44,7 @@ export const permission_migrations: readonly MigrationStep[] = [
   `UPDATE permission_holders SET template = CASE template
      WHEN 'trusted' THEN 'full_access' WHEN 'portable' THEN 'standard' WHEN 'managed' THEN 'execute_only' WHEN 'read_only' THEN 'view_only'
      ELSE template END`,
-  // The devices followed with each one's last list, entries taken from them (set_by), and the follows published.
+  // The devices followed with each one's last list, the followed devices that introduced an entry (set_by), and the follows published.
   `CREATE TABLE permission_follows (
      device TEXT PRIMARY KEY,
      holders TEXT,
@@ -59,12 +59,14 @@ export const permission_tables: readonly SyncedTable[] = [{ name: published_perm
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-// One holder of the list: its template if its grants match one, its grants in force, and the followed devices that set it.
+// One holder of the list: its template if its grants match one, its grants in force, and the followed devices that introduced it.
 export interface HolderPermissions {
   holder: string;
   kind: HolderKind;
   template: PermissionTemplate | null;
   grants: Grant[];
+  introduced_by?: string[];
+  /** @deprecated The same as introduced_by: an entry is introduced by a followed device, no longer set by it. */
   set_by?: string[];
 }
 
@@ -76,7 +78,7 @@ export interface PublishedPermissions {
   updated_at: string;
 }
 
-// A device this one follows, with the list it last sent this one over the sealed connection; null until one came.
+// A device this one follows, with the devices it last said it lists over the sealed connection; null until it answered.
 export interface FollowedDevice {
   device: string;
   holders: HolderPermissions[] | null;
@@ -137,8 +139,8 @@ export function read_holders(database: SqlDatabase, at: number = Date.now()): Ho
   return holders.map((row) => {
     const grants = list.filter((entry) => entry.holder === row.holder).map(({ holder: _holder, ...grant }) => grant);
     const stored = template_named(row.template);
-    const set_by = string_list(row.set_by);
-    return { holder: row.holder, kind: row.kind === "token" ? "token" : "device", template: stored !== null && template_of(grants) === stored ? stored : null, grants, ...(set_by.length > 0 ? { set_by } : {}) };
+    const introduced_by = string_list(row.set_by);
+    return { holder: row.holder, kind: row.kind === "token" ? "token" : "device", template: stored !== null && template_of(grants) === stored ? stored : null, grants, ...(introduced_by.length > 0 ? { introduced_by, set_by: introduced_by } : {}) };
   });
 }
 
@@ -326,7 +328,7 @@ export function record_linked_device(database: SqlDatabase, device: string, temp
   set_holder_template(database, device, template);
 }
 
-// A device removed here loses what it was allowed; a followed one stops being followed, with the entries only it gave.
+// A device removed here loses what it was allowed; a followed one stops being followed, with the entries only it introduced.
 export function forget_holder(database: SqlDatabase, holder: string): void {
   if (!has_permission_tables(database)) return;
   in_transaction(database, () => {
@@ -340,7 +342,7 @@ export function forget_holder(database: SqlDatabase, holder: string): void {
         if (rest.length === 0) remove_entry(database, row.holder);
         else write_set_by(database, row.holder, rest);
       }
-      mirror_follows(database);
+      introduce_follows(database);
     }
     publish_permissions(database);
   });
@@ -384,82 +386,86 @@ function remove_entry(database: SqlDatabase, holder: string): void {
   database.prepare("DELETE FROM permission_holders WHERE holder = ?").run(holder);
 }
 
-// Of two grants for one domain and scope, the one giving more: higher level, then the later end, then no confirm.
-function more_of(a: Grant, b: Grant): Grant {
-  if (level_rank(a.level) !== level_rank(b.level)) return level_rank(a.level) > level_rank(b.level) ? a : b;
-  if (a.until !== b.until) return a.until === undefined || (b.until !== undefined && a.until > b.until) ? a : b;
-  return a.confirm ? b : a;
-}
-
 // The followed devices whose list says they follow this device, which this device then may not follow.
 function follows_back(database: SqlDatabase, device: string): boolean {
   const me = this_device(database);
   return read_published(database).some((row) => row.device === device && row.follows.includes(me));
 }
 
-// Makes the list the followed devices' own: the most any gives each device they list; their entries none lists go.
-export function mirror_follows(database: SqlDatabase, at: number = Date.now()): void {
+// Whether a followed device's list names a holder above No access: by its id alone, or with a grant in force above None.
+function lists_device(holder: HolderPermissions, at: number): boolean {
+  return holder.kind === "device" && (holder.grants.length === 0 || holder.grants.some((grant) => grant.level !== "none" && grant_in_force(grant, at)));
+}
+
+// Adds each device a followed device lists and this one does not, at the default, and removes the ones only gone followed devices introduced.
+export function introduce_follows(database: SqlDatabase, at: number = Date.now()): void {
   const me = this_device(database);
   const follows = read_follows(database);
   const followed = new Set(follows.map((each) => each.device));
-  const wanted = new Map<string, { set_by: string[]; grants: Map<string, Grant> }>();
+  // A followed device that has not answered yet keeps the entries it introduced.
+  const unheard = new Set(follows.filter((each) => each.holders === null).map((each) => each.device));
+  const listed_by = new Map<string, string[]>();
   for (const follow of follows) {
     for (const holder of follow.holders ?? []) {
-      if (holder.kind !== "device" || holder.holder === me || followed.has(holder.holder)) continue;
-      const entry = wanted.get(holder.holder) ?? { set_by: [], grants: new Map<string, Grant>() };
-      entry.set_by.push(follow.device);
-      for (const grant of holder.grants) {
-        if (!grant_in_force(grant, at)) continue;
-        const key = `${grant.domain}.${grant.scope ?? ""}`;
-        const held = entry.grants.get(key);
-        entry.grants.set(key, held ? more_of(held, grant) : grant);
-      }
-      wanted.set(holder.holder, entry);
+      if (holder.holder === me || holder.holder === follow.device || !lists_device(holder, at)) continue;
+      listed_by.set(holder.holder, [...(listed_by.get(holder.holder) ?? []), follow.device]);
     }
   }
-  for (const row of set_by_rows(database)) if (!wanted.has(row.holder)) remove_entry(database, row.holder);
-  for (const [holder, entry] of wanted) {
-    const grants = [...entry.grants.values()];
-    ensure_holder(database, holder, "device");
-    database.prepare("DELETE FROM permission_grants WHERE holder = ?").run(holder);
-    for (const grant of grants) write_grant(database, holder, grant);
-    mark_holder(database, holder, template_of(grants));
-    write_set_by(database, holder, entry.set_by);
+  const rows = new Map(set_by_rows(database).map((row) => [row.holder, row.set_by]));
+  const listed = listed_holders(database);
+  for (const [holder, set_by] of rows) {
+    const kept = [...new Set([...(listed_by.get(holder) ?? []), ...set_by.filter((device) => unheard.has(device))])];
+    // A device this one follows is never removed by another; it only loses the mark.
+    if (kept.length === 0 && !followed.has(holder)) remove_entry(database, holder);
+    else write_set_by(database, holder, kept);
+  }
+  for (const [holder, by] of listed_by) {
+    if (listed.has(holder)) continue;
+    apply_template(database, holder, default_link_template, "device");
+    write_set_by(database, holder, by);
   }
 }
 
-// Follows a device: it gets Full access here, and this device's list is kept the same as its own from then on.
+/** @deprecated Use introduce_follows: a follower no longer mirrors a followed device's grants, it only takes the devices it lists. */
+export const mirror_follows = introduce_follows;
+
+// Follows a device: the devices it lists are added here, and removed when it no longer lists them; what it may do here stays as it is.
 export function follow_device(database: SqlDatabase, device: string): void {
   if (follows_back(database, device)) throw new Error("That device follows this one, and two devices may not follow each other. Stop following this device on it first.");
   in_transaction(database, () => {
     database.prepare("INSERT INTO permission_follows (device, holders, seen) VALUES (?, NULL, '') ON CONFLICT (device) DO NOTHING").run(device);
-    apply_template(database, device, "full_access", "device");
-    write_set_by(database, device, []);
-    mirror_follows(database);
+    introduce_follows(database);
     forget_ended(database, Date.now());
     publish_permissions(database);
   });
 }
 
-// Stops following a device: the entries taken from it alone stay as they are, now this device's own.
+// Stops following a device: the entries it introduced stay as they are, no longer removed when it drops them.
 export function unfollow_device(database: SqlDatabase, device: string): void {
   in_transaction(database, () => {
     database.prepare("DELETE FROM permission_follows WHERE device = ?").run(device);
     for (const row of set_by_rows(database)) if (row.set_by.includes(device)) write_set_by(database, row.holder, row.set_by.filter((each) => each !== device));
-    mirror_follows(database);
+    introduce_follows(database);
     publish_permissions(database);
   });
 }
 
-// Keeps and mirrors the list a followed device sent over the sealed connection; a device not followed is not heard.
+// Keeps the devices a followed device said it lists over the sealed connection, and introduces them; a device not followed is not heard.
 export function receive_followed_list(database: SqlDatabase, device: string, holders: unknown, seen: string): boolean {
   if (!has_permission_tables(database) || !followed_devices(database).includes(device)) return false;
   in_transaction(database, () => {
     database.prepare("UPDATE permission_follows SET holders = ?, seen = ? WHERE device = ?").run(JSON.stringify(holders_from(holders)), seen, device);
-    mirror_follows(database);
+    introduce_follows(database);
     publish_permissions(database);
   });
   return true;
+}
+
+// What a followed device tells a follower it lists: its devices above No access, by id, with their grants only for one that may see them.
+export function introduced_list(database: SqlDatabase, with_grants: boolean, at: number = Date.now()): HolderPermissions[] {
+  return read_holders(database, at)
+    .filter((holder) => holder.kind === "device" && holder.grants.some((grant) => grant.level !== "none"))
+    .map((holder) => (with_grants ? { holder: holder.holder, kind: holder.kind, template: holder.template, grants: holder.grants } : { holder: holder.holder, kind: holder.kind, template: null, grants: [] }));
 }
 
 // The followed devices whose published row changed since their list last came, or whose list never came.
