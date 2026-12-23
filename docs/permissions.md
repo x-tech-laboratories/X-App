@@ -126,18 +126,22 @@ seven days.
 A template is a named set of grants: what this device allows one other device. Choosing one is the usual way to set a
 device up; Custom shows every grant.
 
+The page offers, from the least to the most: No access (the device is not listed), View only, Execute only, Standard,
+Full access, and Custom. The ids are `view_only`, `execute_only`, `standard` and `full_access`; the ids of 0.224.9
+(`read_only`, `managed`, `portable`, `trusted`) are read as these.
+
 | Template | Data | Commands | Secrets | Devices | Given to |
 |---|---|---|---|---|---|
-| Trusted | Manage | Manage | Manage | Manage | The owner's main computers |
-| Portable | Use, ordinary scopes | Use | None | View | Phones, glasses, anything that can be lost |
-| Managed | Use, `own` only | None | Use, its own | None | Servers and hosts that only do work |
-| Read-only | View, ordinary scopes | View | None | View | A wall display, a reporting token |
+| View only | View, ordinary scopes | View | None | View | A wall display, a reporting token |
+| Execute only | Use, `own` only | None | Use, its own | None | Servers and hosts that only do work |
+| Standard | Use, ordinary scopes | Use | None | View | Phones, glasses, anything that can be lost |
+| Full access | Manage | Manage | Manage | Manage | The owner's main computers |
 
-- When two devices link with matching codes, each picks the template it gives the other, Portable unless it says
+- When two devices link with matching codes, each picks the template it gives the other, Standard unless it says
   otherwise. The same screen offers to follow the other device.
-- A host without a page names in its configuration the device it follows. That device lists the host as Managed unless
+- A host without a page names in its configuration the device it follows. That device lists the host as Execute only unless
   it says otherwise.
-- Managed is what an agent is today. It is a template and nothing else: the same daemon, with these grants.
+- Execute only is what an agent is today. It is a template and nothing else: the same daemon, with these grants.
 
 ## Following
 
@@ -145,7 +149,7 @@ Allowing a new device on every other device one by one does not scale past a few
 it takes its list from that device. Syncthing calls the followed device an introducer; following several devices, passing
 along, and not following each other are as Syncthing has them.
 
-- A device that follows T gives T the Trusted template and keeps its own list the same as T's. A device T adds, changes
+- A device that follows T gives T the Full access template and keeps its own list the same as T's. A device T adds, changes
   or removes is added, changed or removed on every device that follows T.
 - T can give a follower entries of its own that differ from T's list, such as a deploy command allowed on one server
   only.
@@ -159,7 +163,7 @@ along, and not following each other are as Syncthing has them.
 - Whoever holds the followed device holds its followers. Follow a computer that stays at home, not a phone.
 
 A typical mesh: the phone, the glasses and the servers follow the laptop. The laptop lists the phone and glasses as
-Portable and the servers as Managed. A new tablet is linked once, with the laptop, and every follower then allows it
+Standard and the servers as Execute only. A new tablet is linked once, with the laptop, and every follower then allows it
 what the laptop does.
 
 ## Removing a device
@@ -208,12 +212,12 @@ commands in it, Devices at View the changes to the list.
 
 ## A lost device
 
-- Until the owner notices, it can do what the other devices allow it and no more. As Portable: no sensitive commands,
+- Until the owner notices, it can do what the other devices allow it and no more. As Standard: no sensitive commands,
   no secrets, no changes to anyone's list, and none of the sensitive data was ever on it.
 - The owner removes it on the device the others follow, and each follower drops it when it next connects. On a device
   that follows nobody, the owner removes it there.
 - A device that has not yet heard of the removal still allows it what it did.
-- What the lost device already received stays on it. That is the reason Portable is not sent sensitive scopes.
+- What the lost device already received stays on it. That is the reason Standard is not sent sensitive scopes.
 - If the lost device is one that others follow, whoever holds it can change their lists. The owner ends the follow on
   each follower, at its page or in its configuration. This is the reason to follow a computer that stays at home.
 
@@ -238,7 +242,7 @@ checked: the page and its daemon are one device.
 
 - `token_scopes`, and the full and read-only kinds of token: a token gets grants in the same four domains.
 - The agent package's own connection and login (`packages/agent`: hub, client, keys): a host is a device that follows
-  its admin device and is listed there as Managed. The code that does the work on a host stays, as handlers for
+  its admin device and is listed there as Execute only. The code that does the work on a host stays, as handlers for
   commands.
 - "Any linked device can approve a new one" in the connecting plan: a link sets what the two devices allow each
   other, and the rest of the mesh allows the new device only by following or by its own choice.

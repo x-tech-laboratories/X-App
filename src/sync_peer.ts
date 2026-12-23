@@ -998,9 +998,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
     return get_status();
   }
 
-  // Each side sets its own half: the template it gives the other device once both accepted, Portable unless given.
+  // Each side sets its own half: the template it gives the other device once both accepted, Standard unless given.
   function accept_link(id: string, template?: PermissionTemplate): SyncStatus {
-    if (template !== undefined && !is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use trusted, portable, managed or read_only`);
+    if (template !== undefined && !is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use view_only, execute_only, standard or full_access`);
     const given = template ?? default_link_template;
     if (my_request?.id === id) {
       my_request.accepted = true;

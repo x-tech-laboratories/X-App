@@ -114,21 +114,30 @@ export function grant_in_force(grant: Grant, at: number): boolean {
 
 // ── Templates ────────────────────────────────────────────────────────────────
 
-// A named set of grants: what this device allows one other device.
+// A named set of grants: what this device allows one other device. The page's words for them are its own.
 export const permission_templates = {
-  trusted: { label: "Trusted", grants: ["data:manage", "commands:manage", "secrets:manage", "devices:manage"] },
-  portable: { label: "Portable", grants: ["data:use", "commands:use", "devices:view"] },
-  managed: { label: "Managed", grants: ["data.own:use", "secrets.own:use"] },
-  read_only: { label: "Read-only", grants: ["data:view", "commands:view", "devices:view"] },
-} as const satisfies Record<string, { label: string; grants: readonly string[] }>;
+  view_only: { grants: ["data:view", "commands:view", "devices:view"] },
+  execute_only: { grants: ["data.own:use", "secrets.own:use"] },
+  standard: { grants: ["data:use", "commands:use", "devices:view"] },
+  full_access: { grants: ["data:manage", "commands:manage", "secrets:manage", "devices:manage"] },
+} as const satisfies Record<string, { grants: readonly string[] }>;
 
 export type PermissionTemplate = keyof typeof permission_templates;
 
 // The template a newly linked device gets unless the device linking says otherwise.
-export const default_link_template: PermissionTemplate = "portable";
+export const default_link_template: PermissionTemplate = "standard";
 
 export function is_permission_template(value: unknown): value is PermissionTemplate {
   return typeof value === "string" && Object.hasOwn(permission_templates, value);
+}
+
+// The ids 0.224.9 stored and published, by the template each now is, for reading what an older device wrote.
+export const former_template_ids: Readonly<Record<string, PermissionTemplate>> = { trusted: "full_access", portable: "standard", managed: "execute_only", read_only: "view_only" };
+
+// A template id as stored or published, a former one taken as its new name; null for anything else.
+export function template_named(value: unknown): PermissionTemplate | null {
+  if (is_permission_template(value)) return value;
+  return typeof value === "string" && Object.hasOwn(former_template_ids, value) ? former_template_ids[value]! : null;
 }
 
 // A template's grants, as entries for nobody yet.

@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { define_app } from "../src/app/define.ts";
-import { adopt_linked_devices, forget_holder, list_unlisted_devices, publish_permissions, read_permission_list, read_published, record_linked_device, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
+import { adopt_linked_devices, forget_holder, list_unlisted_devices, permission_migrations, publish_permissions, read_permission_list, read_published, record_linked_device, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
 import { sample_app, sample_app_options } from "./app/sample_app.ts";
 
 // The sample app with command scopes of its own, an ordinary one and a sensitive one.
@@ -35,7 +35,7 @@ describe("a device's own list", () => {
 
   it("sets a template, then one grant, and removes one, publishing the list under this device's id each time", () => {
     const database = open_database();
-    set_holder_template(database, "phone", "portable");
+    set_holder_template(database, "phone", "standard");
     expect(read_permission_list(database).map((entry) => `${entry.holder} ${entry.domain}${entry.scope ? `.${entry.scope}` : ""}:${entry.level}`)).toEqual(["phone commands:use", "phone data:use", "phone devices:view"]);
 
     set_holder_grant(database, "phone", { domain: "commands", scope: "media", level: "use" });
@@ -50,21 +50,21 @@ describe("a device's own list", () => {
     expect(read_permission_list(database)).toEqual([]);
   });
 
-  it("gives every device linked before lists existed Trusted, once, and leaves the ones listed alone", () => {
+  it("gives every device linked before lists existed Full access, once, and leaves the ones listed alone", () => {
     const database = open_database();
-    set_holder_template(database, "glasses", "read_only");
+    set_holder_template(database, "glasses", "view_only");
     adopt_linked_devices(database, ["phone", "glasses"]);
     adopt_linked_devices(database, ["server"]);
     const templates = calls(database).list_device_permissions().map((device) => [device.device, device.template]);
-    expect(templates).toEqual([["glasses", "read_only"], ["phone", "trusted"]]);
+    expect(templates).toEqual([["glasses", "view_only"], ["phone", "full_access"]]);
   });
 
   it("records the template chosen when a link is accepted, and nothing on a database without the tables", () => {
     const database = open_database();
-    record_linked_device(database, "tablet", "managed");
-    expect(calls(database).list_device_permissions()).toMatchObject([{ device: "tablet", listed: true, template: "managed", grants: [{ grant: "data.own:use" }, { grant: "secrets.own:use" }] }]);
+    record_linked_device(database, "tablet", "execute_only");
+    expect(calls(database).list_device_permissions()).toMatchObject([{ device: "tablet", listed: true, template: "execute_only", grants: [{ grant: "data.own:use" }, { grant: "secrets.own:use" }] }]);
     const bare = new DatabaseSync(":memory:");
-    expect(() => record_linked_device(bare, "tablet", "managed")).not.toThrow();
+    expect(() => record_linked_device(bare, "tablet", "execute_only")).not.toThrow();
   });
 
   it("writes nothing to sync while it lists nobody", () => {
@@ -77,14 +77,14 @@ describe("a device's own list", () => {
 describe("devices joining and leaving", () => {
   it("gives a device paired directly the default, leaving one listed already alone", () => {
     const database = open_database();
-    set_holder_template(database, "glasses", "read_only");
+    set_holder_template(database, "glasses", "view_only");
     list_unlisted_devices(database, ["phone", "glasses"]);
-    expect(calls(database).list_device_permissions().map((device) => [device.device, device.template])).toEqual([["glasses", "read_only"], ["phone", "portable"]]);
+    expect(calls(database).list_device_permissions().map((device) => [device.device, device.template])).toEqual([["glasses", "view_only"], ["phone", "standard"]]);
   });
 
   it("forgets what it allowed a device removed here, and publishes that", () => {
     const database = open_database();
-    set_holder_template(database, "phone", "portable");
+    set_holder_template(database, "phone", "standard");
     forget_holder(database, "phone");
     expect(read_permission_list(database)).toEqual([]);
     expect(read_published(database)).toEqual([expect.objectContaining({ device: "laptop", holders: [] })]);
@@ -93,15 +93,27 @@ describe("devices joining and leaving", () => {
   it("reads what another device allows this one from that device's published row", () => {
     const desk = open_database();
     sample_app.sync_engine.claim_for_device(desk, "desk");
-    set_holder_template(desk, "laptop", "read_only");
+    set_holder_template(desk, "laptop", "view_only");
     const row = read_published(desk)[0]!;
     const database = open_database();
     database.prepare("INSERT INTO published_permissions (device, holders, updated_at) VALUES (?, ?, ?)").run(row.device, JSON.stringify(row.holders), row.updated_at);
     database.prepare("INSERT INTO published_permissions (device, holders, updated_at) VALUES (?, ?, ?)").run("odd", JSON.stringify([{ holder: "laptop", grants: [{ domain: "files", level: "all" }, "x"] }]), "");
     publish_permissions(database);
     const [desk_entry, odd_entry] = calls(database).list_device_permissions();
-    expect(desk_entry).toMatchObject({ device: "desk", listed: false, allows_this_device: { template: "read_only" } });
+    expect(desk_entry).toMatchObject({ device: "desk", listed: false, allows_this_device: { template: "view_only" } });
     expect(odd_entry).toMatchObject({ device: "odd", allows_this_device: { template: null, grants: [] } });
+  });
+
+  it("gives the template ids of 0.224.9 their new names, kept here and read from another device's row", () => {
+    const database = open_database();
+    set_holder_template(database, "phone", "standard");
+    set_holder_template(database, "server", "execute_only");
+    database.prepare("UPDATE permission_holders SET template = CASE holder WHEN 'phone' THEN 'portable' ELSE 'managed' END").run();
+    database.exec(permission_migrations[1] as string);
+    expect(calls(database).list_device_permissions().map((device) => [device.device, device.template])).toEqual([["phone", "standard"], ["server", "execute_only"]]);
+    database.prepare("INSERT INTO published_permissions (device, holders, updated_at) VALUES (?, ?, ?)").run("desk", JSON.stringify([{ holder: "laptop", kind: "device", template: "trusted", grants: [] }]), "");
+    expect(read_published(database).find((row) => row.device === "desk")?.holders[0]?.template).toBe("full_access");
+    expect(() => calls(database).set_device_template("phone", "trusted")).toThrow();
   });
 });
 
@@ -121,29 +133,29 @@ describe("the permission calls", () => {
   it("lists the devices sync knows with what this device allows each, a device not listed getting nothing", () => {
     const database = open_database();
     sample_app.sync_engine.write_peer(database, "phone", {});
-    calls(database).set_device_template("server", "managed");
+    calls(database).set_device_template("server", "execute_only");
     expect(calls(database).list_device_permissions()).toMatchObject([
       { device: "phone", listed: false, template: null, grants: [] },
-      { device: "server", listed: true, template: "managed" },
+      { device: "server", listed: true, template: "execute_only" },
     ]);
   });
 
   it("sets a template and grants, and removes a grant by its domain and scope", () => {
     const database = open_database(scoped_app);
     const methods = calls(database, scoped_app);
-    expect(methods.set_device_template("phone", "portable").template).toBe("portable");
+    expect(methods.set_device_template("phone", "standard").template).toBe("standard");
 
     const set = methods.set_device_grant("phone", "commands.power:use", "2030-01-01T10:00:00+02:00", true);
     expect(set.template).toBeNull();
     expect(set.grants).toContainEqual(expect.objectContaining({ grant: "commands.power:use", until: "2030-01-01T08:00:00.000Z", confirm: true }));
 
-    expect(methods.remove_device_grant("phone", "commands.power").template).toBe("portable");
+    expect(methods.remove_device_grant("phone", "commands.power").template).toBe("standard");
     expect(methods.remove_device_grant("phone", "devices:view").grants.map((grant) => grant.grant)).toEqual(["commands:use", "data:use"]);
   });
 
   it("takes a device off the list with every grant, so it is allowed nothing", () => {
     const methods = calls(open_database()) as ReturnType<typeof calls> & { unlist_device: (device: string) => { listed: boolean; template: string | null; grants: unknown[] } };
-    methods.set_device_template("phone", "portable");
+    methods.set_device_template("phone", "standard");
     expect(methods.unlist_device("phone")).toMatchObject({ listed: false, template: null, grants: [] });
   });
 
@@ -154,8 +166,8 @@ describe("the permission calls", () => {
     expect(() => methods.set_device_grant("phone", "commands.media:use")).toThrow("The commands domain has no scope media");
     expect(() => methods.set_device_grant("phone", "data:view", "tomorrow")).toThrow("until must be a time");
     expect(() => methods.set_device_template("phone", "owner")).toThrow("is not a template");
-    expect(() => methods.set_device_template("laptop", "trusted")).toThrow("name another device");
-    expect(() => methods.set_device_template("", "trusted")).toThrow("Name the device");
+    expect(() => methods.set_device_template("laptop", "full_access")).toThrow("name another device");
+    expect(() => methods.set_device_template("", "full_access")).toThrow("Name the device");
     expect(() => methods.remove_device_grant("phone", "files")).toThrow("does not name a grant");
     expect(methods.set_device_grant("phone", "data.settings:view").grants).toEqual([expect.objectContaining({ grant: "data.settings:view" })]);
   });

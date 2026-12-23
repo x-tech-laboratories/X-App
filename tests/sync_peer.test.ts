@@ -958,7 +958,7 @@ describe("what each side of a link allows the other", () => {
     return each;
   }
 
-  it("records the template each side chose on accepting, Portable unless it chose one", async () => {
+  it("records the template each side chose on accepting, Standard unless it chose one", async () => {
     const network = new Network();
     const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
     const phone = keeps_lists(device(network, "Phone", null, { link_poll_ms: 5 }));
@@ -968,15 +968,15 @@ describe("what each side of a link allows the other", () => {
     desktop.peer.answer_link(request.id);
     await vi.waitFor(() => expect(phone.peer.get_status().links![0]!.code).not.toBeNull());
     expect(() => phone.peer.accept_link(request.id, "owner" as never)).toThrow("is not a template");
-    phone.peer.accept_link(request.id, "read_only");
+    phone.peer.accept_link(request.id, "view_only");
     desktop.peer.accept_link(request.id);
     await vi.waitFor(() => {
       expect(phone.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Desktop"]);
       expect(desktop.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Phone"]);
     });
 
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("read_only");
-    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("view_only");
+    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("standard");
   });
 
   it("gives a device paired by a code the default on each side, and forgets it once removed here", async () => {
@@ -985,8 +985,8 @@ describe("what each side of a link allows the other", () => {
     const phone = keeps_lists(device(network, "Phone", null));
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
 
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
-    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("standard");
+    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("standard");
 
     phone.peer.remove_device(desktop.peer.device);
     expect(read_holder(phone.database, desktop.peer.device)).toBeNull();
@@ -1007,7 +1007,7 @@ describe("what each side of a link allows the other", () => {
     await phone.peer.sync_now();
 
     expect(phone.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Laptop"]);
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("standard");
     expect(read_holder(phone.database, laptop.peer.device)).toBeNull();
   });
 
@@ -1017,14 +1017,14 @@ describe("what each side of a link allows the other", () => {
     keeps_lists(srv);
     const laptop = keeps_lists(device(network, "Laptop", null));
     await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
-    expect(read_holder(laptop.database, srv.peer.device)?.template).toBe("portable");
-    expect(read_holder(srv.database, laptop.peer.device)?.template).toBe("portable");
+    expect(read_holder(laptop.database, srv.peer.device)?.template).toBe("standard");
+    expect(read_holder(srv.database, laptop.peer.device)?.template).toBe("standard");
 
     await laptop.peer.sign_out_of_server();
     expect(read_holder(laptop.database, srv.peer.device)).toBeNull();
   });
 
-  it("gives devices linked before lists existed Trusted when it starts", async () => {
+  it("gives devices linked before lists existed Full access when it starts", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
@@ -1034,6 +1034,6 @@ describe("what each side of a link allows the other", () => {
     phone.peer.start();
     phone.peer.stop();
 
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("trusted");
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("full_access");
   });
 });

@@ -154,7 +154,7 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
   useEffect(() => {
     const read = () => {
       void device.get_sync_status().then(set_status, () => {});
-      // A host whose calls lack the list, such as one older than it, shows the rows as if every device had Nothing.
+      // A host whose calls lack the list, such as one older than it, shows the rows as if every device had no access.
       if (permissions) void Promise.resolve().then(() => permissions.client.list_device_permissions()).then(set_allowed, () => {});
     };
     read();
