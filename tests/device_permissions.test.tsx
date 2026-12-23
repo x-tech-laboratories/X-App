@@ -214,8 +214,8 @@ describe("following", () => {
     render(<AccessDialog name="Pixel 8" device={phone.device} options={{ client, scopes }} data_name="tasks" name_of={(id) => names[id]} on_close={() => {}} />);
     await screen.findByText("Set by Desk");
     screen.getByText(/Stop following Desk to change it here\./);
-    expect((screen.getByRole("radio", { name: /Standard/ }) as HTMLInputElement).checked).toBe(true);
-    for (const radio of screen.getAllByRole("radio")) expect((radio as HTMLInputElement).disabled).toBe(true);
+    screen.getByText("Standard");
+    expect(screen.queryAllByRole("radio")).toEqual([]);
   });
 
   it("marks a followed device's row with a chip beside its name", async () => {

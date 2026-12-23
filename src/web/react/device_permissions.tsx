@@ -183,9 +183,17 @@ export function AccessSections({ name, device, options, data_name, on_change, na
     <>
       <h3 className="settings-heading">{may_do_here}</h3>
       {set_by && <p className="setting-hint" role="note"><strong>{set_by.set_by}</strong>. {set_by.change}</p>}
-      <div role="radiogroup" aria-label={may_do_here}>
+      {set_by && (
+        <div className="setting-row">
+          <span className="setting-text">
+            <span className="setting-label">{choice(picked).label}</span>
+            <span className="setting-hint" style={whole_sentence}>{choice(picked).sentence(data_name)}</span>
+          </span>
+        </div>
+      )}
+      {!set_by && <div role="radiogroup" aria-label={may_do_here}>
         {access_choices.map((each) => (
-          <label key={each.id} className="setting-row" style={{ gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", cursor: set_by ? "default" : "pointer" }}>
+          <label key={each.id} className="setting-row" style={{ gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", cursor: "pointer" }}>
             <input type="radio" name={group} value={each.id} checked={picked === each.id} disabled={fixed} onChange={() => pick(each.id)} style={{ marginBlockStart: "0.2em" }} />
             <span className="setting-text">
               <span className="setting-label">{each.label}</span>
@@ -193,7 +201,7 @@ export function AccessSections({ name, device, options, data_name, on_change, na
             </span>
           </label>
         ))}
-      </div>
+      </div>}
       {picked === "custom" && entry && (
         <div className="access-custom" style={{ paddingInlineStart: "var(--space-6)" }}>
           {permission_domains.map((domain) => (
