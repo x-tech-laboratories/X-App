@@ -63,6 +63,8 @@ const call_path = "api/call/";
 const backups_path = "api/backups/";
 // The server's own sync calls sit beside the route paired devices sync through.
 const device_path = "api/sync/";
+// A daemon's, as on a computer's socket.
+const daemon_device_path = "api/device/";
 const events_path = "api/events";
 const host_path = "api/host/";
 const client_id_header = "x-client-id";
@@ -73,7 +75,7 @@ type NamedListeners = Map<string, Set<(data: unknown) => void>>;
 
 // A greeting after the first means the stream reconnected and may have missed changes, so the page reloads too.
 // Returns how to listen for one of the app's own events on the stream as it is now and after every reconnect.
-function follow_changes(on_change: (change: DataChange | null) => void, on_client_id: (client_id: string) => void, named: NamedListeners): (event: string) => void {
+function follow_changes(on_change: (change: DataChange | null) => void, on_client_id: (client_id: string) => void, named: NamedListeners, open_events: () => EventSource = () => new EventSource(events_path)): (event: string) => void {
   let has_connected = false;
   let current: EventSource | null = null;
   const listen = (events: EventSource, event: string): void =>
@@ -83,7 +85,7 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
       for (const listener of named.get(event) ?? []) listener(data);
     });
   const connect = (): void => {
-    const events = new EventSource(events_path);
+    const events = open_events();
     current = events;
     for (const event of named.keys()) listen(events, event);
     events.addEventListener("hello", (event) => {
@@ -94,7 +96,8 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
     events.addEventListener("changed", (message) => on_change(data_change_of((message as MessageEvent<string>).data)));
     // The browser retries a dropped stream by itself but gives up on a refused one, so the page tries again later.
     events.addEventListener("error", () => {
-      if (events.readyState === EventSource.CLOSED) setTimeout(connect, reconnect_delay_ms);
+      // 2 is EventSource.CLOSED, written out since a stream read by fetch runs where EventSource is not defined.
+      if (events.readyState === 2) setTimeout(connect, reconnect_delay_ms);
     });
   };
   connect();
@@ -103,18 +106,33 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
   };
 }
 
-export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "synced_files" | "outside">>): PageApi {
+// A daemon the page reaches at an address of its own with a token in every request, such as the phone's on 127.0.0.1,
+// rather than the server it was loaded from with the browser's sign-in.
+export interface DaemonAddress {
+  // http://127.0.0.1:<port>, without a trailing slash.
+  base_url: string;
+  token: string;
+  // Runs when the daemon refuses the token, as after it started again with a new one; the phone reloads the page then.
+  on_refused?: () => void;
+}
+
+export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "synced_files" | "outside">>, address?: DaemonAddress): PageApi {
   // Given by the server when the page connects, so the page is not told about its own changes.
   let client_id = "";
+  // The server's relative paths, or the daemon's at its address with the token.
+  const send: typeof fetch = address ? address_fetch(address) : (input, init) => fetch(input, init);
 
   // A signed-out page shows the sign-in form, which listens for LoginNeeded, rather than stale data.
   async function post_call(path: string, method: string, args: unknown[]): Promise<unknown> {
-    const response = await fetch(path + method, {
+    const response = await send(path + method, {
       method: "POST",
       headers: { "content-type": "application/json", [client_id_header]: client_id },
       body: JSON.stringify(args),
     });
-    if (response.status === 401) throw new LoginNeeded();
+    if (response.status === 401) {
+      address?.on_refused?.();
+      throw new LoginNeeded();
+    }
     if (!response.ok) throw new Error(await response.text());
     const text = await response.text();
     return text === "" ? undefined : JSON.parse(text);
@@ -128,6 +146,7 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     },
     (given) => (client_id = given),
     named,
+    ...(address ? [() => token_event_source(`${address.base_url}/${events_path}`, address.token, undefined, address.on_refused)] : []),
   );
   const { bridges } = app;
   // What this viewer reaches on the server, read again once they sign in.
@@ -144,16 +163,16 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     reread_abilities: async () => reach(await read_abilities()),
     calls: bridges.calls.web_rpc((method, args) => post_call(call_path, method, args)) as PageApi["calls"],
     // The server's own sync peer and backups, which only an admin reaches; an app whose server is the only copy has no peer.
-    device: app.sync === false ? null : bridges.device.web_rpc((method, args) => post_call(device_path, method, args)),
+    device: app.sync === false ? null : bridges.device.web_rpc((method, args) => post_call(address ? daemon_device_path : device_path, method, args)),
     // The headless daemon's "Let other devices connect" and its port.
     ...(app.sync === false ? {} : { peer_listening: bridges.peer_listening.web_rpc((method, args) => post_call("api/peer_listening/", method, args)) as PeerListeningClient }),
     backups: bridges.backups.web_rpc((method, args) => post_call(backups_path, method, args)),
-    ...(app.synced_files ? { file_src: async (name: string) => `api/files/${encodeURIComponent(name)}`, put_file: (bytes: Uint8Array) => upload_synced_file(fetch, "api/files", bytes) } : {}),
+    ...(app.synced_files ? { file_src: async (name: string) => (address ? blob_url(send, `api/files/${encodeURIComponent(name)}`) : `api/files/${encodeURIComponent(name)}`), put_file: (bytes: Uint8Array) => upload_synced_file(send, "api/files", bytes) } : {}),
     // The browser's own sign-in goes with the element's request, so the path plays as it is, from the page's base.
-    media_src: async (path: string) => path.replace(/^\//, ""),
+    media_src: async (path: string) => (address ? blob_url(send, path.replace(/^\//, "")) : path.replace(/^\//, "")),
     plugin_base: "api/plugins/",
     // The server's own routes, with the browser's sign-in.
-    fetch: (input, init) => fetch(input, init),
+    fetch: send,
     ...(app.outside ? { outside_fetch: web_outside_fetch() } : {}),
     on_change: (listener) => {
       listeners.add(listener);
@@ -169,6 +188,70 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
       return () => void kept.delete(listener);
     },
   };
+}
+
+// ── A daemon at an address ───────────────────────────────────────────────────
+
+// A fetch of the daemon's paths at its address, each with the token; a full URL goes as it is, without it.
+export function address_fetch(address: DaemonAddress, send: typeof fetch = (input, init) => fetch(input, init)): typeof fetch {
+  return (input, init = {}) => {
+    const given = input instanceof Request ? input.url : String(input);
+    if (/^[a-z][a-z0-9+.-]*:/i.test(given)) return send(input, init);
+    const headers = new Headers(init.headers);
+    headers.set("authorization", `Bearer ${address.token}`);
+    return send(`${address.base_url}/${given.replace(/^\//, "")}`, { ...init, headers, cache: "no-store" });
+  };
+}
+
+// An element cannot send the token, so a file or media path is fetched with it and shown from memory.
+async function blob_url(send: typeof fetch, path: string): Promise<string> {
+  const reply = await send(path);
+  if (!reply.ok) throw new Error(`the daemon answered ${reply.status} for ${path}`);
+  return URL.createObjectURL(await reply.blob());
+}
+
+// The daemon's event stream read with fetch, since EventSource sends no Authorization header. It acts as much of an
+// EventSource as follow_changes uses: named events, "error", readyState, close. A dropped stream ends CLOSED, and
+// follow_changes opens a new one.
+export function token_event_source(url: string, token: string, send: typeof fetch = (input, init) => fetch(input, init), on_refused?: () => void): EventSource {
+  const target = new EventTarget() as EventTarget & { readyState: number; close: () => void };
+  const stop = new AbortController();
+  target.readyState = 0;
+  target.close = () => {
+    target.readyState = 2;
+    stop.abort();
+  };
+  const fail = (): void => {
+    if (target.readyState === 2) return;
+    target.readyState = 2;
+    target.dispatchEvent(new Event("error"));
+  };
+  void (async () => {
+    const reply = await send(url, { headers: { authorization: `Bearer ${token}`, accept: "text/event-stream" }, signal: stop.signal, cache: "no-store" });
+    if (reply.status === 401) on_refused?.();
+    if (!reply.ok || !reply.body) return fail();
+    target.readyState = 1;
+    const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return fail();
+      buffer += value.replace(/\r\n/g, "\n");
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        let event = "message";
+        const data: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+        }
+        if (data.length > 0 || event !== "message") target.dispatchEvent(new MessageEvent(event, { data: data.join("\n") }));
+      }
+    }
+  })().catch(fail);
+  return target as unknown as EventSource;
 }
 
 // ── Desktop ──────────────────────────────────────────────────────────────────

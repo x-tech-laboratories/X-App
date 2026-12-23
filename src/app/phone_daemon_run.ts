@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import { has_token, start_options, write_port_file } from "../phone_daemon_entry.ts";
+import type { PhoneDaemonHealth } from "../phone_daemon_protocol.ts";
 import type { App } from "./define.ts";
 import type { AppRoutes, StartServices } from "./services.ts";
 
@@ -44,12 +45,16 @@ export interface TokenFront {
 
 // Passes every request carrying the token on to the daemon's socket, without the token, and streams the answer back, so
 // the event stream flows as it comes.
-export function start_token_front(options: { token: string; socket_path: string; port_file?: string; port?: number }): Promise<TokenFront> {
+export function start_token_front(options: { token: string; socket_path: string; port_file?: string; port?: number; health?: () => PhoneDaemonHealth }): Promise<TokenFront> {
   if (options.token.length < 32) throw new Error("the daemon's token is missing or too short");
   const server = createServer((incoming: IncomingMessage, answer: ServerResponse) => {
     if (incoming.method === "OPTIONS") return void answer.writeHead(204, cors).end();
     if (!has_token(incoming.headers.authorization, options.token)) {
       return void answer.writeHead(401, { ...cors, "content-type": "application/json" }).end(JSON.stringify({ error: "a token is needed" }));
+    }
+    // The front answers the service's check itself, as phone_daemon_entry does, so the page knows Node and the daemon are up.
+    if (options.health && incoming.method === "GET" && incoming.url === "/health") {
+      return void answer.writeHead(200, { ...cors, "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(options.health()));
     }
     const { authorization: _token, host: _host, ...headers } = incoming.headers;
     const outgoing = request({ socketPath: options.socket_path, method: incoming.method, path: incoming.url, headers }, (reply) => {
@@ -102,7 +107,9 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
       console.error(`${app.id} daemon: another daemon already answers on ${paths.socket_path}`);
       process.exit(1);
     }
-    const front = await start_token_front({ token: given.token, socket_path: paths.socket_path, ...(given.port_file ? { port_file: given.port_file } : {}) });
+    const started = Date.now();
+    const health = (): PhoneDaemonHealth => ({ app_id: given.app_id, pid: process.pid, versions: { ...process.versions }, sqlite: { version: process.versions.sqlite ?? "", file: paths.database_path }, uptime_ms: Date.now() - started });
+    const front = await start_token_front({ token: given.token, socket_path: paths.socket_path, health, ...(given.port_file ? { port_file: given.port_file } : {}) });
     console.log(`${app.id} daemon on 127.0.0.1:${front.port}, using ${paths.database_path}`);
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void daemon.shut_down());
   } catch (error) {
