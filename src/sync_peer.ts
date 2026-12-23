@@ -582,8 +582,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     return sees_everything ? null : may;
   }
 
-  // What the list lets the peer write here, at Use in a row's domain and scope; a published list only that device's own,
-  // or any with Devices at Manage. Null for a peer that may write everything, taken as before lists existed.
+  // What the peer may write here: Use in a row's scope, a published list its own unless Devices at Manage; null for everything.
   function writing_check(device: string): ApplyCheck | null {
     const opened = database();
     if (!has_permission_tables(opened)) return null;

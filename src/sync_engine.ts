@@ -847,7 +847,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     const removed = newer.some((change) => change.column === exists_column && change.value === 0);
     const scoped = (table.access_of_item && tables_by_name.get(table.access_of_item.table)) || table;
     if (removed) return held !== undefined || [scoped.access?.scope, ...Object.values(scoped.row_scope?.scopes ?? {})].every((scope) => check.may_write({ table: table.name, key, domain: scoped.access?.domain ?? "data", scope }));
-    const after: Record<string, unknown> = { ...(held ?? {}) };
+    const after: Record<string, unknown> = { ...held };
     for (const change of changes.filter((each) => each.column !== exists_column && (!held || newer.includes(each)))) after[change.column] = change.value;
     if (!may(after)) return false;
     return parent_keys(database, table, after).every((parent) => !refused.has(`${parent.table}\u0000${parent.key}`) || read_row(database, tables_by_name.get(parent.table)!, parent.key) !== undefined);
@@ -893,8 +893,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return applied;
   }
 
-  // Applies changes from another device as one transaction, and returns how many were newer than what this device had;
-  // given who sent them, only the rows it may write.
+  // Applies changes from another device as one transaction, given its sender only the rows it may write; returns how many were newer.
   function apply_changes(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck | null): number {
     return in_sync_transaction(database, () => apply_each_row(database, changes, check ?? undefined));
   }
