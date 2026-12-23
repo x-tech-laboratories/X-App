@@ -62,7 +62,7 @@ with this device.
 |---|---|---|---|---|
 | None | Is sent nothing | Sees and asks nothing | Never sent | Is shown nothing of the list |
 | View | Is sent the data; its changes are refused | Sees what was asked and the results | Sees that a secret exists, not its value | Sees the list and this device's state |
-| Use | Its changes are accepted | May ask ordinary commands | Is sent the value, to act with it | May propose a device, which someone at this device accepts; its [removals](#removals) are acted on |
+| Use | Its changes are accepted | May ask ordinary commands | Is sent the value, to act with it | May propose a device, which someone at this device accepts |
 | Manage | May also restore, import, wipe and set how long history is kept | May also ask sensitive commands | May make, change and reveal secrets | May change the list. This is what [following](#following) gives |
 
 A grant may carry **confirm**: this device shows the request and acts only when someone at it accepts. It is for
@@ -120,13 +120,18 @@ device up; Custom shows every grant.
 ## Following
 
 Allowing a new device on every other device one by one does not scale past a few. So a device can **follow** another:
-it takes its list from that device. Syncthing calls the followed device an introducer.
+it takes its list from that device. Syncthing calls the followed device an introducer; following several devices, passing
+along, and not following each other are as Syncthing has them.
 
 - A device that follows T gives T the Trusted template and keeps its own list the same as T's. A device T adds, changes
   or removes is added, changed or removed on every device that follows T.
 - T can give a follower entries of its own that differ from T's list, such as a deploy command allowed on one server
   only.
-- A device follows one device at most, and not one that follows it.
+- A device may follow more than one device. An entry then lasts as long as any followed device lists it, at the most
+  any of them gives.
+- Following passes along: the device that T follows is followed by T's followers too.
+- Two devices do not follow each other. Each would keep giving the other back a device it had removed.
+- An entry made at this device for a device no followed device lists is left alone.
 - Following is chosen on the follower: on its page, or in its configuration file. It is ended the same way, and that
   is always possible, whatever the followed device says.
 - Whoever holds the followed device holds its followers. Follow a computer that stays at home, not a phone.
@@ -135,19 +140,14 @@ A typical mesh: the phone, the glasses and the servers follow the laptop. The la
 Portable and the servers as Managed. A new tablet is linked once, with the laptop, and every follower then allows it
 what the laptop does.
 
-## Removals
+## Removing a device
 
-Taking a device out is the one change that travels through the whole mesh, because it has to work when the device
-that would have passed it on is the one that was lost.
+A removal travels the same way as everything else in a list: to followers, and to nobody else.
 
-- When a device removes X from its list, it signs a removal and sends it to every device it reaches. Each device that
-  gets one passes it on, ahead of everything else it has to send.
-- A device acts on a removal signed by a holder it gives Devices at Use or above: it removes X from its own list, and
-  stops following X if it did.
-- Only removals travel this way. Nothing that raises a grant is ever accepted from a device that is not followed.
-- A removed device stays removed until someone links it again at this device, or the device it follows lists it again
-  after the removal.
-- A wrong removal costs a new link and nothing else.
+- A device removed on T is removed on every device that follows T, when each next connects to T.
+- A device that follows nobody is changed only at itself, so the removal is made there by hand.
+- No device acts on a removal from a device it does not follow, whatever else it allows that device. Trust is given
+  by following and nothing goes around it.
 
 ## Where each grant is checked
 
@@ -188,15 +188,12 @@ commands in it, Devices at View the changes to the list.
 
 - Until the owner notices, it can do what the other devices allow it and no more. As Portable: no sensitive commands,
   no secrets, no changes to anyone's list, and none of the sensitive data was ever on it.
-- The owner removes it on any device whose removals the others act on. The removal travels to every device, and a
-  server, being always on, passes it to each device as it connects.
+- The owner removes it on the device the others follow, and each follower drops it when it next connects. On a device
+  that follows nobody, the owner removes it there.
 - A device that has not yet heard of the removal still allows it what it did.
 - What the lost device already received stays on it. That is the reason Portable is not sent sensitive scopes.
-- If the lost device is one that others follow, the thief can change their lists until the removal arrives. A
-  follower drops a removed device it follows, and then answers to its own page or configuration again.
-- A Portable device holds Devices at View, so a removal signed by it is not acted on: a taken phone cannot cut the
-  other devices off from each other. The owner can give a phone `devices:use` to be able to remove a lost computer
-  from it.
+- If the lost device is one that others follow, whoever holds it can change their lists. The owner ends the follow on
+  each follower, at its page or in its configuration. This is the reason to follow a computer that stays at home.
 
 ## What an app declares
 
@@ -236,7 +233,7 @@ checked: the page and its daemon are one device.
 Each step is its own X-App release, and nothing is removed until the apps have moved.
 
 1. Each device's list, the templates, the published row and the Devices page. Checked in linking first.
-2. Following, and removals that travel.
+2. Following.
 3. Data checks: sync sends a peer part of the data and refuses changes outside a peer's grants.
 4. Commands: the `requests` table and runner of the connecting plan, with the check, sent at once and not on the timer.
 5. The `stream` call over the peer connection, opened by a command.
