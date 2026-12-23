@@ -17,7 +17,7 @@ import {
   type Frontmatter, type NavItem, type PageData, type Route, type SiteConfig, type SourcePage,
 } from "./model.ts";
 import { load_mounts, mounted_pages, mounted_public_files, type LoadedMount, type MountOptions } from "./mounts.ts";
-import { undocumented_exports, write_reference, type WrittenReference } from "./reference.ts";
+import { module_page_files, undocumented_exports, write_reference, type WrittenReference } from "./reference.ts";
 import { messages_for } from "./ui_strings.ts";
 
 // ── The project ──────────────────────────────────────────────────────────────
@@ -51,7 +51,11 @@ export function with_mounts(project: SiteProject, options: MountOptions = {}): S
   const { config } = project;
   const reference = config.reference && write_reference(config.reference, project.root, join(project.work_folder, "reference"));
   const mounts = reference ? [...(config.mounts ?? []), reference.mount] : config.mounts;
-  return { ...project, ...(reference && { reference }), mounts: load_mounts({ ...config, mounts }, project.root, project.work_folder, options) };
+  const loaded = load_mounts({ ...config, mounts }, project.root, project.work_folder, options);
+  // The site's own pages link to the modules of its reference.
+  const own = reference && loaded.find((mount) => mount.config === reference.mount);
+  if (own) own.modules = { of: "", files: module_page_files(config.reference!, reference.modules) };
+  return { ...project, ...(reference && { reference }), mounts: loaded };
 }
 
 // ── The plan: every page, its address and the files it uses ──────────────────

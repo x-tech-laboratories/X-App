@@ -7,7 +7,7 @@ import { read_content } from "./content.ts";
 import { fetch_repo_folder, type RepoSource } from "./fetch.ts";
 import { mounted_file, type MountedFolder } from "./links.ts";
 import { mount_at, mounts_named, type SiteConfig, type SiteMount, type SourcePage } from "./model.ts";
-import { reference_at, write_reference } from "./reference.ts";
+import { module_page_files, reference_at, write_reference } from "./reference.ts";
 
 export interface LoadedMount extends MountedFolder {
   config: SiteMount;
@@ -92,7 +92,7 @@ function load_mount_reference(mount: SiteMount, root: string, work_folder: strin
     : (options.fetch ?? fetch_repo_folder)({ repo: source.repo, path: reference.source, ...(source.ref && { ref: source.ref }) }, join(work, "source"));
   if (!statSync(found).isDirectory()) throw new Error(`${found} is not a folder.`);
   const written = write_reference({ ...reference, source: realpathSync(found) }, root, join(work, "pages"));
-  return { at, folder: realpathSync(join(work, "pages")), config: { ...written.mount, at } };
+  return { at, folder: realpathSync(join(work, "pages")), config: { ...written.mount, at }, modules: { of: mount_at(mount.at), files: module_page_files(reference, written.modules) } };
 }
 
 // Each mount's pages under its `at`, except where the site already has a page of its own.
