@@ -16,11 +16,11 @@ import { sample_app_options } from "./app/sample_app.ts";
 
 // ── The app ──────────────────────────────────────────────────────────────────
 
-// A secret setting in X-App's Secrets scope own, and hosts whose deploy key is a secret in the sensitive scope deploy.
+// A secret setting in X-App's sensitive Secrets scope settings, hosts whose deploy key is a secret in the sensitive scope deploy, and agents each about one device holding its token.
 const hosts = define_feature({
   id: "hosts",
-  migrations: ["CREATE TABLE hosts (id TEXT PRIMARY KEY, name TEXT NOT NULL, deploy_key TEXT)"],
-  tables: [{ name: "hosts", key_columns: ["id"], secret_columns: { deploy_key: "deploy" } }],
+  migrations: ["CREATE TABLE hosts (id TEXT PRIMARY KEY, name TEXT NOT NULL, deploy_key TEXT); CREATE TABLE agents (id TEXT PRIMARY KEY, device TEXT NOT NULL, token TEXT)"],
+  tables: [{ name: "hosts", key_columns: ["id"], secret_columns: { deploy_key: "deploy" } }, { name: "agents", key_columns: ["id"], device_column: "device", secret_columns: { token: "deploy" } }],
   methods: {},
   api: {},
   settings: { "notes.api_key": { secret: true } },
@@ -112,7 +112,7 @@ async function desktop_and_laptop(network: Network): Promise<{ desktop: Device; 
   const laptop = device(network, "Laptop");
   await paired(desktop, laptop);
   set_holder_template(laptop.database, desktop.id, "full_access");
-  set_holder_grant(desktop.database, laptop.id, { domain: "secrets", level: "use" });
+  set_holder_grant(desktop.database, laptop.id, { domain: "secrets", scope: "settings", level: "use" });
   set(desktop, key_setting, "the garden key");
   return { desktop, laptop };
 }
@@ -176,9 +176,9 @@ describe("secrets between devices", () => {
     const desktop = device(network, "Desktop");
     const laptop = device(network, "Laptop");
     await paired(desktop, laptop);
-    set_holder_grant(desktop.database, laptop.id, { domain: "secrets", level: "use" });
-    // The laptop lets the desktop have its secrets, not set them.
-    set_holder_grant(laptop.database, desktop.id, { domain: "secrets", level: "use" });
+    set_holder_grant(desktop.database, laptop.id, { domain: "secrets", scope: "settings", level: "use" });
+    // The laptop lets the desktop have its secret settings, not set them.
+    set_holder_grant(laptop.database, desktop.id, { domain: "secrets", scope: "settings", level: "use" });
     set(laptop, key_setting, "mine");
     await new Promise((resolve) => setTimeout(resolve, 5));
     set(desktop, key_setting, "theirs");
@@ -249,7 +249,42 @@ describe("secrets between devices", () => {
     expect([...laptop.ordinary, ...phone.ordinary].filter((change) => change.column === "deploy_key")).toEqual([]);
   });
 
-  it("refuses at start a secret in a Secrets scope no one declared", () => {
+  it("sends an Execute only peer no secret setting, and a Full access one every one", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const host = device(network, "Host");
+    const laptop = device(network, "Laptop");
+    await paired(desktop, host);
+    await paired(desktop, laptop);
+    for (const taker of [host, laptop]) set_holder_template(taker.database, desktop.id, "full_access");
+    set_holder_template(desktop.database, host.id, "execute_only");
+    set_holder_template(desktop.database, laptop.id, "full_access");
+    set(desktop, key_setting, "the garden key");
+    await host.peer.sync_now();
+    await laptop.peer.sync_now();
+
+    expect(stored(host, key_setting)).toBeUndefined();
+    expect(stored(laptop, key_setting)).toBe("the garden key");
+  });
+
+  it("sends a peer with Secrets own the secret column of the row about itself, not of a row about another device", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const host = device(network, "Host");
+    await paired(desktop, host);
+    set_holder_template(host.database, desktop.id, "full_access");
+    // Execute only, with the ordinary rows too, so both agents reach the host and only the token tells them apart.
+    set_holder_template(desktop.database, host.id, "execute_only");
+    set_holder_grant(desktop.database, host.id, { domain: "data", level: "use" });
+    desktop.database.prepare("INSERT INTO agents (id, device, token) VALUES ('mine', ?, 'my token'), ('other', 'ELSEWHERE', 'their token')").run(host.id);
+    await host.peer.sync_now();
+
+    expect(host.database.prepare("SELECT id, token FROM agents ORDER BY id").all().map((row) => ({ ...(row as Record<string, unknown>) }))).toEqual([{ id: "mine", token: "my token" }, { id: "other", token: null }]);
+  });
+
+  it("refuses at start a secret in a Secrets scope no one declared, or in own, which only a device column gives", () => {
+    const own = define_feature({ id: "own", migrations: [], tables: [], methods: {}, api: {}, settings: { token: { secret: true, secret_scope: "own" } } });
+    expect(() => define_app({ ...sample_app_options, features: [own] })).toThrow(/secrets scope own/);
     const loose = define_feature({ id: "loose", migrations: [], tables: [], methods: {}, api: {}, settings: { token: { secret: true, secret_scope: "vault" } } });
     expect(() => define_app({ ...sample_app_options, features: [loose] })).toThrow(/secrets scope vault/);
   });

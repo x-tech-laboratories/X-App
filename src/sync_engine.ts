@@ -66,6 +66,9 @@ export interface RowVet {
   takes: (row: { table: string; key: string; values: Record<string, unknown> }) => boolean;
 }
 
+// Whether a peer may have or set a secret of a Secrets scope, about the device its row's device column names, which is also in own for that device.
+export type SecretGrant = (scope: string, about?: string) => boolean;
+
 // The changes refused from other devices: how many in all, and the newest few.
 export interface Refusals {
   count: number;
@@ -903,7 +906,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
   }
 
   // The secret cells after the cursor, up to the counter given, in the Secrets scopes the peer may have; a secret row goes whole.
-  function collect_secrets(database: SqlDatabase, cursor: number, up_to_seq: number, except_site: string, may_have: (scope: string) => boolean): SyncChange[] {
+  function collect_secrets(database: SqlDatabase, cursor: number, up_to_seq: number, except_site: string, may_have: SecretGrant): SyncChange[] {
     const holding = tables.filter((table) => table.secret_columns || table.secret_keys);
     if (holding.length === 0) return [];
     const cells = database
@@ -914,7 +917,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     for (const cell of cells) {
       const table = tables_by_name.get(cell.table_name)!;
       const scope = secret_scope(table, cell.row_key, cell.column_name);
-      if (scope === null || !may_have(scope)) continue;
+      if (scope === null || !may_have(scope, about_in(table, read_row(database, table, cell.row_key)).about)) continue;
       if (!table.secret_keys || !Object.hasOwn(table.secret_keys, cell.row_key)) wanted.push(cell);
       else if (!whole.has(`${cell.table_name}\u0000${cell.row_key}`)) {
         whole.add(`${cell.table_name}\u0000${cell.row_key}`);
@@ -1155,7 +1158,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
   }
 
   // Applies secrets a peer sent sealed, each row only when the sender may set its Secrets scope here, else refused and recorded; the newest write wins.
-  function apply_secrets(database: SqlDatabase, changes: SyncChange[], may_set: (scope: string) => boolean, sender: string): number {
+  function apply_secrets(database: SqlDatabase, changes: SyncChange[], may_set: SecretGrant, sender: string): number {
     return in_sync_transaction(database, () => {
       const rows = new Map<string, { table: Table; key: string; changes: SyncChange[] }>();
       for (const change of changes) {
@@ -1169,7 +1172,9 @@ export function create_sync_engine(options: SyncEngineOptions) {
       let applied = 0;
       for (const row of rows.values()) {
         const scopes = row.changes.map((change) => secret_scope(row.table, row.key, change.column));
-        if (!scopes.every((scope) => scope !== null && may_set(scope))) {
+        // A secret about the sender is judged as this device holds its row, so a peer cannot point one at itself to set it.
+        const about = about_in(row.table, read_row(database, row.table, row.key)).about;
+        if (!scopes.every((scope) => scope !== null && may_set(scope, about))) {
           record_refusal(database, sender, row.table.name, row.key);
           continue;
         }

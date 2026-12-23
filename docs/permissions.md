@@ -78,8 +78,9 @@ An app names the parts of a domain that should be granted apart from the rest, a
 
 - A grant without a scope reaches the ordinary scopes only. A sensitive scope needs a grant that names it, or Manage.
 - A scope the app did not declare counts as sensitive, so a mistake in a name refuses rather than allows.
-- X-App declares three itself: `own` in Data (the rows about a device), `own` in Secrets (the secrets a device keeps
-  for its own work), and `settings` in Data (sensitive).
+- X-App declares four itself: `own` in Data (the rows about a device), `own` in Secrets (the secrets about a device),
+  `settings` in Data (sensitive), and `settings` in Secrets (sensitive: the app's keys and passwords in Settings).
+  Of the templates only Full access reaches Secrets `settings`, through Manage.
 - A table whose rows are each about one device names the column holding that device's id. For that device, and only
   for it, such a row is also in the scope `own` of the table's domain, besides the scope it is in for everyone: a device
   given Data `own` at View is sent its own rows, and at Use writes them, even without the table's own scope. A row
@@ -314,9 +315,13 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - The rows of both tables are removed a day after they end, by their answer or by running out, on every device.
   - Not yet: confirm, a token asking, and live output (the `stream` call).
 - **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device this device grants Secrets at Use.
-  - An app marks a secret where it declares the rest: a setting with `secret` (in its `secret_scope`, `own` unless
-    named), or a synced table's `secret_columns`, each column by its Secrets scope. A secret setting is a row whole; a
-    secret column is that one value of each row, the row itself going as the Data checks say.
+  - An app marks a secret where it declares the rest: a setting with `secret` (in its `secret_scope`, the sensitive
+    `settings` unless named), or a synced table's `secret_columns`, each column by its Secrets scope. A secret setting
+    is a row whole; a secret column is that one value of each row, the row itself going as the Data checks say.
+  - `own` means in Secrets what it means in Data. A secret column of a table with a device column is also in `own` for
+    the device its row is about, and only in its declared scope for every other device; a secret column of a table
+    without one, and a secret setting, is never in `own`. No secret declares `own` itself; define_app refuses it. So
+    Execute only, `secrets.own:use`, is sent the secrets about itself and no secret setting.
   - The sending side leaves every secret out of the changes it sends, to every peer, Full access included, and the
     receiving side refuses one that comes as an ordinary change, as from a device older than this, recording it with
     the other refusals.
@@ -426,8 +431,8 @@ helper `synced_tables` takes `device_columns` by table name.
 X-App's own command is `ping`, in the ordinary Commands scope `ping` ("Check that it answers"): the device answers
 with its name and its time. The Access dialog's Ping button asks it.
 
-X-App's own tables: the synced settings are the sensitive Data scope `settings`, and a `secret` setting is in Secrets
-`own` unless it names another scope; the published lists need Devices at
+X-App's own tables: the synced settings are the sensitive Data scope `settings`, and a `secret` setting is in the
+sensitive Secrets scope `settings` unless it names another; the published lists need Devices at
 View; a history's versions take their item's access, the scope and the device read from the version's snapshot, or
 from the item's row when the snapshot lacks it, and are sent only while the item's parents may be. Calls the page makes
 to its own daemon are not checked: the page and its daemon are one device.

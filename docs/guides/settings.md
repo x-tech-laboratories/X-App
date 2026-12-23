@@ -43,7 +43,7 @@ A key declared twice, by two features or a feature and the app, throws when the 
 | `default` | The value read while the setting was never set. |
 | `local` | This device's own, such as its backup schedule: never synced, exported or imported. |
 | `secret` | Another service's key or token: read as hidden while set, kept when the hidden value comes back, left out of an export unless asked for, and never synced as an ordinary setting. |
-| `secret_scope` | The Secrets scope a `secret` setting is in, `own` unless named; a scope the app names is declared in `permission_scopes.secrets`. |
+| `secret_scope` | The Secrets scope a `secret` setting is in, X-App's sensitive `settings` unless named; a scope the app names is declared in `permission_scopes.secrets`, and `own` is refused. |
 | `user_only` | Written only by the user at the app's own page; a token or an MCP client is refused. |
 | `hide`, `keep` | What readers see in place of the stored value, and what is stored when a value comes back, for values that hold secrets inside them. |
 | `show` | How the Settings page draws it: a label, a hint, a control and `enabled_when`. |
@@ -99,8 +99,8 @@ such as Sync, History (for an app that keeps one), Backups, Import and export, N
 - Keeps the `settings (key, value)` table under the feature `settings`, with the `local` keys never sent by sync.
 - Keeps `secret` settings out of ordinary sync. Each is sent sealed, beside an exchange, only to a device this one
   gives Secrets at Use in its scope, and taken only from a device given Secrets at Manage there; the newest write
-  wins. The Full access template gives both, Execute only gives Use in `own`, and Standard and View only give
-  neither. See [Permissions](../permissions.md), Secrets.
+  wins. Of the templates only Full access gives either for the scope `settings`; Standard, View only and Execute only
+  are sent no secret setting. See [Permissions](../permissions.md), Secrets.
 - Adds the calls `get_settings`, `set_setting`, `export_settings` and `import_settings` with their API descriptions.
 - Hides secrets from every reader and keeps the stored one when the hidden value comes back.
 - Refuses a token or an MCP client a write of a `user_only` setting, an export with secrets, and an import that holds

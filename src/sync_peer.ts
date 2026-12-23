@@ -8,7 +8,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { SqlDatabase } from "./sql.ts";
-import type { AccessDomain, ApplyCheck, MaySee, RowVet, SyncEngine } from "./sync_engine.ts";
+import type { AccessDomain, ApplyCheck, MaySee, RowVet, SecretGrant, SyncEngine } from "./sync_engine.ts";
 import { command_table_names, command_vet, forget_ended, has_command_tables, parties_of, read_request, requests_to_run, run_request, write_request, type CommandContext, type CommandKeys, type RequestView } from "./command_requests.ts";
 import { parse_duration } from "./durations.ts";
 import { hash_bytes, is_file_name, type FileReference, type SyncFilesOptions } from "./sync_files.ts";
@@ -657,14 +657,15 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   // ── Secrets ──────────────────────────────────────────────────────────────
 
-  // Which Secrets scopes the list lets the peer have (use) or set (manage); every one on a device without lists.
-  function secret_grant(device: string, level: "use" | "manage"): (scope: string) => boolean {
+  // Which Secrets scopes the list lets the peer have (use) or set (manage), a secret about the peer in own too; every one on a device without lists.
+  function secret_grant(device: string, level: "use" | "manage"): SecretGrant {
     const opened = database();
     if (!has_permission_tables(opened)) return () => true;
     const list = read_permission_list(opened);
     const scopes = engine.permission_scopes ?? base_permission_scopes;
     const at = Date.now();
-    return (scope) => check_permission(list, { holder: device, domain: "secrets", level, scope, at }, scopes) === "allowed";
+    const allowed = (scope: string) => check_permission(list, { holder: device, domain: "secrets", level, scope, at }, scopes) === "allowed";
+    return (scope, about) => allowed(scope) || (about === device && allowed("own"));
   }
 
   // The secrets after the cursor the peer may have, sealed to it; none when there are none for it.
