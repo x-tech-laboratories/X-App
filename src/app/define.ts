@@ -73,6 +73,7 @@ function checked_table_access(app: string, tables: readonly SyncedTable[], scope
   for (const table of tables) {
     const domain = table.access?.domain ?? "data";
     const named = [...(table.access?.scope === undefined ? [] : [table.access.scope]), ...Object.values(table.row_scope?.scopes ?? {})];
+    if (table.device_column !== undefined) named.push("own");
     for (const scope of named) {
       if (!Object.hasOwn(scopes[domain] ?? {}, scope)) throw new Error(`${app}'s table ${table.name} names the ${domain} scope ${scope}, which no permission_scopes declares; declare it, such as permission_scopes: { ${domain}: { ${scope}: {} } }.`);
     }

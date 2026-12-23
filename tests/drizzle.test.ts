@@ -108,6 +108,11 @@ describe("drizzle", () => {
     ]);
     expect(() => synced_tables([notes])).toThrow("table notes has no primary key to sync by");
   });
+
+  it("passes each table's device column through and refuses one the table lacks", () => {
+    expect(synced_tables([metrics], { device_columns: { metrics: "name" } })[0]?.device_column).toBe("name");
+    expect(() => synced_tables([metrics], { device_columns: { metrics: "device" } })).toThrow("table metrics has no device column device");
+  });
 });
 
 describe("migrate", () => {

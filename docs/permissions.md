@@ -77,8 +77,13 @@ An app names the parts of a domain that should be granted apart from the rest, a
 
 - A grant without a scope reaches the ordinary scopes only. A sensitive scope needs a grant that names it, or Manage.
 - A scope the app did not declare counts as sensitive, so a mistake in a name refuses rather than allows.
-- X-App declares three itself: `own` in Data (the rows a device writes about itself, and those addressed to it), `own`
-  in Secrets (the secrets a device keeps for its own work), and `settings` in Data (sensitive).
+- X-App declares three itself: `own` in Data (the rows about a device), `own` in Secrets (the secrets a device keeps
+  for its own work), and `settings` in Data (sensitive).
+- A table whose rows are each about one device names the column holding that device's id. For that device, and only
+  for it, such a row is also in the scope `own` of the table's domain, besides the scope it is in for everyone: a device
+  given Data `own` at View is sent its own rows, and at Use writes them, even without the table's own scope. A row
+  naming another device gets nothing from `own`. Execute only relies on it: such a device is sent and writes only the
+  rows about itself.
 - An app keeps this list short. A scope exists because someone would plausibly grant it apart from the rest.
 - A Data scope covers a whole table, or some of its rows. For rows, the table names a column whose value picks the
   scope, such as `private` on a task. The check reads that row and no other, so the app sets the column on child rows
@@ -210,6 +215,9 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - A row's removal goes to a peer allowed the row's table, since the removed row's own scope can no longer be read.
   - A peer with no access still gets the exchange itself (the device list, link requests, the data layout), wait, and
     the linking calls; its list of changes is empty.
+  - A row about the peer, by its table's device column, goes to it with View in `own` as well as with View in the row's
+    scope. A row whose device column changes counts as a move between scopes. A history's versions are about the
+    device their item names, read from the snapshot or from the item's row.
   - Files follow their rows: see Files below.
 - **Data, coming in.** A device refuses a change from a peer whose grants here do not cover that row at Use. The check
   is made at every hop, so a row refused by one device is not passed on by it.
@@ -217,6 +225,10 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     peer cannot write to a row in a scope it lacks, nor move a row into or out of one. A row this device does not hold
     is judged by the scope the incoming values give it. A row it holds is written only by a peer that may also write
     every row it points at. View is not enough: a View only peer changes nothing.
+  - Use in `own` lets a peer write a row about itself, judged the same way before and after: it creates a row only
+    naming itself, changes or removes a row only while it names itself, and cannot point a row at another device or
+    take over one about another device. Moving a row off itself, or writing a row about another device, needs Use in
+    the row's scope. The published lists keep their own rule, below.
   - Removing a row this device does not hold, whose scope it cannot read, needs Use in every scope the table's rows
     can be in.
   - All the changes to one row in one exchange are taken or refused together. A new row pointing at a row refused in
@@ -302,13 +314,20 @@ define_app({
 // A synced table's access: View in a domain (data unless named) and scope (the ordinary part unless named), and a
 // column whose value picks a row's scope, a value not in the map leaving the row in the table's own scope.
 { name: "chats", key_columns: ["id"], access: { scope: "status" }, row_scope: { column: "kind", scopes: { dm: "messages" } } }
+
+// A table of rows each about one device names the column holding its id, so that device has them through own.
+{ name: "device_status", key_columns: ["id"], device_column: "device" }
 ```
 
 A table or command with no scope is in its domain's ordinary part. define_app refuses at start a table naming a scope
-no one declared. X-App's own tables: the synced settings are the sensitive Data scope `settings`; the published lists
-need Devices at View; a history's versions take their item's access, the scope read from the version's snapshot, or
-from the item's row when the snapshot lacks it, and are sent only while the item's parents may be. Calls the page makes to its own daemon are not
-checked: the page and its daemon are one device.
+no one declared, and a device column in a domain with no `own` (Data has one; Devices does not); opening the store
+refuses a device column its table lacks. define_entity takes `device_column` as one of its fields, and the Drizzle
+helper `synced_tables` takes `device_columns` by table name.
+
+X-App's own tables: the synced settings are the sensitive Data scope `settings`; the published lists need Devices at
+View; a history's versions take their item's access, the scope and the device read from the version's snapshot, or
+from the item's row when the snapshot lacks it, and are sent only while the item's parents may be. Calls the page makes
+to its own daemon are not checked: the page and its daemon are one device.
 
 ## What this replaces
 

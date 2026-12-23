@@ -149,6 +149,8 @@ export interface EntityOptions<Name extends string, Plural extends string, Field
   order: string;
   // Keeps every version of each record, as <name>_versions.
   history?: boolean;
+  // The field holding the id of the device a record is about, so that device may see and write it through its own scope.
+  device_column?: keyof Fields & string;
   // Older names of the calls, kept working for programs that use them, such as { delete_budget_transaction: "remove" }.
   aliases?: Aliases;
   // The generated calls the app offers, all unless set, such as only get and remove where a command of the app's own
@@ -325,7 +327,8 @@ export function define_entity<
 
   // ── Sync and history ──
 
-  const synced_table: SyncedTable = { name: table, key_columns: ["id"] };
+  if (options.device_column !== undefined && !Object.hasOwn(fields, options.device_column)) throw new Error(`${name}'s device_column ${options.device_column} is not one of its fields.`);
+  const synced_table: SyncedTable = { name: table, key_columns: ["id"], ...(options.device_column === undefined ? {} : { device_column: column_of(options.device_column) }) };
 
   const history = options.history
     ? create_history<Row>({

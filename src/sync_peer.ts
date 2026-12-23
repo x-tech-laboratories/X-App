@@ -577,12 +577,14 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const list = read_permission_list(opened);
     const scopes = engine.permission_scopes ?? base_permission_scopes;
     const at = Date.now();
-    const may: MaySee = (domain, scope) => check_permission(list, { holder: device, domain, level: "view", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
+    const sees = (domain: "data" | "devices", scope: string | undefined) => check_permission(list, { holder: device, domain, level: "view", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
+    // A row about the peer itself is also in its domain's scope own for it.
+    const may: MaySee = (domain, scope, about) => sees(domain, scope) || (about === device && sees(domain, "own"));
     const sees_everything = check_permission(list, { holder: device, domain: "data", level: "manage", at }, scopes) === "allowed" && may("devices", undefined);
     return sees_everything ? null : may;
   }
 
-  // What the peer may write here: Use in a row's scope, a published list its own unless Devices at Manage; null for everything.
+  // What the peer may write here: Use in a row's scope, or in own for a row about itself before and after; a published list its own unless Devices at Manage; null for everything.
   function writing_check(device: string): ApplyCheck | null {
     const opened = database();
     if (!has_permission_tables(opened)) return null;
@@ -592,10 +594,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const manages = (domain: "data" | "devices") => check_permission(list, { holder: device, domain, level: "manage", at }, scopes) === "allowed";
     const manages_devices = manages("devices");
     if (manages("data") && manages_devices) return null;
+    const uses = (domain: "data" | "devices", scope: string | undefined) => check_permission(list, { holder: device, domain, level: "use", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed";
     return {
       sender: device,
-      may_write: ({ table, key, domain, scope }) =>
-        table === published_permissions_table ? key === device || manages_devices : check_permission(list, { holder: device, domain, level: "use", ...(scope === undefined ? {} : { scope }), at }, scopes) === "allowed",
+      may_write: ({ table, key, domain, scope, about }) => (table === published_permissions_table ? key === device || manages_devices : uses(domain, scope) || (about === device && uses(domain, "own"))),
     };
   }
 
