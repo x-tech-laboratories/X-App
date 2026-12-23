@@ -156,7 +156,8 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
   useEffect(() => {
     const read = () => {
       void device.get_sync_status().then(set_status, () => {});
-      if (permissions) void permissions.client.list_device_permissions().then(set_allowed, () => {});
+      // A host whose calls lack the list, such as one older than it, shows the rows without the select's choice.
+      if (permissions) void Promise.resolve().then(() => permissions.client.list_device_permissions()).then(set_allowed, () => {});
     };
     read();
     const timer = setInterval(read, SYNC_STATUS_POLL_MS);
