@@ -217,6 +217,10 @@ describe("following", () => {
     follow_device(database, "desk");
     expect(followed_devices(database)).toEqual(["desk"]);
     expect(read_holder(database, "desk")?.template).toBe("full_access");
+    // It keeps Full access while followed; only ending the follow, or unlisting it, changes that.
+    expect(() => calls(database).set_device_template("desk", "standard")).toThrow("has Full access while this device follows it");
+    expect(() => calls(database).set_device_grant("desk", "data:view")).toThrow("has Full access while this device follows it");
+    expect(() => calls(database).remove_device_grant("desk", "data")).toThrow("has Full access while this device follows it");
     expect(read_published(database)[0]).toMatchObject({ device: "laptop", follows: ["desk"] });
     expect(follows_to_refresh(database)).toEqual(["desk"]);
     expect(receive_followed_list(database, "stranger", list_of(["phone", "full_access"]), "")).toBe(false);

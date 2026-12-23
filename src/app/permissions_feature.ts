@@ -91,6 +91,12 @@ function checked_own(database: SqlDatabase, device: string): string {
   return device;
 }
 
+// A followed device has Full access while it is followed; unlisting it, which ends the follow, stays open.
+function checked_unfollowed(database: SqlDatabase, device: string): string {
+  if (followed_devices(database).includes(device)) throw new Error(`${device} has Full access while this device follows it; stop following it to change what it may do here.`);
+  return checked_own(database, device);
+}
+
 // A device other than this one, named by its id.
 function checked_device(database: SqlDatabase, device: unknown): string {
   if (typeof device !== "string" || device.trim() === "") throw new Error("Name the device by its id, as list_device_permissions gives it.");
@@ -118,13 +124,13 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       return known_devices(database, holders).map((device) => device_permissions(database, device, holders.find((holder) => holder.holder === device), followed));
     },
     set_device_template: (database, device, template) => {
-      const id = checked_own(database, checked_device(database, device));
+      const id = checked_unfollowed(database, checked_device(database, device));
       if (!is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use ${Object.keys(permission_templates).join(", ")}.`);
       set_holder_template(database, id, template);
       return one(database, id);
     },
     set_device_grant: (database, device, grant, until, confirm) => {
-      const id = checked_own(database, checked_device(database, device));
+      const id = checked_unfollowed(database, checked_device(database, device));
       const read = read_grant(String(grant));
       checked_scope(read.domain, read.scope);
       let end: string | undefined;
@@ -138,7 +144,7 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       return one(database, id);
     },
     remove_device_grant: (database, device, grant) => {
-      const id = checked_own(database, checked_device(database, device));
+      const id = checked_unfollowed(database, checked_device(database, device));
       const text = String(grant).trim();
       // The level is not needed to name a grant, so "commands.media" and "commands.media:use" both name it.
       const read = parse_grant(text.includes(":") ? text : `${text}:none`);

@@ -169,6 +169,7 @@ along, and not following each other are as Syncthing has them.
   "Set by T". Stopping the follow keeps those entries as the follower's own. Removing or unlisting T itself on the
   follower ends the follow and removes the entries only T gave.
 - Two devices do not follow each other: a device whose published row says it follows this one cannot be followed.
+- T keeps Full access on the follower while it is followed; it is changed there only by ending the follow.
 - Not yet: T giving one follower entries that differ from its own list.
 
 A typical mesh: the phone, the glasses and the servers follow the laptop. The laptop lists the phone and glasses as

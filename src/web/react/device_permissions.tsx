@@ -103,6 +103,7 @@ export function scopes_shown(scopes: PermissionScopes, grants: readonly WrittenG
 const done_text = "Done";
 const may_do_here = "What it may do on this device";
 const may_do_there = "What this device may do on it";
+const followed_note = "It has Full access while you follow it.";
 const follow_text = { label: "Follow this device", sentence: "Take the list of devices and what each may do from it. It gets Full access here." };
 
 // Who set an entry taken from followed devices, and how to change it here, by their names.
@@ -177,12 +178,14 @@ export function AccessSections({ name, device, options, data_name, on_change, na
 
   const picked: AccessChoice = custom_open ? "custom" : choice_of(entry ?? undefined);
   // An entry a followed device set is shown, not changed, here.
-  const set_by = entry && entry.set_by.length > 0 ? set_by_text(entry.set_by.map((id) => name_of?.(id) ?? id)) : null;
+  const named = entry && entry.set_by.length > 0 ? set_by_text(entry.set_by.map((id) => name_of?.(id) ?? id)) : null;
+  // A followed device keeps Full access, shown as its one choice like an entry a followed device set.
+  const set_by = entry?.followed ? { set_by: "", change: followed_note } : named;
   const fixed = !entry || busy || set_by !== null;
   return (
     <>
       <h3 className="settings-heading">{may_do_here}</h3>
-      {set_by && <p className="setting-hint" role="note"><strong>{set_by.set_by}</strong>. {set_by.change}</p>}
+      {set_by && <p className="setting-hint" role="note">{set_by.set_by && <><strong>{set_by.set_by}</strong>. </>}{set_by.change}</p>}
       {set_by && (
         <div className="setting-row">
           <span className="setting-text">

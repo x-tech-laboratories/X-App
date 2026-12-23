@@ -185,7 +185,7 @@ describe("linking", () => {
 });
 
 describe("following", () => {
-  it("follows a device from its dialog, giving it Full access, and stops following it", async () => {
+  it("follows a device from its dialog, showing its Full access as its one choice until the follow stops", async () => {
     const calls: string[] = [];
     const client = memory_client([entry_for(phone.device, "standard")], calls);
     render(<><AccessDialog name="Pixel 8" device={phone.device} options={{ client, scopes }} data_name="tasks" on_close={() => {}} /><Toasts /></>);
@@ -195,10 +195,14 @@ describe("following", () => {
     await waitFor(() => expect(follow.getAttribute("aria-checked")).toBe("false"));
     fireEvent.click(follow);
     await waitFor(() => expect(calls).toEqual([`follow ${phone.device}`]));
-    await waitFor(() => expect((screen.getByRole("radio", { name: /Full access/ }) as HTMLInputElement).checked).toBe(true));
+    await screen.findByText("It has Full access while you follow it.");
+    screen.getByText("Full access");
+    expect(screen.queryAllByRole("radio")).toEqual([]);
     await waitFor(() => expect(follow.getAttribute("aria-checked")).toBe("true"));
     fireEvent.click(follow);
     await waitFor(() => expect(calls).toEqual([`follow ${phone.device}`, `unfollow ${phone.device}`]));
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Full access/ }) as HTMLInputElement).checked).toBe(true));
+    expect(screen.queryByText("It has Full access while you follow it.")).toBeNull();
   });
 
   it("says in plain words why a device may not be followed", async () => {
