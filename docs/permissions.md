@@ -1,6 +1,6 @@
 # Permissions
 
-**Status: proposal, not built.** What each device of an install, and each token, is allowed to do. It adds to
+**Status: design accepted, not built.** What each device of an install, and each token, is allowed to do. It adds to
 [Connecting devices](connecting.md): that plan makes every device a peer in one group, and today every peer may do
 everything. With this, a device does only what it was granted.
 
