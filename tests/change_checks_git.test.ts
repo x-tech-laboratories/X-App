@@ -47,6 +47,22 @@ describe("reading a change from git", () => {
     expect(await read_commits(folder, base)).toEqual([{ sha: git("rev-parse", "HEAD"), author: "Example User", message: "feat: log a\n\nAssisted-by: Claude Code" }]);
   });
 
+  it("leaves out what the base changed after the branch left it", async () => {
+    const { folder, base, git } = make_repository();
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(folder, "b.ts"), "const c = 3;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feat: c");
+    git("checkout", "-q", "main");
+    writeFileSync(join(folder, "a.ts"), "const a = 1;\n// a comment\n// over two lines\nconst b = 2;\n");
+    git("commit", "-q", "-am", "feat: comment a");
+    const moved = git("rev-parse", "HEAD");
+    git("checkout", "-q", "feature");
+
+    expect((await read_changed_files(folder, moved)).map(({ path }) => path)).toEqual(["b.ts"]);
+    expect(base).not.toBe(moved);
+  });
+
   it("counts uncommitted and untracked files in a working tree, and deleted files without text", async () => {
     const { folder, base, git } = make_repository();
     git("rm", "-q", "a.ts");
