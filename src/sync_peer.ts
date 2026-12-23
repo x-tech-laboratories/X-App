@@ -1340,7 +1340,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       merge_links(args.links);
       if (applied > 0) options.on_remote_change?.();
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
-      void refresh_follows();
+      void refresh_follows().catch(() => {});
       return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries() } };
     },
 
