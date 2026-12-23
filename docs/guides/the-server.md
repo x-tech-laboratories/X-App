@@ -68,15 +68,19 @@ From these it:
 - runs the app's sync peer and, with a `sync_address`, announces itself on the local network;
 - starts the app's services once it listens, and on SIGINT or SIGTERM stops them before sync and the database.
 
-The server listens on plain HTTP. It believes the visitor's address and scheme from a reverse proxy on 127.0.0.1 or
-::1 only, so https comes from a proxy on the same machine. The self-signed certificate X-App makes by itself serves a
-desktop daemon's network address, as [The desktop](./the-desktop.md) describes.
+The server serves https when the config names a PEM certificate and its key in `https_cert_file` and `https_key_file`
+(or `<PREFIX>_HTTPS_CERT_FILE` and `<PREFIX>_HTTPS_KEY_FILE`, which win); naming only one of them stops it starting.
+Without them it listens on plain HTTP, which is fine on 127.0.0.1: it believes the visitor's address and scheme from a
+reverse proxy on 127.0.0.1 or ::1 only, so https then comes from a proxy on the same machine. A server that listens on
+another address over plain HTTP says so at start, in one warning naming both ways out. The self-signed certificate
+X-App makes by itself serves a desktop daemon's network address, as [The desktop](./the-desktop.md) describes.
 
 ### Other config keys
 
 The config file also takes `plugins_folder`, `sync_address`, `sync_port`, `announce_on_network`, `session_seconds`,
 `remembered_seconds`, `theme` (a scheme and Halon colours pinned for every browser), `notify_channels`,
-`second_factor_required`, `token_days`, `admin_name`, `proxy_user_header` and `trusted_proxies`. The app's own keys sit
+`second_factor_required`, `token_days`, `admin_name`, `proxy_user_header`, `trusted_proxies`, `https_cert_file` and
+`https_key_file`. The app's own keys sit
 beside them; its services read them from `context.config`.
 
 A server that should pick up a changed config without a restart watches it from its services with `watch_config`.
@@ -171,9 +175,10 @@ The Application Standard's rules for the daemon, APIs and accounts are on its
 
 `x-app-new` writes `nix/app.nix` and a `nix/flake.nix` whose `nixosModules.default` is `x-app.lib.module self app`.
 The module gives `services.<name>` with `enable`, `host`, `port`, `openFirewall`, `syncAddress`, `syncPort`,
-`announceOnNetwork`, `notifyChannels`, `adminsFile`, `dataDir`, `user`, `sandbox`, `oidc.*` and `settings` (keys added to
-the config file, winning over the module's). It runs the server as a sandboxed systemd service with a dynamic user,
-the data in `/var/lib/<name>`, and passes the admins file and the OIDC secret as credentials. The package installs
+`announceOnNetwork`, `notifyChannels`, `adminsFile`, `https.certFile` and `https.keyFile`, `dataDir`, `user`, `sandbox`,
+`oidc.*` and `settings` (keys added to the config file, winning over the module's). It runs the server as a sandboxed
+systemd service with a dynamic user, the data in `/var/lib/<name>`, and passes the admins file, the https certificate
+and key, and the OIDC secret as credentials. The package installs
 `<name>-hash-password` to make the admins file.
 
 ```nix

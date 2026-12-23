@@ -27,7 +27,7 @@ reasons are in [decisions.md](decisions.md).
 ## The model
 
 - Every app keeps its own database on every device it runs on: desktop, phone and server. This includes the apps that
-  were portals (X-Backups, X-Nix, and the X-Dev, X-Chat and X-Control phone apps).
+  were portals (X-Backups, X-Nix, and the X-Dev, X-Chat, X-Control and X-Music phone apps).
 - Each copy is a peer in the sync engine as it is today (`sync_engine`, `sync_peer`). The newest write of each value
   wins, and nothing asks which copy to keep.
 - A server is a peer that is always on and reachable. Its extra role is that devices find each other through it, and it
@@ -312,7 +312,7 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
 5. **Requests and live output.** An X-App `requests` feature: a synced table, requests signed with the asking
    device's key and checked against the group, a runner an app registers handlers on, and a `stream` call over the
    peer connection for live output.
-6. **Moving the portal apps.** X-Backups, X-Nix, X-Monitor, and the X-Dev, X-Chat and X-Control phone apps keep
+6. **Moving the portal apps.** X-Backups, X-Nix, X-Monitor, and the X-Dev, X-Chat, X-Control and X-Music phone apps keep
    their own copies, and their actions become requests. This needs an answer first to the open question of data too
    big for a phone.
 7. **One owner per server.** The users table, user names at sign-in and roles leave X-App; X-Backups, X-Monitor and
