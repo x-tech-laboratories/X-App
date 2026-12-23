@@ -79,6 +79,11 @@ An app names the parts of a domain that should be granted apart from the rest, a
 - X-App declares two itself: `own` in Data (the rows a device writes about itself, and those addressed to it) and
   `settings` in Data (sensitive).
 - An app keeps this list short. A scope exists because someone would plausibly grant it apart from the rest.
+- A Data scope covers a whole table, or some of its rows. For rows, the table names a column whose value picks the
+  scope, such as `private` on a task. The check reads that row and no other, so the app sets the column on child rows
+  too: a task filed in a private list carries the value itself.
+- A row that moves into a scope a peer is not given is sent to that peer as a deletion. What the peer already had
+  cannot be taken back.
 - Data that decides what a command does is in a sensitive scope: a saved command, a host's configuration, a backup
   job, an automation. Otherwise a holder that may only edit data could change what a trusted device later runs.
 
@@ -224,8 +229,6 @@ checked: the page and its daemon are one device.
 
 ## Open questions
 
-- **Scopes inside a table.** Whether a Data scope may be some rows of a table (X-Tasks' private lists) or only whole
-  tables.
 - **A request that waits.** How long a request may wait for a device that is off, per scope, before it runs out.
 
 ## Building it
