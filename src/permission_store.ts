@@ -44,8 +44,7 @@ export const permission_migrations: readonly MigrationStep[] = [
   `UPDATE permission_holders SET template = CASE template
      WHEN 'trusted' THEN 'full_access' WHEN 'portable' THEN 'standard' WHEN 'managed' THEN 'execute_only' WHEN 'read_only' THEN 'view_only'
      ELSE template END`,
-  // The devices this one follows, with the list each last sent it and the published row's time it was sent at; an
-  // entry taken from them names them in set_by; the published row names the devices followed.
+  // The devices followed with each one's last list, entries taken from them (set_by), and the follows published.
   `CREATE TABLE permission_follows (
      device TEXT PRIMARY KEY,
      holders TEXT,
@@ -60,8 +59,7 @@ export const permission_tables: readonly SyncedTable[] = [{ name: published_perm
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-// One holder of this device's list: its template while its grants are exactly one, its grants in force, and the
-// followed devices it was taken from, left out for an entry made here.
+// One holder of the list: its template if its grants match one, its grants in force, and the followed devices that set it.
 export interface HolderPermissions {
   holder: string;
   kind: HolderKind;
@@ -312,8 +310,7 @@ export function record_linked_device(database: SqlDatabase, device: string, temp
   set_holder_template(database, device, template);
 }
 
-// A device removed here loses what this device allowed it. A followed device removed here is no longer followed, and
-// the entries taken from it alone go with it.
+// A device removed here loses what it was allowed; a followed one stops being followed, with the entries only it gave.
 export function forget_holder(database: SqlDatabase, holder: string): void {
   if (!has_permission_tables(database)) return;
   in_transaction(database, () => {
@@ -371,8 +368,7 @@ function remove_entry(database: SqlDatabase, holder: string): void {
   database.prepare("DELETE FROM permission_holders WHERE holder = ?").run(holder);
 }
 
-// Of two grants for the same domain and scope, the one that gives more: the higher level, then no end or the later one,
-// then the one that needs nobody to accept.
+// Of two grants for one domain and scope, the one giving more: higher level, then the later end, then no confirm.
 function more_of(a: Grant, b: Grant): Grant {
   if (level_rank(a.level) !== level_rank(b.level)) return level_rank(a.level) > level_rank(b.level) ? a : b;
   if (a.until !== b.until) return a.until === undefined || (b.until !== undefined && a.until > b.until) ? a : b;
@@ -385,9 +381,7 @@ function follows_back(database: SqlDatabase, device: string): boolean {
   return read_published(database).some((row) => row.device === device && row.follows.includes(me));
 }
 
-// Makes this device's list the same as the followed devices': each device they list, other than this one and the
-// followed devices themselves, gets the most any of them gives it, naming them in set_by. An entry taken from them that
-// none lists any longer is removed; an entry made here for a device none lists is left alone.
+// Makes the list the followed devices' own: the most any gives each device they list; their entries none lists go.
 export function mirror_follows(database: SqlDatabase, at: number = Date.now()): void {
   const me = this_device(database);
   const follows = read_follows(database);
@@ -441,8 +435,7 @@ export function unfollow_device(database: SqlDatabase, device: string): void {
   });
 }
 
-// The list a followed device sent this one over the sealed connection, kept while it cannot be reached and mirrored
-// here; a list from a device this one does not follow is not taken.
+// Keeps and mirrors the list a followed device sent over the sealed connection; a device not followed is not heard.
 export function receive_followed_list(database: SqlDatabase, device: string, holders: unknown, seen: string): boolean {
   if (!has_permission_tables(database) || !followed_devices(database).includes(device)) return false;
   in_transaction(database, () => {

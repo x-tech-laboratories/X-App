@@ -109,8 +109,7 @@ export function reached_detail(peer: PeerStatus, peers: PeerStatus[]): string {
   return `${where} · ${peer.reached.rank === null ? "found automatically" : `${ordinal(peer.reached.rank + 1)} address`}`;
 }
 
-// What this device allows a device: the word its row shows, whether this device follows it, and how to open its
-// Access dialog.
+// What this device allows a device: the word its row shows, whether it is followed, and how to open its Access dialog.
 interface RowAccess {
   label: string;
   followed: boolean;

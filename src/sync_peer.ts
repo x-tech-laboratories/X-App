@@ -543,9 +543,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // Lists being asked for now, by the followed device's id, so one is asked for once at a time.
   const refreshing = new Set<string>();
 
-  // Asks each followed device for its list, from the device itself over the sealed connection: the one just synced
-  // with always, and any other whose published row changed, the row being only a hint. A list that cannot be had
-  // leaves the last one in place.
+  // Asks followed devices for their lists, from themselves: the one just synced with, and any whose published row changed.
   async function refresh_follows(synced?: string): Promise<void> {
     const opened = database();
     if (!has_permission_tables(opened)) return;
