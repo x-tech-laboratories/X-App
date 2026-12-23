@@ -347,6 +347,18 @@ describe("shell side pane", () => {
     expect(screen.getByRole("complementary", { name: "Aufgabe" }).textContent).toContain("Body");
   });
 
+  it("names its close button and resize edge as the app asks", () => {
+    render(
+      <Shell brand="X-Test" sections={sections} theme={theme_choice("x-test-theme")} user="ada"
+        side_pane={{ title: "Task details", open: true, on_open_change: () => {}, close_label: "Close details", resize_label: "Resize details", width: { default_width: 360, min: 280, max: 600 }, content: "Body" }}>
+        Page
+      </Shell>,
+    );
+    expect(screen.getByRole("button", { name: "Close details" })).toBeTruthy();
+    expect(screen.getByRole("separator", { name: "Resize details" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close Task details" })).toBeNull();
+  });
+
   it("resizes from its left edge, keeping the width in this browser", () => {
     render(<PaneShell pane={{ width: { default_width: 360, min: 280, max: 600, storage_key: "x-test-pane-width" } }} />);
     fireEvent.click(screen.getByRole("button", { name: "Assistant" }));

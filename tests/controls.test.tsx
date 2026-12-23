@@ -493,6 +493,24 @@ describe("PeriodStepper", () => {
     expect(screen.getByRole("button", { name: "This month" })).toHaveProperty("disabled", true);
   });
 
+  test("steps weeks from their Monday, takes any picked day as its week and comes back to this week", () => {
+    const on_change = vi.fn();
+    const { rerender } = render(<PeriodStepper label="Week" period="week" value="2026-06-01" on_change={on_change} now={now} locale="en-US" />);
+
+    expect(screen.getByRole("group", { name: "Week" }).textContent).toMatch(/Jun 1\s–\s7, 2026$/);
+    fireEvent.click(screen.getByRole("button", { name: "Previous week" }));
+    expect(on_change).toHaveBeenLastCalledWith("2026-05-25");
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    expect(on_change).toHaveBeenLastCalledWith("2026-06-08");
+    fireEvent.change(screen.getByLabelText("Pick a week"), { target: { value: "2026-06-18" } });
+    expect(on_change).toHaveBeenLastCalledWith("2026-06-15");
+
+    fireEvent.click(screen.getByRole("button", { name: "This week" }));
+    expect(on_change).toHaveBeenLastCalledWith("2026-06-08");
+    rerender(<PeriodStepper label="Week" period="week" value="2026-06-08" on_change={on_change} now={now} />);
+    expect(screen.getByRole("button", { name: "This week" })).toHaveProperty("disabled", true);
+  });
+
   test("steps days and names them relative to today", () => {
     const on_change = vi.fn();
     render(<PeriodStepper label="Day" period="day" value="2026-06-11" on_change={on_change} now={now} locale="en-US" />);
