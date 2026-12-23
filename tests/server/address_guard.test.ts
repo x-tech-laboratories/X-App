@@ -157,6 +157,22 @@ describe("guarded_fetch", () => {
     await new Promise((resolve) => kept.close(resolve));
   });
 
+  it("gives up on a site that sends nothing for the idle limit, before its answer or within its body", async () => {
+    const made = await make_web_ui_certificate("silent", { dns: ["silent.test"], ip: [] });
+    const silent = createHttpsServer({ key: made.key, cert: made.cert }, (request, response) => {
+      if (request.url === "/stalls") response.writeHead(200).write("part");
+    });
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    const silent_port = (silent.address() as AddressInfo).port;
+    const send = guarded_fetch({ ...local, ca: [made.cert], idle_ms: 200 });
+
+    await expect(send(`https://silent.test:${silent_port}/never`)).rejects.toThrow(`silent.test:${silent_port} sent nothing for 0.2 s`);
+    const stalled = await send(`https://silent.test:${silent_port}/stalls`);
+    await expect(stalled.text()).rejects.toThrow();
+    silent.closeAllConnections();
+    await new Promise((resolve) => silent.close(resolve));
+  });
+
   it("refuses a name or an address in the URL that is not public, before connecting", async () => {
     const before = reached.length;
 

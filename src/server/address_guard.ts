@@ -83,6 +83,8 @@ export interface GuardOptions {
   allow_address?: (address: string) => boolean;
   // Tests alone: the authorities guarded_fetch checks a certificate against, the usual ones unless set.
   ca?: string[];
+  // How long guarded_fetch waits with nothing arriving, before the answer or within its body; five minutes, as fetch.
+  idle_ms?: number;
 }
 
 // A host refused because it leads to an address that is not public, told apart from one that cannot be found.
@@ -153,6 +155,7 @@ export function guarded_lookup(options: GuardOptions = {}): LookupFunction {
 // ── Fetching ─────────────────────────────────────────────────────────────────
 
 const null_body_statuses = new Set([101, 204, 205, 304]);
+const default_idle_ms = 300_000;
 
 // The body as it arrives, unpacked from gzip, deflate or brotli as fetch would.
 function unpacked(answer: Readable, encoding: string | undefined): Readable {
@@ -192,6 +195,8 @@ export function guarded_fetch(options: GuardOptions = {}): typeof fetch {
         }
       });
       sent.once("error", reject);
+      const idle_ms = options.idle_ms ?? default_idle_ms;
+      sent.setTimeout(idle_ms, () => sent.destroy(Object.assign(new Error(`${url.host} sent nothing for ${idle_ms / 1000} s`), { code: "ETIMEDOUT" })));
       sent.end(body);
     });
   }) as typeof fetch;
