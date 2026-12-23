@@ -248,6 +248,9 @@ export interface PeerExchangeRequest {
   withdrawn_taken?: WithdrawnRow[];
   // The caller's own counter its changes start from, 0 when it sends everything again; absent from older ones.
   sent_from?: number;
+  // Set by a device that takes secrets sealed, and those it sends, sealed to the other; absent from one older than secrets.
+  takes_secrets?: boolean;
+  secrets?: string;
 }
 
 export interface PeerExchangeResponse {
@@ -265,6 +268,8 @@ export interface PeerExchangeResponse {
   withdrawn_kept?: WithdrawnRow[];
   // Set when the answering device asks the caller for all its changes again, as after it applied withdrawals from another device.
   send_again?: boolean;
+  takes_secrets?: boolean;
+  secrets?: string;
 }
 
 export interface PeerSnapshot {

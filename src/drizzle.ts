@@ -95,6 +95,8 @@ export interface SyncOptions {
   map_columns?: Record<string, string[]>;
   // The column holding the id of the device a row is about, by table name.
   device_columns?: Record<string, string>;
+  // The columns holding a secret, by table name, each with its Secrets scope: they sync only sealed.
+  secret_columns?: Record<string, Record<string, string>>;
 }
 
 // The sync list for the tables given, parents first, each named by its primary key.
@@ -106,7 +108,10 @@ export function synced_tables(tables: readonly SQLiteTable[], options: SyncOptio
     if (key_columns.length === 0) throw new Error(`table ${config.name} has no primary key to sync by`);
     const device_column = options.device_columns?.[config.name];
     if (device_column !== undefined && !config.columns.some((column) => column.name === device_column)) throw new Error(`table ${config.name} has no device column ${device_column}`);
-    return { name: config.name, key_columns, local_columns: options.local_columns?.[config.name], local_keys: options.local_keys?.[config.name], map_columns: options.map_columns?.[config.name], ...(device_column === undefined ? {} : { device_column }) };
+    const secret_columns = options.secret_columns?.[config.name];
+    const missing = Object.keys(secret_columns ?? {}).find((name) => !config.columns.some((column) => column.name === name));
+    if (missing !== undefined) throw new Error(`table ${config.name} has no secret column ${missing}`);
+    return { name: config.name, key_columns, local_columns: options.local_columns?.[config.name], local_keys: options.local_keys?.[config.name], map_columns: options.map_columns?.[config.name], ...(device_column === undefined ? {} : { device_column }), ...(secret_columns === undefined ? {} : { secret_columns }) };
   });
 }
 

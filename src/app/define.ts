@@ -92,6 +92,12 @@ function checked_table_access(app: string, tables: readonly SyncedTable[], scope
     for (const scope of named) {
       if (!Object.hasOwn(scopes[domain] ?? {}, scope)) throw new Error(`${app}'s table ${table.name} names the ${domain} scope ${scope}, which no permission_scopes declares; declare it, such as permission_scopes: { ${domain}: { ${scope}: {} } }.`);
     }
+    // A secret column or row, a secret setting among them, is in a Secrets scope the app or X-App declares.
+    for (const scope of new Set([...Object.values(table.secret_columns ?? {}), ...Object.values(table.secret_keys ?? {})])) {
+      // own is never declared: a secret column of a table with a device column is in it for the device its row is about.
+      if (scope === "own") throw new Error(`${app}'s table ${table.name} keeps a secret in the secrets scope own, which only a row's device column gives; name a scope of its own and a device_column.`);
+      if (!Object.hasOwn(scopes.secrets ?? {}, scope)) throw new Error(`${app}'s table ${table.name} keeps a secret in the secrets scope ${scope}, which no permission_scopes declares; declare it, such as permission_scopes: { secrets: { ${scope}: { sensitive: true } } }.`);
+    }
   }
 }
 

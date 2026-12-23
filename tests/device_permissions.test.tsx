@@ -100,7 +100,7 @@ describe("the words", () => {
   it("shows under a domain the scopes kept apart and any its grants name", () => {
     expect(scopes_shown(scopes, [], "commands")).toEqual([{ id: "power", label: "Suspend and shut down" }]);
     expect(scopes_shown(scopes, written("execute_only"), "data").map((scope) => scope.id)).toEqual(["settings", "own"]);
-    expect(scopes_shown(scopes, written("execute_only"), "secrets")).toEqual([{ id: "own", label: "Its own secrets" }]);
+    expect(scopes_shown(scopes, written("execute_only"), "secrets")).toEqual([{ id: "settings", label: "The app's keys and passwords in Settings" }, { id: "own", label: "Its own secrets" }]);
   });
 });
 

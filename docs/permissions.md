@@ -78,8 +78,9 @@ An app names the parts of a domain that should be granted apart from the rest, a
 
 - A grant without a scope reaches the ordinary scopes only. A sensitive scope needs a grant that names it, or Manage.
 - A scope the app did not declare counts as sensitive, so a mistake in a name refuses rather than allows.
-- X-App declares three itself: `own` in Data (the rows about a device), `own` in Secrets (the secrets a device keeps
-  for its own work), and `settings` in Data (sensitive).
+- X-App declares four itself: `own` in Data (the rows about a device), `own` in Secrets (the secrets about a device),
+  `settings` in Data (sensitive), and `settings` in Secrets (sensitive: the app's keys and passwords in Settings).
+  Of the templates only Full access reaches Secrets `settings`, through Manage.
 - A table whose rows are each about one device names the column holding that device's id. For that device, and only
   for it, such a row is also in the scope `own` of the table's domain, besides the scope it is in for everyone: a device
   given Data `own` at View is sent its own rows, and at Use writes them, even without the table's own scope. A row
@@ -328,6 +329,34 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - The rows of both tables are removed a day after they end, by their answer or by running out, on every device.
   - Not yet: confirm, a token asking, and live output (the `stream` call).
 - **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device this device grants Secrets at Use.
+  - An app marks a secret where it declares the rest: a setting with `secret` (in its `secret_scope`, the sensitive
+    `settings` unless named), or a synced table's `secret_columns`, each column by its Secrets scope. A secret setting
+    is a row whole; a secret column is that one value of each row, the row itself going as the Data checks say.
+  - `own` means in Secrets what it means in Data. A secret column of a table with a device column is also in `own` for
+    the device its row is about, and only in its declared scope for every other device; a secret column of a table
+    without one, and a secret setting, is never in `own`. No secret declares `own` itself; define_app refuses it. So
+    Execute only, `secrets.own:use`, is sent the secrets about itself and no secret setting.
+  - The sending side leaves every secret out of the changes it sends, to every peer, Full access included, and the
+    receiving side refuses one that comes as an ordinary change, as from a device older than this, recording it with
+    the other refusals.
+  - Beside each exchange, either way, a device sends the secrets written since the peer's cursor that it may have:
+    Secrets at Use in each one's scope, a sensitive scope needing a grant naming it or Manage. They go as one list
+    sealed to that peer with the box every call uses, naming both devices, so a device that passes the exchange on, or
+    replays the list, can neither read it nor have it taken as another's. A device passes a secret on only as far as
+    each hop's own list allows, never through a device not allowed it.
+  - A secret is taken only from a peer given Secrets at Manage in its scope here ("may make, change"); any other is
+    refused and recorded, and the value here stays. The newest write wins, by the same time and site as a cell.
+  - Lowering what a peer may have stops further sends; what it has stays with it (see A lost device).
+  - A device says in each exchange that it takes secrets. One that does not, an older release, is sent none and
+    sends its secret settings as ordinary rows, which are refused. A peer first heard to take them is sent everything
+    again once, so it gets the secrets it missed.
+  - A secret column of a row the peer does not hold yet waits for the row: it arrives with the next resend.
+  - A withdrawn row goes with its secret cells. A secret setting is never withdrawn, by the sender or on arrival,
+    since only its sealed sends carry it; lowering access just stops them.
+  - A resend asked for again, after a withdrawal, carries the secrets from the start like any other; the one-time
+    resend on first hearing `takes_secrets` is not repeated.
+  - Not yet: View in Secrets showing that a secret exists without its value, and the secrets inside the plugins
+    setting, which still travel with the settings in the sensitive Data scope `settings`.
 - **Devices.** A device this one follows may add devices to its list at Standard and remove the ones it introduced, and
   nothing more; what a device may do here changes only here, or by a holder with Devices at Manage, who grants only
   what it holds here itself.
@@ -342,7 +371,10 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     read and Manage to change. Listing backups is Data at View and making one Data at Use. Any other route needs Data
     at View to GET and Data at Use otherwise.
   - A call's spec may name its own grant instead (`grant: "data:manage"`); define_app refuses one naming a scope no
-    one declared. When secrets are built, a call on a Secrets table is Secrets the same way.
+    one declared.
+  - A call of a feature whose table has a secret column also needs Secrets in that column's scope: Use to read,
+    since the value comes back, and Manage to write. A catalogue export needs it for every such column. A secret
+    setting never needs it: every reader gets it hidden, and exporting it with its value is the page's alone.
   - A table whose rows' scope a column picks counts as every scope that column can give, its own included: a call on
     it needs a grant for each, at the call's level. A table whose scopes cannot be known, such as one taking its
     item's access from a table elsewhere, needs Data at Manage. An app narrows this by naming the grant on the call.
@@ -407,11 +439,15 @@ define_app({
 
 // A table of rows each about one device names the column holding its id, so that device has them through own.
 { name: "device_status", key_columns: ["id"], device_column: "device" }
+
+// A column holding a secret names its Secrets scope; it syncs only sealed. A secret setting does the same.
+{ name: "hosts", key_columns: ["id"], secret_columns: { deploy_key: "deploy" } }
+settings: { "hosts.token": { secret: true, secret_scope: "deploy" } }
 ```
 
 A table or command with no scope is in its domain's ordinary part. A handler runs on the daemon or server of the device
 asked, never in a page, told the device that asked, this device's id and name, the database and the services.
-define_app refuses at start a table or command naming a scope no one declared, a command name a grant could not carry,
+define_app refuses at start a table, command or secret naming a scope no one declared, a command name a grant could not carry,
 and a command offered twice, and a device column in a domain with no `own` (Data has one; Devices does not); opening the store
 refuses a device column its table lacks. define_entity takes `device_column` as one of its fields, and the Drizzle
 helper `synced_tables` takes `device_columns` by table name.
@@ -419,7 +455,8 @@ helper `synced_tables` takes `device_columns` by table name.
 X-App's own command is `ping`, in the ordinary Commands scope `ping` ("Check that it answers"): the device answers
 with its name and its time. The Access dialog's Ping button asks it.
 
-X-App's own tables: the synced settings are the sensitive Data scope `settings`; the published lists need Devices at
+X-App's own tables: the synced settings are the sensitive Data scope `settings`, and a `secret` setting is in the
+sensitive Secrets scope `settings` unless it names another; the published lists need Devices at
 View; a history's versions take their item's access, the scope and the device read from the version's snapshot, or
 from the item's row when the snapshot lacks it, and are sent only while the item's parents may be. Calls the page makes
 to its own daemon are not checked: the page and its daemon are one device.
@@ -445,7 +482,9 @@ Each step is its own X-App release, and nothing is removed until the apps have m
 4. Commands: the `command_requests` and `command_results` tables and the runner of the connecting plan, sealed between the two
    devices, with the check, sent at once and not on the timer; `ping` and the Ping button.
 5. The `stream` call over the peer connection, opened by a command.
-6. Secrets: kept out of sync and sent sealed.
+6. Secrets: kept out of sync and sent sealed. Built: secret settings and `secret_columns` leave ordinary sync both ways,
+   and go beside each exchange sealed to a peer given Secrets at Use, taken only from one given Manage; no new
+   migration step.
 7. A daemon that runs without a page and takes the device it follows from its configuration.
 8. Tokens take the same grants, checked at the API and over MCP; tokens made before are adopted with what they could
    do; `token_scopes` is deprecated. Built.
