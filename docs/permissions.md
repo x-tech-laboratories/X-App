@@ -265,8 +265,8 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     the newer data on the other devices stays.
 - **Data, passed on.** Each device's own list decides what it passes on, for every scope: a row travels as far as
   each hop's grants allow, and no device consults the list of the device the row came from. To keep a scope from a
-  device, every device that holds the scope must not list that device for it; devices that follow the same device
-  have the same list, so among them this holds by itself.
+  device, every device that holds the scope must not list that device for it. Following carries no levels, so this is
+  set on each of those devices; a device introduced by a follow comes at Standard, which is sent no sensitive scope.
 - **Files.** A file is named by the hash of its bytes and kept beside the rows that name it. An app ties each file to
   the rows that refer to it (`referenced` gives `{ name, table, key }`); a file named without a row counts as the
   ordinary part of Data.
