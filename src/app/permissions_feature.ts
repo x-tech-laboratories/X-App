@@ -6,9 +6,11 @@
 import type { ApiSpec } from "../api_spec.ts";
 import { parse_duration } from "../durations.ts";
 import { has_permission_tables, permission_migrations, permission_owner, permission_tables, read_holders, read_published, remove_holder_grant, set_holder_grant, set_holder_template, this_device, type HolderPermissions } from "../permission_store.ts";
-import { base_permission_scopes, format_grant, is_permission_domain, is_permission_template, is_scope_id, parse_grant, permission_domains, permission_templates, read_grant, type Grant, type PermissionDomain, type PermissionScope, type PermissionScopes, type PermissionTemplate } from "../permissions.ts";
+import { base_permission_scopes, format_grant, is_permission_domain, is_permission_template, is_scope_id, parse_grant, permission_domains, permission_templates, read_grant, template_of, type Grant, type PermissionDomain, type PermissionScope, type PermissionScopes, type DevicePermissions, type PermissionTemplate } from "../permissions.ts";
 import type { SqlDatabase } from "../sql.ts";
 import type { Feature, StoreMethod } from "./define.ts";
+
+export type { DevicePermissions } from "../permissions.ts";
 
 // ── Scopes ───────────────────────────────────────────────────────────────────
 
@@ -38,15 +40,6 @@ export function permission_scopes_of(app: string, declared: PermissionScopes | u
 
 // ── Calls ────────────────────────────────────────────────────────────────────
 
-// What this device allows one other device: its template, or null when its grants match none or it is not listed.
-export interface DevicePermissions {
-  device: string;
-  // Whether this device lists it at all; one it does not list gets nothing.
-  listed: boolean;
-  template: PermissionTemplate | null;
-  grants: (Grant & { grant: string })[];
-}
-
 export interface PermissionMethods {
   list_device_permissions: (database: SqlDatabase) => DevicePermissions[];
   set_device_template: (database: SqlDatabase, device: string, template: PermissionTemplate) => DevicePermissions;
@@ -69,8 +62,23 @@ function known_devices(database: SqlDatabase, holders: readonly HolderPermission
   return [...devices].sort();
 }
 
-function device_permissions(device: string, holder: HolderPermissions | undefined): DevicePermissions {
-  return { device, listed: holder !== undefined, template: holder?.template ?? null, grants: (holder?.grants ?? []).map((grant) => ({ grant: format_grant(grant), ...grant })) };
+const written = (grants: readonly Grant[]) => grants.map((grant) => ({ grant: format_grant(grant), ...grant }));
+
+// What that device's published list gives this one, its grants read with care since another device wrote them.
+function allowed_by(database: SqlDatabase, device: string): DevicePermissions["allows_this_device"] {
+  const me = this_device(database);
+  const row = read_published(database).find((each) => each.device === device);
+  const mine = row?.holders.find((holder) => holder?.holder === me);
+  if (!mine) return null;
+  const grants = (Array.isArray(mine.grants) ? mine.grants : []).flatMap((grant) => {
+    const read = grant && typeof grant === "object" ? parse_grant(format_grant(grant)) : null;
+    return read ? [{ ...read, ...(typeof grant.until === "string" ? { until: grant.until } : {}), ...(grant.confirm === true ? { confirm: true } : {}) }] : [];
+  });
+  return { template: template_of(grants), grants: written(grants) };
+}
+
+function device_permissions(database: SqlDatabase, device: string, holder: HolderPermissions | undefined): DevicePermissions {
+  return { device, listed: holder !== undefined, template: holder?.template ?? null, grants: written(holder?.grants ?? []), allows_this_device: allowed_by(database, device) };
 }
 
 // A device other than this one, named by its id.
@@ -81,23 +89,22 @@ function checked_device(database: SqlDatabase, device: unknown): string {
 }
 
 export function permissions_feature(scopes: PermissionScopes): Feature {
-  // A grant may name a scope the app or X-App declared, or one a template names, such as Managed's own secrets.
-  const template_scopes = new Set(Object.values(permission_templates).flatMap((template) => template.grants.map((text) => read_grant(text)).flatMap((grant) => (grant.scope ? [`${grant.domain}.${grant.scope}`] : []))));
+  // A grant may name a scope the app or X-App declared.
   function checked_scope(domain: PermissionDomain, scope: string | undefined): void {
-    if (scope === undefined || Object.hasOwn(scopes[domain] ?? {}, scope) || template_scopes.has(`${domain}.${scope}`)) return;
+    if (scope === undefined || Object.hasOwn(scopes[domain] ?? {}, scope)) return;
     const known = Object.keys(scopes[domain] ?? {});
     throw new Error(`The ${domain} domain has no scope ${scope}; it has ${known.length > 0 ? known.join(", ") : "none"}.`);
   }
 
   function one(database: SqlDatabase, device: string): DevicePermissions {
-    return device_permissions(device, read_holders(database).find((holder) => holder.holder === device));
+    return device_permissions(database, device, read_holders(database).find((holder) => holder.holder === device));
   }
 
   const methods: PermissionMethods = {
     list_device_permissions: (database) => {
       if (!has_permission_tables(database)) return [];
       const holders = read_holders(database);
-      return known_devices(database, holders).map((device) => device_permissions(device, holders.find((holder) => holder.holder === device)));
+      return known_devices(database, holders).map((device) => device_permissions(database, device, holders.find((holder) => holder.holder === device)));
     },
     set_device_template: (database, device, template) => {
       const id = checked_device(database, device);
@@ -133,13 +140,14 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
   const device_param = { name: "device", schema: { type: "string", description: "The other device's id, as list_device_permissions gives it." } };
   const api: ApiSpec<PermissionMethods> = {
     list_device_permissions: {
-      description: "Every other device this device knows, with what this device allows it: whether it is listed (one that is not gets nothing), its template (trusted, portable, managed or read_only; null when its grants match none) and each grant, written domain.scope:level such as commands.media:use, with its end time and whether someone at this device must accept first. Grants are this device's own and nothing in sync or elsewhere checks them yet.",
+      description: "Every other device this device knows, with what this device allows it: whether it is listed (one that is not gets nothing), its template (trusted, portable, managed or read_only; null when its grants match none) and each grant, written domain.scope:level such as commands.media:use, with its end time and whether someone at this device must accept first. It also gives what that device allows this one, from the list it published, or null until that list names this device. Grants are this device's own and nothing in sync or elsewhere checks them yet.",
       params: [],
     },
     set_device_template: {
       description: "Gives another device exactly a template's grants on this device, replacing the ones it had: trusted (manage in every domain), portable (use of data and commands, view of the device list), managed (use of its own rows and its own secrets) or read_only (view of data, commands and the device list).",
       params: [device_param, { name: "template", schema: { type: "string", enum: Object.keys(permission_templates) } }],
       destructive: true,
+      page_only: true,
     },
     set_device_grant: {
       description: "Sets one grant this device gives another device, replacing the one it had in the same domain and scope. The grant is written domain:level or domain.scope:level, such as data:view or commands.media:use; the domains are data, commands, secrets and devices, the levels none, view, use and manage. A grant naming no scope covers the ordinary scopes only; a sensitive scope needs a grant naming it, or manage.",
@@ -149,11 +157,13 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
         { name: "until", schema: { type: "string", description: "An ISO time after which the grant is gone, such as 2026-12-24T18:00:00Z." }, optional: true },
         { name: "confirm", schema: { type: "boolean", description: "Whether this device acts on it only once someone at it accepts." }, optional: true },
       ],
+      page_only: true,
     },
     remove_device_grant: {
       description: "Takes one grant away from another device by its domain and scope, such as commands.media or data; the device stays listed.",
       params: [device_param, { name: "grant", schema: { type: "string", description: "domain or domain.scope, such as commands.media." } }],
       destructive: true,
+      page_only: true,
     },
   };
 

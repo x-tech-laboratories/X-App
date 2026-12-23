@@ -979,6 +979,33 @@ describe("what each side of a link allows the other", () => {
     expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
   });
 
+  it("gives a device paired by a code the default on each side, and forgets it once removed here", async () => {
+    const network = new Network();
+    const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
+    const phone = keeps_lists(device(network, "Phone", null));
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
+    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
+
+    phone.peer.remove_device(desktop.peer.device);
+    expect(read_holder(phone.database, desktop.peer.device)).toBeNull();
+  });
+
+  it("gives a device of the mesh it does not list the default when it starts", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
+    const phone = device(network, "Phone", null);
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    keeps_lists(phone);
+    phone.database.exec("UPDATE permission_upgrade SET adopt_linked = 0");
+
+    phone.peer.start();
+    phone.peer.stop();
+
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
+  });
+
   it("gives devices linked before lists existed Trusted when it starts", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop", "https://desktop.lan:3920/");

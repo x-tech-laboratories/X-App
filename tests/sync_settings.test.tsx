@@ -175,7 +175,7 @@ test("shows an invite received with Link and Ignore, and an invite sent with Can
 
   const row = await screen.findByText("Workstation asks you to link with it");
   screen.getByText("Link asks to join its devices, and both then show a code to compare. Only link if it is yours.");
-  expect(row.compareDocumentPosition(screen.getByText("Your devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(row.compareDocumentPosition(screen.getByText("Devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   screen.getByRole("button", { name: "Ignore" });
   fireEvent.click(screen.getByRole("button", { name: "Link" }));
   await screen.findByText("Asking Workstation");
@@ -226,7 +226,7 @@ test("shows a device that wants to link above the device list, and compares code
 
   const request = await screen.findByText("Phone wants to link");
   screen.getByText("It asked to join your devices. Only accept if it is yours.");
-  expect(request.compareDocumentPosition(screen.getByText("Your devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(request.compareDocumentPosition(screen.getByText("Devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Compare codes" }));
   await waitFor(() => expect(answered).toEqual(["r2"]));
   fireEvent.click(screen.getByRole("button", { name: "Decline" }));

@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { grant_in_force, is_permission_domain, is_permission_level, template_grants, template_of, type Grant, type HolderKind, type PermissionDomain, type PermissionEntry, type PermissionTemplate } from "./permissions.ts";
+import { default_link_template, grant_in_force, is_permission_domain, is_permission_level, template_grants, template_of, type Grant, type HolderKind, type PermissionDomain, type PermissionEntry, type PermissionTemplate } from "./permissions.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "./sql.ts";
 import type { SyncedTable } from "./sync_engine.ts";
 
@@ -219,20 +219,31 @@ export function remove_holder_grant(database: SqlDatabase, holder: string, domai
   });
 }
 
-// ── Upgrade ──────────────────────────────────────────────────────────────────
+// ── Devices joining and leaving ─────────────────────────────────────────────
 
-// Once, as the sync peer starts: devices linked before lists existed, which could do everything, get Trusted.
+function listed_holders(database: SqlDatabase): Set<string> {
+  return new Set((database.prepare("SELECT holder FROM permission_holders").all() as { holder: string }[]).map((row) => row.holder));
+}
+
+// As the sync peer starts: devices linked before lists existed, which could do everything, get Trusted, once.
 export function adopt_linked_devices(database: SqlDatabase, devices: readonly string[]): void {
   if (!has_permission_tables(database)) return;
   const pending = database.prepare("SELECT adopt_linked FROM permission_upgrade WHERE id = 1").get() as { adopt_linked: number } | undefined;
-  if (!pending?.adopt_linked) {
-    publish_permissions(database);
-    return;
-  }
+  if (!pending?.adopt_linked) return;
   in_transaction(database, () => {
-    const listed = new Set((database.prepare("SELECT holder FROM permission_holders").all() as { holder: string }[]).map((row) => row.holder));
+    const listed = listed_holders(database);
     for (const device of devices) if (!listed.has(device)) apply_template(database, device, "trusted", "device");
     database.prepare("UPDATE permission_upgrade SET adopt_linked = 0 WHERE id = 1").run();
+    publish_permissions(database);
+  });
+}
+
+// Every device of the mesh this device does not list yet gets the default, so none is left with nothing by accident.
+export function list_unlisted_devices(database: SqlDatabase, devices: readonly string[]): void {
+  if (!has_permission_tables(database)) return;
+  in_transaction(database, () => {
+    const listed = listed_holders(database);
+    for (const device of devices) if (!listed.has(device)) apply_template(database, device, default_link_template, "device");
     publish_permissions(database);
   });
 }
@@ -241,4 +252,14 @@ export function adopt_linked_devices(database: SqlDatabase, devices: readonly st
 export function record_linked_device(database: SqlDatabase, device: string, template: PermissionTemplate): void {
   if (!has_permission_tables(database)) return;
   set_holder_template(database, device, template);
+}
+
+// A device removed here loses what this device allowed it.
+export function forget_holder(database: SqlDatabase, holder: string): void {
+  if (!has_permission_tables(database)) return;
+  in_transaction(database, () => {
+    database.prepare("DELETE FROM permission_grants WHERE holder = ?").run(holder);
+    database.prepare("DELETE FROM permission_holders WHERE holder = ?").run(holder);
+    publish_permissions(database);
+  });
 }

@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { define_app } from "../src/app/define.ts";
-import { adopt_linked_devices, read_permission_list, read_published, record_linked_device, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
+import { adopt_linked_devices, forget_holder, list_unlisted_devices, publish_permissions, read_permission_list, read_published, record_linked_device, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
 import { sample_app, sample_app_options } from "./app/sample_app.ts";
 
 // The sample app with command scopes of its own, an ordinary one and a sensitive one.
@@ -74,6 +74,37 @@ describe("a device's own list", () => {
   });
 });
 
+describe("devices joining and leaving", () => {
+  it("gives every device not listed the default, leaving the ones listed alone", () => {
+    const database = open_database();
+    set_holder_template(database, "glasses", "read_only");
+    list_unlisted_devices(database, ["phone", "glasses"]);
+    expect(calls(database).list_device_permissions().map((device) => [device.device, device.template])).toEqual([["glasses", "read_only"], ["phone", "portable"]]);
+  });
+
+  it("forgets what it allowed a device removed here, and publishes that", () => {
+    const database = open_database();
+    set_holder_template(database, "phone", "portable");
+    forget_holder(database, "phone");
+    expect(read_permission_list(database)).toEqual([]);
+    expect(read_published(database)).toEqual([expect.objectContaining({ device: "laptop", holders: [] })]);
+  });
+
+  it("reads what another device allows this one from that device's published row", () => {
+    const desk = open_database();
+    sample_app.sync_engine.claim_for_device(desk, "desk");
+    set_holder_template(desk, "laptop", "read_only");
+    const row = read_published(desk)[0]!;
+    const database = open_database();
+    database.prepare("INSERT INTO published_permissions (device, holders, updated_at) VALUES (?, ?, ?)").run(row.device, JSON.stringify(row.holders), row.updated_at);
+    database.prepare("INSERT INTO published_permissions (device, holders, updated_at) VALUES (?, ?, ?)").run("odd", JSON.stringify([{ holder: "laptop", grants: [{ domain: "files", level: "all" }, "x"] }]), "");
+    publish_permissions(database);
+    const [desk_entry, odd_entry] = calls(database).list_device_permissions();
+    expect(desk_entry).toMatchObject({ device: "desk", listed: false, allows_this_device: { template: "read_only" } });
+    expect(odd_entry).toMatchObject({ device: "odd", allows_this_device: { template: null, grants: [] } });
+  });
+});
+
 describe("the permission calls", () => {
   it("are described for the API and MCP", () => {
     for (const name of ["list_device_permissions", "set_device_template", "set_device_grant", "remove_device_grant"]) {
@@ -82,6 +113,9 @@ describe("the permission calls", () => {
     }
     expect(sample_app.is_read_only("list_device_permissions")).toBe(true);
     expect(sample_app.is_read_only("set_device_grant")).toBe(false);
+    // Only the user at the page changes the list until tokens take grants; reading it stays open.
+    for (const name of ["set_device_template", "set_device_grant", "remove_device_grant"]) expect(sample_app.page_only.is_page_only(name)).toBe(true);
+    expect(sample_app.page_only.is_page_only("list_device_permissions")).toBe(false);
   });
 
   it("lists the devices sync knows with what this device allows each, a device not listed getting nothing", () => {
@@ -126,6 +160,7 @@ describe("permission_scopes", () => {
     const app = define_app({ ...sample_app_options, permission_scopes: { commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } } } });
     expect(app.permission_scopes).toEqual({
       data: { own: { label: "Its own rows" }, settings: { sensitive: true, label: "Settings" } },
+      secrets: { own: { label: "Its own secrets" } },
       commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } },
     });
     expect(sample_app.permission_scopes.data).toEqual({ own: { label: "Its own rows" }, settings: { sensitive: true, label: "Settings" } });

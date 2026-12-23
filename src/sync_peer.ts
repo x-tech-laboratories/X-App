@@ -59,7 +59,7 @@ import {
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
-import { adopt_linked_devices, record_linked_device } from "./permission_store.ts";
+import { adopt_linked_devices, forget_holder, list_unlisted_devices, record_linked_device } from "./permission_store.ts";
 import { default_link_template, is_permission_template, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
@@ -338,6 +338,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     }
     if (!changed) return;
     save_roster([...peers.values()]);
+    list_unlisted_devices(database(), active_peers().map((peer) => peer.device));
     refresh_links();
   }
 
@@ -347,6 +348,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
     save_roster([...roster.filter((peer) => peer.device !== record.device), added]);
     const opened = database();
     engine.write_peer(opened, record.device, { claimed: engine.read_state(opened).claim_generation });
+    // Paired by a code or a server sign-in, it gets the default; linking then sets the template chosen.
+    list_unlisted_devices(opened, [record.device]);
     refresh_links();
   }
 
@@ -789,6 +792,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (record && device !== me) {
       save_roster([...roster.filter((peer) => peer.device !== device), { ...record, addresses: [], updated_at: Math.max(Date.now(), record.updated_at + 1), removed: true }]);
       engine.remove_peer(database(), device);
+      forget_holder(database(), device);
       refresh_links();
     }
     return get_status();
@@ -1500,8 +1504,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (running) return;
     running = true;
     my_record();
-    // Devices linked before each device kept its own list may still do everything, as they could then.
+    // Devices linked before lists existed may still do everything, as they could then; any other unlisted one gets the default.
     adopt_linked_devices(database(), active_peers().map((peer) => peer.device));
+    list_unlisted_devices(database(), active_peers().map((peer) => peer.device));
     timers.push(setInterval(check_local_changes, local_check_ms), setInterval(() => void sync_now(), full_sync_ms));
     refresh_links();
     void sync_now();
