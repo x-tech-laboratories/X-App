@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { capacitor_stand_in, has_package } from "../src/config/capacitor.ts";
 import { desktop_vite_config } from "../src/config/electron_vite.ts";
-import { android_content_policy, android_vite_config, web_vite_config } from "../src/config/vite.ts";
+import { android_content_policy, android_vite_config, has_side_effects, react_chunk, web_vite_config } from "../src/config/vite.ts";
 import { coverage_ratchet, vitest_config } from "../src/config/vitest.ts";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -22,6 +22,19 @@ describe("vite presets", () => {
 
     expect(config).toMatchObject({ root: "src/web", base: "./", build: { outDir: "../../out/web" } });
     expect(config.server?.proxy).toEqual({ "/api/": "http://127.0.0.1:7740", "/login": "http://127.0.0.1:7740" });
+  });
+
+  it("puts React in a chunk of its own", () => {
+    expect(web_vite_config({ port: 7740 }).build?.rolldownOptions).toMatchObject({ output: { codeSplitting: { groups: [react_chunk] } } });
+    expect(["/a/node_modules/react/index.js", "C:\\a\\node_modules\\react-dom\\client.js", "/a/node_modules/scheduler/index.js"].every((path) => react_chunk.test.test(path))).toBe(true);
+    expect(["/a/node_modules/react-router/index.js", "/a/src/web/react/table.tsx"].some((path) => react_chunk.test.test(path))).toBe(false);
+  });
+
+  it("lets an unused semver fall out of the page", () => {
+    expect(web_vite_config({ port: 7740 }).build?.rolldownOptions?.treeshake).toEqual({ moduleSideEffects: has_side_effects });
+    expect(has_side_effects("/a/node_modules/semver/functions/satisfies.js")).toBe(false);
+    expect(has_side_effects("/a/node_modules/semver-utils/index.js")).toBe(true);
+    expect(has_side_effects("/a/src/web/main.tsx")).toBe(true);
   });
 
   it("sends the dev API to the port PORT names", () => {
