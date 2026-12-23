@@ -154,7 +154,7 @@ export function create_accounts_client(options: AccountsClientOptions = {}) {
       api<{ token: string; id: number; expires_epoch?: number | null }>(`${base}/account/tokens`, "POST", { name, read_only, ...(scope === null ? {} : { scope }), ...(days === null ? {} : { days }) }),
     // A token that may do what the access says, View only unless given; read_only tells a server without grants the nearest.
     make_token: (name: string, access: { template: PermissionTemplate } | { grants: string[] } | null = null, days: number | null = null) =>
-      api<{ token: string; id: number; expires_epoch?: number | null }>(`${base}/account/tokens`, "POST", { name, ...(access ?? {}), read_only: !(access && "template" in access && access.template === "full_access"), ...(days === null ? {} : { days }) }),
+      api<{ token: string; id: number; expires_epoch?: number | null }>(`${base}/account/tokens`, "POST", { name, ...access, read_only: !(access && "template" in access && access.template === "full_access"), ...(days === null ? {} : { days }) }),
     set_token_access: (id: number, change: AccountTokenAccessChange) => api<AccountTokenAccess>(`${base}/account/tokens/${segment(id)}/access`, "PUT", change),
     token_scopes: () => api<AccountTokenScope[]>(`${base}/account/token_scopes`),
     delete_own_token: (id: number) => api<void>(`${base}/account/tokens/${segment(id)}`, "DELETE"),

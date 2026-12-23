@@ -257,7 +257,7 @@ function TokensTable({ tokens, scopes, revoke, refresh, client, setting }: Token
       { label: "Expires", cell: (token) => token.expires_epoch ? <span title={stamp(token.expires_epoch)}>{token_expiry(token.expires_epoch)}</span> : <span className="muted">never</span> },
       {
         id: "actions", label: "", class: "actions-cell", cell: (token) => (<div style={{ display: "inline-flex", gap: "var(--space-3)" }}>
-          {token.access && <button onClick={() => token_access_dialog(client, token, token.access!, refresh, setting)}>Access</button>}
+          {token.access && <button onClick={() => token_access_dialog(client, token, token.access!, refresh, setting)}>{access_text}</button>}
           <button className="danger" onClick={() => confirm_dialog({
             title: `Revoke ${token.name}?`,
             message: "Whatever uses it is refused from now on, and a device using it has to sign in again.",
@@ -281,6 +281,9 @@ function token_expiry(epoch: number): string {
 
 // ── A token's access ─────────────────────────────────────────────────────────
 
+const access_text = "Access";
+const done_text = "Done";
+
 // The key the Access sections know a token by, which no device id takes.
 const token_key = "token";
 
@@ -294,9 +297,9 @@ const not_for_tokens = async (): Promise<DevicePermissions> => {
 };
 
 // The Access sections' calls for a token, each change made by apply and the access it answers shown.
-function token_client(start: AccountTokenAccess, apply: (change: AccountTokenAccessChange) => Promise<AccountTokenAccess>): DevicePermissionsClient {
+function token_client(start: AccountTokenAccess, apply: (change: AccountTokenAccessChange, current: AccountTokenAccess) => Promise<AccountTokenAccess>): DevicePermissionsClient {
   let current = start;
-  const save = async (change: AccountTokenAccessChange) => token_entry((current = await apply(change)));
+  const save = async (change: AccountTokenAccessChange) => token_entry((current = await apply(change, current)));
   return {
     list_device_permissions: async () => [token_entry(current)],
     set_device_template: (_token, template) => save({ template }),
@@ -334,7 +337,7 @@ function token_access_dialog(client: AccountsClient, token: AccountToken, access
       refresh();
     };
     return (
-      <Dialog title={token.name} on_close={done} buttons={<button type="button" className="accent" onClick={done}>Done</button>}>
+      <Dialog title={token.name} on_close={done} buttons={<button type="button" className="accent" onClick={done}>{done_text}</button>}>
         <AccessSections name={token.name} device={token_key} options={options} data_name={setting.data_name} holder_kind="token" />
       </Dialog>
     );
@@ -350,13 +353,19 @@ function TokenDialog({ client, refresh, close, longest_days, setting }: { client
   const [days_text, set_days_text] = useState("");
   const [message, set_message] = useState("");
   // The choice is kept here until the token is made with it.
-  const [draft] = useState(() => ({ access: new_token_access }));
-  const options = useMemo<DevicePermissionsOptions>(() => ({ client: token_client(draft.access, async (change) => (draft.access = changed_access(draft.access, change))), scopes: setting.scopes }), [draft, setting.scopes]);
+  const [access, set_access] = useState(new_token_access);
+  const options = useMemo<DevicePermissionsOptions>(() => ({
+    client: token_client(new_token_access, async (change, current) => {
+      const next = changed_access(current, change);
+      set_access(next);
+      return next;
+    }),
+    scopes: setting.scopes,
+  }), [setting.scopes]);
 
   async function create(): Promise<void> {
     try {
       const days = days_text.trim() === "" ? null : Number(days_text);
-      const { access } = draft;
       const { token } = await client.make_token(name, access.template ? { template: access.template } : { grants: access.grants.map((grant) => grant.grant) }, days);
       close();
       refresh();

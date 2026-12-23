@@ -11,7 +11,7 @@ import { build_server } from "../../src/app/server.ts";
 import { is_listed, publish_permissions, read_published, read_token_refusals, set_holder_template, set_token_grants } from "../../src/permission_store.ts";
 import { read_grant, template_grants, type Grant } from "../../src/permissions.ts";
 import { AccountStore } from "../../src/server/account_store.ts";
-import { read_declared_tokens } from "../../src/server/declared_tokens.ts";
+import { read_declared_tokens, token_hash } from "../../src/server/declared_tokens.ts";
 import { EventStream } from "../../src/server/events.ts";
 import { hash_password } from "../../src/server/passwords.ts";
 import type { SqlDatabase } from "../../src/sql.ts";
@@ -218,18 +218,22 @@ describe("tokens made before grants", () => {
   });
 });
 
+// Made-up secrets for the config's tokens, given only as their digests.
+const report_bearer = "report-token-0123456789";
+const scraper_bearer = "scraper-token-0123456789";
+
 describe("tokens from the config", () => {
   it("take the grants their entry gives, and the old form what its scope let it do", async () => {
     database = new DatabaseSync(":memory:");
     app.open_store(database);
     const declared = read_declared_tokens([
-      { name: "report", grants: ["data:view"], token: "report-token-0123456789" },
-      { name: "scraper", scope: "read", token: "scraper-token-0123456789" },
+      { name: "report", grants: ["data:view"], token_hash: token_hash(report_bearer) },
+      { name: "scraper", scope: "read", token_hash: token_hash(scraper_bearer) },
     ], { scopes: { read: { signs_in: true, read_only: true } } });
     accounts = new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Sample", declared_tokens: declared });
     server = await build_server(app, { database: () => database, accounts, web_folder: "/nonexistent", changes: new EventStream(), backup_methods });
-    const report = as_token("report-token-0123456789");
-    const scraper = as_token("scraper-token-0123456789");
+    const report = as_token(report_bearer);
+    const scraper = as_token(scraper_bearer);
 
     expect((await report("list_notes")).statusCode).toBe(200);
     expect((await report("list_entries")).statusCode).toBe(403);
