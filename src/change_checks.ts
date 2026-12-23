@@ -155,7 +155,8 @@ function verdict(gate: string, findings: string[], outcome: "failed" | "warning"
 // ── Code only ────────────────────────────────────────────────────────────────
 
 const string_literal = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
-const regex_literal = /(^|[(,=:[!&|?{};])(\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+\/[dgimsuvy]*/g;
+// A [ always opens a class, never a plain character, so a line of many [] has one reading and no backtracking blow-up.
+const regex_literal = /(^|[(,=:[!&|?{};])(\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[dgimsuvy]*/g;
 
 // A line of code with its strings and regular expressions blanked, so a check reads only the code around them.
 export function code_only(line: string): string {
