@@ -1037,6 +1037,13 @@ describe("use_table_layout", () => {
           <button type="button" onClick={() => layout.on_sorting_change([{ key: "priority", descending: true }])}>
             Sort
           </button>
+          <span data-testid="group">{`${layout.group_by}:${layout.collapsed_groups.join(",")}`}</span>
+          <button type="button" onClick={() => layout.on_collapsed_groups_change(["High"])}>
+            Fold
+          </button>
+          <button type="button" onClick={() => layout.on_group_by_change("status")}>
+            Group
+          </button>
         </div>
       );
     }
@@ -1065,6 +1072,14 @@ describe("use_table_layout", () => {
     // Sort persists sorting.
     fireEvent.click(screen.getByRole("button", { name: "Sort" }));
     expect(saved[3]!.sorting).toEqual([{ key: "priority", descending: true }]);
+
+    // Grouping and folded groups are kept, and a new grouping opens every group.
+    expect(screen.getByTestId("group").textContent).toBe("null:");
+    fireEvent.click(screen.getByRole("button", { name: "Fold" }));
+    expect(saved[4]!.collapsed_groups).toEqual(["High"]);
+    fireEvent.click(screen.getByRole("button", { name: "Group" }));
+    expect(saved[5]).toMatchObject({ group_by: "status", collapsed_groups: [], sorting: [{ key: "priority", descending: true }] });
+    expect(screen.getByTestId("group").textContent).toBe("status:");
   });
 });
 
