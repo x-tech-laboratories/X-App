@@ -25,8 +25,11 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.security.KeyFactory;
 import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
 import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
@@ -324,19 +327,28 @@ final class WorkerSockets {
     // TLS
     // ========================================================================
 
-    // Starts TLS on a connected socket with the given certificate and key, trusting any peer: the worker checks the
-    // peer's certificate itself, as KDE Connect pins it at pairing. The TCP role and the TLS role need not match.
+    // Starts TLS in either role, the peer held to peer_fingerprint during the handshake, or any_peer while pairing.
     private JSONObject tls_start(JSONObject request) throws Exception {
+        int id = request.getInt("socket");
         Entry entry = entry(request);
         if (entry.reading) throw new IllegalStateException("start TLS before reading");
         boolean server = "server".equals(request.getString("role"));
+        byte[] expected = expected_fingerprint(request);
 
         SSLContext tls = SSLContext.getInstance("TLS");
-        tls.init(key_managers(request.getString("certificate"), request.getString("key")), new TrustManager[] { new AnyPeer() }, null);
+        tls.init(key_managers(request.getString("certificate"), request.getString("key")), new TrustManager[] { new PeerCheck(expected) }, null);
         SSLSocket secure = (SSLSocket) tls.getSocketFactory().createSocket(entry.tcp, entry.tcp.getInetAddress().getHostAddress(), entry.tcp.getPort(), true);
         secure.setUseClientMode(!server);
         if (server) secure.setNeedClientAuth(true);
-        secure.startHandshake();
+        try {
+            secure.startHandshake();
+        } catch (Exception error) {
+            // A refused or failed handshake closes the socket, so nothing is read or written on it after.
+            quietly(secure);
+            Exception reason = new IllegalStateException("TLS failed: " + root_message(error));
+            close(id, reason);
+            throw reason;
+        }
 
         entry.tcp = secure;
         entry.input = secure.getInputStream();
@@ -346,6 +358,35 @@ final class WorkerSockets {
         Certificate[] peer = secure.getSession().getPeerCertificates();
         value.put("peer_certificate", peer.length > 0 ? pem("CERTIFICATE", peer[0].getEncoded()) : JSONObject.NULL);
         return value;
+    }
+
+    // The fingerprint a request names, or null for any_peer; a request saying neither, or both, is refused.
+    private static byte[] expected_fingerprint(JSONObject request) throws JSONException {
+        boolean any_peer = request.optBoolean("any_peer", false);
+        String fingerprint = request.optString("peer_fingerprint", "");
+        if (any_peer && !fingerprint.isEmpty()) throw new IllegalArgumentException("start_tls takes either peer_fingerprint or any_peer, not both");
+        if (any_peer) return null;
+        String hex = fingerprint.replace(":", "");
+        if (hex.isEmpty()) throw new IllegalArgumentException("start_tls needs the peer's certificate fingerprint, or any_peer while pairing");
+        if (!hex.matches("[0-9a-fA-F]{64}")) throw new IllegalArgumentException("peer_fingerprint is not a SHA-256 fingerprint in hex");
+        byte[] bytes = new byte[32];
+        for (int index = 0; index < 32; index++) bytes[index] = (byte) Integer.parseInt(hex.substring(index * 2, index * 2 + 2), 16);
+        return bytes;
+    }
+
+    private static String root_message(Throwable error) {
+        Throwable root = error;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        return String.valueOf(root.getMessage() == null ? root : root.getMessage());
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder text = new StringBuilder();
+        for (byte value : bytes) {
+            if (text.length() > 0) text.append(':');
+            text.append(String.format("%02X", value));
+        }
+        return text.toString();
     }
 
     private static KeyManagerFactory key_managers_factory() throws Exception {
@@ -372,16 +413,34 @@ final class WorkerSockets {
         return "-----BEGIN " + label + "-----\n" + Base64.encodeToString(der, Base64.DEFAULT) + "-----END " + label + "-----\n";
     }
 
-    @SuppressWarnings("CustomX509TrustManager")
-    private static final class AnyPeer implements X509TrustManager {
-        @SuppressWarnings("TrustAllX509TrustManager")
-        @Override
-        public void checkClientTrusted(X509Certificate[] chain, String auth_type) {
+    // Holds a peer to the leaf fingerprint it was given; with none, while pairing, any peer that shows a certificate.
+    private static final class PeerCheck implements X509TrustManager {
+        private final byte[] expected;
+
+        PeerCheck(byte[] expected) {
+            this.expected = expected;
         }
 
-        @SuppressWarnings("TrustAllX509TrustManager")
+        private void check(X509Certificate[] chain) throws CertificateException {
+            if (chain == null || chain.length == 0) throw new CertificateException("the peer showed no certificate");
+            if (expected == null) return;
+            byte[] shown;
+            try {
+                shown = MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
+            } catch (NoSuchAlgorithmException error) {
+                throw new CertificateException(error);
+            }
+            if (!MessageDigest.isEqual(shown, expected)) throw new CertificateException("the peer's certificate " + hex(shown) + " is not the expected " + hex(expected));
+        }
+
         @Override
-        public void checkServerTrusted(X509Certificate[] chain, String auth_type) {
+        public void checkClientTrusted(X509Certificate[] chain, String auth_type) throws CertificateException {
+            check(chain);
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String auth_type) throws CertificateException {
+            check(chain);
         }
 
         @Override

@@ -104,7 +104,8 @@ how many alarms an app holds. `show` gives a notice at once, and `ask_permission
 An app whose phone must stay reachable while it is closed runs that work in an Android foreground service:
 `phone_service` starts a worker page of the app's own in a WebView that outlives the app's window, and the page and
 the worker trade JSON messages (`worker_host` on the worker's side). `phone_sockets` gives that worker UDP and TCP
-sockets, with TLS started on a connected socket. The app declares the service, its boot receiver and their
+sockets, with TLS started on a connected socket and held to the peer's certificate fingerprint, or open to any peer
+while pairing, which the worker must say. The app declares the service, its boot receiver and their
 permissions in its `AndroidManifest.xml`, as the module's opening comment lists; the base app does not start it.
 
 ## Choices
