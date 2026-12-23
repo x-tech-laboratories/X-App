@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { migrate, type SqlDatabase } from "../src/sql.ts";
-import { create_sync_engine } from "../src/sync_engine.ts";
+import { create_sync_engine, mark_peer_for_resend } from "../src/sync_engine.ts";
 
 const engine = create_sync_engine({
   tables: [
@@ -431,5 +431,30 @@ describe("sync engine tables WITHOUT ROWID", () => {
     push(desktop, phone);
     expect(rows(desktop, "SELECT * FROM items")).toEqual([]);
     expect(rows(phone, "SELECT * FROM items")).toEqual([]);
+  });
+});
+
+describe("a resend owed to a peer", () => {
+  it("answers a peer that calls from the start, again while its cursor is of the old generation, and from its cursor once it holds the new one", () => {
+    const database = open_device();
+    database.exec("INSERT INTO lists VALUES ('l1', 'Groceries')");
+    const { generation } = engine.read_state(database);
+    engine.write_peer(database, "phone", { sent_seq: 5 });
+    expect(engine.answer_cursor(database, "phone", { generation, seq: 3 })).toEqual({ generation, since: 3 });
+
+    mark_peer_for_resend(database, "phone");
+    expect(engine.read_peer(database, "phone").sent_seq).toBe(0);
+    expect(engine.cursor_is_current(database, "phone", { generation, seq: 99 })).toBe(false);
+    const resend = engine.answer_cursor(database, "phone", { generation, seq: 3 });
+    expect(resend.since).toBe(0);
+    expect(resend.generation).not.toBe(generation);
+    // The answer was lost: the peer asks again with its old cursor and is answered from the start once more.
+    expect(engine.answer_cursor(database, "phone", { generation, seq: 3 })).toEqual({ generation: resend.generation, since: 0 });
+    expect(engine.answer_cursor(database, "phone", { generation: resend.generation, seq: 2 })).toEqual({ generation: resend.generation, since: 2 });
+    expect(engine.cursor_is_current(database, "phone", { generation: resend.generation, seq: engine.read_state(database).last_seq })).toBe(true);
+
+    // A restore answers every peer under its new generation.
+    engine.forget_history(database);
+    expect(engine.answer_cursor(database, "phone", { generation: resend.generation, seq: 2 })).toEqual({ generation: engine.read_state(database).generation, since: 0 });
   });
 });

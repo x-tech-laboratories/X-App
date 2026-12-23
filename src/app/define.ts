@@ -67,6 +67,17 @@ export interface Feature<Methods extends Record<string, StoreMethod> = Record<st
   after_write?: (database: SqlDatabase) => void;
 }
 
+// Every scope a synced table names, for itself or by a row's value, is one the app or X-App declares.
+function checked_table_access(app: string, tables: readonly SyncedTable[], scopes: PermissionScopes): void {
+  for (const table of tables) {
+    const domain = table.access?.domain ?? "data";
+    const named = [...(table.access?.scope === undefined ? [] : [table.access.scope]), ...Object.values(table.row_scope?.scopes ?? {})];
+    for (const scope of named) {
+      if (!Object.hasOwn(scopes[domain] ?? {}, scope)) throw new Error(`${app}'s table ${table.name} names the ${domain} scope ${scope}, which no permission_scopes declares; declare it, such as permission_scopes: { ${domain}: { ${scope}: {} } }.`);
+    }
+  }
+}
+
 export function define_feature<Methods extends Record<string, StoreMethod>>(feature: Feature<Methods>): Feature<Methods> {
   return feature;
 }
@@ -477,8 +488,11 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   // ── Sync ─────────────────────────────────────────────────────────────
 
   // A history's versions sync like its items; versions are recorded by the device that made a change, never on arrival.
+  const synced_tables = [...features.flatMap((feature) => feature.tables), ...histories.map((history) => history.synced_table)];
+  checked_table_access(options.name, synced_tables, permission_scopes);
   const sync_engine = create_sync_engine({
-    tables: [...features.flatMap((feature) => feature.tables), ...histories.map((history) => history.synced_table)],
+    permission_scopes,
+    tables: synced_tables,
     after_apply: (database) => histories.forEach((history) => history.forget_touched(database)),
   });
 
