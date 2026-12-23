@@ -103,7 +103,7 @@ record "health has process.versions.mobile" '"mobile":"' "${check}" must
 record "health names the app's database in its data folder" "/files/x-app-data/x-app-daemon-test.db" "${check}" must
 record "WebView request without the token" "401" "$(page_line no_token 30 || echo "no line")" must
 record "page's calls through web_api with the token" '"from the page"' "$(page_line calls 60 || echo "no line")" must
-record "page heard the change on the event stream" '"changed":' "$(page_line event 60 || echo "no line")" must
+record "another window heard the change on its event stream" '"heard":true' "$(page_line event 60 || echo "no line")" must
 main_pid=$(sh_ pidof "${APP}")
 daemon_pid=$(sh_ pidof "${APP}:daemon")
 record "daemon runs in its own process" "${APP}:daemon" "$( [ -n "${daemon_pid}" ] && [ "${daemon_pid}" != "${main_pid}" ] && echo "${APP}:daemon pid ${daemon_pid}, app pid ${main_pid}" || echo "app pid '${main_pid}', daemon pid '${daemon_pid}'")" must

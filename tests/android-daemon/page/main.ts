@@ -23,14 +23,17 @@ async function run(): Promise<void> {
   const bare = await fetch(`http://127.0.0.1:${handshake.port}/health`, { cache: "no-store" }).then((reply) => reply.status, (error: unknown) => String(error));
   log("no_token", bare);
   // The page's calls and event stream through web_api, as render_app wires them for a phone: "daemon" app.
-  const api = web_api(test_app, { base_url: `http://127.0.0.1:${handshake.port}`, token: handshake.token });
-  const changed = new Promise<unknown>((done) => api.on_change((change) => done(change)));
-  // The stream says hello before a change can reach it.
+  const address = { base_url: `http://127.0.0.1:${handshake.port}`, token: handshake.token };
+  const api = web_api(test_app, address);
+  // A second window's stream, since the daemon tells every window of a change but the one that made it.
+  const other = web_api(test_app, address);
+  const heard = new Promise<unknown>((done) => other.on_change((change) => done(change)));
+  // The streams say hello before a change can reach them.
   await new Promise((done) => setTimeout(done, 2000));
   const calls = api.calls as unknown as { add_note: (title: string) => Promise<string>; list_notes: () => Promise<{ title: string }[]> };
   await calls.add_note("from the page");
   log("calls", { titles: (await calls.list_notes()).map((note) => note.title) });
-  log("event", await Promise.race([changed.then((change) => ({ changed: change ?? "all" })), new Promise((done) => setTimeout(() => done({ changed: "none in 15 s" }), 15_000))]));
+  log("event", await Promise.race([heard.then((change) => ({ heard: true, change })), new Promise((done) => setTimeout(() => done({ heard: false, waited_s: 15 }), 15_000))]));
   log("done", { pid: handshake.pid });
 }
 
