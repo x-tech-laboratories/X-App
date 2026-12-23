@@ -1,6 +1,7 @@
 // UDP and TCP sockets for a phone service's worker (see phone_service), answered by X-App's Android side: TLS can be
 // started on a connected socket in either role after plain text, as KDE Connect does after its identity line, with
-// the app's own certificate and key, and any peer is let through for the worker to check its certificate itself.
+// the app's own certificate and key, told how the peer is trusted: the SHA-256 fingerprint its certificate must have,
+// checked on the phone before any byte flows, or any_peer while pairing, handing its certificate back to be kept.
 // A TCP socket reads nothing until asked, by read_line for one line or start_reading for everything after it, so no
 // byte meant for TLS is read as plain text. UDP sockets opened for broadcast hold Android's multicast lock, which
 // needs CHANGE_WIFI_MULTICAST_STATE in the app's manifest; WAKE_LOCK there lets the worker answer while the phone sleeps.
@@ -61,13 +62,33 @@ export interface TlsSession {
   cipher: string;
 }
 
+// How start_tls trusts the peer, with no default: its leaf certificate's SHA-256 in hex, or any_peer while pairing.
+export type PeerTrust = { peer_fingerprint: string; any_peer?: never } | { any_peer: true; peer_fingerprint?: never };
+
+export interface TlsOptions {
+  // The TLS role, which need not match who connected; as a server it asks the peer for its certificate.
+  role: "client" | "server";
+  certificate: string;
+  key: string;
+}
+
+// Refuses TLS options that do not say how the peer is trusted, or say it two ways, before the handshake.
+export function peer_trust_problem(options: Partial<PeerTrust>): string | null {
+  const fingerprint = options.peer_fingerprint;
+  if (fingerprint !== undefined && options.any_peer !== undefined) return "start_tls takes either peer_fingerprint or any_peer, not both";
+  if (options.any_peer === true) return null;
+  if (fingerprint === undefined) return "start_tls needs the peer's certificate fingerprint, or any_peer: true while pairing";
+  if (!/^[0-9a-f]{64}$/i.test(fingerprint.replaceAll(":", ""))) return "peer_fingerprint is not a SHA-256 fingerprint in hex";
+  return null;
+}
+
 export interface TcpSocket extends Closable {
   local_port: number;
   remote_address: string;
   remote_port: number;
   read_line: () => Promise<string>;
-  // `role` is the TLS role, which need not match who connected; as a server it asks the peer for its certificate.
-  start_tls: (options: { role: "client" | "server"; certificate: string; key: string }) => Promise<TlsSession>;
+  // Fails, closing the socket, when the peer's certificate is not the one its fingerprint names.
+  start_tls: (options: TlsOptions & PeerTrust) => Promise<TlsSession>;
   start_reading: () => Promise<void>;
   on_data: (listener: (data: Uint8Array) => void) => () => void;
   // Stops and restarts reading, for a slow consumer.
@@ -164,7 +185,11 @@ export function phone_sockets(target: SocketsWindow = globalThis as SocketsWindo
       remote_address: value.remote_address as string,
       remote_port: value.remote_port as number,
       read_line: async () => (await call("read_line", { socket })).line as string,
-      start_tls: async (options) => (await call("tls_start", { socket, ...options })) as unknown as TlsSession,
+      start_tls: async (options) => {
+        const problem = peer_trust_problem(options);
+        if (problem) throw new Error(problem);
+        return (await call("tls_start", { socket, ...options })) as unknown as TlsSession;
+      },
       start_reading: async () => void (await call("start_reading", { socket })),
       on_data: (listener) => of_type("data").listen((event) => listener(from_base64(event.data as string))),
       pause: async () => void (await call("pause", { socket })),

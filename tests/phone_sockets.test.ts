@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 
 import { to_base64 } from "../src/phone_backups.ts";
 import { on_native_event } from "../src/phone_service.ts";
-import { phone_sockets, type SocketsWindow } from "../src/phone_sockets.ts";
+import { peer_trust_problem, phone_sockets, type SocketsWindow } from "../src/phone_sockets.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const text = (data: Uint8Array) => new TextDecoder().decode(data);
@@ -53,8 +53,8 @@ describe("phone sockets", () => {
     const socket = await sockets.tcp_connect({ host: "192.168.0.3", port: 1716 });
     expect([socket.local_port, socket.remote_address, socket.remote_port]).toEqual([50000, "192.168.0.3", 1716]);
     expect(await socket.read_line()).toBe('{"type":"kdeconnect.identity"}');
-    expect(await socket.start_tls({ role: "client", certificate: "C", key: "K" })).toEqual({ peer_certificate: "PEM", protocol: "TLSv1.3", cipher: "TLS_AES_128_GCM_SHA256" });
-    expect(native.requests.at(-1)).toMatchObject({ op: "tls_start", socket: 4, role: "client", certificate: "C", key: "K" });
+    expect(await socket.start_tls({ role: "client", certificate: "C", key: "K", any_peer: true })).toEqual({ peer_certificate: "PEM", protocol: "TLSv1.3", cipher: "TLS_AES_128_GCM_SHA256" });
+    expect(native.requests.at(-1)).toMatchObject({ op: "tls_start", socket: 4, role: "client", certificate: "C", key: "K", any_peer: true });
     const data = vi.fn();
     socket.on_data((chunk) => data(text(chunk)));
     await socket.start_reading();
@@ -71,6 +71,41 @@ describe("phone sockets", () => {
     expect(closed).toHaveBeenCalledWith("reset");
     await socket.close();
     expect(native.requests.at(-1)).toMatchObject({ op: "close", socket: 4 });
+  });
+
+  test("starts TLS held to the peer's fingerprint, and fails as the phone does when another peer answers", async () => {
+    const fingerprint = "AB:".repeat(31) + "AB";
+    const native = fake_native((request) => {
+      if (request.op === "tcp_connect") return { socket: 5, local_port: 50001, remote_address: "192.168.0.3", remote_port: 1716 };
+      if (request.op === "tls_start") return request.peer_fingerprint === fingerprint ? { peer_certificate: "PEM", protocol: "TLSv1.3", cipher: "C" } : new Error("TLS failed: the peer's certificate CD:... is not the expected AB:...");
+      return {};
+    });
+    const socket = await phone_sockets(native.target).tcp_connect({ host: "192.168.0.3", port: 1716 });
+    await socket.start_tls({ role: "server", certificate: "C", key: "K", peer_fingerprint: fingerprint });
+    expect(native.requests.at(-1)).toMatchObject({ op: "tls_start", role: "server", peer_fingerprint: fingerprint });
+    expect(native.requests.at(-1)).not.toHaveProperty("any_peer");
+    await expect(socket.start_tls({ role: "server", certificate: "C", key: "K", peer_fingerprint: "cd".repeat(32) })).rejects.toThrow("is not the expected");
+  });
+
+  test("refuses TLS that does not say how the peer is trusted, before asking the phone", async () => {
+    const native = fake_native((request) => (request.op === "tcp_connect" ? { socket: 6, local_port: 50002, remote_address: "192.168.0.3", remote_port: 1716 } : {}));
+    const socket = await phone_sockets(native.target).tcp_connect({ host: "192.168.0.3", port: 1716 });
+    const base = { role: "client" as const, certificate: "C", key: "K" };
+    // @ts-expect-error -- the trust is required
+    await expect(socket.start_tls(base)).rejects.toThrow("needs the peer's certificate fingerprint, or any_peer: true");
+    // @ts-expect-error -- one way, not both
+    await expect(socket.start_tls({ ...base, any_peer: true, peer_fingerprint: "ab".repeat(32) })).rejects.toThrow("not both");
+    await expect(socket.start_tls({ ...base, peer_fingerprint: "not hex" })).rejects.toThrow("not a SHA-256 fingerprint");
+    // @ts-expect-error -- any_peer is only ever true
+    await expect(socket.start_tls({ ...base, any_peer: false })).rejects.toThrow("needs the peer's certificate fingerprint");
+    expect(native.requests.map((request) => request.op)).toEqual(["tcp_connect"]);
+  });
+
+  test("takes a fingerprint in either case, with or without colons", () => {
+    expect(peer_trust_problem({ peer_fingerprint: "ab".repeat(32) })).toBeNull();
+    expect(peer_trust_problem({ peer_fingerprint: "AB:".repeat(31) + "AB" })).toBeNull();
+    expect(peer_trust_problem({ peer_fingerprint: "AB:".repeat(20) + "AB" })).toBe("peer_fingerprint is not a SHA-256 fingerprint in hex");
+    expect(peer_trust_problem({ any_peer: true })).toBeNull();
   });
 
   test("hands a listening server's connections on as sockets", async () => {
