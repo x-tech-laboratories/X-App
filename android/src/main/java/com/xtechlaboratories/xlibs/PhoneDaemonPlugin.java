@@ -230,7 +230,9 @@ public class PhoneDaemonPlugin extends Plugin {
     // The daemon's port and token, waiting up to wait_ms for it to listen; fails with how it last ended if it does not.
     @PluginMethod
     public void get_daemon(PluginCall call) {
-        long wait_ms = call.getLong("wait_ms", 0L);
+        // Any number: getLong gives its default for a value JSON read as an Integer.
+        Object asked = call.getData().opt("wait_ms");
+        long wait_ms = asked instanceof Number ? ((Number) asked).longValue() : 0L;
         Context context = getContext();
         work.execute(() -> {
             long until = System.currentTimeMillis() + wait_ms;
