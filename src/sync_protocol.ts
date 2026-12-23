@@ -18,6 +18,16 @@ export interface SyncChange {
   site: string;
 }
 
+// A row one device no longer shows another, which that one removes without passing the removal on.
+export interface WithdrawnRow {
+  table: string;
+  key: string;
+}
+
+export function is_withdrawn_list(value: unknown): value is WithdrawnRow[] {
+  return Array.isArray(value) && value.every((row) => typeof row === "object" && row !== null && typeof (row as WithdrawnRow).table === "string" && typeof (row as WithdrawnRow).key === "string");
+}
+
 export function is_change_list(value: unknown): value is SyncChange[] {
   return Array.isArray(value) && value.every((change) => typeof change === "object" && change !== null && "table" in change && "key" in change);
 }
@@ -229,6 +239,10 @@ export interface PeerExchangeRequest {
   schema?: Record<string, number>;
   // Devices waiting to be linked, passed on through the group; absent from a device older than linking.
   links?: LinkEntry[];
+  // Rows the caller sent before and no longer lets the other see; absent from a device older than withdrawing.
+  withdrawn?: WithdrawnRow[];
+  // The rows the other's last answer withdrew that the caller has dealt with, so it stops sending them.
+  withdrawn_taken?: WithdrawnRow[];
 }
 
 export interface PeerExchangeResponse {
@@ -240,6 +254,8 @@ export interface PeerExchangeResponse {
   peers: PeerRecord[];
   schema?: Record<string, number>;
   links?: LinkEntry[];
+  // Rows the answering device sent before and no longer lets the caller see.
+  withdrawn?: WithdrawnRow[];
 }
 
 export interface PeerSnapshot {

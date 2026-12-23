@@ -14,6 +14,8 @@ import { parse_duration } from "./durations.ts";
 import { hash_bytes, is_file_name, type FileReference, type SyncFilesOptions } from "./sync_files.ts";
 import {
   is_change_list,
+  is_withdrawn_list,
+  type WithdrawnRow,
   peer_device_header,
   peer_key_header,
   sync_peer_path,
@@ -162,6 +164,8 @@ interface Link {
   reached: { address: string; rank: number | null } | null;
   // How many changes go in one exchange with the device, smaller while it runs out of time; the full page unless set.
   page?: number;
+  // The rows the device's last answer withdrew, dealt with here, which the next exchange tells it of.
+  withdrawn_taken?: WithdrawnRow[];
 }
 
 const call_timeout_ms = 30_000;
@@ -494,7 +498,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const page = link.page ?? changes_per_call;
       const filter = sending_filter(peer.device);
       engine.catch_up_scope_moves(opened, peer.device, filter !== null);
+      engine.plan_withdrawals(opened, peer.device, filter);
+      const withdrawn = filter ? engine.pending_withdrawals(opened, peer.device) : [];
       const outgoing = engine.collect_changes_page(opened, engine.read_peer(opened, peer.device).sent_seq, known.site, page, filter);
+      engine.note_sent(opened, peer.device, outgoing.changes, filter);
+      const taken = link.withdrawn_taken ?? [];
       const request: PeerExchangeRequest = {
         site: state.site,
         generation: state.generation,
@@ -507,6 +515,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
         peers: group(),
         schema: schema_of(opened),
         links: board_entries(),
+        ...(withdrawn.length > 0 ? { withdrawn } : {}),
+        ...(taken.length > 0 ? { withdrawn_taken: taken } : {}),
       };
       let result: PeerExchangeResponse;
       try {
@@ -522,7 +532,15 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const problem = schema_problem(request.schema!, result.schema, peer.name, options.require_peer_schema === true);
       if (problem) throw new PeerRefused(problem);
 
+      engine.withdrawals_delivered(opened, peer.device, withdrawn);
+      link.withdrawn_taken = [];
       applied += engine.apply_changes(opened, result.changes, writing_check(peer.device), arrival_vet(peer.device));
+      // Rows the device no longer shows this one go here without a trace, judged against what this device sent it by now.
+      if (is_withdrawn_list(result.withdrawn) && result.withdrawn.length > 0) {
+        const sent_up_to = Math.max(outgoing.up_to_seq, engine.read_peer(opened, peer.device).sent_seq);
+        applied += engine.apply_withdrawals(opened, result.withdrawn, { sender: peer.device, site: result.site, sent_up_to, check: writing_check(peer.device) }).removed;
+        link.withdrawn_taken = result.withdrawn;
+      }
       // A device whose counter started again, as after its own restore, gets every change once more.
       restarted = known.generation !== "" && known.generation !== result.generation;
       engine.write_peer(opened, peer.device, {
@@ -1487,21 +1505,31 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const applied = engine.apply_changes(opened, args.changes, writing_check(from.device), arrival_vet(from.device));
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
+      if (is_withdrawn_list(args.withdrawn_taken)) engine.withdrawals_delivered(opened, from.device, args.withdrawn_taken);
       const filter = sending_filter(from.device);
       engine.catch_up_scope_moves(opened, from.device, filter !== null);
+      const sent_before = engine.read_peer(opened, from.device).sent_seq;
       const { generation, since } = engine.answer_cursor(opened, from.device, args.cursor);
+      // Rows the caller no longer shows this device go without a trace, judged against what this device sent it before.
+      let withdrew = 0;
+      if (is_withdrawn_list(args.withdrawn) && args.withdrawn.length > 0) {
+        withdrew = engine.apply_withdrawals(opened, args.withdrawn, { sender: from.device, site: args.site, sent_up_to: Math.max(since, sent_before), check: writing_check(from.device) }).removed;
+      }
+      engine.plan_withdrawals(opened, from.device, filter);
+      const withdrawn = filter ? engine.pending_withdrawals(opened, from.device) : [];
       const page = typeof args.page === "number" && args.page >= 1 ? Math.min(changes_per_call, Math.floor(args.page)) : changes_per_call;
       const outgoing = engine.collect_changes_page(opened, since, args.site, page, filter);
+      engine.note_sent(opened, from.device, outgoing.changes, filter);
       engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: since });
       merge_roster(args.peers);
       merge_links(args.links);
-      if (applied > 0) {
+      if (applied > 0 || withdrew > 0) {
         options.on_remote_change?.();
         void run_requests();
       }
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
       void refresh_follows().catch(() => {});
-      return { result: { site: state.site, generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries() } };
+      return { result: { site: state.site, generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries(), ...(withdrawn.length > 0 ? { withdrawn } : {}) } };
     },
 
     snapshot: async (_args: PeerCalls["snapshot"]["args"], from) => {
