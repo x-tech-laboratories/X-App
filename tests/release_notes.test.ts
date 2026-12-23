@@ -37,6 +37,14 @@ describe("notes from commits", () => {
     });
   });
 
+  it("joins a footer's wrapped lines, up to a blank line or the next footer", () => {
+    const body = "Intro.\n\nBREAKING CHANGE: an app's ci.yml needs pull-requests: read on its ci job,\nor the tree check reports it.\n\nDeprecated: old_one, use\nnew_one\nDeprecated: two, use three\nAssisted-by: Claude Code";
+    expect(notes_of([{ subject: "feat(ci)!: queue title", body }])).toMatchObject({
+      breaking: ["**ci:** queue title: an app's ci.yml needs pull-requests: read on its ci job, or the tree check reports it."],
+      deprecated: ["old_one, use new_one", "two, use three"],
+    });
+  });
+
   it("writes Markdown that reads back the same, and says when nothing changed", () => {
     const notes = notes_of(commits);
     expect(format_notes(notes)).toContain("## Breaking\n\n- **fold:** chevrons in place of triangles (#405)\n");
