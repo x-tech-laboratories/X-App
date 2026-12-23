@@ -25,6 +25,7 @@ import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_serv
 import type { App } from "../define.ts";
 import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { DaemonStatus, PageApi } from "../protocol.ts";
+import type { PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
 import { add_folder_plugins } from "./folder_plugins.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { apply_density, read_density } from "./density.tsx";
@@ -374,6 +375,13 @@ async function host_api(app: App, pages: AppPages): Promise<PageApi> {
   return web_api(app);
 }
 
+async function start_phone_daemon(app: App, root: HTMLElement): Promise<PhoneDaemonCheck> {
+  const [{ prepare_phone_daemon }, { App: CapacitorApp }] = await Promise.all([import("./phone_runtime_screen.tsx"), import("@capacitor/app")]);
+  const check = await prepare_phone_daemon({ name: app.name, root, foreground: CapacitorApp });
+  if (!check.answered) console.error(`${app.name}'s daemon did not answer: ${check.error}`);
+  return check;
+}
+
 // A phone reaches the app's outside sites with Android's own HTTP, whether it keeps its own copy or works elsewhere.
 async function phone_outside(app: App): Promise<Pick<PageApi, "outside_fetch">> {
   if (!app.outside) return {};
@@ -385,7 +393,10 @@ async function phone_outside(app: App): Promise<Pick<PageApi, "outside_fetch">> 
 export async function render_app(pages: AppPages & { app: App }, root: HTMLElement = document.getElementById("app")!): Promise<void> {
   // The rows' height this device keeps, set before anything draws.
   apply_density(read_density(pages.app.id));
+  // An app whose daemon runs on the phone needs the Node runtime before anything else, then starts the daemon.
+  const phone_daemon = is_android() && pages.app.phone === "daemon" ? await start_phone_daemon(pages.app, root) : undefined;
   const api = await host_api(pages.app, pages);
+  if (phone_daemon) api.phone_daemon = phone_daemon;
   // A browser takes the look its server pins before anything draws, the sign-in page included.
   if (api.host === "web") {
     // A device signing in from the browser sends the user here with its code, which waits through the sign-in.

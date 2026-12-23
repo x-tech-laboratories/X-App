@@ -1,0 +1,12 @@
+{
+  "name": "x-app-daemon-test",
+  "private": true,
+  "description": "The Android app the android-daemon workflow builds from X-App with the phone daemon turned on; X-App itself is installed from its packed tarball.",
+  "type": "module",
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.2.0"
+  }
+}

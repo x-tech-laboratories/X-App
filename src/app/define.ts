@@ -302,8 +302,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // data, such as for an app whose one server holds everything; it keeps its own copy in a daemon unless set.
   desktop?: "daemon" | "portal";
   // "portal" makes the phone a window onto a daemon or server chosen under Connections, keeping no data of its own,
-  // such as for an app whose work needs a computer; a phone keeps its own synced copy unless set.
-  phone?: "device" | "portal";
+  // such as for an app whose work needs a computer; "daemon" also runs its daemon on the phone (phone_daemon); a phone keeps its own synced copy unless set.
+  phone?: "device" | "portal" | "daemon";
   // The preferences the owner keeps on the server, such as their dashboards, each key with its check, as
   // server/account_prefs reads them; none unless set.
   account_prefs?: AccountPrefsOptions;

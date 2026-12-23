@@ -2,15 +2,17 @@
 // The `x-app-android [app folder]` command: an app's Android project, made and kept up to date from X-App, so no app
 // keeps Capacitor's generated project by hand. It adds the project from Capacitor's template when the app has none,
 // applies X-App's release settings (the version CI gives each build, and signing when the release key is present),
-// lets the main activity open the app's links (such as a computer's code for a phone),
-// draws the launcher icons from `resources/icon.svg`, and syncs the built page and plugins into it. Run it after the
+// lets the main activity open the app's links (such as a computer's code for a phone), adds the app's own daemon on the
+// phone for an app that turns XLibsPhoneDaemon on in capacitor.config.json (phone_daemon), draws the launcher icons from `resources/icon.svg`, and syncs the built page and plugins into it. Run it after the
 // Android page is built, since Capacitor copies that page in.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { write_app_icons } from "./app_icons.ts";
 
@@ -99,6 +101,106 @@ export function apply_link_scheme(app_folder: string): boolean {
   return true;
 }
 
+// ── The daemon on the phone ──────────────────────────────────────────────────
+
+// What capacitor.config.json says under plugins.XLibsPhoneDaemon: whether the app runs its daemon on the phone, and the oldest X-Tech Node runtime it works with (its release's versionCode), X-App's own unless set.
+export interface PhoneDaemonConfig {
+  enabled?: boolean;
+  minRuntimeVersion?: number;
+}
+
+export function phone_daemon_config(app_folder: string): PhoneDaemonConfig | null {
+  const config = JSON.parse(readFileSync(join(app_folder, "capacitor.config.json"), "utf8")) as { plugins?: { XLibsPhoneDaemon?: PhoneDaemonConfig } };
+  const daemon = config.plugins?.XLibsPhoneDaemon;
+  return daemon?.enabled ? daemon : null;
+}
+
+export const runtime_package = "com.xtechlaboratories.noderuntime";
+
+// What the daemon needs from Android: a foreground service started again at boot, its notification, a short wake lock while Node starts, installing the runtime package, and seeing it.
+export const phone_daemon_permissions = [
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+  "android.permission.CHANGE_NETWORK_STATE",
+  "android.permission.POST_NOTIFICATIONS",
+  "android.permission.RECEIVE_BOOT_COMPLETED",
+  "android.permission.WAKE_LOCK",
+  "android.permission.REQUEST_INSTALL_PACKAGES",
+];
+
+const min_runtime_meta = "com.xtechlaboratories.xlibs.NODE_RUNTIME_MIN_VERSION";
+
+function phone_daemon_components(manifest: string): string {
+  const boot = manifest.includes("com.xtechlaboratories.xlibs.PhoneServiceBoot") ? "" : `        <receiver android:name="com.xtechlaboratories.xlibs.PhoneServiceBoot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+`;
+  return `        <!-- The app's daemon on the phone: Node from the X-Tech Node runtime, in a process of its own (X-App). -->
+        <service android:name="com.xtechlaboratories.xlibs.DaemonService" android:exported="false" android:process=":daemon" android:foregroundServiceType="connectedDevice" />
+${boot}`;
+}
+
+// Adds the daemon's permissions, the runtime package to the packages the app sees, its service and boot receiver, and the oldest runtime the app works with, each once; says whether it changed the manifest.
+export function apply_phone_daemon_manifest(app_folder: string, config: PhoneDaemonConfig): boolean {
+  const manifest_file = join(app_folder, "android", "app", "src", "main", "AndroidManifest.xml");
+  let manifest = readFileSync(manifest_file, "utf8");
+  const before = manifest;
+  const missing = phone_daemon_permissions.filter((name) => !manifest.includes(`android:name="${name}"`));
+  const queries = manifest.includes(`<package android:name="${runtime_package}"`) ? "" : `    <queries>\n        <package android:name="${runtime_package}" />\n    </queries>\n`;
+  if (missing.length > 0 || queries) {
+    const lines = missing.map((name) => `    <uses-permission android:name="${name}" />\n`).join("");
+    const block = `    <!-- The app's daemon on the phone (X-App). -->\n${lines}${queries}`;
+    manifest = manifest.replace(/^[ \t]*<application\b/m, (found) => `${block}${found}`);
+  }
+  if (!manifest.includes("com.xtechlaboratories.xlibs.DaemonService")) {
+    const components = phone_daemon_components(manifest);
+    manifest = manifest.replace(/^[ \t]*<\/application>/m, (found) => `${components}${found}`);
+  }
+  const meta = config.minRuntimeVersion ? `        <meta-data android:name="${min_runtime_meta}" android:value="${config.minRuntimeVersion}" />\n` : "";
+  const kept = new RegExp(`^[ \\t]*<meta-data android:name="${min_runtime_meta.replaceAll(".", "\\.")}"[^>]*/>\\n`, "m");
+  manifest = kept.test(manifest) ? manifest.replace(kept, meta) : meta ? manifest.replace(/^[ \t]*<\/application>/m, (found) => `${meta}${found}`) : manifest;
+  if (manifest === before) return false;
+  writeFileSync(manifest_file, manifest);
+  return true;
+}
+
+// Tells X-App's Android plugin to build the glue that starts Node, which needs the NDK, only for this app.
+export function apply_phone_daemon_gradle(app_folder: string): boolean {
+  const file = join(app_folder, "android", "gradle.properties");
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  if (/^xAppPhoneDaemon=true$/m.test(text)) return false;
+  writeFileSync(file, `${text.trimEnd()}\n\n# X-App builds the glue that starts the app's daemon on the phone.\nxAppPhoneDaemon=true\n`.trimStart());
+  return true;
+}
+
+// The daemon entry X-App ships: the built phone_daemon_entry beside this file.
+export const default_daemon_entry = join(dirname(fileURLToPath(import.meta.url)), "phone_daemon_entry.js");
+
+// Copies the daemon entry into the app's assets as x-app-daemon/main.mjs, with a version file the service compares to decide when to copy it out again; says whether either changed.
+export function apply_phone_daemon_entry(app_folder: string, entry_file = default_daemon_entry): boolean {
+  const folder = join(app_folder, "android", "app", "src", "main", "assets", "x-app-daemon");
+  const entry = readFileSync(entry_file);
+  const version = `${createHash("sha256").update(entry).digest("hex").slice(0, 16)}\n`;
+  const version_file = join(folder, "version");
+  if (existsSync(version_file) && readFileSync(version_file, "utf8") === version) return false;
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "main.mjs"), entry);
+  writeFileSync(version_file, version);
+  return true;
+}
+
+export function apply_phone_daemon(app_folder: string, entry_file = default_daemon_entry): boolean {
+  const config = phone_daemon_config(app_folder);
+  if (!config) return false;
+  const manifest = apply_phone_daemon_manifest(app_folder, config);
+  const gradle = apply_phone_daemon_gradle(app_folder);
+  const entry = apply_phone_daemon_entry(app_folder, entry_file);
+  return manifest || gradle || entry;
+}
+
 // ── Command ──────────────────────────────────────────────────────────────────
 
 // Runs one Capacitor command in the app's folder, failing loudly; tests swap it for a recorder.
@@ -110,7 +212,7 @@ const run_capacitor: RunCapacitor = (app_folder, args) => {
 };
 
 // Brings the app's Android project up to date and returns what it did, one line each.
-export function prepare_android(app_folder: string, run: RunCapacitor = run_capacitor): string[] {
+export function prepare_android(app_folder: string, run: RunCapacitor = run_capacitor, daemon_entry = default_daemon_entry): string[] {
   if (!existsSync(join(app_folder, "capacitor.config.json"))) throw new Error(`no Android app: ${join(app_folder, "capacitor.config.json")} is missing`);
   const done: string[] = [];
   if (!existsSync(join(app_folder, "android"))) {
@@ -120,6 +222,7 @@ export function prepare_android(app_folder: string, run: RunCapacitor = run_capa
   if (apply_release_settings(app_folder)) done.push("Applied X-App's release settings");
   if (apply_network_security(app_folder)) done.push("Allowed plain http only to the phone itself");
   if (apply_link_scheme(app_folder)) done.push("Let the app open its links");
+  if (apply_phone_daemon(app_folder, daemon_entry)) done.push("Added the app's daemon on the phone");
   done.push(`Drew ${write_app_icons(app_folder).length} icons`);
   run(app_folder, ["sync", "android"]);
   done.push("Synced the page and plugins into the Android project");

@@ -1,0 +1,121 @@
+name: Android daemon
+
+# Builds a small Android app from X-App with the phone daemon turned on (tests/android-daemon), then on an emulator
+# checks the runtime screen without the X-Tech Node runtime, and with its released APK that the daemon starts in its
+# own process and answers the page on 127.0.0.1 with its token (tests/android-daemon/run.sh).
+on:
+  pull_request:
+    paths:
+      - android/**
+      - src/phone_daemon*.ts
+      - src/app_android.ts
+      - src/app/web/phone_runtime_screen.tsx
+      - tests/android-daemon/**
+      - .github/workflows/android-daemon.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  RUNTIME_URL: https://github.com/x-tech-laboratories/node-android/releases/latest/download/x-tech-node-runtime.apk
+
+jobs:
+  build:
+    name: Build the test app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and pack X-App
+        run: |
+          npm ci
+          npm run build
+          # The agent package too, since a pull request's merge with main may need a version not yet published.
+          npm pack --workspaces --include-workspace-root --pack-destination "$RUNNER_TEMP"
+          ls -l "$RUNNER_TEMP"/*.tgz
+      - name: Build the test page
+        run: npx vite build -c tests/android-daemon/vite.config.ts
+      - name: Make the Android project with x-app-android
+        working-directory: tests/android-daemon/app
+        run: |
+          npm install --no-audit --no-fund --legacy-peer-deps "$RUNNER_TEMP"/x-tech-laboratories-x-app-*.tgz
+          npx x-app-android
+          # The NDK this runner has, for X-App's Node glue.
+          ndk=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -n1)
+          echo "NDK $ndk"
+          echo "xAppNdkVersion=$ndk" >> android/gradle.properties
+          cat android/gradle.properties
+          cat android/app/src/main/AndroidManifest.xml
+      - name: Build the APK
+        working-directory: tests/android-daemon/app/android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Check the APK
+        run: |
+          apk=tests/android-daemon/app/android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | grep -E 'libxappnode\.so|x-app-daemon/(main\.mjs|version)'
+          if unzip -l "$apk" | grep -E 'libnode\.so|libc\+\+_shared\.so'; then
+            echo "::error::the app carries Node itself; it must load it from the runtime package"
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$apk" dist/app.apk
+          curl -sSfL -o dist/runtime.apk "$RUNTIME_URL"
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-daemon-apks
+          path: dist
+          retention-days: 7
+          if-no-files-found: error
+
+  emulator:
+    name: Emulator API ${{ matrix.api }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64 Google APIs images, which run arm64 code through Google's translation.
+        api: [34]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-daemon-apks
+          path: dist
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the checks
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 8000M
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: tests/android-daemon/run.sh dist/app.apk dist/runtime.apk results/api-${{ matrix.api }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-daemon-results-api-${{ matrix.api }}
+          path: results
+          if-no-files-found: warn
