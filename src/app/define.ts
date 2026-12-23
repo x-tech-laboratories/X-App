@@ -5,7 +5,8 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { page_only_calls, type ApiSpec, type PageOnlyCalls } from "../api_spec.ts";
+import { page_only_calls, type ApiSpec, type MethodSpec, type PageOnlyCalls } from "../api_spec.ts";
+import { call_grants } from "./call_grants.ts";
 import { backup_naming, default_backup_schedule, type BackupMethods, type Backups, type BackupNaming } from "../backups.ts";
 import type { BackupSchedule } from "../backup_protocol.ts";
 import { as_caller, type Caller } from "../caller.ts";
@@ -34,7 +35,7 @@ import type { OutsideSites } from "./outside_fetch.ts";
 import { hide_secrets, keep_secrets, type PluginKind, type PluginManifest, type PluginRecords } from "../plugins.ts";
 import { added_plugin_files, added_plugins_key, plugin_installs_table, plugin_installs_table_name, plugins_key } from "./plugin_installs_table.ts";
 import { permission_scopes_of, permissions_feature, type PermissionMethods } from "./permissions_feature.ts";
-import type { PermissionScopes } from "../permissions.ts";
+import type { Grant, PermissionScopes } from "../permissions.ts";
 import { command_migrations, command_owner, command_tables, type CommandContext, type CommandSpec } from "../command_requests.ts";
 import type { HostServices } from "./services.ts";
 import { page_build_stamp, unknown_stamp, type About, type BuildStamp } from "./about.ts";
@@ -256,7 +257,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   mcp_listing?: McpListingMode;
   // The start of the server's access tokens, such as "cx" for cx_…; "xt" when not given.
   token_prefix?: string;
-  // Narrower tokens the owner may make, by id, each reading plus its calls, such as { add: { label: "Add", calls: ["add_item"] } }.
+  // Deprecated, use a token's grants: narrower tokens by id, each reading plus its calls, still read and mapped onto grants.
   token_scopes?: Readonly<Record<string, TokenScope>>;
   // Parts of each permission domain granted apart, such as { commands: { power: { sensitive: true, wait: "10m" } } }.
   permission_scopes?: PermissionScopes;
@@ -492,7 +493,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
 
   const file_schema = { description: "The file: its text, or { name, text } or { name, base64 } as export_catalogue answers; the name tells a lone CSV's table." };
   const transfer_api: ApiSpec<TransferMethods> = {
-    list_transfer_formats: { description: `Each of ${options.name}'s catalogues with its tables and the formats it is exported in and imported from, by id, such as json and csv.`, params: [] },
+    list_transfer_formats: { description: `Each of ${options.name}'s catalogues with its tables and the formats it is exported in and imported from, by id, such as json and csv.`, params: [], grant: "data:view" },
     export_catalogue: {
       description: "One catalogue as a file in the format given: its name, media type, and its text or, for a zip, its bytes as base64. JSON is one file holding every table as rows by column name; CSV is one file per table, zipped when there are several.",
       params: [{ name: "catalogue", schema: { type: "string", description: "The catalogue's id from list_transfer_formats." } }, { name: "format", schema: { type: "string", description: "The format's id, such as json." } }],
@@ -510,6 +511,8 @@ export function define_app<const Features extends readonly Feature[]>(options: A
         { name: "keep", schema: { description: "\"mine\", \"theirs\", or an object of them by \"<table>/<key>\"." }, optional: true },
       ],
       destructive: true,
+      // Importing is Manage, as restoring and wiping are.
+      grant: "data:manage",
     },
   };
   const transfer_feature: Feature = { id: transfer_owner, migrations: [], tables: [], methods: { ...transfer_methods } as unknown as Record<string, StoreMethod>, api: transfer_api as ApiSpec<Record<string, StoreMethod>> };
@@ -785,6 +788,22 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   })));
   const app_is_read_only = (method: string): boolean => route_reads.get(method) ?? is_read_only(method);
 
+  // What a token needs to make each call, the host tables' and MCP's own tools included, as server/token_access checks it.
+  const grants_of_call = call_grants({
+    app: options.name,
+    features,
+    others: Object.assign({}, tools?.api, ...Object.values(host_tables).map((table) => table.api)) as Record<string, MethodSpec>,
+    every_table_feature: transfer_owner,
+    scopes: permission_scopes,
+    is_read_only: app_is_read_only,
+  });
+
+  // Deprecated: a token scope's grants, read and every call it names at what that call needs, as an old token kept to it is adopted.
+  function token_scope_grants(id: string): Grant[] | null {
+    const scope = options.token_scopes?.[id];
+    return scope ? scope.calls.flatMap((call) => grants_of_call(call)) : null;
+  }
+
   // The table one of the host tables' calls belongs to, or null for any other call.
   function table_of_call(method: string, kind: HostKind): string | null {
     return tables_on(kind, true).find((name) => Object.hasOwn(host_tables[name]!.api, method)) ?? null;
@@ -832,6 +851,8 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     host_tables,
     tables_on,
     table_of_call,
+    grants_of_call,
+    token_scope_grants,
     host_table_path: host_table_route,
   };
 }

@@ -108,69 +108,73 @@ test("the account page shows the owner's password, second factor, sessions and t
   expect(screen.queryByRole("button", { name: "Add user" })).toBeNull();
 });
 
-// The account page's server: the owner, no sessions, and the tokens and scopes given.
+// The account page's server: the owner, no sessions, and the tokens and scopes given; a token's access answers what was set.
 function account_server(tokens: unknown[], scopes: unknown[] | null, bodies: Record<string, unknown>[]): typeof fetch {
   return server({
     "/api/me": () => json(me),
     "/api/account/sessions": () => json([]),
     "/api/account/tokens": (body) => (body.name ? json({ token: "xt_new", id: 9 }, 201) : json(tokens)),
+    "/api/account/tokens/4/access": (body) => json({ template: body.template ?? null, grants: [] }),
     ...(scopes === null ? {} : { "/api/account/token_scopes": () => json(scopes) }),
   }, bodies);
 }
 
+const view_only = { template: "view_only", grants: [{ grant: "data:view", domain: "data", level: "view" }, { grant: "commands:view", domain: "commands", level: "view" }, { grant: "devices:view", domain: "devices", level: "view" }] };
 const scoped_token = { id: 3, name: "adder", read_only: true, scope: "add_items", created_epoch: 0, last_used_epoch: null };
-const reading_token = { id: 4, name: "reader", read_only: true, scope: null, created_epoch: 0, last_used_epoch: null };
-const device_token = { id: 5, name: "laptop", kind: "device", read_only: false, scope: null, created_epoch: 0, last_used_epoch: null };
+const reading_token = { id: 4, name: "reader", read_only: true, scope: null, created_epoch: 0, last_used_epoch: null, access: view_only };
+const device_token = { id: 5, name: "laptop", kind: "device", read_only: false, scope: null, created_epoch: 0, last_used_epoch: null, access: { template: "full_access", grants: [] } };
 
-test("the token form offers the app's scopes, and the list names each token's", async () => {
-  const bodies: Record<string, unknown>[] = [];
+test("the list says what each token may do, and an older server's tokens keep their chips", async () => {
   const scopes = [{ id: "add_items", label: "Add items", hint: "Reads, and adds items.", calls: ["add_item"] }];
-  render(<><AccountView client={create_accounts_client({ fetch: account_server([scoped_token, reading_token, device_token], scopes, bodies) })} /><Dialogs /></>);
+  render(<><AccountView client={create_accounts_client({ fetch: account_server([scoped_token, reading_token, device_token], scopes, []) })} /><Dialogs /></>);
 
   await waitFor(() => expect(screen.getByText("Add items")).toBeTruthy());
-  expect(screen.getByText("read only")).toBeTruthy();
+  expect(screen.getByText("View only")).toBeTruthy();
+  expect(screen.getByText("Full access")).toBeTruthy();
   expect(screen.getByText("device")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "phone shortcut" } });
-  await screen.findByRole("combobox", { name: "May" });
-  expect(screen.getByText("Read, and change nothing.")).toBeTruthy();
-  fireEvent.change(screen.getByRole("combobox", { name: "May" }), { target: { value: "add_items" } });
-  expect(screen.getByText("Reads, and adds items.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Create" }));
-
-  await waitFor(() => expect(bodies.find((body) => body.name === "phone shortcut")).toEqual({ name: "phone shortcut", read_only: true, scope: "add_items" }));
-  expect(await screen.findByText("xt_new")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "I have saved it" }));
+  expect(screen.queryByText("read only")).toBeNull();
 });
 
-test("the token form makes a full token when Everything is picked", async () => {
-  const bodies: Record<string, unknown>[] = [];
-  const scopes = [{ id: "tidy", label: "Tidy", hint: "", calls: ["delete_item"] }];
-  render(<><AccountView client={create_accounts_client({ fetch: account_server([], scopes, bodies) })} /><Dialogs /></>);
-
-  await waitFor(() => expect(screen.getByRole("button", { name: "Create token" })).toBeTruthy());
-  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop" } });
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "May" })).toBeTruthy());
-  fireEvent.change(screen.getByRole("combobox", { name: "May" }), { target: { value: "tidy" } });
-  expect(screen.getByText("Read, and delete_item.")).toBeTruthy();
-  fireEvent.change(screen.getByRole("combobox", { name: "May" }), { target: { value: ":full" } });
-  expect(screen.getByText("Everything you can do, except manage your account.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Create" }));
-
-  await waitFor(() => expect(bodies.find((body) => body.name === "laptop")).toEqual({ name: "laptop", read_only: false }));
-});
-
-test("the token form keeps its Read only box on a server with no scopes", async () => {
+test("a new token is View only unless another choice is made", async () => {
   const bodies: Record<string, unknown>[] = [];
   render(<><AccountView client={create_accounts_client({ fetch: account_server([], null, bodies) })} /><Dialogs /></>);
 
   await waitFor(() => expect(screen.getByRole("button", { name: "Create token" })).toBeTruthy());
   fireEvent.click(screen.getByRole("button", { name: "Create token" }));
-  expect(screen.queryByRole("combobox", { name: "May" })).toBeNull();
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "script" } });
-  fireEvent.click(screen.getByLabelText("Read only"));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "reporting" } });
+  await waitFor(() => expect((screen.getByRole("radio", { name: /View only/ }) as HTMLInputElement).checked).toBe(true));
+  expect(screen.queryByRole("radio", { name: /No access/ })).toBeNull();
+  expect(screen.queryByText("Follow this device")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(bodies.find((body) => body.name === "reporting")).toEqual({ name: "reporting", template: "view_only", read_only: true }));
+  expect(await screen.findByText("xt_new")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "I have saved it" }));
+});
+
+test("the form makes the token with the choice, a template or Custom's grants", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  render(<><AccountView client={create_accounts_client({ fetch: account_server([], null, bodies) })} /><Dialogs /></>);
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Create token" })).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop" } });
+  fireEvent.click(await screen.findByRole("radio", { name: /Full access/ }));
+  await waitFor(() => expect((screen.getByRole("radio", { name: /Full access/ }) as HTMLInputElement).checked).toBe(true));
+  fireEvent.click(screen.getByRole("radio", { name: /Custom/ }));
+  fireEvent.change(await screen.findByRole("combobox", { name: "Devices for laptop" }), { target: { value: "none" } });
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "Devices for laptop" }) as HTMLSelectElement).value).toBe("none"));
   fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
-  await waitFor(() => expect(bodies.find((body) => body.name === "script")).toEqual({ name: "script", read_only: false }));
+  await waitFor(() => expect(bodies.find((body) => body.name === "laptop")).toEqual({ name: "laptop", grants: ["data:manage", "commands:manage", "secrets:manage"], read_only: true }));
+});
+
+test("a token's Access dialog changes what it may do at once", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  render(<><AccountView client={create_accounts_client({ fetch: account_server([reading_token], null, bodies) })} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Access" }));
+  await waitFor(() => expect((screen.getByRole("radio", { name: /View only/ }) as HTMLInputElement).checked).toBe(true));
+  fireEvent.click(screen.getByRole("radio", { name: /Standard/ }));
+  await waitFor(() => expect(bodies).toContainEqual({ template: "standard" }));
+  expect(screen.queryByText("What this device may do on it")).toBeNull();
 });

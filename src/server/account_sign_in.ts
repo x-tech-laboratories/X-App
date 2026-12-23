@@ -21,6 +21,8 @@ import { AccountError, type AccountStore, type TokenKind, type TokenScopeInfo } 
 import { AttemptLimit, default_address_tries_allowed, default_address_try_window_seconds, too_many_tries_text } from "./attempt_limit.ts";
 import type { DeclaredToken } from "./declared_tokens.ts";
 import type { MediaLinks } from "./media_links.ts";
+import { default_token_template, type TokenAccess, type TokenAccessChange } from "./token_access.ts";
+import { is_permission_template, type Grant } from "../permissions.ts";
 import type { OidcClient } from "./oidc.ts";
 import { is_under, path_of, route_of } from "./request_path.ts";
 import { register_sign_in_guard } from "./sign_in.ts";
@@ -44,6 +46,15 @@ export interface Viewer {
   token_kind?: TokenKind;
   // Whether the app requires a second factor the owner has not set up, so they may only read and set one up.
   second_factor_missing?: boolean;
+  // A token's name in the daemon's list, and the grants it holds there now, as server/token_access gives them.
+  holder?: string;
+  grants?: Grant[];
+}
+
+// What a request asks of a token: the grants it needs, and the words naming what was asked, such as "add_note".
+export interface TokenNeed {
+  needs: Grant[];
+  asked: string;
 }
 
 declare module "fastify" {
@@ -108,6 +119,16 @@ export interface AccountSignInOptions {
   // Links to media paths that carry their own sign-in, made at POST <api>/media_link for anyone signed in and let in
   // read-only on a GET of their path (server/media_links); none unless set.
   media_links?: MediaLinks | null;
+  // Each token's grants, checked against what every request needs; without it a token keeps the read-only and scope rules.
+  token_access?: TokenAccess | null;
+  // What a request needs of a token, from the path as the router reads it and the matched route; null when nothing.
+  token_needs?: (request: FastifyRequest, path: string, route: string | null) => TokenNeed | null;
+}
+
+// What a request needs of a token when the app says nothing: reading needs Data at View and anything else Data at Use.
+export function default_token_need(request: FastifyRequest, path: string): TokenNeed {
+  const reads = request.method === "GET" || request.method === "HEAD";
+  return { needs: [{ domain: "data", level: reads ? "view" : "use" }], asked: `${request.method} ${path}` };
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -141,6 +162,7 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     accounts, cookie_name, oidc = null, password_sign_in = true, proxy = null, needed = () => "any" as const, call_of = () => null, is_read_only = () => false,
     session_seconds = null, remembered_seconds = null, tries_allowed = 5, try_window = "5 minutes", second_factor_required = false, page_only = null, prefs = null,
     address_tries_allowed = default_address_tries_allowed, address_try_window_seconds = default_address_try_window_seconds,
+    token_access = null, token_needs = default_token_need,
   } = options;
   const address_tries = new AttemptLimit({ tries_allowed: address_tries_allowed, window_seconds: address_try_window_seconds });
   const prefix = options.api_prefix ?? "/api";
@@ -200,10 +222,18 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       const token = accounts.check_token(bearer);
       if (token !== null) {
         const scope = accounts.token_scope(token.scope);
-        return { via: "token", read_only: token.read_only, credential_id: token.id, token_kind: token.kind, ...(scope === null ? {} : { scope }) };
+        const viewer: Viewer = { via: "token", read_only: token.read_only, credential_id: token.id, token_kind: token.kind, ...(scope === null ? {} : { scope }) };
+        if (token_access === null) return viewer;
+        const grants = token_access.grants_of(token);
+        return { ...viewer, read_only: !token_access.writes(grants), holder: token.holder, grants };
       }
       const declared = accounts.check_declared_token(bearer);
-      if (declared !== null && declared.signs_in) return { via: "token", read_only: declared.read_only, credential_id: null, declared, token_kind: "program" };
+      if (declared !== null && declared.signs_in) {
+        const viewer: Viewer = { via: "token", read_only: declared.read_only, credential_id: null, declared, token_kind: "program" };
+        if (token_access === null) return viewer;
+        const grants = token_access.declared_grants(declared);
+        return { ...viewer, read_only: !token_access.writes(grants), holder: `config:${declared.name}`, grants };
+      }
     }
     const media = media_viewer(request);
     if (media !== null) return media;
@@ -251,6 +281,14 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
     }
     if (viewer.second_factor_missing && request.method !== "GET" && !setup_paths.has(path)) {
       return reply.code(403).send({ error: "Set up a second factor on your account page before making changes." });
+    }
+    // A token with grants is checked against what the request needs; a media link keeps to reading its one path.
+    if (token_access !== null && viewer.holder !== undefined) {
+      if (path === routes.logout || path === routes.me) return;
+      const need = token_needs(request, path, route_of(request));
+      const refused = need === null ? null : token_access.refusal(viewer.holder, viewer.grants ?? [], need.needs, need.asked);
+      if (refused !== null) return reply.code(403).send({ error: refused });
+      return;
     }
     if (viewer.read_only && request.method !== "GET" && path !== routes.logout && !read_only_paths.has(path)) {
       const call = call_of(request.method, path);
@@ -327,7 +365,10 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       const viewer = request.viewer!;
       if (viewer.declared) throw new AccountError("A token from the config cannot be revoked here; remove it from the config.", 403);
       if (viewer.via === "session") accounts.close_session(viewer.credential_id!);
-      if (viewer.via === "token" && viewer.credential_id !== null) accounts.delete_token(viewer.credential_id);
+      if (viewer.via === "token" && viewer.credential_id !== null) {
+        const holder = accounts.delete_token(viewer.credential_id);
+        token_access?.forget(holder);
+      }
       reply.clearCookie(cookie_name, { path: "/" });
       return reply.code(204).send();
     });
@@ -481,17 +522,36 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
       return reply.code(204).send();
     });
 
-    scope.get(`${routes.account}/tokens`, async () => accounts.tokens());
+    // Each token with what it may do, when the daemon keeps grants.
+    scope.get(`${routes.account}/tokens`, async () => accounts.tokens().map((token) => (token_access === null ? token : { ...token, access: token_access.view(token) })));
 
     scope.get(`${routes.account}/token_scopes`, async () => accounts.token_scopes);
 
-    scope.post<{ Body: { name?: unknown; read_only?: unknown; scope?: unknown; days?: unknown } }>(`${routes.account}/tokens`, async (request, reply) => {
-      const body = request.body;
-      return reply.code(201).send(accounts.create_token({ name: body?.name, read_only: body?.read_only, scope: body?.scope, days: body?.days }));
+    // A template or grants choose what the token may do, View only unless chosen; the old read_only and scope still say.
+    scope.post<{ Body: { name?: unknown; read_only?: unknown; scope?: unknown; days?: unknown; template?: unknown; grants?: unknown } }>(`${routes.account}/tokens`, async (request, reply) => {
+      const body = request.body ?? {};
+      const change = token_access === null ? null : access_change(body, token_access);
+      const old_form = body.read_only !== undefined || body.scope !== undefined;
+      const chosen: TokenAccessChange | null = change ?? (old_form || token_access === null ? null : { template: default_token_template });
+      const full = chosen !== null && "template" in chosen && chosen.template === "full_access";
+      const made = accounts.create_token({ name: body.name, read_only: chosen === null ? body.read_only : !full, scope: chosen === null ? body.scope : undefined, days: body.days });
+      if (token_access !== null && chosen !== null) token_access.change({ holder: made.holder, read_only: !full, scope: null }, chosen);
+      return reply.code(201).send(made);
+    });
+
+    // Changes what one token may do: { template }, { grant: "data:use" } or { remove: "data" }.
+    scope.put<{ Params: { id: string }; Body: { template?: unknown; grant?: unknown; remove?: unknown; grants?: unknown } }>(`${routes.account}/tokens/:id/access`, async (request) => {
+      if (token_access === null) throw new AccountError("This server keeps no grants for tokens.", 404);
+      const token = accounts.token(Number(request.params.id));
+      if (token === null) throw new AccountError("No such token.", 404);
+      const change = access_change(request.body ?? {}, token_access);
+      if (change === null) throw new AccountError("Send a template, a grant, a grant to remove, or grants.");
+      return token_access.change(token, change);
     });
 
     scope.delete<{ Params: { id: string } }>(`${routes.account}/tokens/:id`, async (request, reply) => {
-      accounts.delete_token(Number(request.params.id));
+      const holder = accounts.delete_token(Number(request.params.id));
+      token_access?.forget(holder);
       return reply.code(204).send();
     });
 
@@ -500,6 +560,26 @@ export async function register_accounts(app: FastifyInstance, options: AccountSi
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+// The change a body asks for to what a token may do, or null when it asks none; a wrong one is refused in words.
+function access_change(body: { template?: unknown; grant?: unknown; remove?: unknown; grants?: unknown }, access: TokenAccess): TokenAccessChange | null {
+  try {
+    if (body.template !== undefined) {
+      if (!is_permission_template(body.template)) throw new Error(`${JSON.stringify(body.template)} is not a template; use view_only, execute_only, standard or full_access.`);
+      return { template: body.template };
+    }
+    if (body.grants !== undefined) return { grants: (Array.isArray(body.grants) ? body.grants : [body.grants]).map((text) => access.read(text)) };
+    if (body.grant !== undefined) return { grant: access.read(body.grant) };
+    if (body.remove !== undefined) {
+      const text = String(body.remove).trim();
+      const { domain, scope } = access.read(text.includes(":") ? text : `${text}:none`);
+      return { remove: scope === undefined ? { domain } : { domain, scope } };
+    }
+  } catch (error) {
+    throw new AccountError((error as Error).message);
+  }
+  return null;
+}
 
 // ── Device sign-in ───────────────────────────────────────────────────────────
 

@@ -127,6 +127,8 @@ export interface AccessSectionsProps {
   on_change?: (entry: DevicePermissions) => void;
   // A device's name by its id, for the followed devices that set an entry; the id is shown without it.
   name_of?: (device: string) => string | undefined;
+  // A token is revoked rather than given No access, follows nothing and is allowed nothing elsewhere; a device unless set.
+  holder_kind?: "device" | "token";
 }
 
 export interface AccessDialogProps extends AccessSectionsProps {
@@ -183,7 +185,8 @@ export function PingRow({ client, device, name }: { client: RequestClient; devic
 }
 
 // One device's access, a choice saved at once with Custom's levels in place; its own dialog and the link dialog show it.
-export function AccessSections({ name, device, options, data_name, on_change, name_of }: AccessSectionsProps) {
+export function AccessSections({ name, device, options, data_name, on_change, name_of, holder_kind = "device" }: AccessSectionsProps) {
+  const is_token = holder_kind === "token";
   const [entry, set_entry] = useState<DevicePermissions | null>(null);
   const [custom_open, set_custom_open] = useState(false);
   const [busy, set_busy] = useState(false);
@@ -236,7 +239,7 @@ export function AccessSections({ name, device, options, data_name, on_change, na
         </div>
       )}
       {!set_by && <div role="radiogroup" aria-label={may_do_here}>
-        {access_choices.map((each) => (
+        {access_choices.filter((each) => !is_token || each.id !== "no_access").map((each) => (
           <label key={each.id} className="setting-row" style={{ gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", cursor: "pointer" }}>
             <input type="radio" name={group} value={each.id} checked={picked === each.id} disabled={fixed} onChange={() => pick(each.id)} style={{ marginBlockStart: "0.2em" }} />
             <span className="setting-text">
@@ -262,13 +265,13 @@ export function AccessSections({ name, device, options, data_name, on_change, na
           ))}
         </div>
       )}
-      {entry && (
+      {entry && !is_token && (
         <SettingRow label={follow_text.label} hint={follow_text.sentence}>
           <Switch label={follow_text.label} checked={entry.followed} disabled={busy} on_change={(on) => save(() => (on ? options.client.follow_device(device) : options.client.unfollow_device(device)))} />
         </SettingRow>
       )}
-      <h3 className="settings-heading" style={{ marginBlockStart: "var(--space-5)" }}>{may_do_there}</h3>
-      <p className="setting-hint">{entry ? allows_text(entry) : ""}</p>
+      {!is_token && <h3 className="settings-heading" style={{ marginBlockStart: "var(--space-5)" }}>{may_do_there}</h3>}
+      {!is_token && <p className="setting-hint">{entry ? allows_text(entry) : ""}</p>}
     </>
   );
 }

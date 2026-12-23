@@ -35,6 +35,8 @@ export interface McpRouteOptions {
   // client's model reads a call's schema only once it looks for it, rather than every schema in every conversation;
   // "all" lists every call as its own tool.
   listing?: McpListingMode;
+  // Why the request's token may not run a tool, such as the grants it lacks; the read-only and scope rules unless set.
+  refusal?: (method: string, request: FastifyRequest) => string | null;
 }
 
 export type McpListingMode = "search" | "all";
@@ -93,7 +95,7 @@ function offered_calls(options: McpRouteOptions): OfferedCall[] {
         read_only,
         run: async (named) => {
           const request = current_request.getStore()!;
-          const refusal = read_only ? null : refusal_for(request, method);
+          const refusal = options.refusal ? options.refusal(method, request) : read_only ? null : refusal_for(request, method);
           if (refusal !== null) throw new Error(refusal);
           const args = positional_args(spec, named);
           if (page_only.is_page_only_call(method, args)) throw new Error(page_only.refusal);

@@ -4,6 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { ApiError, create_api, type ApiOptions, type CallOptions } from "./api.ts";
+import type { PermissionTemplate, WrittenGrant } from "../permissions.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -56,7 +57,18 @@ export interface AccountToken {
   last_used_epoch: number | null;
   // When it stops working, or null for never.
   expires_epoch?: number | null;
+  // What it may do on the daemon it was made on; an older server leaves it out.
+  access?: AccountTokenAccess;
 }
+
+// A token's template, or null for Custom, and each of its grants, as docs/permissions.md writes them.
+export interface AccountTokenAccess {
+  template: PermissionTemplate | null;
+  grants: WrittenGrant[];
+}
+
+// What a new token may do, or a change to an existing one's: a template, every grant, one grant set, or one removed.
+export type AccountTokenAccessChange = { template: PermissionTemplate } | { grants: string[] } | { grant: string } | { remove: string };
 
 // A narrower kind of token the app offers: it reads, and may make the calls named.
 export interface AccountTokenScope {
@@ -140,6 +152,10 @@ export function create_accounts_client(options: AccountsClientOptions = {}) {
     // A scope, by id, keeps the token to reading and that scope's calls; days sets how long it lasts, or the server's longest when null.
     create_token: (name: string, read_only: boolean, scope: string | null = null, days: number | null = null) =>
       api<{ token: string; id: number; expires_epoch?: number | null }>(`${base}/account/tokens`, "POST", { name, read_only, ...(scope === null ? {} : { scope }), ...(days === null ? {} : { days }) }),
+    // A token that may do what the access says, View only unless given; read_only tells a server without grants the nearest.
+    make_token: (name: string, access: { template: PermissionTemplate } | { grants: string[] } | null = null, days: number | null = null) =>
+      api<{ token: string; id: number; expires_epoch?: number | null }>(`${base}/account/tokens`, "POST", { name, ...(access ?? {}), read_only: !(access && "template" in access && access.template === "full_access"), ...(days === null ? {} : { days }) }),
+    set_token_access: (id: number, change: AccountTokenAccessChange) => api<AccountTokenAccess>(`${base}/account/tokens/${segment(id)}/access`, "PUT", change),
     token_scopes: () => api<AccountTokenScope[]>(`${base}/account/token_scopes`),
     delete_own_token: (id: number) => api<void>(`${base}/account/tokens/${segment(id)}`, "DELETE"),
     // The owner's preferences, by a key the app allows; `keepalive` lets a last save outlive the page.

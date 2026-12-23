@@ -9,6 +9,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 
+import { parse_grant, type Grant } from "../permissions.ts";
+
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 export interface DeclaredToken {
@@ -21,6 +23,8 @@ export interface DeclaredToken {
   read_only: boolean;
   // The items it is limited to, or null for all of them, which the app's own routes check through `viewer.declared`.
   limited_to: string[] | null;
+  // What it may do, from the entry's grants such as ["data:view"]; null for an entry of the old form, judged by its scope.
+  grants?: Grant[] | null;
 }
 
 export interface ScopeSpec {
@@ -125,7 +129,10 @@ function read_entry(entry: unknown, names: Set<string>, digests: Set<string>, op
     return null;
   }
   const scope = String(fields.scope || "").trim();
-  const spec = Object.hasOwn(options.scopes, scope) ? options.scopes[scope]! : null;
+  const grants = grants_of(fields, name, options);
+  if (grants === undefined) return null;
+  // An entry with grants signs in by them; a scope it also names only says what its items are limited to.
+  const spec = Object.hasOwn(options.scopes, scope) ? options.scopes[scope]! : grants !== null && scope === "" ? { signs_in: true, read_only: false, limitable: false } : null;
   if (spec === null) {
     error(`token ${JSON.stringify(name)} has scope ${JSON.stringify(scope)}; expected one of ${Object.keys(options.scopes).join(", ")}`);
     return null;
@@ -138,7 +145,21 @@ function read_entry(entry: unknown, names: Set<string>, digests: Set<string>, op
   }
   names.add(name);
   digests.add(digest);
-  return { name, digest, scope, signs_in: spec.signs_in, read_only: spec.read_only, limited_to: limits_of(fields, name, spec, options) };
+  return { name, digest, scope, signs_in: grants !== null || spec.signs_in, read_only: grants === null ? spec.read_only : !grants.some((grant) => grant.domain === "data" && grant.level !== "view"), limited_to: limits_of(fields, name, spec, options), grants };
+}
+
+// The entry's grants, written as "data:view" or "commands.media:use"; null when it gives none, undefined when one is wrong.
+function grants_of(fields: Record<string, unknown>, name: string, options: DeclaredTokenOptions): Grant[] | null | undefined {
+  const error = options.error ?? (() => {});
+  if (fields.grants === undefined || fields.grants === null) return null;
+  const texts = Array.isArray(fields.grants) ? fields.grants : [fields.grants];
+  const grants = texts.map((text) => (typeof text === "string" ? parse_grant(text) : null));
+  const wrong = texts.filter((_, index) => grants[index] === null);
+  if (wrong.length > 0) {
+    error(`token ${JSON.stringify(name)} has ${wrong.map((text) => JSON.stringify(text)).join(", ")} among its grants; write each as domain:level or domain.scope:level, such as "data:view"; skipping it`);
+    return undefined;
+  }
+  return grants as Grant[];
 }
 
 // The digest from whichever of `token_hash`, `token_file` or `token` the entry sets.

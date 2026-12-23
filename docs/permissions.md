@@ -277,7 +277,7 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     other device's, from any peer, Full access included; a result for a request to this device is never taken from
     elsewhere.
   - Asking (`ask_device`) and reading the answer (`get_request`) are the page's alone: a token, over a server's
-    `/api/sync` or MCP, reaches neither until tokens take grants.
+    `/api/sync` or MCP, reaches neither, whatever its grants.
   - Asking writes the request and starts a sync toward the device asked at once, not on the timer; the device asked
     runs it when it arrives, and at start for any still waiting, then syncs the answer back at once.
   - The device asked checks, when it is about to act: that the asker is in its device list and the seal opens as its,
@@ -292,7 +292,26 @@ skip a check that does not run on it, and cannot raise what it holds, since that
 - **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device this device grants Secrets at Use.
 - **Devices.** A change to this device's list from outside counts only from the device it follows, or from a holder
   with Devices at Manage, who grants only what it holds here itself.
-- **Tokens.** The daemon a token was made on checks it at the API and over MCP, against the token's grants.
+- **Tokens.** A token is a holder in the list of the daemon it was made on, with the same grants and the same choices
+  (View only, Execute only, Standard, Full access, Custom). That daemon checks it on every API call and every MCP tool
+  with the one check above; a token's grants never sync and are not published. A refusal is 403 with a plain reason,
+  and the newest twenty are kept on the daemon with the token that was refused.
+  - What a call needs is derived, so no app marks every call: a call that only reads needs Data at View and any other
+    Data at Use, in every scope the tables of its feature are in, the ordinary part when it keeps none. The synced
+    settings are `settings`, sensitive. Exporting a catalogue needs View in every scope a catalogue's table is in, and
+    importing one Data at Manage. The device's own calls (sync, listening, the permission list) are Devices, View to
+    read and Manage to change. Listing backups is Data at View and making one Data at Use. Any other route needs Data
+    at View to GET and Data at Use otherwise.
+  - A call's spec may name its own grant instead (`grant: "data:manage"`); define_app refuses one naming a scope no
+    one declared. When secrets are built, a call on a Secrets table is Secrets the same way.
+  - A row's scope picked by a column is not known before the call runs, so a call is judged by its tables' own
+    scopes; an app whose writing call could move a row into a sensitive scope names the grant on that call.
+  - The calls only the owner at the page may make stay refused to every token, Full access included.
+  - A new token is View only unless the owner chooses otherwise; a device's sign-in token has Full access.
+  - A token made before grants is adopted once with what it could do: a full one Full access, a read-only one View in
+    every part of Data, the sensitive scopes included, and Devices at View, and one kept to a `token_scopes` scope also
+    what its calls need. A token in the configuration takes `grants` in the written form; an entry of the old form is
+    read the same way by its scope.
 
 The page leaves out what its device may not do on another, but that is for tidiness: the check is the one above.
 
@@ -361,6 +380,7 @@ to its own daemon are not checked: the page and its daemon are one device.
 ## What this replaces
 
 - `token_scopes`, and the full and read-only kinds of token: a token gets grants in the same four domains.
+  `token_scopes` is deprecated and still read, a token kept to one adopted with the grants its calls need.
 - The agent package's own connection and login (`packages/agent`: hub, client, keys): a host is a device that follows
   its admin device and is listed there as Execute only. The code that does the work on a host stays, as handlers for
   commands.
@@ -380,6 +400,7 @@ Each step is its own X-App release, and nothing is removed until the apps have m
 5. The `stream` call over the peer connection, opened by a command.
 6. Secrets: kept out of sync and sent sealed.
 7. A daemon that runs without a page and takes the device it follows from its configuration.
-8. Tokens take the same grants; `token_scopes` is deprecated.
+8. Tokens take the same grants, checked at the API and over MCP; tokens made before are adopted with what they could
+   do; `token_scopes` is deprecated. Built.
 9. The apps move: X-Control, X-Nix, X-Backups, X-Monitor. Then the agent package's connection and X-Control's KDE
    Connect code are removed.

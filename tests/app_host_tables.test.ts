@@ -126,7 +126,7 @@ describe("host tables on the server", () => {
     expect((await post("/api/status/get_status", reader)).json()).toBe("fine");
     const refused = await post("/api/files/add_file", reader, ["notes.txt"]);
     expect(refused.statusCode).toBe(403);
-    expect(refused.body).toContain("only read");
+    expect(refused.body).toContain("needs data:use");
   });
 
   it("refuse a token and MCP the calls only the owner at the page may make", async () => {
