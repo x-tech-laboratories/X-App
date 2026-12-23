@@ -41,18 +41,18 @@ describe("the written form", () => {
 
 describe("templates", () => {
   it("are the sets of grants the spec lists", () => {
-    expect(template_grants("trusted").map(format_grant)).toEqual(["data:manage", "commands:manage", "secrets:manage", "devices:manage"]);
-    expect(template_grants("portable").map(format_grant)).toEqual(["data:use", "commands:use", "devices:view"]);
-    expect(template_grants("managed").map(format_grant)).toEqual(["data.own:use", "secrets.own:use"]);
-    expect(template_grants("read_only").map(format_grant)).toEqual(["data:view", "commands:view", "devices:view"]);
-    expect(Object.values(permission_templates).map((template) => template.label)).toEqual(["Trusted", "Portable", "Managed", "Read-only"]);
+    expect(template_grants("full_access").map(format_grant)).toEqual(["data:manage", "commands:manage", "secrets:manage", "devices:manage"]);
+    expect(template_grants("standard").map(format_grant)).toEqual(["data:use", "commands:use", "devices:view"]);
+    expect(template_grants("execute_only").map(format_grant)).toEqual(["data.own:use", "secrets.own:use"]);
+    expect(template_grants("view_only").map(format_grant)).toEqual(["data:view", "commands:view", "devices:view"]);
+    expect(Object.keys(permission_templates)).toEqual(["view_only", "execute_only", "standard", "full_access"]);
   });
 
   it("names the template a set of grants matches, in any order, or none", () => {
-    expect(template_of([...template_grants("portable")].reverse())).toBe("portable");
-    expect(template_of([...template_grants("portable"), { domain: "secrets", level: "none" }])).toBe("portable");
-    expect(template_of([...template_grants("portable"), read_grant("commands.power:use")])).toBeNull();
-    expect(template_of(template_grants("portable").map((grant) => ({ ...grant, confirm: true })))).toBeNull();
+    expect(template_of([...template_grants("standard")].reverse())).toBe("standard");
+    expect(template_of([...template_grants("standard"), { domain: "secrets", level: "none" }])).toBe("standard");
+    expect(template_of([...template_grants("standard"), read_grant("commands.power:use")])).toBeNull();
+    expect(template_of(template_grants("standard").map((grant) => ({ ...grant, confirm: true })))).toBeNull();
     expect(template_of([])).toBeNull();
   });
 });
@@ -73,22 +73,22 @@ describe("the check", () => {
   });
 
   it("reaches ordinary scopes without naming them, and a sensitive one only by naming it or by Manage", () => {
-    const portable = entries("phone", ...permission_templates.portable.grants);
-    expect(allows(portable, { holder: "phone", domain: "commands", scope: "media", level: "use", at: now }, scopes)).toBe(true);
-    expect(allows(portable, { holder: "phone", domain: "commands", scope: "power", level: "use", at: now }, scopes)).toBe(false);
-    expect(allows(portable, { holder: "phone", domain: "data", scope: "settings", level: "view", at: now }, scopes)).toBe(false);
-    expect(allows(portable, { holder: "phone", domain: "data", scope: "own", level: "use", at: now }, scopes)).toBe(true);
+    const standard = entries("phone", ...permission_templates.standard.grants);
+    expect(allows(standard, { holder: "phone", domain: "commands", scope: "media", level: "use", at: now }, scopes)).toBe(true);
+    expect(allows(standard, { holder: "phone", domain: "commands", scope: "power", level: "use", at: now }, scopes)).toBe(false);
+    expect(allows(standard, { holder: "phone", domain: "data", scope: "settings", level: "view", at: now }, scopes)).toBe(false);
+    expect(allows(standard, { holder: "phone", domain: "data", scope: "own", level: "use", at: now }, scopes)).toBe(true);
     expect(allows(entries("phone", "commands.power:use"), { holder: "phone", domain: "commands", scope: "power", level: "use", at: now }, scopes)).toBe(true);
     expect(allows(entries("laptop", "commands:manage"), { holder: "laptop", domain: "commands", scope: "power", level: "use", at: now }, scopes)).toBe(true);
   });
 
   it("has a grant naming a scope reach that scope only", () => {
-    const managed = entries("server", ...permission_templates.managed.grants);
-    expect(allows(managed, { holder: "server", domain: "data", scope: "own", level: "use", at: now }, scopes)).toBe(true);
-    expect(allows(managed, { holder: "server", domain: "data", level: "view", at: now }, scopes)).toBe(false);
-    expect(allows(managed, { holder: "server", domain: "data", scope: "settings", level: "view", at: now }, scopes)).toBe(false);
-    expect(allows(managed, { holder: "server", domain: "secrets", scope: "own", level: "use", at: now }, scopes)).toBe(true);
-    expect(allows(managed, { holder: "server", domain: "secrets", level: "view", at: now }, scopes)).toBe(false);
+    const execute_only = entries("server", ...permission_templates.execute_only.grants);
+    expect(allows(execute_only, { holder: "server", domain: "data", scope: "own", level: "use", at: now }, scopes)).toBe(true);
+    expect(allows(execute_only, { holder: "server", domain: "data", level: "view", at: now }, scopes)).toBe(false);
+    expect(allows(execute_only, { holder: "server", domain: "data", scope: "settings", level: "view", at: now }, scopes)).toBe(false);
+    expect(allows(execute_only, { holder: "server", domain: "secrets", scope: "own", level: "use", at: now }, scopes)).toBe(true);
+    expect(allows(execute_only, { holder: "server", domain: "secrets", level: "view", at: now }, scopes)).toBe(false);
   });
 
   it("counts a scope no one declared as sensitive", () => {

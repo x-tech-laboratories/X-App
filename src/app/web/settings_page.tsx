@@ -17,6 +17,8 @@ import { PageHeading, SettingRow, SettingsPage, type SettingsCategory, type Sett
 import type { ShellSidePane, SidebarWidth } from "../../web/react/shell.tsx";
 import { Loaded } from "../../web/react/states.tsx";
 import { PeerListeningSettings, SyncSettings } from "../../web/react/sync_settings.tsx";
+import type { DevicePermissionsClient, DevicePermissionsOptions } from "../../web/react/device_permissions.tsx";
+import { base_permission_scopes, type PermissionScopes } from "../../permissions.ts";
 import type { LocalNotificationsLike } from "../../phone_notices.ts";
 import { save_text } from "../../web/files.ts";
 import { attempt, attempt_value, toast } from "../../web/react/toasts.tsx";
@@ -91,7 +93,7 @@ export interface AppChrome {
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.
 export interface AppPages {
-  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme" | "features" | "history_days">>;
+  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme" | "features" | "history_days" | "permission_scopes">>;
   pages: readonly AppPage[];
   // The app's plugins: given, a Plugins page joins the sidebar after the app's own pages, drawn by X-App from the host.
   // oxlint-disable-next-line no-explicit-any -- each app types its host by its own plugin API.
@@ -251,6 +253,16 @@ function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean })
   );
 }
 
+// What this device allows each other device, through the page's own calls, made once per set of calls so the rows keep it.
+const permission_options = new WeakMap<object, DevicePermissionsOptions>();
+
+function permissions_of(scopes: PermissionScopes | undefined): DevicePermissionsOptions {
+  const client = calls() as unknown as DevicePermissionsClient;
+  let options = permission_options.get(client);
+  if (!options) permission_options.set(client, (options = { client, scopes: scopes ?? base_permission_scopes }));
+  return options;
+}
+
 // A desktop window on a server's daemon, or a phone that keeps no data, works on the host's data, as a browser does.
 function storage_category(pages: AppPages, is_admin: boolean, catalogues: readonly CatalogueFormats[], props: PageSettingsProps, taken: ReadonlySet<string>): SettingsCategory[] {
   const { app } = pages;
@@ -262,7 +274,7 @@ function storage_category(pages: AppPages, is_admin: boolean, catalogues: readon
   if (notice_switches) sections.push({ id: "notices", heading: "Notifications", hint: `What this phone tells you of from the ${name} it works on.`, content: <NoticeSwitches app={app} switches={notice_switches} /> });
   if (local_mcp) sections.push({ id: "mcp", heading: "MCP server", hint: `Let AI assistants such as Claude Code reach this computer's ${data_name} without the server.`, content: <LocalMcpSettings device={local_mcp} name={name} /> });
   if (device && (!on_server || is_admin)) {
-    sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} link_scheme={app.link_scheme ?? app.id} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
+    sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} link_scheme={app.link_scheme ?? app.id} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} permissions={permissions_of(app.permission_scopes)} /> });
   }
   // Beside Sync, as the days kept reach every device; an app that still draws its own History section keeps it.
   if (keeps_history(app) && !taken.has("history") && (!on_server || is_admin)) {
