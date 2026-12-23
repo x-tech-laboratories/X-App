@@ -225,8 +225,7 @@ export function AccessSections({ name, device, options, data_name, on_change, na
   }
 
   const picked: AccessChoice = custom_open ? "custom" : choice_of(entry ?? undefined);
-  // An entry a followed device introduced says which; it is changed here like any other.
-  // A daemon on an earlier release names them set_by.
+  // Which followed devices introduced the entry, named set_by by a daemon on an earlier release.
   const introducers = entry ? (entry.introduced_by ?? entry.set_by ?? []) : [];
   const introduced_by = introducers.length > 0 ? introduced_by_text(introducers.map((id) => name_of?.(id) ?? id)) : null;
   const fixed = !entry || busy;
