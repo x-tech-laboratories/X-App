@@ -32,6 +32,8 @@ import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { OutsideSites } from "./outside_fetch.ts";
 import { hide_secrets, keep_secrets, type PluginKind, type PluginManifest, type PluginRecords } from "../plugins.ts";
 import { added_plugin_files, added_plugins_key, plugin_installs_table, plugin_installs_table_name, plugins_key } from "./plugin_installs_table.ts";
+import { permission_scopes_of, permissions_feature, type PermissionMethods } from "./permissions_feature.ts";
+import type { PermissionScopes } from "../permissions.ts";
 import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
 
 // ── Features ─────────────────────────────────────────────────────────────────
@@ -163,7 +165,7 @@ type Bound<Methods> = {
 type StoreMethodsOf<Features extends readonly Feature[]> = UnionToIntersection<Features[number]["methods"]>;
 
 // Every call the page can make, as it makes them, without the database.
-export type AppMethods<Features extends readonly Feature[]> = Bound<SettingsMethods & TransferMethods & StoreMethodsOf<Features>>;
+export type AppMethods<Features extends readonly Feature[]> = Bound<SettingsMethods & TransferMethods & PermissionMethods & StoreMethodsOf<Features>>;
 
 // ── Definition ───────────────────────────────────────────────────────────────
 
@@ -211,6 +213,10 @@ export interface AppOptions<Features extends readonly Feature[]> {
   token_prefix?: string;
   // Narrower tokens the owner may make, by id, each reading plus its calls, such as { add: { label: "Add", calls: ["add_item"] } }.
   token_scopes?: Readonly<Record<string, TokenScope>>;
+  // The parts of each permission domain granted apart from the rest, by id, such as
+  // { commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } } }; X-App adds
+  // data.own and data.settings (sensitive) itself. See docs/permissions.md.
+  permission_scopes?: PermissionScopes;
   // How many days of changes the history keeps until the user chooses; 365 unless set.
   history_days?: number;
   // The desktop app's own switches beside the base's, kept on the computer, such as which notifications it shows.
@@ -463,7 +469,11 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   };
   const transfer_feature: Feature = { id: transfer_owner, migrations: [], tables: [], methods: { ...transfer_methods } as unknown as Record<string, StoreMethod>, api: transfer_api as ApiSpec<Record<string, StoreMethod>> };
 
-  const features: readonly Feature[] = [settings_feature, transfer_feature, ...(options.features as readonly Feature[])];
+  // Each device's own list of what it allows the others, and the published row the others read it from.
+  const permission_scopes = permission_scopes_of(options.name, options.permission_scopes);
+  const permission_feature = permissions_feature(permission_scopes);
+
+  const features: readonly Feature[] = [settings_feature, transfer_feature, permission_feature, ...(options.features as readonly Feature[])];
   const histories = features.flatMap((feature) => feature.histories ?? []);
 
   // ── Sync ─────────────────────────────────────────────────────────────
@@ -712,6 +722,8 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   return {
     ...options,
     features,
+    // The app's permission scopes with X-App's own.
+    permission_scopes,
     catalogues,
     plugin_kinds,
     // The host adds the plugins in its plugins folder, their server side, as added ones.
