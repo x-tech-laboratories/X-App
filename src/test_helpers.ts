@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { request } from "node:https";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { createServer, isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -54,9 +54,24 @@ export function self_signed_certificate(): { certificate_file: string; key_file:
 
 // ── Daemons' own certificates ────────────────────────────────────────────────
 
+// Whether a URL's host is this machine: localhost, a name under .localhost, 127.0.0.0/8 or ::1.
+export function is_loopback_url(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  } catch {
+    return false;
+  }
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (isIP(host) === 4) return host.startsWith("127.");
+  return host === "::1";
+}
+
 // A fetch for a daemon on this machine that serves its web UI with a certificate it made itself, as a browser does once
 // the user trusted it; only for tests, as it checks no certificate at all.
 export function fetch_own_daemon(url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Response> {
+  // It checks no certificate, so it reaches this machine alone, and never sends anything elsewhere unchecked.
+  if (!is_loopback_url(url)) return Promise.reject(new Error(`fetch_own_daemon reaches only a daemon on this machine, not ${url}`));
   return new Promise((resolve, reject) => {
     // oxlint-disable-next-line x-app/no-insecure-tls -- tests only, a daemon's own certificate
     const sent = request(url, { method: init.method ?? "GET", headers: init.headers ?? {}, rejectUnauthorized: false }, (reply) => {

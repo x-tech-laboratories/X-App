@@ -195,7 +195,8 @@ Tests find what a person sees, by role and text; the lint warns at a query by cl
 `test_helpers` holds what a test needs to reach a server or a repository on this machine: `free_port()` on the
 loopback address, `temp_folder(name)`, `make_checkout(name)` for a git checkout on `main` with one commit,
 `self_signed_certificate()` for localhost and 127.0.0.1, and `fetch_own_daemon(url, init)`, which reaches a daemon that
-serves its web UI with a certificate it made itself. The checkout needs git and the certificate needs openssl on the
+serves its web UI with a certificate it made itself. It checks no certificate, so it refuses, before connecting, any
+host but this machine (localhost, a name under `.localhost`, 127.0.0.0/8 or ::1). The checkout needs git and the certificate needs openssl on the
 `PATH`. Tests reach no host but this one, and the lint warns at one that does (`x-app/no-network-in-tests`).
 
 ## Modules
