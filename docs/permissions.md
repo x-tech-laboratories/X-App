@@ -210,7 +210,7 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - A row's removal goes to a peer allowed the row's table, since the removed row's own scope can no longer be read.
   - A peer with no access still gets the exchange itself (the device list, link requests, the data layout), wait, and
     the linking calls; its list of changes is empty.
-  - Not yet: files, which still go to every peer.
+  - Files follow their rows: see Files below.
 - **Data, coming in.** A device refuses a change from a peer whose grants here do not cover that row at Use. The check
   is made at every hop, so a row refused by one device is not passed on by it.
   - The row is judged as this device holds it, in its current scope here, and as it would be after the change, so a
@@ -242,6 +242,17 @@ skip a check that does not run on it, and cannot raise what it holds, since that
 - **Data, passed on.** A device passes a row of a sensitive scope on only to a device that the row's origin device
   also lists for that scope; it reads that from the origin's published list (below). Rows of ordinary scopes travel
   as far as each hop's own grants allow. This needs a row to name the device it came from.
+- **Files.** A file is named by the hash of its bytes and kept beside the rows that name it. An app ties each file to
+  the rows that refer to it (`referenced` gives `{ name, table, key }`); a file named without a row counts as the
+  ordinary part of Data.
+  - A file goes to a peer while at least one row that refers to it may (the rule for rows above, parents included):
+    only those are offered and pushed, a peer asking which files this device lacks hears only about those, and asking
+    for any other file gets the answer given for a file this device does not hold.
+  - A file is taken from a peer, pushed or fetched, only when the peer has Data at Use in the ordinary part here, so a
+    peer with no access or View only cannot fill this device's disk. Nothing can be overwritten, as a file's name is
+    its content.
+  - The zips of plugins added by the owner belong to the synced settings, the sensitive scope `settings`.
+  - A peer with Full access moves files exactly as before lists existed.
 - **Commands.** A request is signed by the device asking. The device asked checks, when it is about to act, that it
   grants the asker Commands for that scope, and that the request has not run out. A request from a holder without the
   grant is ignored and recorded.

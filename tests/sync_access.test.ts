@@ -9,7 +9,9 @@ import { create_history } from "../src/history.ts";
 import { forget_holder, read_published, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
 import type { SqlDatabase } from "../src/sql.ts";
 import type { ApplyCheck, MaySee } from "../src/sync_engine.ts";
+import { put_file, type SyncFileStore } from "../src/sync_files.ts";
 import { create_sync_peer, type SyncPeer } from "../src/sync_peer.ts";
+import { open_sealed, seal } from "../src/sync_seal.ts";
 import { peer_device_header, peer_key_header, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
 import { sample_app_options } from "./app/sample_app.ts";
 
@@ -33,14 +35,16 @@ const list_history = create_history<List>({
 // Lists whose kind "private" puts them in the sensitive scope messages, and cards that point at their list.
 const boards = define_feature({
   id: "boards",
-  migrations: ["CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT ''); CREATE TABLE cards (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, text TEXT NOT NULL)"],
-  tables: [{ name: "lists", key_columns: ["id"], row_scope: { column: "kind", scopes: { private: "messages" } } }, { name: "cards", key_columns: ["id"] }],
+  migrations: ["CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT ''); CREATE TABLE cards (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, text TEXT NOT NULL); CREATE TABLE pictures (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, file TEXT NOT NULL)"],
+  tables: [{ name: "lists", key_columns: ["id"], row_scope: { column: "kind", scopes: { private: "messages" } } }, { name: "cards", key_columns: ["id"] }, { name: "pictures", key_columns: ["id"] }],
   methods: {},
   api: {},
   histories: [list_history],
 });
 
-const app = define_app({ ...sample_app_options, features: [boards], permission_scopes: { data: { messages: { sensitive: true, label: "Messages" } } } });
+// Each picture's file goes where its row may go.
+const pictures = (database: SqlDatabase) => (database.prepare("SELECT id, file FROM pictures").all() as { id: string; file: string }[]).map((row) => ({ name: row.file, table: "pictures", key: row.id }));
+const app = define_app({ ...sample_app_options, features: [boards], permission_scopes: { data: { messages: { sensitive: true, label: "Messages" } } }, synced_files: { folder: "files", referenced: pictures } });
 
 // ── Devices ──────────────────────────────────────────────────────────────────
 
@@ -57,6 +61,11 @@ function memory_storage(): PeerStorage {
     write_server: (written) => void (server = written),
     back_up_before_replace: vi.fn(),
   };
+}
+
+function memory_files(): SyncFileStore {
+  const kept = new Map<string, Uint8Array>();
+  return { read: async (name) => kept.get(name), write: async (name, bytes) => void kept.set(name, bytes), has: async (name) => kept.has(name) };
 }
 
 // Delivers each call to the device answering at the address's origin.
@@ -80,6 +89,8 @@ interface Device {
   filters: (MaySee | null | undefined)[];
   // The check each batch this device took in was applied under; null for one taken whole.
   checks: (ApplyCheck | null | undefined)[];
+  files: SyncFileStore;
+  storage: PeerStorage;
 }
 
 function device(network: Network, name: string): Device {
@@ -94,9 +105,11 @@ function device(network: Network, name: string): Device {
     apply_changes: (...args: Parameters<typeof app.sync_engine.apply_changes>) => (checks.push(args[2]), app.sync_engine.apply_changes(...args)),
   };
   const address = `https://${name.toLowerCase()}.lan:3920/`;
-  const peer = create_sync_peer({ app: app.id, engine, database: () => database, storage: memory_storage(), device_name: name, addresses: () => [address], fetch: network.fetch, retry_after_failure_ms: 0 });
+  const files = memory_files();
+  const storage = memory_storage();
+  const peer = create_sync_peer({ app: app.id, engine, database: () => database, storage, device_name: name, addresses: () => [address], fetch: network.fetch, retry_after_failure_ms: 0, files: { store: files, referenced: app.synced_files!.referenced } });
   network.devices.set(new URL(address).origin, peer);
-  return { peer, database, filters, checks };
+  return { peer, database, filters, checks, files, storage };
 }
 
 // The receiving device lets the sender write everything here, as it would one it trusts.
@@ -452,5 +465,124 @@ describe("what a device takes from a peer", () => {
     await laptop.peer.sync_now();
 
     for (const each of [desktop, laptop]) expect(rows(each.database, "lists").find((row) => row.id === "l2")?.name).toBe("Diary, newer");
+  });
+});
+
+describe("the files a peer is sent and taken from", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+
+  // The desktop's files: a picture of the ordinary list, one of the private list, and an added plugin's zip, which a
+  // setting names.
+  async function fill_files(desktop: Device): Promise<{ ordinary: string; hidden: string; plugin: string }> {
+    const ordinary = await put_file(desktop.files, bytes("shopping picture"));
+    const hidden = await put_file(desktop.files, bytes("diary picture"));
+    const plugin = await put_file(desktop.files, bytes("plugin zip"));
+    desktop.database.exec(`INSERT INTO pictures VALUES ('p1', 'l1', '${ordinary}'), ('p2', 'l2', '${hidden}')`);
+    desktop.database.exec(`INSERT INTO settings (key, value) VALUES ('added_plugins', '${JSON.stringify({ tool: { file: plugin } })}')`);
+    return { ordinary, hidden, plugin };
+  }
+
+  // A call from one device to another as sync makes it, answered as sync would.
+  async function ask(from: Device, to: Device, call: string, args: unknown, body?: Uint8Array): Promise<{ result?: unknown; error?: string; bytes: Uint8Array }> {
+    const keys = from.storage.read_identity()!;
+    const their_key = to.storage.read_identity()!.public_key;
+    const sealed = seal({ to: to.peer.get_status().device, at: Date.now(), call, args }, body, their_key, keys.secret_key);
+    const reply = await to.peer.answer({ device: from.peer.get_status().device, body: sealed.body });
+    const opened = open_sealed(reply.body as Uint8Array, their_key, keys.secret_key)!;
+    return { ...(opened.json as { result?: unknown; error?: string }), bytes: opened.bytes };
+  }
+
+  it("sends a Standard peer the file of an ordinary row, not of a private row or a setting, and hides the others when asked", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    const { ordinary, hidden, plugin } = await fill_files(desktop);
+    await paired(desktop, phone);
+    await phone.peer.sync_now();
+    await desktop.peer.sync_now();
+
+    expect(await phone.files.has(ordinary)).toBe(true);
+    expect(await phone.files.has(hidden)).toBe(false);
+    expect(await phone.files.has(plugin)).toBe(false);
+
+    const missing = await desktop.files.read(hidden);
+    expect((await ask(phone, desktop, "file_get", { name: hidden })).result).toEqual({ found: false });
+    expect((await ask(phone, desktop, "file_get", { name: "0".repeat(64) })).result).toEqual({ found: false });
+    expect((await ask(phone, desktop, "file_get", { name: ordinary })).result).toEqual({ found: true });
+    expect(missing).toBeDefined();
+    // Asked which of its files the desktop lacks, the phone hears only of the ones it may have.
+    const lacking = await put_file(phone.files, bytes("lacking"));
+    desktop.database.exec(`INSERT INTO pictures VALUES ('p9', 'l2', '${lacking}')`);
+    expect((await ask(phone, desktop, "files_missing", { names: [lacking, ordinary] })).result).toEqual({ missing: [] });
+  });
+
+  it("brings the file once the peer's access is raised", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    const { hidden, plugin } = await fill_files(desktop);
+    await paired(desktop, phone);
+    trusts(phone, desktop);
+    set_holder_template(desktop.database, phone.peer.get_status().device, "full_access");
+    await phone.peer.sync_now();
+    await phone.peer.sync_now();
+
+    expect(await phone.files.has(hidden)).toBe(true);
+    expect(await phone.files.has(plugin)).toBe(true);
+  });
+
+  it("gives a peer it does not list no file and takes none from it", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    const { ordinary } = await fill_files(desktop);
+    await paired(desktop, phone);
+    forget_holder(desktop.database, phone.peer.get_status().device);
+    const from_phone = await put_file(phone.files, bytes("from the phone"));
+    phone.database.exec(`INSERT INTO pictures VALUES ('p5', 'l1', '${from_phone}')`);
+    await phone.peer.sync_now();
+    await desktop.peer.sync_now();
+
+    expect(await desktop.files.has(from_phone)).toBe(false);
+    expect((await ask(phone, desktop, "file_get", { name: ordinary })).result).toEqual({ found: false });
+    expect((await ask(phone, desktop, "files_missing", { names: [from_phone] })).result).toEqual({ missing: [] });
+    expect((await ask(phone, desktop, "file_put", { name: from_phone }, bytes("from the phone"))).error).toBe("this device takes no files from that one");
+    expect(await desktop.files.has(from_phone)).toBe(false);
+  });
+
+  it("takes no file from a View only peer", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    await paired(desktop, phone);
+    set_holder_template(desktop.database, phone.peer.get_status().device, "view_only");
+    const from_phone = await put_file(phone.files, bytes("from the phone"));
+    write(phone.database, `INSERT INTO pictures VALUES ('p5', 'l1', '${from_phone}')`);
+    await phone.peer.sync_now();
+    await desktop.peer.sync_now();
+    expect(await desktop.files.has(from_phone)).toBe(false);
+  });
+
+  it("moves every file both ways with a Full access peer, as before lists existed", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    const { ordinary, hidden, plugin } = await fill_files(desktop);
+    await paired(desktop, phone);
+    trusts(phone, desktop);
+    trusts(desktop, phone);
+    const from_phone = await put_file(phone.files, bytes("from the phone"));
+    await phone.peer.sync_now();
+    phone.database.exec(`INSERT INTO pictures VALUES ('p5', 'l2', '${from_phone}')`);
+    await phone.peer.sync_now();
+    await phone.peer.sync_now();
+
+    for (const name of [ordinary, hidden, plugin]) expect(await phone.files.has(name)).toBe(true);
+    expect(await desktop.files.has(from_phone)).toBe(true);
   });
 });

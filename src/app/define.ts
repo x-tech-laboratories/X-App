@@ -25,6 +25,7 @@ import { local_mcp_method_names, type LocalMcpMethods } from "../local_mcp_proto
 import { create_settings_store, read_setting, settings_of, write_setting, type SettingSpec, type SettingsMethods, type SettingsStore, type SettingsStoreOptions } from "../settings.ts";
 import { in_transaction, migrate, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { create_sync_engine, type SyncedTable } from "../sync_engine.ts";
+import type { FileReference } from "../sync_files.ts";
 import { backup_method_names } from "../backups.ts";
 import { is_sync_port, peer_listening_method_names, sync_device_method_names, sync_port_range, type PeerListeningMethods, type SyncDeviceMethods, type SyncStatus } from "../sync_protocol.ts";
 import { remote_access_method_names, type RemoteAccessMethods } from "../remote_access_protocol.ts";
@@ -238,7 +239,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // Files kept beside the database that travel with sync, such as covers: the folder they are kept in, and which of them
   // the data still names, so sync sends those and forgets the rest. The page shows one with file_src(name), and the
   // services keep them through context.files.
-  synced_files?: { folder: string; referenced: (database: SqlDatabase) => string[] };
+  synced_files?: { folder: string; referenced: (database: SqlDatabase) => (string | FileReference)[] };
   // The kinds of plugins the app takes, such as title catalogues and importers. Given, the app gets X-App's Plugins
   // page, the synced plugins and added_plugins settings, the plugin_installs host table, and synced files (a "files"
   // folder unless it has its own) carrying the added plugins' zips to every device.

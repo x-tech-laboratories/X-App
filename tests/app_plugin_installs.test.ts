@@ -48,7 +48,7 @@ describe("an app that takes plugins", () => {
     database.exec(settings_migration);
     write_setting(database, added_plugins_key, { a: { id: "a", name: "A", version: "1.0.0", file: "f".repeat(64) } });
     expect(app.synced_files?.folder).toBe("files");
-    expect(app.synced_files?.referenced(database)).toEqual(["f".repeat(64)]);
+    expect(app.synced_files?.referenced(database)).toEqual([{ name: "f".repeat(64), table: "settings", key: added_plugins_key }]);
   });
 
   it("hides the secrets of the plugins it ships in the plugins setting, and keeps them when written back hidden", () => {
