@@ -1,17 +1,17 @@
-// What this device allows each of your other devices, as the Sync section's device rows show it: a select of the
-// templates with a sentence on the one chosen, the Custom dialog with a level per domain and per kept-apart scope, the
-// line saying what the other device allows this one, and the select a link's accept step offers. On screen a grant is
-// never named: a device "allows" another to do things. See docs/permissions.md.
+// What this device allows each of your other devices: the word a device's row shows, and the device's Access dialog,
+// with a choice from Nothing to Trusted or Custom (whose levels per domain and per kept-apart scope open in place), and
+// what the other device allows this one. The words for the choices are kept in one table, access_choices. On screen a
+// grant is never named: a device "may" do things. See docs/permissions.md.
 
-import { Fragment, useState } from "react";
-import { permission_domains, permission_levels, permission_templates, type DevicePermissions, type PermissionDomain, type PermissionLevel, type PermissionScopes, type PermissionTemplate, type WrittenGrant } from "../../permissions.ts";
+import { Fragment, useEffect, useId, useState } from "react";
+import { permission_domains, permission_levels, type DevicePermissions, type PermissionDomain, type PermissionLevel, type PermissionScopes, type PermissionTemplate, type WrittenGrant } from "../../permissions.ts";
 import { describe_call_error } from "../errors.ts";
 import { Select } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { SettingRow } from "./layout.tsx";
 import { toast } from "./toasts.tsx";
 
-// The calls the rows make, as every app's page answers them.
+// The calls the dialog makes, as every app's page answers them.
 export interface DevicePermissionsClient {
   list_device_permissions: () => Promise<DevicePermissions[]>;
   set_device_template: (device: string, template: PermissionTemplate) => Promise<DevicePermissions>;
@@ -20,18 +20,26 @@ export interface DevicePermissionsClient {
   unlist_device: (device: string) => Promise<DevicePermissions>;
 }
 
-// The calls and the app's scopes, which the Custom dialog lists under their domains.
+// The calls and the app's scopes, which Custom lists under their domains.
 export interface DevicePermissionsOptions {
   client: DevicePermissionsClient;
   scopes: PermissionScopes;
 }
 
-// What the select shows: Nothing for a device not listed, a template, or Custom for any other set.
-export type AllowChoice = "nothing" | PermissionTemplate | "custom";
+// What a device may do here: Nothing for a device not listed, a template, or Custom for any other set.
+export type AccessChoice = "nothing" | PermissionTemplate | "custom";
 
-const template_order: PermissionTemplate[] = ["trusted", "portable", "managed", "read_only"];
-const choice_options: [AllowChoice, string][] = [["nothing", "Nothing"], ...template_order.map((template): [AllowChoice, string] => [template, permission_templates[template].label]), ["custom", "Custom"]];
-const template_options: [PermissionTemplate, string][] = template_order.map((template) => [template, permission_templates[template].label]);
+// Every choice with its name and its one sentence, from the least a device may do to the most, Custom last.
+export const access_choices: readonly { id: AccessChoice; label: string; sentence: (data_name: string) => string }[] = [
+  { id: "nothing", label: "Nothing", sentence: () => "Allowed nothing until you choose." },
+  { id: "read_only", label: "Read-only", sentence: (data_name) => `May see your ${data_name} and your devices, but change nothing.` },
+  { id: "portable", label: "Portable", sentence: (data_name) => `May change your ${data_name} and ask for everyday actions, but not settings or secrets.` },
+  { id: "managed", label: "Managed", sentence: (data_name) => `May only change its own ${data_name} and use its own secrets, as a server that does work.` },
+  { id: "trusted", label: "Trusted", sentence: () => "May do everything here, including change what your other devices may do." },
+  { id: "custom", label: "Custom", sentence: () => "May do what you choose below, part by part." },
+];
+
+const choice = (id: AccessChoice) => access_choices.find((each) => each.id === id)!;
 
 const domain_text: Record<PermissionDomain, { label: string; hint: (data_name: string) => string }> = {
   data: { label: "Data", hint: (data_name) => `The ${data_name} this device keeps.` },
@@ -42,48 +50,31 @@ const domain_text: Record<PermissionDomain, { label: string; hint: (data_name: s
 
 const level_options: [PermissionLevel, string][] = permission_levels.map((level) => [level, level === "none" ? "None" : level.charAt(0).toUpperCase() + level.slice(1)]);
 
-// The choice a device's entry shows in the select.
-export function choice_of(entry: Pick<DevicePermissions, "template" | "listed"> | undefined): AllowChoice {
+// The choice an entry stands for.
+export function choice_of(entry: Pick<DevicePermissions, "template" | "listed"> | undefined): AccessChoice {
   if (!entry?.listed) return "nothing";
   return entry.template ?? "custom";
 }
 
-// One sentence on what the choice lets the device do here.
-export function choice_description(choice: AllowChoice, data_name: string): string {
-  switch (choice) {
-    case "nothing": return "Allowed nothing until you choose.";
-    case "trusted": return "May do everything here, including change what your other devices may do.";
-    case "portable": return `May change your ${data_name} and ask for everyday actions, but not settings or secrets.`;
-    case "managed": return `May only change its own ${data_name} and use its own secrets, as a server that does work.`;
-    case "read_only": return `May see your ${data_name} and your devices, but change nothing.`;
-    case "custom": return "May do what you chose for it under Custom.";
-  }
+// The word a device's row shows for what it may do here.
+export function access_label(entry: Pick<DevicePermissions, "template" | "listed"> | undefined): string {
+  return choice(choice_of(entry)).label;
 }
 
-// The other half of the link: what that device allows this one, from the list it published.
+// One sentence on what a choice lets the device do here.
+export function choice_description(id: AccessChoice, data_name: string): string {
+  return choice(id).sentence(data_name);
+}
+
+// What that device allows this one, from the list it published.
 export function allows_text(entry: Pick<DevicePermissions, "allows_this_device"> | undefined): string {
   const theirs = entry?.allows_this_device;
-  if (!theirs) return "It allows this device: not known yet";
-  return `It allows this device: ${theirs.template ? permission_templates[theirs.template].label : "Custom"}`;
+  if (!theirs) return "Not known yet";
+  return choice(theirs.template ?? "custom").label;
 }
 
 function error_toast(error: unknown): void {
   toast(describe_call_error(error), { tone: "bad" });
-}
-
-// ── The select on a device's row ─────────────────────────────────────────────
-
-export interface AllowSelectProps {
-  name: string;
-  entry: DevicePermissions | undefined;
-  // Called with the template picked, or Nothing; Custom calls on_custom instead and changes nothing by itself.
-  on_template: (template: PermissionTemplate | "nothing") => void;
-  on_custom: () => void;
-}
-
-// What this device allows another; the row puts choice_description under it.
-export function AllowSelect({ name, entry, on_template, on_custom }: AllowSelectProps) {
-  return <Select bare label={`What ${name} may do here`} options={choice_options} value={choice_of(entry)} on_change={(picked) => (picked === "custom" ? on_custom() : on_template(picked))} />;
 }
 
 // ── Custom ───────────────────────────────────────────────────────────────────
@@ -101,29 +92,39 @@ export function scopes_shown(scopes: PermissionScopes, grants: readonly WrittenG
   return ids.map((id) => ({ id, label: declared[id]?.label ?? id.replaceAll("_", " ") }));
 }
 
-const done_text = "Done";
+// ── The Access dialog ────────────────────────────────────────────────────────
 
-export interface CustomDialogProps {
+const done_text = "Done";
+const may_do_here = "What it may do on this device";
+const may_do_there = "What this device may do on it";
+
+export interface AccessDialogProps {
   name: string;
-  entry: DevicePermissions;
+  device: string;
   options: DevicePermissionsOptions;
   data_name: string;
-  on_change: (entry: DevicePermissions) => void;
+  // Told of each change, so the row shows it at once.
+  on_change?: (entry: DevicePermissions) => void;
   on_close: () => void;
 }
 
-// Every level this device allows another, one per domain and one per scope kept apart, each saved as it changes.
-export function CustomDialog({ name, entry, options, data_name, on_change, on_close }: CustomDialogProps) {
-  const [current, set_current] = useState(entry);
+// One device's access: a choice saved as soon as it is picked, Custom's levels in place, and the other half of the link.
+export function AccessDialog({ name, device, options, data_name, on_change, on_close }: AccessDialogProps) {
+  const [entry, set_entry] = useState<DevicePermissions | null>(null);
+  const [custom_open, set_custom_open] = useState(false);
   const [busy, set_busy] = useState(false);
+  const group = useId();
 
-  async function change(domain: PermissionDomain, scope: string | undefined, level: PermissionLevel): Promise<void> {
-    const named = `${domain}${scope ? `.${scope}` : ""}`;
+  useEffect(() => {
+    void options.client.list_device_permissions().then((entries) => set_entry(entries.find((each) => each.device === device) ?? { device, listed: false, template: null, grants: [], allows_this_device: null }), error_toast);
+  }, [options, device]);
+
+  async function save(work: () => Promise<DevicePermissions>): Promise<void> {
     set_busy(true);
     try {
-      const next = level === "none" ? await options.client.remove_device_grant(current.device, named) : await options.client.set_device_grant(current.device, `${named}:${level}`);
-      set_current(next);
-      on_change(next);
+      const next = await work();
+      set_entry(next);
+      on_change?.(next);
     } catch (error) {
       error_toast(error);
     } finally {
@@ -131,32 +132,50 @@ export function CustomDialog({ name, entry, options, data_name, on_change, on_cl
     }
   }
 
+  function pick(id: AccessChoice): void {
+    if (id === "custom") return set_custom_open(true);
+    set_custom_open(false);
+    void save(() => (id === "nothing" ? options.client.unlist_device(device) : options.client.set_device_template(device, id)));
+  }
+
+  function change(domain: PermissionDomain, scope: string | undefined, level: PermissionLevel): void {
+    const named = `${domain}${scope ? `.${scope}` : ""}`;
+    void save(() => (level === "none" ? options.client.remove_device_grant(device, named) : options.client.set_device_grant(device, `${named}:${level}`)));
+  }
+
+  const picked: AccessChoice = custom_open ? "custom" : choice_of(entry ?? undefined);
   return (
-    <Dialog title={`What ${name} may do here`} subtitle="Each level includes the ones before it: None, View, Use, Manage." on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
-      {permission_domains.map((domain) => (
-        <Fragment key={domain}>
-          <SettingRow label={domain_text[domain].label} hint={domain_text[domain].hint(data_name)}>
-            <Select bare label={`${domain_text[domain].label} for ${name}`} options={level_options} value={level_in(current.grants, domain)} disabled={busy} on_change={(level) => void change(domain, undefined, level)} />
-          </SettingRow>
-          {scopes_shown(options.scopes, current.grants, domain).map((scope) => (
-            <SettingRow key={scope.id} label={`${domain_text[domain].label}: ${scope.label}`} hint={`Kept apart from the rest of ${domain_text[domain].label}: allowed only here, or by Manage on it.`}>
-              <Select bare label={`${scope.label} for ${name}`} options={level_options} value={level_in(current.grants, domain, scope.id)} disabled={busy} on_change={(level) => void change(domain, scope.id, level)} />
-            </SettingRow>
+    <Dialog title={name} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
+      <h3 className="settings-heading">{may_do_here}</h3>
+      <div role="radiogroup" aria-label={may_do_here}>
+        {access_choices.map((each) => (
+          <label key={each.id} className="setting-row" style={{ gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", cursor: "pointer" }}>
+            <input type="radio" name={group} value={each.id} checked={picked === each.id} disabled={!entry || busy} onChange={() => pick(each.id)} style={{ marginBlockStart: "0.2em" }} />
+            <span className="setting-text">
+              <span className="setting-label">{each.label}</span>
+              <span className="setting-hint">{each.sentence(data_name)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {picked === "custom" && entry && (
+        <div className="access-custom" style={{ paddingInlineStart: "var(--space-6)" }}>
+          {permission_domains.map((domain) => (
+            <Fragment key={domain}>
+              <SettingRow label={domain_text[domain].label} hint={domain_text[domain].hint(data_name)}>
+                <Select bare label={`${domain_text[domain].label} for ${name}`} options={level_options} value={level_in(entry.grants, domain)} disabled={busy} on_change={(level) => change(domain, undefined, level)} />
+              </SettingRow>
+              {scopes_shown(options.scopes, entry.grants, domain).map((scope) => (
+                <SettingRow key={scope.id} label={`${domain_text[domain].label}: ${scope.label}`} hint={`Kept apart from the rest of ${domain_text[domain].label}: allowed only here, or by Manage on it.`}>
+                  <Select bare label={`${scope.label} for ${name}`} options={level_options} value={level_in(entry.grants, domain, scope.id)} disabled={busy} on_change={(level) => change(domain, scope.id, level)} />
+                </SettingRow>
+              ))}
+            </Fragment>
           ))}
-        </Fragment>
-      ))}
+        </div>
+      )}
+      <h3 className="settings-heading" style={{ marginBlockStart: "var(--space-5)" }}>{may_do_there}</h3>
+      <p className="setting-hint">{entry ? allows_text(entry) : ""}</p>
     </Dialog>
-  );
-}
-
-// ── Linking ──────────────────────────────────────────────────────────────────
-
-// The template this device gives a device it is linking with, Portable unless changed.
-export function LinkAllowSelect({ name, value, on_change }: { name: string; value: PermissionTemplate; on_change: (template: PermissionTemplate) => void }) {
-  return (
-    <label style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", flexWrap: "wrap" }}>
-      <span>{`Allow ${name}`}</span>
-      <Select bare label={`Allow ${name}`} options={template_options} value={value} on_change={on_change} />
-    </label>
   );
 }

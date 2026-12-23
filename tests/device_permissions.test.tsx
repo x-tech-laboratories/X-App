@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { base_permission_scopes, format_grant, read_grant, template_grants, template_of, type DevicePermissions, type PermissionScopes, type PermissionTemplate } from "../src/permissions.ts";
 import type { PeerStatus, SyncDeviceClient, SyncStatus } from "../src/sync_protocol.ts";
-import { allows_text, choice_description, CustomDialog, scopes_shown, type DevicePermissionsClient } from "../src/web/react/device_permissions.tsx";
+import { access_choices, access_label, AccessDialog, allows_text, choice_description, scopes_shown, type DevicePermissionsClient } from "../src/web/react/device_permissions.tsx";
 import { Dialogs } from "../src/web/react/dialog.tsx";
 import { ContextMenus } from "../src/web/react/menus.tsx";
 import { SyncSettings } from "../src/web/react/sync_settings.tsx";
@@ -63,16 +63,26 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
 }
 
 describe("the words", () => {
+  it("keeps every choice in one table, from the least to the most, Custom last", () => {
+    expect(access_choices.map((each) => each.label)).toEqual(["Nothing", "Read-only", "Portable", "Managed", "Trusted", "Custom"]);
+  });
+
   it("says in one sentence what each choice lets a device do", () => {
     expect(choice_description("portable", "tasks")).toBe("May change your tasks and ask for everyday actions, but not settings or secrets.");
     expect(choice_description("read_only", "tasks")).toBe("May see your tasks and your devices, but change nothing.");
     expect(choice_description("nothing", "tasks")).toBe("Allowed nothing until you choose.");
   });
 
+  it("names what a device may do here in a word, Nothing when it is not listed", () => {
+    expect(access_label(entry_for("a", "portable"))).toBe("Portable");
+    expect(access_label({ listed: true, template: null })).toBe("Custom");
+    expect(access_label(undefined)).toBe("Nothing");
+  });
+
   it("says what the other device allows this one, from its published list", () => {
-    expect(allows_text(entry_for("a", "portable", "trusted"))).toBe("It allows this device: Trusted");
-    expect(allows_text({ allows_this_device: { template: null, grants: [] } })).toBe("It allows this device: Custom");
-    expect(allows_text(entry_for("a", "portable"))).toBe("It allows this device: not known yet");
+    expect(allows_text(entry_for("a", "portable", "trusted"))).toBe("Trusted");
+    expect(allows_text({ allows_this_device: { template: null, grants: [] } })).toBe("Custom");
+    expect(allows_text(entry_for("a", "portable"))).toBe("Not known yet");
   });
 
   it("shows under a domain the scopes kept apart and any its grants name", () => {
@@ -83,82 +93,76 @@ describe("the words", () => {
 });
 
 describe("the device rows", () => {
-  it("show what this device allows each device and what it allows this one, and change it by template", async () => {
-    const calls: string[] = [];
-    const client = memory_client([entry_for(phone.device, "portable", "read_only")], calls);
-    render(<><SyncSettings device={device_with(() => ({ ...off, peers: [phone] }))} data_name="tasks" permissions={{ client, scopes }} /><Dialogs /><Toasts /></>);
-
-    const select = await screen.findByRole("combobox", { name: "What Pixel 8 may do here" }) as HTMLSelectElement;
-    await waitFor(() => expect(select.value).toBe("portable"));
-    screen.getByText("May change your tasks and ask for everyday actions, but not settings or secrets.");
-    screen.getByText("It allows this device: Read-only");
-    expect([...select.options].map((option) => option.text)).toEqual(["Nothing", "Trusted", "Portable", "Managed", "Read-only", "Custom"]);
-
-    fireEvent.change(select, { target: { value: "trusted" } });
-    await waitFor(() => expect(calls).toEqual([`template ${phone.device} trusted`]));
-    await screen.findByText("May do everything here, including change what your other devices may do.");
-  });
-
-  it("shows Nothing for a device this device does not list, and choosing Nothing takes a listed one off the list", async () => {
-    const calls: string[] = [];
+  it("show the access in a word beside the state, with no select, and open the Access dialog from the row and the menu", async () => {
     const laptop: PeerStatus = { ...phone, device: "LAPTOP234567ABCD", name: "Old laptop", kind: "computer" };
-    const client = memory_client([entry_for(phone.device, "portable")], calls);
-    render(<><SyncSettings device={device_with(() => ({ ...off, peers: [phone, laptop] }))} data_name="tasks" permissions={{ client, scopes }} /><Dialogs /><Toasts /></>);
+    const client = memory_client([entry_for(phone.device, "portable", "read_only")]);
+    render(<><SyncSettings device={device_with(() => ({ ...off, peers: [phone, laptop] }))} data_name="tasks" permissions={{ client, scopes }} /><Dialogs /><ContextMenus /><Toasts /></>);
 
-    const unlisted = await screen.findByRole("combobox", { name: "What Old laptop may do here" }) as HTMLSelectElement;
-    expect(unlisted.value).toBe("nothing");
-    screen.getByText("Allowed nothing until you choose.");
-    const listed = screen.getByRole("combobox", { name: "What Pixel 8 may do here" }) as HTMLSelectElement;
-    await waitFor(() => expect(listed.value).toBe("portable"));
-    fireEvent.change(listed, { target: { value: "nothing" } });
-    await waitFor(() => expect(calls).toEqual([`unlist ${phone.device}`]));
-    await waitFor(() => expect(screen.getAllByText("Allowed nothing until you choose.")).toHaveLength(2));
-  });
+    await screen.findByText("Portable");
+    screen.getByText("Nothing");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(/allows this device/)).toBeNull();
 
-  it("opens Custom without changing anything, with a level per domain and per scope kept apart", async () => {
-    const calls: string[] = [];
-    const client = memory_client([entry_for(phone.device, "portable")], calls);
-    render(<><SyncSettings device={device_with(() => ({ ...off, peers: [phone] }))} permissions={{ client, scopes }} /><Dialogs /><ContextMenus /><Toasts /></>);
-
-    const select = await screen.findByRole("combobox", { name: "What Pixel 8 may do here" }) as HTMLSelectElement;
-    await waitFor(() => expect(select.value).toBe("portable"));
-    fireEvent.change(select, { target: { value: "custom" } });
-    expect((await screen.findByRole("combobox", { name: "Data for Pixel 8" }) as HTMLSelectElement).value).toBe("use");
-    expect(calls).toEqual([]);
-    expect((screen.getByRole("combobox", { name: "Secrets for Pixel 8" }) as HTMLSelectElement).value).toBe("none");
-    expect((screen.getByRole("combobox", { name: "Suspend and shut down for Pixel 8" }) as HTMLSelectElement).value).toBe("none");
+    fireEvent.click(screen.getByText("Pixel 8"));
+    const dialog = await screen.findByRole("dialog");
+    within(dialog).getByText("What it may do on this device");
+    await waitFor(() => expect((within(dialog).getByRole("radio", { name: /Portable/ }) as HTMLInputElement).checked).toBe(true));
+    within(dialog).getByText("Read-only", { selector: "p" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   });
 });
 
-describe("the Custom dialog", () => {
-  it("saves each level as it changes, removing one set to None", async () => {
+describe("the Access dialog", () => {
+  it("saves a choice at once, Nothing taking the device off the list", async () => {
     const calls: string[] = [];
     const client = memory_client([entry_for(phone.device, "portable")], calls);
-    const changed: DevicePermissions[] = [];
-    render(<CustomDialog name="Pixel 8" entry={entry_for(phone.device, "portable")} options={{ client, scopes }} data_name="tasks" on_change={(entry) => changed.push(entry)} on_close={() => {}} />);
+    render(<><AccessDialog name="Pixel 8" device={phone.device} options={{ client, scopes }} data_name="tasks" on_close={() => {}} /><Toasts /></>);
 
-    screen.getByText("The tasks this device keeps.");
+    const trusted = await screen.findByRole("radio", { name: /Trusted/ });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Portable/ }) as HTMLInputElement).checked).toBe(true));
+    screen.getByText("Not known yet");
+    fireEvent.click(trusted);
+    await waitFor(() => expect(calls).toEqual([`template ${phone.device} trusted`]));
+    fireEvent.click(screen.getByRole("radio", { name: /Nothing/ }));
+    await waitFor(() => expect(calls).toEqual([`template ${phone.device} trusted`, `unlist ${phone.device}`]));
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Nothing/ }) as HTMLInputElement).checked).toBe(true));
+  });
+
+  it("opens Custom's levels in place without changing anything, and saves each level as it changes", async () => {
+    const calls: string[] = [];
+    const client = memory_client([entry_for(phone.device, "portable")], calls);
+    render(<><AccessDialog name="Pixel 8" device={phone.device} options={{ client, scopes }} data_name="tasks" on_close={() => {}} /><Toasts /></>);
+
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Portable/ }) as HTMLInputElement).checked).toBe(true));
+    expect(screen.queryByRole("combobox", { name: "Data for Pixel 8" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Custom/ }));
+    expect((screen.getByRole("combobox", { name: "Data for Pixel 8" }) as HTMLSelectElement).value).toBe("use");
+    expect((screen.getByRole("combobox", { name: "Suspend and shut down for Pixel 8" }) as HTMLSelectElement).value).toBe("none");
+    expect(calls).toEqual([]);
+
     fireEvent.change(screen.getByRole("combobox", { name: "Suspend and shut down for Pixel 8" }), { target: { value: "use" } });
     await waitFor(() => expect(calls).toEqual([`set ${phone.device} commands.power:use`]));
-    await waitFor(() => expect((screen.getByRole("combobox", { name: "Suspend and shut down for Pixel 8" }) as HTMLSelectElement).value).toBe("use"));
     fireEvent.change(screen.getByRole("combobox", { name: "Devices for Pixel 8" }), { target: { value: "none" } });
     await waitFor(() => expect(calls).toEqual([`set ${phone.device} commands.power:use`, `remove ${phone.device} devices`]));
-    expect(changed.at(-1)?.template).toBeNull();
+    expect((screen.getByRole("radio", { name: /Custom/ }) as HTMLInputElement).checked).toBe(true);
   });
 });
 
-describe("accepting a link", () => {
-  it("passes the template chosen, Portable unless changed", async () => {
+describe("linking", () => {
+  it("leaves the compare step as it was, and once the device joins says it may do everyday things, with Change opening its dialog", async () => {
     const accepted: unknown[][] = [];
     const code = { emoji: ["🐶", "🐱", "🦁", "🐎", "🦄", "🐷", "🐘"], numbers: [1234, 5678, 9012] };
-    const status: SyncStatus = { ...off, links: [{ id: "r1", role: "linked", name: "Pixel 8", state: "comparing", code, expires_at: "", error: "" }] };
-    render(<><SyncSettings device={device_with(() => status, { accept_link: async (...args) => (accepted.push(args), status) })} /><Dialogs /><Toasts /></>);
+    let status: SyncStatus = { ...off, links: [{ id: "r1", role: "linked", name: "Pixel 8", state: "comparing", code, expires_at: "", error: "" }] };
+    const client = memory_client([entry_for(phone.device, "portable")]);
+    render(<><SyncSettings device={device_with(() => status, { accept_link: async (...args) => (accepted.push(args), (status = { ...off, peers: [phone] }), status) })} permissions={{ client, scopes }} /><Dialogs /><Toasts /></>);
 
-    const select = await screen.findByRole("combobox", { name: "Allow Pixel 8" }) as HTMLSelectElement;
-    expect(select.value).toBe("portable");
-    expect([...select.options].map((option) => option.text)).toEqual(["Trusted", "Portable", "Managed", "Read-only"]);
-    fireEvent.change(select, { target: { value: "read_only" } });
+    await screen.findByText("Compare with Pixel 8");
+    expect(screen.queryByRole("combobox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "They match" }));
-    await waitFor(() => expect(accepted).toEqual([["r1", "read_only"]]));
+    await waitFor(() => expect(accepted).toEqual([["r1"]]));
+    await screen.findByText("Pixel 8 linked. It may do everyday things here.");
+    expect(screen.getAllByText("Pixel 8 linked. It may do everyday things here.")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    await waitFor(() => expect(screen.getAllByText("What this device may do on it")).toHaveLength(1));
   });
 });
