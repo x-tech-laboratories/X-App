@@ -2,6 +2,10 @@
 // of every synced row travels on its own with the version that decides which device's write wins, each device passes
 // on what it took from the others, and every call between two devices is sealed with both devices' keys.
 
+// ── Imports ──────────────────────────────────────────────────────────────────
+
+import type { PermissionTemplate } from "./permissions.ts";
+
 // ── Changes ──────────────────────────────────────────────────────────────────
 
 // One value of one row; the later time wins, then the larger site id.
@@ -519,8 +523,8 @@ export interface SyncDeviceMethods {
   start_linking: (address: string) => Promise<SyncStatus>;
   // On a member: takes up a waiting request, after which both screens show the same code.
   answer_link: (id: string) => SyncStatus;
-  // On either side, once the user saw the codes match; the device is linked once both sides accepted.
-  accept_link: (id: string) => SyncStatus;
+  // Once the codes match, on each side, with the template it gives the other device (Portable unless given).
+  accept_link: (id: string, template?: PermissionTemplate) => SyncStatus;
   cancel_link: (id: string) => SyncStatus;
   // Devices of this app on the local network that are not in the group, by name, to offer for linking.
   list_found_devices: () => FoundDevice[];
