@@ -565,6 +565,8 @@ export function create_sync_engine(options: SyncEngineOptions) {
     const forget = database.prepare("DELETE FROM sync_sent WHERE peer = ? AND table_name = ? AND row_key = ?");
     const withdraw = database.prepare("INSERT OR IGNORE INTO sync_withdrawals (peer, table_name, row_key) VALUES (?, ?, ?)");
     for (const { table, key } of candidates) {
+      // A secret row never goes in ordinary sync, so it is never withdrawn: only its sealed sends stop.
+      if (table.secret_keys && Object.hasOwn(table.secret_keys, key)) continue;
       const row = read_row(database, table, key);
       // A row since removed goes as a removal, as before.
       if (!row) forget.run(device, table.name, key);
@@ -640,7 +642,8 @@ export function create_sync_engine(options: SyncEngineOptions) {
       const local_cells = database.prepare("SELECT column_name AS 'column', ts, site FROM sync_cells WHERE table_name = ? AND row_key = ? AND seq > ?");
       for (const { table: table_name, key, cells } of withdrawn) {
         const table = tables_by_name.get(table_name);
-        if (!table || table.local_keys.includes(key)) continue;
+        // A secret row is changed only by the sealed secrets, so no withdrawal removes it.
+        if (!table || table.local_keys.includes(key) || (table.secret_keys && Object.hasOwn(table.secret_keys, key))) continue;
         const held = read_row(database, table, key);
         if (!held) continue;
         const writes = (of: Table, of_key: string, values: Record<string, unknown>) => !from.check || from.check.may_write({ table: of.name, key: of_key, ...access_in(database, of, values) });

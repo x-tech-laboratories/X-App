@@ -337,6 +337,10 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     sends its secret settings as ordinary rows, which are refused. A peer first heard to take them is sent everything
     again once, so it gets the secrets it missed.
   - A secret column of a row the peer does not hold yet waits for the row: it arrives with the next resend.
+  - A withdrawn row goes with its secret cells. A secret setting is never withdrawn, by the sender or on arrival,
+    since only its sealed sends carry it; lowering access just stops them.
+  - A resend asked for again, after a withdrawal, carries the secrets from the start like any other; the one-time
+    resend on first hearing `takes_secrets` is not repeated.
   - Not yet: View in Secrets showing that a secret exists without its value, and the secrets inside the plugins
     setting, which still travel with the settings in the sensitive Data scope `settings`.
 - **Devices.** A change to this device's list from outside counts only from the device it follows, or from a holder

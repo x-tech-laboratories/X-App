@@ -70,6 +70,8 @@ interface Device {
   storage: PeerStorage;
   // Every change this device took in through ordinary sync.
   ordinary: SyncChange[];
+  // How often a first-heard takes_secrets made this device send a peer everything again.
+  resends: { count: number };
 }
 
 function device(network: Network, name: string): Device {
@@ -77,12 +79,21 @@ function device(network: Network, name: string): Device {
   database.exec("PRAGMA foreign_keys = ON");
   app.open_store(database);
   const ordinary: SyncChange[] = [];
-  const engine = { ...app.sync_engine, apply_changes: (...args: Parameters<typeof app.sync_engine.apply_changes>) => (ordinary.push(...args[1]), app.sync_engine.apply_changes(...args)) };
+  const resends = { count: 0 };
+  const engine = {
+    ...app.sync_engine,
+    apply_changes: (...args: Parameters<typeof app.sync_engine.apply_changes>) => (ordinary.push(...args[1]), app.sync_engine.apply_changes(...args)),
+    heard_takes_secrets: (...args: Parameters<typeof app.sync_engine.heard_takes_secrets>) => {
+      const resent = app.sync_engine.heard_takes_secrets(...args);
+      if (resent) resends.count += 1;
+      return resent;
+    },
+  };
   const address = `https://${name.toLowerCase()}.lan:3920/`;
   const storage = memory_storage();
   const peer = create_sync_peer({ app: app.id, engine, database: () => database, storage, device_name: name, addresses: () => [address], fetch: network.fetch, retry_after_failure_ms: 0 });
   network.devices.set(new URL(address).origin, peer);
-  return { id: peer.device, peer, database, storage, ordinary };
+  return { id: peer.device, peer, database, storage, ordinary, resends };
 }
 
 async function paired(first: Device, second: Device): Promise<void> {
@@ -280,6 +291,57 @@ describe("secrets between devices", () => {
     await host.peer.sync_now();
 
     expect(host.database.prepare("SELECT id, token FROM agents ORDER BY id").all().map((row) => ({ ...(row as Record<string, unknown>) }))).toEqual([{ id: "mine", token: "my token" }, { id: "other", token: null }]);
+  });
+
+  it("leaves no secret cell behind when a row with a secret column is withdrawn", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const host = device(network, "Host");
+    await paired(desktop, host);
+    set_holder_template(host.database, desktop.id, "full_access");
+    set_holder_template(desktop.database, host.id, "execute_only");
+    desktop.database.prepare("INSERT INTO agents (id, device, token) VALUES ('mine', ?, 'my token')").run(host.id);
+    await host.peer.sync_now();
+    expect(host.database.prepare("SELECT token FROM agents WHERE id = 'mine'").get()).toEqual({ token: "my token" });
+
+    // The row is now about another device, so it leaves the host's view and is withdrawn there.
+    desktop.database.prepare("UPDATE agents SET device = 'ELSEWHERE' WHERE id = 'mine'").run();
+    for (let round = 0; round < 3; round += 1) await host.peer.sync_now();
+    expect(host.database.prepare("SELECT 1 FROM agents").get()).toBeUndefined();
+    expect(host.database.prepare("SELECT column_name FROM sync_cells WHERE table_name = 'agents'").all()).toEqual([]);
+    expect(desktop.database.prepare("SELECT token FROM agents WHERE id = 'mine'").get()).toEqual({ token: "my token" });
+  });
+
+  it("never withdraws a secret setting, which only its sealed sends carry", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await desktop_and_laptop(network);
+    // Full access at first, so the desktop keeps no record of what it sent, then Standard with the secret settings given apart.
+    set_holder_template(desktop.database, laptop.id, "full_access");
+    await laptop.peer.sync_now();
+    expect(stored(laptop, key_setting)).toBe("the garden key");
+    set_holder_template(desktop.database, laptop.id, "standard");
+    set_holder_grant(desktop.database, laptop.id, { domain: "secrets", scope: "settings", level: "use" });
+    for (let round = 0; round < 3; round += 1) await laptop.peer.sync_now();
+    expect(stored(laptop, key_setting)).toBe("the garden key");
+  });
+
+  it("carries secrets in a resend asked for again after a withdrawal, without a second first-heard resend", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await desktop_and_laptop(network);
+    for (let round = 0; round < 2; round += 1) for (const each of [laptop, desktop]) await each.peer.sync_now();
+    const first = desktop.resends.count + laptop.resends.count;
+
+    // The laptop loses its copy without a trace, then asks the desktop for everything again, as after applying a withdrawal.
+    laptop.database.exec("UPDATE sync_state SET is_applying = 1");
+    laptop.database.prepare("DELETE FROM settings WHERE key = ?").run(key_setting);
+    laptop.database.prepare("DELETE FROM sync_cells WHERE table_name = 'settings' AND row_key = ?").run(key_setting);
+    laptop.database.exec("UPDATE sync_state SET is_applying = 0");
+    app.sync_engine.ask_peers_again(laptop.database, "nobody");
+    await desktop.peer.sync_now();
+    await laptop.peer.sync_now();
+
+    expect(stored(laptop, key_setting)).toBe("the garden key");
+    expect(desktop.resends.count + laptop.resends.count).toBe(first);
   });
 
   it("refuses at start a secret in a Secrets scope no one declared, or in own, which only a device column gives", () => {
