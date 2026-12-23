@@ -497,6 +497,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
     let applied = 0;
     let restarted = false;
+    // Asked to send everything again, the caller starts over once per sync, so a peer that keeps asking cannot hold it in a loop.
+    let started_over = false;
     for (let more = true; more; replaces = false) {
       const state = engine.read_state(opened);
       const known = engine.read_peer(opened, peer.device);
@@ -567,7 +569,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (asked > 0) engine.answered_again(opened, peer.device, asked);
       merge_roster(result.peers);
       merge_links(result.links);
-      more = (!restarted && (outgoing.more || result.more === true)) || (result.send_again === true && sent_from > 0);
+      const start_over: boolean = result.send_again === true && sent_from > 0 && !started_over;
+      started_over ||= start_over;
+      more = (!restarted && (outgoing.more || result.more === true)) || start_over;
       if (more) set_link(peer.device, { state: "syncing", last_synced_at: new Date().toISOString(), error: "" });
     }
     if (applied > 0) {
@@ -1541,7 +1545,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const page = typeof args.page === "number" && args.page >= 1 ? Math.min(changes_per_call, Math.floor(args.page)) : changes_per_call;
       const outgoing = engine.collect_changes_page(opened, since, args.site, page, filter);
       engine.note_sent(opened, from.device, outgoing.changes, filter);
-      engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: since });
+      // The generation kept is the one the caller answers under, which only its answers set; its own is taken only while none is known.
+      const answered_under = engine.read_peer(opened, from.device).generation || args.generation;
+      engine.write_peer(opened, from.device, { site: args.site, generation: answered_under, received_seq: args.up_to_seq, sent_seq: since });
       merge_roster(args.peers);
       merge_links(args.links);
       if (applied > 0 || withdrew > 0) {

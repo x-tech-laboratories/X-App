@@ -103,7 +103,7 @@ export interface SyncPeerRow {
   device: string;
   // The id the peer stamps its own changes with, so they are not sent back to it.
   site: string;
-  // The peer's counter generation and how far along it this copy has taken its changes.
+  // The generation the peer answers this copy under (its counter's, or one of a resend) and how far along it this copy has taken its changes.
   generation: string;
   received_seq: number;
   // This copy's changes up to here have reached the peer.

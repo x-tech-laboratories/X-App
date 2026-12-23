@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import { migrate, type SqlDatabase } from "../src/sql.ts";
-import { create_sync_engine } from "../src/sync_engine.ts";
+import { create_sync_engine, mark_peer_for_resend } from "../src/sync_engine.ts";
 import { put_file, type SyncFileStore } from "../src/sync_files.ts";
 import { create_sync_peer, normalise_address, schema_problem, sync_device_methods, type SyncPeer, type SyncPeerOptions } from "../src/sync_peer.ts";
 import { peer_device_header, peer_key_header, server_address, addresses_for_entry, known_from, read_typed_address, type DeviceAddresses, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
@@ -385,6 +385,31 @@ describe("sync peer calls", () => {
     await phone.peer.sync_now();
     await phone.peer.sync_now();
     expect(names(desktop.database)).toEqual(["From the phone"]);
+  });
+
+  it("settles to sending nothing between two devices that call each other, after one resend", async () => {
+    const network = new Network();
+    const sent: number[] = [];
+    const counting = { ...engine, collect_changes_page: (...args: Parameters<typeof engine.collect_changes_page>) => { const page = engine.collect_changes_page(...args); sent.push(page.changes.length); return page; } };
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { engine: counting });
+    const phone = device(network, "Phone", "https://phone.lan:3920/", { engine: counting });
+    desktop.database.exec("INSERT INTO lists VALUES ('l1', 'Desk'), ('l2', 'Also desk')");
+    phone.database.exec("INSERT INTO lists VALUES ('l3', 'Phone')");
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    // One resend each way, as after a change of what either allows the other, answered under a generation of its own.
+    mark_peer_for_resend(desktop.database, phone.peer.device);
+    mark_peer_for_resend(phone.database, desktop.peer.device);
+    for (let round = 0; round < 3; round += 1) for (const each of [desktop, phone]) await each.peer.sync_now();
+
+    const rounds: number[] = [];
+    for (let round = 0; round < 4; round += 1) {
+      sent.length = 0;
+      for (const each of [desktop, phone]) await each.peer.sync_now();
+      rounds.push(sent.reduce((sum, count) => sum + count, 0));
+    }
+    expect(rounds).toEqual([0, 0, 0, 0]);
+    expect(names(desktop.database)).toEqual(["Desk", "Also desk", "Phone"]);
+    expect(names(phone.database)).toEqual(["Desk", "Also desk", "Phone"]);
   });
 
   it("moves the files the rows name both ways", async () => {
