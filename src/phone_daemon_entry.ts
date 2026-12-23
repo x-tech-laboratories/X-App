@@ -107,16 +107,19 @@ export async function start_phone_daemon_entry(options: PhoneDaemonEntryOptions)
     server.once("error", reject);
     server.listen(options.port ?? 0, "127.0.0.1", () => {
       const port = (server.address() as AddressInfo).port;
-      if (options.port_file) {
-        writeFileSync(`${options.port_file}.part`, JSON.stringify({ port }));
-        renameSync(`${options.port_file}.part`, options.port_file);
-      }
+      if (options.port_file) write_port_file(options.port_file, port);
       resolve({ server, port, close });
     });
   });
 }
 
 // ── Start ────────────────────────────────────────────────────────────────────
+
+// Writes {"port": n} whole, so the service never reads half a file.
+export function write_port_file(file: string, port: number): void {
+  writeFileSync(`${file}.part`, JSON.stringify({ port }));
+  renameSync(`${file}.part`, file);
+}
 
 // What the service hands this start: the file named after the entry, then the environment.
 export function start_options(argv: readonly string[], env: NodeJS.ProcessEnv, read: (path: string) => string = (path) => readFileSync(path, "utf8")): PhoneDaemonEntryOptions {
