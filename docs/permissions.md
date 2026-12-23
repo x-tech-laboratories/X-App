@@ -89,8 +89,8 @@ An app names the parts of a domain that should be granted apart from the rest, a
 - A Data scope covers a whole table, or some of its rows. For rows, the table names a column whose value picks the
   scope, such as `private` on a task. The check reads that row and no other, so the app sets the column on child rows
   too: a task filed in a private list carries the value itself.
-- A row that moves into a scope a peer is not given is sent to that peer as a deletion. What the peer already had
-  cannot be taken back.
+- A row that moves into a scope a peer is not given is withdrawn from that peer (Where each grant is checked, below):
+  the peer removes its copy without passing the removal on, when it lets this device write the row.
 - Data that decides what a command does is in a sensitive scope: a saved command, a host's configuration, a backup
   job, an automation. Otherwise a holder that may only edit data could change what a trusted device later runs.
 
@@ -210,9 +210,34 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     answer is repeated). Rows it already has are absorbed by their versions.
   - When a row moves between scopes, here or on arrival, every peer sent only part of the rows is sent everything
     again, so a row that comes into its view arrives with the rows under it.
-  - A row that leaves a peer's view is no longer sent; the peer keeps its copy. Nothing is sent as a deletion, since a
-    deletion recorded on the peer would travel on and remove the row on devices that may have it. Withdrawing a row
-    from a peer needs a message of its own that the peer applies without recording; it is not built yet.
+  - A row that leaves a peer's view, by a scope move, a lowered grant or an `own` row naming another device, is no
+    longer sent and is withdrawn: the exchange carries a list of withdrawn rows (table, key and the sender's version of
+    each column) beside the changes.
+    It is never sent as a deletion, which would travel on and remove the row on devices that may have it.
+    - The sender remembers each row it sent a peer under a filter (`sync_sent`). After a scope move or a change in
+      what the peer may see, it checks those rows once and queues each one now hidden (`sync_withdrawals`) until the
+      peer has dealt with it. A peer that was ever sent everything unfiltered, or that synced before this was built,
+      has no record, so its first check withdraws every row now hidden from it; a peer that lacks the row does nothing.
+      After a restore or claim every peer's record is marked unknown, so the next check looks at every row again.
+    - The peer removes the row only when it lets the sender write that row here (Data at Use in its scope, as for a
+      removal) and when no other row points at it; otherwise it is refused and recorded like any other refusal, the
+      row stays and the withdrawal ends.
+    - A row holding a change the sender lacks (a version newer than the sender's, not yet sent to it) is kept for now
+      and nothing is recorded. The peer answers it as kept, the sender keeps it queued and offers it again at later
+      exchanges, after the change has gone out, until it is taken or the row is shown to the peer again. A row whose
+      rows below were kept this way is kept with them, not refused. A change the sender refused counts as sent.
+    - Having removed at least one row, the peer asks every other peer for all their changes again, once per batch: a
+      peer it calls is asked from the start of its counter, and a peer that calls it is told to send everything again
+      (`send_again`). A row another peer still shows it comes back from that peer, and nothing changes on the others.
+      The cost is one full resend, of what each other peer shows it, per batch of withdrawals; rows it holds already
+      are absorbed by their versions and are not passed on.
+    - The removal is made with the triggers held off, as for changes from elsewhere, and the row's versions in
+      `sync_cells` go with it, so nothing is recorded and it never travels on as a deletion: the peer's own list
+      still decides what it sends its other peers, and a third device keeps its copy.
+    - Shown the row again, the peer is sent it again with the resend that follows, and takes it as new.
+    - A file only a withdrawn row named is no longer offered or shown; files are kept until something removes them,
+      as for any other file no row names.
+    - A removed device gets no exchanges at all, so nothing is withdrawn from it (A lost device, below).
   - A restoring device matches its data only against what each peer shows it, so rows it was not shown are never
     turned into deletions.
   - A row's removal goes to a peer allowed the row's table, since the removed row's own scope can no longer be read.
@@ -338,7 +363,8 @@ commands in it, Devices at View the changes to the list.
 - The owner removes it on the device the others follow, and each follower drops it when it next connects. On a device
   that follows nobody, the owner removes it there.
 - A device that has not yet heard of the removal still allows it what it did.
-- What the lost device already received stays on it. That is the reason Standard is not sent sensitive scopes.
+- What the lost device already received stays on it: a removed device gets no more exchanges, so nothing can be
+  withdrawn from it. That is the reason Standard is not sent sensitive scopes.
 - If the lost device is one that others follow, whoever holds it can change their lists. The owner ends the follow on
   each follower, at its page or in its configuration. This is the reason to follow a computer that stays at home.
 
