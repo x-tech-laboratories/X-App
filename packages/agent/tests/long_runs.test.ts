@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LongRuns } from "../src/long_runs.ts";
+import { environment_text, LongRuns } from "../src/long_runs.ts";
 import { shell_runner } from "../src/tasks.ts";
 
 let state: string;
@@ -162,6 +162,14 @@ stop)
   ;;
 esac
 `;
+
+describe("environment_text", () => {
+  it("quotes each value so systemd expands nothing, keeps each on one line and leaves out a name it cannot take", () => {
+    expect(environment_text({ PATH: "/bin", GREETING: 'say "hi" $HOME `x` \\', LINES: "one\r\ntwo", "BAD-NAME": "x", "1ST": "y" })).toBe(
+      'PATH="/bin"\nGREETING="say \\"hi\\" \\$HOME \\`x\\` \\\\"\nLINES="one\\r\\ntwo"\n',
+    );
+  });
+});
 
 describe("long runs as systemd units", () => {
   let units: string;
