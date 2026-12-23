@@ -179,7 +179,7 @@ describe("permission_scopes", () => {
     const app = define_app({ ...sample_app_options, permission_scopes: { commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } } } });
     expect(app.permission_scopes).toEqual({
       data: { own: { label: "Its own rows" }, settings: { sensitive: true, label: "Settings" } },
-      secrets: { own: { label: "Its own secrets" } },
+      secrets: { own: { label: "Its own secrets" }, settings: { sensitive: true, label: "The app's keys and passwords in Settings" } },
       commands: { ping: { label: "Check that it answers", wait: "15s" }, media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } },
     });
     expect(sample_app.permission_scopes.data).toEqual({ own: { label: "Its own rows" }, settings: { sensitive: true, label: "Settings" } });
