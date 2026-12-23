@@ -84,6 +84,46 @@ describe("app settings", () => {
     await waitFor(() => expect(device.get_sync_status).toHaveBeenCalled());
   });
 
+  it("keeps History beside Sync: the switch off keeps every version, on keeps the app's default days", async () => {
+    const saved: Record<string, unknown> = { history_days: 0 };
+    const calls = fake_calls(saved);
+    set_page_api({ host: "desktop", calls, device: fake_device(), backups: null, on_change: () => () => undefined });
+    render(<><SettingsView pages={{ ...pages, app: { ...sample_app, history_days: 180 } }} /><Dialogs /></>);
+
+    const days = await screen.findByRole("spinbutton", { name: "Days of history to keep" });
+    expect((days as HTMLInputElement).disabled).toBe(true);
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((node) => node.textContent);
+    expect(headings.indexOf("History")).toBe(headings.indexOf("Sync") + 1);
+
+    fireEvent.click(screen.getByRole("switch", { name: "Delete old history" }));
+    await waitFor(() => expect(calls.set_setting).toHaveBeenCalledWith("history_days", 180));
+  });
+
+  it("saves the days kept within one and 3650, in the app's own hint", async () => {
+    const calls = fake_calls({ history_days: 30 });
+    set_page_api({ host: "desktop", calls, device: fake_device(), backups: null, on_change: () => () => undefined });
+    render(<><SettingsView pages={{ ...pages, history_hint: "Every change to a note is kept." }} /><Dialogs /></>);
+
+    const days = await screen.findByRole("spinbutton", { name: "Days of history to keep" });
+    expect(screen.getByText("Every change to a note is kept.")).toBeTruthy();
+    fireEvent.change(days, { target: { value: "99999" } });
+    fireEvent.blur(days);
+    await waitFor(() => expect(calls.set_setting).toHaveBeenCalledWith("history_days", 3650));
+  });
+
+  it("shows no History for an app that keeps none, or that draws its own", async () => {
+    set_page_api({ host: "desktop", calls: fake_calls({}), device: fake_device(), backups: null, on_change: () => () => undefined });
+    const no_history = { ...sample_app, features: sample_app.features.map((feature) => ({ ...feature, histories: [] })) };
+    const { unmount } = render(<><SettingsView pages={{ ...pages, app: no_history }} /><Dialogs /></>);
+    await screen.findByText("Keep your notes the same on every device you use.");
+    expect(screen.queryByRole("switch", { name: "Delete old history" })).toBeNull();
+    unmount();
+
+    render(<><SettingsView pages={{ ...pages, general_settings: () => [{ id: "history", heading: "History", content: <p>The app's own</p> }] }} /><Dialogs /></>);
+    expect(await screen.findByText("The app's own")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Delete old history" })).toBeNull();
+  });
+
   it("shows the server's sync and backups to the owner in a browser", async () => {
     const backups = { list_backups: vi.fn(async () => []), get_backup_schedule: vi.fn(async () => ({ automatic: true, to_keep: 14 })) } as unknown as BackupClient;
     set_page_api({ host: "web", calls: fake_calls({}), device: fake_device(), backups, on_change: () => () => undefined });

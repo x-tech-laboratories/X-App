@@ -84,7 +84,7 @@ and `on_change` (work done on the page beside the save).
 
 The Settings page groups the sections: General first (Appearance, then `render_app`'s `general_settings`), then the
 app's `settings_categories`, then one category per page with settings, then X-App's own sections where they apply,
-such as Sync, Backups, Import and export, Notifications and the desktop app's.
+such as Sync, History (for an app that keeps one), Backups, Import and export, Notifications and the desktop app's.
 
 ## Reading settings
 
