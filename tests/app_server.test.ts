@@ -10,7 +10,8 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { define_app, define_feature, type App } from "../src/app/define.ts";
-import { build_server, call_args, notify_through, run_server, watch_outside_changes, type RunningServer } from "../src/app/server.ts";
+import { build_server, call_args, notify_through, plain_http_warning, read_https_files, run_server, watch_outside_changes, type RunningServer } from "../src/app/server.ts";
+import { fetch_own_daemon, self_signed_certificate } from "../src/test_helpers.ts";
 import type { HostContext } from "../src/app/services.ts";
 import type { SqlDatabase } from "../src/sql.ts";
 import { AccountStore } from "../src/server/account_store.ts";
@@ -331,6 +332,47 @@ describe("run_server", { timeout: 30_000 }, () => {
     expect(announce).toHaveBeenCalledWith(expect.objectContaining({ app: "x-sample", address: "https://notes.example.org", port }));
     await running.stop();
     expect(stop_announcing).toHaveBeenCalled();
+  });
+
+  it("serves https with the certificate and key the config names, and says nothing of plain http", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-https-"));
+    const { certificate_file, key_file } = self_signed_certificate();
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), https_cert_file: certificate_file, https_key_file: key_file }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    running = await run_server(sample_app, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "0.0.0.0"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file },
+    });
+    const signed_in = await fetch_own_daemon(`${running.address.replace("0.0.0.0", "127.0.0.1")}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: test_password }) });
+
+    expect(running.address).toMatch(/^https:\/\//);
+    expect(signed_in.status).toBeLessThan(300);
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("plain http");
+  });
+
+  it("warns at start when other devices reach its page over plain http", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-plain-"));
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups") }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    running = await run_server(sample_app, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "0.0.0.0"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file },
+    });
+
+    expect(running.address).toMatch(/^http:\/\//);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("plain http on 0.0.0.0"));
   });
 
   it("moves accounts an older version kept in the data's own file into accounts.db, once, after a backup", async () => {
@@ -687,5 +729,24 @@ describe("watch_outside_changes", () => {
     own.close();
     other.close();
     vi.useRealTimers();
+  });
+});
+
+describe("https for a server", () => {
+  it("says nothing on this machine or with https, and names both ways out otherwise", () => {
+    expect(plain_http_warning("127.0.0.1", false, "X_SAMPLE")).toBeNull();
+    expect(plain_http_warning("localhost", false, "X_SAMPLE")).toBeNull();
+    expect(plain_http_warning("0.0.0.0", true, "X_SAMPLE")).toBeNull();
+    const warning = plain_http_warning("192.168.1.5", false, "X_SAMPLE")!;
+    expect(warning).toContain("plain http on 192.168.1.5");
+    expect(warning).toContain("https_cert_file and https_key_file");
+    expect(warning).toContain("reverse proxy on this machine");
+  });
+
+  it("takes the files from the environment over the config, and refuses a certificate without its key", () => {
+    const { certificate_file, key_file } = self_signed_certificate();
+    expect(read_https_files({}, "X_SAMPLE", {})).toBeNull();
+    expect(read_https_files({ https_cert_file: "/missing.pem", https_key_file: "/missing.key" }, "X_SAMPLE", { X_SAMPLE_HTTPS_CERT_FILE: certificate_file, X_SAMPLE_HTTPS_KEY_FILE: key_file })?.cert.toString()).toContain("BEGIN CERTIFICATE");
+    expect(() => read_https_files({ https_cert_file: certificate_file }, "X_SAMPLE", {})).toThrow(/both a certificate and its key/);
   });
 });
