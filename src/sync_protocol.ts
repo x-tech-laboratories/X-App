@@ -18,6 +18,19 @@ export interface SyncChange {
   site: string;
 }
 
+// A row one device no longer shows another, which that one removes without passing the removal on.
+export interface WithdrawnRow {
+  table: string;
+  key: string;
+  // The sender's version of each of the row's columns, so the receiver keeps a row only for a change the sender lacks.
+  cells?: { column: string; ts: number; site: string }[];
+}
+
+export function is_withdrawn_list(value: unknown): value is WithdrawnRow[] {
+  const is_cell = (cell: unknown) => typeof cell === "object" && cell !== null && typeof (cell as { column: unknown }).column === "string" && typeof (cell as { ts: unknown }).ts === "number" && typeof (cell as { site: unknown }).site === "string";
+  return Array.isArray(value) && value.every((row) => typeof row === "object" && row !== null && typeof (row as WithdrawnRow).table === "string" && typeof (row as WithdrawnRow).key === "string" && ((row as WithdrawnRow).cells === undefined || (Array.isArray((row as WithdrawnRow).cells) && (row as WithdrawnRow).cells!.every(is_cell))));
+}
+
 export function is_change_list(value: unknown): value is SyncChange[] {
   return Array.isArray(value) && value.every((change) => typeof change === "object" && change !== null && "table" in change && "key" in change);
 }
@@ -229,6 +242,12 @@ export interface PeerExchangeRequest {
   schema?: Record<string, number>;
   // Devices waiting to be linked, passed on through the group; absent from a device older than linking.
   links?: LinkEntry[];
+  // Rows the caller sent before and no longer lets the other see; absent from a device older than withdrawing.
+  withdrawn?: WithdrawnRow[];
+  // The rows the other's last answer withdrew that the caller took or refused for good, so it stops sending them.
+  withdrawn_taken?: WithdrawnRow[];
+  // The caller's own counter its changes start from, 0 when it sends everything again; absent from older ones.
+  sent_from?: number;
 }
 
 export interface PeerExchangeResponse {
@@ -240,6 +259,12 @@ export interface PeerExchangeResponse {
   peers: PeerRecord[];
   schema?: Record<string, number>;
   links?: LinkEntry[];
+  // Rows the answering device sent before and no longer lets the caller see.
+  withdrawn?: WithdrawnRow[];
+  // Rows of the caller's withdrawn kept for now, as they hold a change not yet sent back, so the caller offers them again.
+  withdrawn_kept?: WithdrawnRow[];
+  // Set when the answering device asks the caller for all its changes again, as after it applied withdrawals from another device.
+  send_again?: boolean;
 }
 
 export interface PeerSnapshot {

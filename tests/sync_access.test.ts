@@ -8,7 +8,7 @@ import { define_app, define_feature } from "../src/app/define.ts";
 import { create_history } from "../src/history.ts";
 import { forget_holder, read_published, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
 import type { SqlDatabase } from "../src/sql.ts";
-import type { ApplyCheck, MaySee, SyncedTable } from "../src/sync_engine.ts";
+import { mark_peer_for_resend, type ApplyCheck, type MaySee, type SyncedTable } from "../src/sync_engine.ts";
 import { put_file, type SyncFileStore } from "../src/sync_files.ts";
 import { create_sync_peer, type SyncPeer } from "../src/sync_peer.ts";
 import { open_sealed, seal } from "../src/sync_seal.ts";
@@ -305,7 +305,7 @@ describe("what a device sends a peer", () => {
     expect(ids(laptop.database, "cards")).toEqual(["c1", "c2", "c5"]);
   });
 
-  it("stops sending a row that leaves the peer's view, and removes it nowhere", async () => {
+  it("withdraws a row that leaves the peer's view from that peer, and removes it nowhere else", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop");
     const phone = device(network, "Phone");
@@ -317,20 +317,19 @@ describe("what a device sends a peer", () => {
     trusts(laptop, desktop);
     await laptop.peer.sync_now();
 
-    // The list becomes private: the phone keeps its old copy, and nothing is removed on any device.
+    // The list becomes private: the phone's copy is withdrawn, and nothing is removed on any other device.
     write(desktop.database, "UPDATE lists SET kind = 'private', name = 'Secret shopping' WHERE id = 'l1'");
     await phone.peer.sync_now();
     await laptop.peer.sync_now();
     await phone.peer.sync_now();
-    expect(rows(phone.database, "lists")).toEqual([{ id: "l1", name: "Shopping", kind: "" }]);
-    expect(ids(phone.database, "cards")).toEqual(["c1"]);
+    expect(ids(phone.database, "lists")).toEqual([]);
+    expect(ids(phone.database, "cards")).toEqual([]);
     for (const each of [desktop, laptop]) expect(rows(each.database, "lists").find((row) => row.id === "l1")).toEqual({ id: "l1", name: "Secret shopping", kind: "private" });
     expect(ids(laptop.database, "cards")).toEqual(["c1", "c2"]);
 
-    // The phone's own access is lowered: what it had stays, nowhere is anything removed.
+    // The phone's own access is lowered: nowhere else is anything removed.
     set_holder_template(desktop.database, phone.peer.get_status().device, "view_only");
     await phone.peer.sync_now();
-    expect(ids(phone.database, "lists")).toEqual(["l1"]);
     expect(ids(desktop.database, "lists")).toEqual(["l1", "l2"]);
 
     // A row that comes into view arrives whole.
@@ -652,5 +651,183 @@ describe("the rows about a device, in its scope own", () => {
     expect(desktop.filters.every((filter) => filter === null)).toBe(true);
     expect(ids(phone.database, "tokens")).toEqual(["t1", "t2", "t3"]);
     expect(ids(phone.database, "lists")).toEqual(["l1", "l2"]);
+  });
+});
+
+describe("withdrawing a row a peer may no longer see", () => {
+  const id = (each: Device) => each.peer.get_status().device;
+  const refused_tables = (each: Device) => app.sync_engine.read_refusals(each.database).latest.map((refusal) => refusal.table);
+
+  // The desktop's data on the phone, which gives the desktop Standard back, as pairing does.
+  async function given() {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    await paired(desktop, phone);
+    await phone.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1"]);
+    return { network, desktop, phone };
+  }
+
+  it("withdraws a row that moved into a scope the peer may not see, with the rows under it and its versions, recording nothing", async () => {
+    const { desktop, phone } = await given();
+    write(desktop.database, "UPDATE lists SET kind = 'private' WHERE id = 'l1'");
+    await phone.peer.sync_now();
+
+    expect(ids(phone.database, "lists")).toEqual([]);
+    expect(ids(phone.database, "cards")).toEqual([]);
+    expect(phone.database.prepare("SELECT count(*) AS count FROM sync_cells WHERE row_key IN ('l1', 'c1')").get()).toEqual({ count: 0 });
+    expect(refused_tables(phone)).toEqual([]);
+  });
+
+  it("withdraws only the rows of the scope whose access was lowered, and brings them back once it is raised again", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    await paired(desktop, phone);
+    trusts(phone, desktop);
+    set_holder_grant(desktop.database, id(phone), { domain: "data", scope: "messages", level: "view" });
+    await desktop.peer.sync_now();
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1", "l2"]);
+
+    set_holder_template(desktop.database, id(phone), "standard");
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1"]);
+    expect(ids(phone.database, "cards")).toEqual(["c1"]);
+
+    set_holder_grant(desktop.database, id(phone), { domain: "data", scope: "messages", level: "view" });
+    await desktop.peer.sync_now();
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1", "l2"]);
+    expect(ids(phone.database, "cards")).toEqual(["c1", "c2"]);
+  });
+
+  it("refuses a withdraw from a peer that may not write the row here, keeping it and recording the refusal", async () => {
+    const { desktop, phone } = await given();
+    set_holder_template(phone.database, id(desktop), "view_only");
+    write(desktop.database, "UPDATE lists SET kind = 'private' WHERE id = 'l1'");
+    await phone.peer.sync_now();
+
+    expect(ids(phone.database, "lists")).toEqual(["l1"]);
+    expect(refused_tables(phone)).toContain("lists");
+  });
+
+  it("keeps a row holding a change not yet sent to the peer withdrawing it, recording nothing, and takes the withdrawal once the change went out", async () => {
+    const { desktop, phone } = await given();
+    write(phone.database, "UPDATE lists SET name = 'Groceries' WHERE id = 'l1'");
+    write(desktop.database, "UPDATE lists SET kind = 'private' WHERE id = 'l1'");
+    await desktop.peer.sync_now();
+
+    expect(rows(phone.database, "lists").map((row) => [row.id, row.name])).toEqual([["l1", "Groceries"]]);
+    expect(refused_tables(phone)).toEqual([]);
+
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual([]);
+    expect(refused_tables(phone)).toEqual([]);
+  });
+
+  it("keeps a row whose row below is kept for an unsent change, refusing neither, and takes both once the change went out", async () => {
+    const { desktop, phone } = await given();
+    write(phone.database, "UPDATE cards SET text = 'Oat milk' WHERE id = 'c1'");
+    write(desktop.database, "UPDATE lists SET kind = 'private' WHERE id = 'l1'");
+    await desktop.peer.sync_now();
+    expect([ids(phone.database, "lists"), ids(phone.database, "cards")]).toEqual([["l1"], ["c1"]]);
+    expect(refused_tables(phone)).toEqual([]);
+
+    await desktop.peer.sync_now();
+    expect([ids(phone.database, "lists"), ids(phone.database, "cards")]).toEqual([[], []]);
+    expect(refused_tables(phone)).toEqual([]);
+  });
+
+  it("withdraws at an exchange answered from the start a row whose cells the sender holds, and keeps one with a later change until a normal exchange", async () => {
+    const { desktop, phone } = await given();
+    write(phone.database, "UPDATE lists SET name = 'Groceries' WHERE id = 'l1'");
+    await phone.peer.sync_now();
+    expect(rows(desktop.database, "lists").find((row) => row.id === "l1")?.name).toBe("Groceries");
+    // The phone owes the desktop everything again, so its answer starts at 0.
+    mark_peer_for_resend(phone.database, id(desktop));
+    write(desktop.database, "UPDATE lists SET kind = 'private' WHERE id = 'l1'");
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual([]);
+
+    write(desktop.database, "UPDATE lists SET kind = '' WHERE id = 'l1'");
+    await desktop.peer.sync_now();
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1"]);
+    // Now with a change of the phone's the desktop has not seen, which it then refuses as the list went private.
+    write(phone.database, "UPDATE lists SET name = 'Errands' WHERE id = 'l1'");
+    mark_peer_for_resend(phone.database, id(desktop));
+    write(desktop.database, "UPDATE lists SET kind = 'private' WHERE id = 'l1'");
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1"]);
+    expect(desktop.database.prepare("SELECT count(*) AS count FROM sync_withdrawals WHERE row_key = 'l1'").get()).toEqual({ count: 1 });
+
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual([]);
+    expect(desktop.database.prepare("SELECT count(*) AS count FROM sync_withdrawals").get()).toEqual({ count: 0 });
+    expect(refused_tables(phone)).toEqual([]);
+  });
+
+  it("passes nothing on, and the peer gets the row back from a third device still showing it, both other copies untouched", async () => {
+    const { network, desktop, phone } = await given();
+    const laptop = device(network, "Laptop");
+    await paired(phone, laptop);
+    // A few rounds, so neither the phone nor the laptop still owes the other a resend from pairing.
+    for (let round = 0; round < 3; round += 1) for (const each of [laptop, phone, desktop]) await each.peer.sync_now();
+    // The phone calls last, so the laptop counts all its changes as having reached the phone and sends none again unasked.
+    await phone.peer.sync_now();
+    const laptop_last = (laptop.database.prepare("SELECT max(seq) AS seq FROM sync_cells").get() as { seq: number }).seq;
+    expect(app.sync_engine.read_peer(laptop.database, id(phone)).sent_seq).toBe(laptop_last);
+    expect(ids(laptop.database, "lists")).toEqual(["l1"]);
+    const cells = (each: Device) => each.database.prepare("SELECT column_name, ts, site FROM sync_cells WHERE row_key = 'l1' ORDER BY column_name").all().map((row) => ({ ...(row as Record<string, unknown>) }));
+    const laptop_before = { rows: rows(laptop.database, "lists"), cells: cells(laptop) };
+
+    write(desktop.database, "UPDATE lists SET kind = 'private' WHERE id = 'l1'");
+    const desktop_after = () => ({ rows: rows(desktop.database, "lists"), cells: cells(desktop) });
+    const desktop_before = desktop_after();
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual([]);
+
+    // The laptop calls; the phone, having applied a withdrawal, asks it for everything again.
+    await laptop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1"]);
+    expect(ids(phone.database, "cards")).toEqual(["c1"]);
+    for (let round = 0; round < 2; round += 1) for (const each of [laptop, phone, desktop]) await each.peer.sync_now();
+    expect({ rows: rows(laptop.database, "lists"), cells: cells(laptop) }).toEqual(laptop_before);
+    expect(desktop_after()).toEqual(desktop_before);
+  });
+
+  it("asks a peer it calls for everything again after applying a withdrawal", async () => {
+    const { network, desktop, phone } = await given();
+    const laptop = device(network, "Laptop");
+    await paired(phone, laptop);
+    for (let round = 0; round < 3; round += 1) for (const each of [laptop, phone, desktop]) await each.peer.sync_now();
+
+    write(desktop.database, "UPDATE lists SET kind = 'private' WHERE id = 'l1'");
+    await desktop.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual([]);
+    await phone.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1"]);
+    expect(app.sync_engine.asked_again(phone.database, id(laptop))).toBe(0);
+  });
+
+  it("withdraws an own row once it names another device", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    const laptop = device(network, "Laptop");
+    await paired(desktop, phone);
+    await paired(desktop, laptop);
+    desktop.database.exec(`INSERT INTO tokens VALUES ('t1', '${id(phone)}', 'phone'), ('t2', '${id(laptop)}', 'laptop')`);
+    set_holder_template(desktop.database, id(phone), "execute_only");
+    await phone.peer.sync_now();
+    expect(ids(phone.database, "tokens")).toEqual(["t1"]);
+
+    desktop.database.exec(`UPDATE tokens SET device = '${id(laptop)}' WHERE id = 't1'`);
+    await phone.peer.sync_now();
+    expect(ids(phone.database, "tokens")).toEqual([]);
   });
 });
