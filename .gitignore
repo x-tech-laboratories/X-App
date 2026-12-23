@@ -3,6 +3,10 @@ node_modules
 
 # Build outputs
 dist/
+# tsc writes into dist/ only; JavaScript or declarations beside the sources are a stray build
+src/**/*.js
+src/**/*.d.ts
+!src/app/web/stylesheets.d.ts
 coverage/
 *.tsbuildinfo
 
