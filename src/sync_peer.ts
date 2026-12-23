@@ -488,7 +488,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const known = engine.read_peer(opened, peer.device);
       const link = link_of(peer.device);
       const page = link.page ?? changes_per_call;
-      const outgoing = engine.collect_changes_page(opened, known.sent_seq, known.site, page, sending_filter(peer.device));
+      const filter = sending_filter(peer.device);
+      engine.catch_up_scope_moves(opened, peer.device, filter !== null);
+      const outgoing = engine.collect_changes_page(opened, engine.read_peer(opened, peer.device).sent_seq, known.site, page, filter);
       const request: PeerExchangeRequest = {
         site: state.site,
         generation: state.generation,
@@ -1346,9 +1348,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const applied = engine.apply_changes(opened, args.changes);
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
+      const filter = sending_filter(from.device);
+      engine.catch_up_scope_moves(opened, from.device, filter !== null);
       const { generation, since } = engine.answer_cursor(opened, from.device, args.cursor);
       const page = typeof args.page === "number" && args.page >= 1 ? Math.min(changes_per_call, Math.floor(args.page)) : changes_per_call;
-      const outgoing = engine.collect_changes_page(opened, since, args.site, page, sending_filter(from.device));
+      const outgoing = engine.collect_changes_page(opened, since, args.site, page, filter);
       engine.write_peer(opened, from.device, { site: args.site, generation: args.generation, received_seq: args.up_to_seq, sent_seq: since });
       merge_roster(args.peers);
       merge_links(args.links);

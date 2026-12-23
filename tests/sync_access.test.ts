@@ -256,6 +256,26 @@ describe("what a device sends a peer", () => {
     expect(ids(phone.database, "lists")).toEqual(["l1", "l2", "l5"]);
   });
 
+  it("sends a parent that comes into view with every child under it, whichever side calls", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    const laptop = device(network, "Laptop");
+    fill(desktop);
+    write(desktop.database, "INSERT INTO cards VALUES ('c5', 'l2', 'Second page')");
+    await paired(desktop, phone);
+    await paired(desktop, laptop);
+    expect(ids(phone.database, "cards")).toEqual(["c1"]);
+
+    write(desktop.database, "UPDATE lists SET kind = '' WHERE id = 'l2'");
+    await phone.peer.sync_now();
+    expect(ids(phone.database, "lists")).toEqual(["l1", "l2"]);
+    expect(ids(phone.database, "cards")).toEqual(["c1", "c2", "c5"]);
+
+    await desktop.peer.sync_now();
+    expect(ids(laptop.database, "cards")).toEqual(["c1", "c2", "c5"]);
+  });
+
   it("stops sending a row that leaves the peer's view, and removes it nowhere", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop");

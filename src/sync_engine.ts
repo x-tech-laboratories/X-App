@@ -121,7 +121,8 @@ export const sync_schema_sql = `
     device TEXT NOT NULL DEFAULT '',
     claim_generation TEXT NOT NULL DEFAULT '',
     last_seq INTEGER NOT NULL DEFAULT 0,
-    is_applying INTEGER NOT NULL DEFAULT 0
+    is_applying INTEGER NOT NULL DEFAULT 0,
+    scope_moves INTEGER NOT NULL DEFAULT 0
   );
   INSERT OR IGNORE INTO sync_state (id, site, generation) VALUES (1, lower(hex(randomblob(16))), lower(hex(randomblob(16))));
   CREATE TABLE IF NOT EXISTS sync_cells (
@@ -142,19 +143,23 @@ export const sync_schema_sql = `
     sent_seq INTEGER NOT NULL DEFAULT 0,
     claimed TEXT NOT NULL DEFAULT '',
     resend INTEGER NOT NULL DEFAULT 0,
-    answer_generation TEXT NOT NULL DEFAULT ''
+    answer_generation TEXT NOT NULL DEFAULT '',
+    scope_moves_seen INTEGER NOT NULL DEFAULT 0
   ) WITHOUT ROWID;`;
 
 // Columns a database made before peers synced lacks.
 const added_state_columns = {
   device: "TEXT NOT NULL DEFAULT ''",
   claim_generation: "TEXT NOT NULL DEFAULT ''",
+  // How many times a row moved between scopes here, so each filtered peer is sent everything again after one.
+  scope_moves: "INTEGER NOT NULL DEFAULT 0",
 };
 
 // Columns a database made before access checks lacks: a resend owed to the peer, and the generation it is answered under.
 const added_peer_columns = {
   resend: "INTEGER NOT NULL DEFAULT 0",
   answer_generation: "TEXT NOT NULL DEFAULT ''",
+  scope_moves_seen: "INTEGER NOT NULL DEFAULT 0",
 };
 
 function add_missing_state_columns(database: SqlDatabase): void {
@@ -275,6 +280,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
 
   function drop_triggers(database: SqlDatabase): void {
     for (const table of tables) for (const event of trigger_events) database.exec(`DROP TRIGGER IF EXISTS ${trigger_name(table, event)}`);
+    for (const table of tables) database.exec(`DROP TRIGGER IF EXISTS sync_${table.name}_scope_move`);
   }
 
   // Run after every schema change, since the triggers name each column.
@@ -308,6 +314,14 @@ export function create_sync_engine(options: SyncEngineOptions) {
       database.exec(`CREATE TRIGGER ${trigger_name(table, "delete")} AFTER DELETE ON "${table.name}"
         WHEN ${is_local} AND ${filter_sql(table, "OLD")}
         BEGIN ${stamp_cell_sql(table, old_key, exists_column)} END`);
+    }
+
+    // A row whose scope column changes, here or from elsewhere, counts a move between scopes.
+    for (const table of tables.filter((each) => each.row_scope && column_names(database, each).includes(each.row_scope.column))) {
+      const column = `"${table.row_scope!.column}"`;
+      database.exec(`CREATE TRIGGER sync_${table.name}_scope_move AFTER UPDATE OF ${column} ON "${table.name}"
+        WHEN OLD.${column} IS NOT NEW.${column}
+        BEGIN UPDATE sync_state SET scope_moves = scope_moves + 1; END`);
     }
 
     backfill_cells(database);
@@ -430,6 +444,16 @@ export function create_sync_engine(options: SyncEngineOptions) {
     }
     const generation = row?.answer_generation || read_state(database).generation;
     return { generation, since: cursor?.generation === generation ? Number(cursor.seq) || 0 : 0 };
+  }
+
+  // A peer sent part of the rows is sent everything again after a row moved between scopes since it last was, so a row
+  // that came into its view arrives with the rows under it; a peer sent everything needs nothing more.
+  function catch_up_scope_moves(database: SqlDatabase, device: string, filtered: boolean): void {
+    const { scope_moves } = database.prepare("SELECT scope_moves FROM sync_state").get() as { scope_moves: number };
+    const seen = database.prepare("SELECT scope_moves_seen FROM sync_peers WHERE device = ?").get(device) as { scope_moves_seen: number } | undefined;
+    if (!seen || seen.scope_moves_seen === scope_moves) return;
+    if (filtered) mark_peer_for_resend(database, device);
+    database.prepare("UPDATE sync_peers SET scope_moves_seen = ? WHERE device = ?").run(scope_moves, device);
   }
 
   // Whether a peer's cursor has everything this device would answer it with now.
@@ -808,6 +832,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     permission_scopes: options.permission_scopes,
     answer_cursor,
     cursor_is_current,
+    catch_up_scope_moves,
     install,
     drop_triggers,
     stamp_existing_rows,

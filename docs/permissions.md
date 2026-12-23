@@ -200,6 +200,8 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - When what this device allows a peer changes in any way, the peer is sent everything again: from the start when
     this device calls it, and once from the start when it calls (answered under a generation of its own, so a lost
     answer is repeated). Rows it already has are absorbed by their versions.
+  - When a row moves between scopes, here or on arrival, every peer sent only part of the rows is sent everything
+    again, so a row that comes into its view arrives with the rows under it.
   - A row that leaves a peer's view is no longer sent; the peer keeps its copy. Nothing is sent as a deletion, since a
     deletion recorded on the peer would travel on and remove the row on devices that may have it. Withdrawing a row
     from a peer needs a message of its own that the peer applies without recording; it is not built yet.
