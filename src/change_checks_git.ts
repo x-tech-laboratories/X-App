@@ -38,7 +38,7 @@ export function repository_of_remote(url: string): string {
 // ── Reading ──────────────────────────────────────────────────────────────────
 
 export interface ReadChangeOptions {
-  // Whether uncommitted and untracked files count too, for a checkout being worked in; otherwise base..HEAD.
+  // Whether uncommitted and untracked files count too, for a checkout being worked in; otherwise base...HEAD.
   working_tree?: boolean;
   // The repository as owner/name; read from the origin remote when left out.
   repository?: string;
@@ -46,9 +46,9 @@ export interface ReadChangeOptions {
 
 const status_of: Record<string, ChangedFile["status"]> = { A: "added", M: "modified", D: "deleted", R: "renamed", C: "added", T: "modified" };
 
-// Every file changed since the base, with the lines each added and its text after the change.
+// Every file changed since the branch left the base, with the lines each added and its text after the change.
 export async function read_changed_files(folder: string, base: string, working_tree = false): Promise<ChangedFile[]> {
-  const range = working_tree ? [base] : [base, "HEAD"];
+  const range = working_tree ? [base] : [`${base}...HEAD`];
   const files = new Map<string, ChangedFile>();
   for (const line of (await git(["diff", "--no-ext-diff", "--name-status", "--find-renames", ...range], folder)).split("\n").filter(Boolean)) {
     const [code = "M", ...paths] = line.split("\t");
