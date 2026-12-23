@@ -44,6 +44,16 @@ describe("an app's release notes", () => {
     );
   });
 
+  it("joins a footer's wrapped lines", () => {
+    const { folder, first } = repository_with([
+      "chore: start",
+      "feat(ci)!: queue title\n\nBREAKING CHANGE: an app's ci job needs\na pull request permission too.\n\nDeprecated: old_one, use\nnew_one\nAssisted-by: Claude Code",
+    ]);
+    const text = notes(folder, first);
+    expect(text).toContain("- **ci:** queue title: an app's ci job needs a pull request permission too.\n");
+    expect(text).toContain("## Deprecated\n\n- old_one, use new_one\n");
+  });
+
   it("says so when nothing users see changed", () => {
     const { folder, first } = repository_with(["chore: start", "docs: words", "ci: a job"]);
     expect(notes(folder, first)).toBe("No user-facing changes.\n");

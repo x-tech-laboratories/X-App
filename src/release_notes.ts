@@ -48,6 +48,21 @@ export function compare_versions(a: string, b: string): number {
 
 const conventional = /^([a-z]+)(?:\(([^)]*)\))?(!)?:\s*(.+)$/;
 
+// Each footer's text under a token, its wrapped lines joined, up to a blank line or the next footer.
+export function footers(body: string, token: RegExp): string[] {
+  const found: string[] = [];
+  let current: string[] | null = null;
+  for (const line of body.split("\n")) {
+    const opened = token.exec(line);
+    if (opened) found.push((current = [line.slice(opened[0].length).trim()]).join(" "));
+    else if (current && line.trim() && !/^(BREAKING[ -]CHANGE|[\w-]+):\s/.test(line)) {
+      current.push(line.trim());
+      found[found.length - 1] = current.join(" ");
+    } else current = null;
+  }
+  return found.filter(Boolean);
+}
+
 // The notes for a run of commits: a ! or a BREAKING CHANGE footer is Breaking, a Deprecated footer is Deprecated, feat is Added, fix Fixed, perf and refactor Changed.
 export function notes_of(commits: readonly CommitText[]): ReleaseNotes {
   const notes: ReleaseNotes = { breaking: [], deprecated: [], added: [], fixed: [], changed: [] };
@@ -56,9 +71,9 @@ export function notes_of(commits: readonly CommitText[]): ReleaseNotes {
     if (!match) continue;
     const [, type, scope, bang, text] = match;
     const line = scope ? `**${scope}:** ${text}` : text!;
-    const breaking_footer = /^BREAKING[ -]CHANGE:\s*(.+)$/m.exec(commit.body)?.[1];
+    const breaking_footer = footers(commit.body, /^BREAKING[ -]CHANGE:\s*/)[0];
     if (bang || breaking_footer) notes.breaking.push(breaking_footer ? `${line}: ${breaking_footer}` : line);
-    for (const deprecated of commit.body.matchAll(/^Deprecated:\s*(.+)$/gm)) notes.deprecated.push(deprecated[1]!.trim());
+    notes.deprecated.push(...footers(commit.body, /^Deprecated:\s*/));
     if (type === "feat") notes.added.push(line);
     else if (type === "fix") notes.fixed.push(line);
     else if (type === "perf" || type === "refactor") notes.changed.push(line);
