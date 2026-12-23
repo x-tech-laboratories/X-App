@@ -75,7 +75,7 @@ function workflow_findings(tree: Tree, app: boolean): LintFinding[] {
   if (app) {
     const ci = tree.read(".github/workflows/ci.yml");
     if (ci === null) findings.push(finding("ci/workflow", ".github/workflows/ci.yml"));
-    else for (const needed of ["merge_group", "pull_request", "actions/app-ci@", "actions/app-nix@"]) if (!ci.includes(needed)) findings.push(finding("ci/workflow", `.github/workflows/ci.yml#${needed}`));
+    else for (const needed of ["merge_group", "pull_request", "pull-requests: read", "actions/app-ci@", "actions/app-nix@"]) if (!ci.includes(needed)) findings.push(finding("ci/workflow", `.github/workflows/ci.yml#${needed}`));
   }
   const dependabot = tree.read(".github/dependabot.yml");
   if (dependabot === null || !dependabot.includes("@x-tech-laboratories/*") || !/cooldown/.test(dependabot)) findings.push(finding("ci/dependabot", ".github/dependabot.yml"));

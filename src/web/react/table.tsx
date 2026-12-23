@@ -1817,9 +1817,7 @@ export interface TableLayoutProps {
   on_collapsed_groups_change: (next: string[]) => void;
 }
 
-// Manages DataTable sorting, column order (preserving pinned start/end columns and merging new ones), live draft
-// column widths during resize (committing on release), hidden columns, grouping and folded groups against a persisted
-// layout value.
+// Keeps DataTable's sorting, column order around pinned columns, widths saved on release, hidden columns and grouping in one value.
 export function use_table_layout({
   all_columns,
   default_visible,
