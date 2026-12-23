@@ -43,7 +43,8 @@ jobs:
         run: |
           npm ci
           npm run build
-          npm pack --pack-destination "$RUNNER_TEMP"
+          # The agent package too, since a pull request's merge with main may need a version not yet published.
+          npm pack --workspaces --include-workspace-root --pack-destination "$RUNNER_TEMP"
           ls -l "$RUNNER_TEMP"/*.tgz
       - name: Build the test page
         run: npx vite build -c tests/android-daemon/vite.config.ts
