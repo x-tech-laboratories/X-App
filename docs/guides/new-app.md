@@ -154,7 +154,10 @@ whatever path leads there. `seed_app_database(app, { file, reset, seed })` is th
 The entry points are one call each, so the server, the desktop daemon and window and the phone all run from the
 `app` object. The conformance test checks the app's description against the parts of the Application Standard it
 shows. The CI jobs call X-App's actions: `app-ci` for tests and change checks, `app-nix` for the Nix packages, and on
-every push to `main`, `app-android`, `app-linux` and `app-release` for a release.
+every push to `main`, `app-android`, `app-linux` and `app-release` for a release. Each job in the workflow states its
+own `permissions:`, the least its action needs: `contents: read` for all but `app-release`, which writes the release
+and so takes `contents: write`, and `app-ci`, which also takes `pull-requests: read` to check the pull request's title.
+A job that states none gets the repository's default token, which code scanning reports as an alert.
 
 ## Modules
 
