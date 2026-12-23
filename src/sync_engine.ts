@@ -38,10 +38,25 @@ export type AccessDomain = "data" | "devices";
 // Whether the peer being sent to may see rows of a domain and scope (the ordinary part when the scope is undefined).
 export type MaySee = (domain: AccessDomain, scope: string | undefined) => boolean;
 
-// Marks a peer to be sent everything again, as after its access changed, both when called and calling; versions absorb repeats.
+// Whether the peer changes came from may write a row of a table, by its key, domain and scope.
+export type MayWrite = (row: { table: string; key: string; domain: AccessDomain; scope: string | undefined }) => boolean;
+
+// Who sent changes and what it may write here; changes to a row it may not write are refused whole and recorded.
+export interface ApplyCheck {
+  sender: string;
+  may_write: MayWrite;
+}
+
+// The changes refused from other devices: how many in all, and the newest few.
+export interface Refusals {
+  count: number;
+  latest: { at: string; sender: string; table: string; key: string }[];
+}
+
+// After a peer's access changed: everything goes both ways again, from the start of this device's and of the peer's.
 export function mark_peer_for_resend(database: SqlDatabase, device: string): void {
   try {
-    database.prepare("UPDATE sync_peers SET sent_seq = 0, resend = 1 WHERE device = ?").run(device);
+    database.prepare("UPDATE sync_peers SET sent_seq = 0, received_seq = 0, resend = 1 WHERE device = ?").run(device);
   } catch {
     // A database without sync tables has nothing to send again.
   }
@@ -122,7 +137,15 @@ export const sync_schema_sql = `
     claim_generation TEXT NOT NULL DEFAULT '',
     last_seq INTEGER NOT NULL DEFAULT 0,
     is_applying INTEGER NOT NULL DEFAULT 0,
-    scope_moves INTEGER NOT NULL DEFAULT 0
+    scope_moves INTEGER NOT NULL DEFAULT 0,
+    refused_count INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS sync_refused (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    table_name TEXT NOT NULL,
+    row_key TEXT NOT NULL
   );
   INSERT OR IGNORE INTO sync_state (id, site, generation) VALUES (1, lower(hex(randomblob(16))), lower(hex(randomblob(16))));
   CREATE TABLE IF NOT EXISTS sync_cells (
@@ -153,6 +176,7 @@ const added_state_columns = {
   claim_generation: "TEXT NOT NULL DEFAULT ''",
   // How many times a row moved between scopes here, so each filtered peer is sent everything again after one.
   scope_moves: "INTEGER NOT NULL DEFAULT 0",
+  refused_count: "INTEGER NOT NULL DEFAULT 0",
 };
 
 // Columns a database made before access checks lacks: a resend owed to the peer, and the generation it is answered under.
@@ -782,7 +806,67 @@ export function create_sync_engine(options: SyncEngineOptions) {
     }
   }
 
-  function apply_each_row(database: SqlDatabase, changes: SyncChange[]): number {
+  // The domain and scope a row's values put it in, a version's by its item.
+  function access_in(database: SqlDatabase, table: Table, values: Record<string, unknown> | undefined): { domain: AccessDomain; scope: string | undefined } {
+    const item = table.access_of_item ? tables_by_name.get(table.access_of_item.table) : undefined;
+    if (!table.access_of_item || !item) return { domain: table.access?.domain ?? "data", scope: scope_in(table, values) };
+    const snapshot = snapshot_of(values?.[table.access_of_item.snapshot_column]);
+    const item_key = values?.[table.access_of_item.item_column];
+    const from = snapshot && item.row_scope && Object.hasOwn(snapshot, item.row_scope.column) ? snapshot : item_key === undefined || item_key === null ? undefined : read_row(database, item, String(item_key));
+    return { domain: item.access?.domain ?? "data", scope: scope_in(item, from) };
+  }
+
+  // The key of the row a foreign key points at, from a row's values; null when it names no synced row's key.
+  function parent_keys(database: SqlDatabase, table: Table, values: Record<string, unknown>): { table: string; key: string }[] {
+    const links = database.prepare(`PRAGMA foreign_key_list("${table.name}")`).all() as { id: number; table: string; from: string; to: string | null }[];
+    const keys: { table: string; key: string }[] = [];
+    for (const id of new Set(links.map((link) => link.id))) {
+      const parts = links.filter((link) => link.id === id);
+      const parent = tables_by_name.get(parts[0]!.table);
+      if (!parent) continue;
+      const to = parts.some((link) => link.to === null) ? parent.key_columns : parts.map((link) => link.to!);
+      if (to.length !== parent.key_columns.length || !to.every((column, index) => column === parent.key_columns[index])) continue;
+      const own = parts.map((link) => values[link.from]);
+      if (own.some((value) => value === null || value === undefined)) continue;
+      keys.push({ table: parent.name, key: own.map(String).join("/") });
+    }
+    return keys;
+  }
+
+  // Whether a sender may change a row as these changes would: as held here, as it would be after, and its parents.
+  function may_apply(database: SqlDatabase, table: Table, key: string, changes: SyncChange[], check: ApplyCheck, refused: Set<string>): boolean {
+    const held = read_row(database, table, key);
+    const current = new Map((database.prepare("SELECT column_name, ts, site FROM sync_cells WHERE table_name = ? AND row_key = ?").all(table.name, key) as CellRow[]).map((cell) => [cell.column_name, cell]));
+    const newer = changes.filter((change) => is_newer(change, current.get(change.column)));
+    if (newer.length === 0) return true;
+    const may = (values: Record<string, unknown> | undefined) => check.may_write({ table: table.name, key, ...access_in(database, table, values) });
+    // A row this device holds is written only by a sender that may write it and every row it points at here.
+    if (held && !may(held)) return false;
+    if (held && !parents_of(database, table, key).every((parent) => { const row = read_row(database, parent.table, parent.key); return !row || check.may_write({ table: parent.table.name, key: parent.key, ...access_in(database, parent.table, row) }); })) return false;
+    // Removing a row this device does not hold, whose scope it cannot read, needs every scope the table's rows can be in.
+    const removed = newer.some((change) => change.column === exists_column && change.value === 0);
+    const scoped = (table.access_of_item && tables_by_name.get(table.access_of_item.table)) || table;
+    if (removed) return held !== undefined || [scoped.access?.scope, ...Object.values(scoped.row_scope?.scopes ?? {})].every((scope) => check.may_write({ table: table.name, key, domain: scoped.access?.domain ?? "data", scope }));
+    const after: Record<string, unknown> = { ...held };
+    for (const change of changes.filter((each) => each.column !== exists_column && (!held || newer.includes(each)))) after[change.column] = change.value;
+    if (!may(after)) return false;
+    return parent_keys(database, table, after).every((parent) => !refused.has(`${parent.table}\u0000${parent.key}`) || read_row(database, tables_by_name.get(parent.table)!, parent.key) !== undefined);
+  }
+
+  function record_refusal(database: SqlDatabase, sender: string, table: string, key: string): void {
+    database.exec("UPDATE sync_state SET refused_count = refused_count + 1");
+    database.prepare("INSERT INTO sync_refused (at, sender, table_name, row_key) VALUES (?, ?, ?, ?)").run(new Date().toISOString(), sender, table, key);
+    database.exec("DELETE FROM sync_refused WHERE id <= (SELECT max(id) - 20 FROM sync_refused)");
+  }
+
+  // The changes refused from other devices, newest first.
+  function read_refusals(database: SqlDatabase): Refusals {
+    const { refused_count } = database.prepare("SELECT refused_count FROM sync_state").get() as { refused_count: number };
+    const latest = database.prepare("SELECT at, sender, table_name AS 'table', row_key AS key FROM sync_refused ORDER BY id DESC").all() as Refusals["latest"];
+    return { count: refused_count, latest: latest.map((each) => ({ ...each })) };
+  }
+
+  function apply_each_row(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck): number {
     const rows = new Map<string, { table: Table; key: string; changes: SyncChange[] }>();
     for (const change of changes) {
       const table = tables_by_name.get(change.table);
@@ -796,13 +880,22 @@ export function create_sync_engine(options: SyncEngineOptions) {
     const ordered_rows = [...rows.values()].sort((first, second) => tables.indexOf(first.table) - tables.indexOf(second.table));
     const known_columns = new Map(tables.map((table): [Table, KnownColumns] => [table, { columns: synced_columns(database, table), map_columns: synced_map_columns(database, table) }]));
     let applied = 0;
-    for (const row of ordered_rows) applied += apply_row_changes(database, row.table, known_columns.get(row.table)!, row.key, row.changes);
+    // A row the sender may not write is refused whole, and a new row pointing at one refused goes with it.
+    const refused = new Set<string>();
+    for (const row of ordered_rows) {
+      if (check && !may_apply(database, row.table, row.key, row.changes, check, refused)) {
+        refused.add(`${row.table.name}\u0000${row.key}`);
+        record_refusal(database, check.sender, row.table.name, row.key);
+        continue;
+      }
+      applied += apply_row_changes(database, row.table, known_columns.get(row.table)!, row.key, row.changes);
+    }
     return applied;
   }
 
-  // Applies changes from another device as one transaction, and returns how many were newer than what this device had.
-  function apply_changes(database: SqlDatabase, changes: SyncChange[]): number {
-    return in_sync_transaction(database, () => apply_each_row(database, changes));
+  // Applies changes from another device as one transaction, given its sender only the rows it may write; returns how many were newer.
+  function apply_changes(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck | null): number {
+    return in_sync_transaction(database, () => apply_each_row(database, changes, check ?? undefined));
   }
 
   // Makes this copy win over a peer's, as after a restore: every value here is stamped newer than any either copy holds, and each row or
@@ -832,6 +925,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     answer_cursor,
     cursor_is_current,
     catch_up_scope_moves,
+    read_refusals,
     install,
     drop_triggers,
     stamp_existing_rows,

@@ -211,8 +211,34 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - A peer with no access still gets the exchange itself (the device list, link requests, the data layout), wait, and
     the linking calls; its list of changes is empty.
   - Not yet: files, which still go to every peer.
-- **Data, coming in.** A device refuses a change from a peer whose Data grants do not cover that row at Use. The check
+- **Data, coming in.** A device refuses a change from a peer whose grants here do not cover that row at Use. The check
   is made at every hop, so a row refused by one device is not passed on by it.
+  - The row is judged as this device holds it, in its current scope here, and as it would be after the change, so a
+    peer cannot write to a row in a scope it lacks, nor move a row into or out of one. A row this device does not hold
+    is judged by the scope the incoming values give it. A row it holds is written only by a peer that may also write
+    every row it points at. View is not enough: a View only peer changes nothing.
+  - Removing a row this device does not hold, whose scope it cannot read, needs Use in every scope the table's rows
+    can be in.
+  - All the changes to one row in one exchange are taken or refused together. A new row pointing at a row refused in
+    the same exchange is refused with it, so nothing is left without its parent and nothing is removed as an orphan.
+  - A refused change is dropped and counted, and the newest twenty are kept on this device with who sent them (the
+    record of a device's list, below, comes later). The sender counts it as sent. When this device later raises what
+    the sender may do, everything is taken from it again: from the start of what this device asks it for, and, when
+    the sender calls, it is answered under a new generation, which makes it send everything again.
+  - What a person will notice: a device takes a scope only from peers it lets write that scope. Two devices that pair
+    both start Standard, so the settings and the sensitive scopes pass between them only once each allows the other.
+  - A row passed on by a peer is judged by that peer, not by the device that made it, until passing on by origin is
+    built (below): a row of a scope reaches a device only through peers it lets write that scope.
+  - A grant that waits for someone to accept (confirm) does not let a peer send or write rows: no one is there to
+    accept a sync.
+  - A device's published list is taken only from that device itself, or from a peer with Devices at Manage here; a
+    list passed on by another peer waits until the device it belongs to syncs directly.
+  - A peer with Data at Manage and Devices at Manage is taken in exactly as before lists existed.
+  - A peer's stale copy of a row that has left its view, written again or stamped newest by a restore, is refused, so
+    the newer data on the other devices stays.
+  - Not yet: judging a row by the device it came from rather than the peer that passed it on (below), which needs a
+    map from the site a change carries to the device that made it. Until then a row of a scope reaches a device only
+    through peers it lets write that scope.
 - **Data, passed on.** A device passes a row of a sensitive scope on only to a device that the row's origin device
   also lists for that scope; it reads that from the origin's published list (below). Rows of ordinary scopes travel
   as far as each hop's own grants allow. This needs a row to name the device it came from.

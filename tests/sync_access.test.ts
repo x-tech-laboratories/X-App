@@ -8,7 +8,7 @@ import { define_app, define_feature } from "../src/app/define.ts";
 import { create_history } from "../src/history.ts";
 import { forget_holder, read_published, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
 import type { SqlDatabase } from "../src/sql.ts";
-import type { MaySee } from "../src/sync_engine.ts";
+import type { ApplyCheck, MaySee } from "../src/sync_engine.ts";
 import { create_sync_peer, type SyncPeer } from "../src/sync_peer.ts";
 import { peer_device_header, peer_key_header, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
 import { sample_app_options } from "./app/sample_app.ts";
@@ -78,6 +78,8 @@ interface Device {
   database: SqlDatabase;
   // The filter each page this device sent was collected under; null for one sent whole.
   filters: (MaySee | null | undefined)[];
+  // The check each batch this device took in was applied under; null for one taken whole.
+  checks: (ApplyCheck | null | undefined)[];
 }
 
 function device(network: Network, name: string): Device {
@@ -85,11 +87,21 @@ function device(network: Network, name: string): Device {
   database.exec("PRAGMA foreign_keys = ON");
   app.open_store(database);
   const filters: Device["filters"] = [];
-  const engine = { ...app.sync_engine, collect_changes_page: (...args: Parameters<typeof app.sync_engine.collect_changes_page>) => (filters.push(args[4]), app.sync_engine.collect_changes_page(...args)) };
+  const checks: Device["checks"] = [];
+  const engine = {
+    ...app.sync_engine,
+    collect_changes_page: (...args: Parameters<typeof app.sync_engine.collect_changes_page>) => (filters.push(args[4]), app.sync_engine.collect_changes_page(...args)),
+    apply_changes: (...args: Parameters<typeof app.sync_engine.apply_changes>) => (checks.push(args[2]), app.sync_engine.apply_changes(...args)),
+  };
   const address = `https://${name.toLowerCase()}.lan:3920/`;
   const peer = create_sync_peer({ app: app.id, engine, database: () => database, storage: memory_storage(), device_name: name, addresses: () => [address], fetch: network.fetch, retry_after_failure_ms: 0 });
   network.devices.set(new URL(address).origin, peer);
-  return { peer, database, filters };
+  return { peer, database, filters, checks };
+}
+
+// The receiving device lets the sender write everything here, as it would one it trusts.
+function trusts(receiver: Device, sender: Device): void {
+  set_holder_template(receiver.database, sender.peer.get_status().device, "full_access");
 }
 
 async function paired(first: Device, second: Device): Promise<void> {
@@ -176,6 +188,8 @@ describe("what a device sends a peer", () => {
     fill(desktop);
     await paired(desktop, phone);
     await paired(desktop, laptop);
+    trusts(phone, desktop);
+    trusts(laptop, desktop);
     expect(ids(phone.database, "lists")).toEqual(["l1"]);
 
     // The phone calls the desktop.
@@ -216,6 +230,7 @@ describe("what a device sends a peer", () => {
     fill(desktop);
     await paired(desktop, laptop);
     set_holder_template(desktop.database, laptop.peer.get_status().device, "full_access");
+    trusts(laptop, desktop);
     await laptop.peer.sync_now();
     await paired(desktop, phone);
     expect(ids(laptop.database, "lists")).toEqual(["l1", "l2"]);
@@ -285,6 +300,7 @@ describe("what a device sends a peer", () => {
     await paired(desktop, phone);
     await paired(desktop, laptop);
     set_holder_template(desktop.database, laptop.peer.get_status().device, "full_access");
+    trusts(laptop, desktop);
     await laptop.peer.sync_now();
 
     // The list becomes private: the phone keeps its old copy, and nothing is removed on any device.
@@ -307,5 +323,134 @@ describe("what a device sends a peer", () => {
     write(desktop.database, "UPDATE lists SET kind = '' WHERE id = 'l2'");
     await phone.peer.sync_now();
     expect(rows(phone.database, "lists").find((row) => row.id === "l2")).toEqual({ id: "l2", name: "Diary", kind: "" });
+  });
+});
+
+describe("what a device takes from a peer", () => {
+  const setting = (each: Device) => rows(each.database, "settings").find((row) => row.key === "currency")?.value;
+
+  it("refuses a Standard peer's change to the settings and takes its ordinary rows in the same exchange, recording the refusal", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    await paired(desktop, phone);
+    // The phone would send everything; the desktop judges what it takes.
+    trusts(phone, desktop);
+    phone.database.exec(`INSERT INTO settings (key, value) VALUES ('currency', '"JPY"') ON CONFLICT (key) DO UPDATE SET value = excluded.value`);
+    write(phone.database, "UPDATE lists SET name = 'Groceries' WHERE id = 'l1'; INSERT INTO lists VALUES ('l6', 'Phone list', '')");
+    await phone.peer.sync_now();
+
+    expect(setting(desktop)).toBe('"EUR"');
+    expect(rows(desktop.database, "lists").find((row) => row.id === "l1")?.name).toBe("Groceries");
+    expect(ids(desktop.database, "lists")).toEqual(["l1", "l2", "l6"]);
+    const refusals = app.sync_engine.read_refusals(desktop.database);
+    expect(refusals.count).toBeGreaterThan(0);
+    expect(refusals.latest.map((each) => [each.sender, each.table, each.key])).toContainEqual([phone.peer.get_status().device, "settings", "currency"]);
+  });
+
+  for (const calls of ["the peer calls", "this device calls"] as const) {
+    it(`takes a change it refused once the sender's access is raised, when ${calls}`, async () => {
+      const network = new Network();
+      const desktop = device(network, "Desktop");
+      const phone = device(network, "Phone");
+      fill(desktop);
+      await paired(desktop, phone);
+      trusts(phone, desktop);
+      phone.database.exec(`INSERT INTO settings (key, value) VALUES ('currency', '"JPY"') ON CONFLICT (key) DO UPDATE SET value = excluded.value`);
+      // Refused both ways, so neither side still owes the other a resend of its own.
+      await phone.peer.sync_now();
+      await desktop.peer.sync_now();
+      await phone.peer.sync_now();
+      await desktop.peer.sync_now();
+      expect(setting(desktop)).toBe('"EUR"');
+
+      set_holder_template(desktop.database, phone.peer.get_status().device, "full_access");
+      // The phone is answered under a generation of its own and sends everything again; the desktop asks from the start.
+      const caller = calls === "the peer calls" ? phone : desktop;
+      await caller.peer.sync_now();
+      await caller.peer.sync_now();
+      expect(setting(desktop)).toBe('"JPY"');
+    });
+  }
+
+  it("takes nothing from a View only peer", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    await paired(desktop, phone);
+    set_holder_template(desktop.database, phone.peer.get_status().device, "view_only");
+    write(phone.database, "UPDATE lists SET name = 'Groceries' WHERE id = 'l1'; DELETE FROM cards WHERE id = 'c1'; INSERT INTO lists VALUES ('l6', 'Phone list', '')");
+    await phone.peer.sync_now();
+
+    expect(rows(desktop.database, "lists").map((row) => [row.id, row.name])).toEqual([["l1", "Shopping"], ["l2", "Diary"]]);
+    expect(ids(desktop.database, "cards")).toEqual(["c1", "c2"]);
+  });
+
+  it("takes everything from a Full access peer, unchecked as before lists existed", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    await paired(desktop, phone);
+    set_holder_template(desktop.database, phone.peer.get_status().device, "full_access");
+    trusts(phone, desktop);
+    phone.database.exec(`INSERT INTO settings (key, value) VALUES ('currency', '"JPY"')`);
+    write(phone.database, "INSERT INTO lists VALUES ('l7', 'Phone diary', 'private'); INSERT INTO cards VALUES ('c7', 'l7', 'Entry')");
+    desktop.checks.length = 0;
+    await phone.peer.sync_now();
+
+    expect(desktop.checks.length).toBeGreaterThan(0);
+    expect(desktop.checks.every((check) => check === null)).toBe(true);
+    expect(setting(desktop)).toBe('"JPY"');
+    expect(ids(desktop.database, "lists")).toEqual(["l7"]);
+    expect(ids(desktop.database, "cards")).toEqual(["c7"]);
+  });
+
+  it("refuses a row under a parent the peer may not write, and a new row under a parent refused, removing no child", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    fill(desktop);
+    await paired(desktop, phone);
+    set_holder_template(desktop.database, phone.peer.get_status().device, "full_access");
+    trusts(phone, desktop);
+    await phone.peer.sync_now();
+    set_holder_template(desktop.database, phone.peer.get_status().device, "standard");
+
+    // The phone removes the private list it still holds, its card going with it, and adds a private list with a card.
+    write(phone.database, "DELETE FROM lists WHERE id = 'l2'; INSERT INTO lists VALUES ('l8', 'New diary', 'private'); INSERT INTO cards VALUES ('c8', 'l8', 'Entry')");
+    await phone.peer.sync_now();
+
+    expect(ids(desktop.database, "lists")).toEqual(["l1", "l2"]);
+    expect(ids(desktop.database, "cards")).toEqual(["c1", "c2"]);
+  });
+
+  it("keeps newer data a peer no longer sees when the peer writes or restores its stale copy, here and on a third device", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    const laptop = device(network, "Laptop");
+    fill(desktop);
+    await paired(desktop, phone);
+    await paired(desktop, laptop);
+    for (const other of [phone, laptop]) {
+      set_holder_template(desktop.database, other.peer.get_status().device, "full_access");
+      trusts(other, desktop);
+      await other.peer.sync_now();
+    }
+    set_holder_template(desktop.database, phone.peer.get_status().device, "standard");
+    write(desktop.database, "UPDATE lists SET name = 'Diary, newer' WHERE id = 'l2'");
+    await laptop.peer.sync_now();
+
+    // The phone writes its stale copy, then restores a backup that holds it.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    write(phone.database, "UPDATE lists SET name = 'Diary, stale' WHERE id = 'l2'");
+    await phone.peer.sync_now();
+    app.sync_engine.forget_history(phone.database);
+    await phone.peer.sync_now();
+    await laptop.peer.sync_now();
+
+    for (const each of [desktop, laptop]) expect(rows(each.database, "lists").find((row) => row.id === "l2")?.name).toBe("Diary, newer");
   });
 });
