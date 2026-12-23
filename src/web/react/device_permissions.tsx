@@ -106,6 +106,8 @@ export function scopes_shown(scopes: PermissionScopes, grants: readonly WrittenG
   return ids.map((id) => ({ id, label: declared[id]?.label ?? id.replaceAll("_", " ") }));
 }
 
+const done_text = "Done";
+
 export interface CustomDialogProps {
   name: string;
   entry: DevicePermissions;
@@ -135,7 +137,7 @@ export function CustomDialog({ name, entry, options, data_name, on_change, on_cl
   }
 
   return (
-    <Dialog title={`What ${name} may do here`} subtitle="Each level includes the ones above it in the list, and Manage reaches the parts kept apart too." on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>Done</button>}>
+    <Dialog title={`What ${name} may do here`} subtitle="Each level includes the ones above it in the list, and Manage reaches the parts kept apart too." on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
       {permission_domains.map((domain) => (
         <div key={domain} className="allow-domain">
           <SettingRow label={domain_text[domain].label} hint={domain_text[domain].hint(data_name)}>
@@ -160,7 +162,7 @@ export function CustomDialog({ name, entry, options, data_name, on_change, on_cl
 export function LinkAllowSelect({ name, value, on_change }: { name: string; value: PermissionTemplate; on_change: (template: PermissionTemplate) => void }) {
   return (
     <label className="inline-row">
-      <span>Allow {name}</span>
+      <span>{`Allow ${name}`}</span>
       <Select bare label={`Allow ${name}`} options={template_options} value={value} on_change={on_change} />
     </label>
   );
