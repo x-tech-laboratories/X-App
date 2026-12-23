@@ -68,7 +68,8 @@ export function register_outside_route(api: FastifyInstance, sites: OutsideSites
     if (!is_outside_request(outside)) return reply.code(400).type("text/plain").send("A request needs a url, a method and a list of headers.");
     if (!is_allowed_url(outside.url, { hosts: sites.hosts })) return reply.code(403).type("text/plain").send(`Fetching ${outside.url} is not allowed.`);
     const controller = new AbortController();
-    request.raw.on("close", () => controller.abort());
+    // The answer closing before it is finished means the browser left; the request's own close comes once its body is read.
+    reply.raw.on("close", () => !reply.raw.writableFinished && controller.abort());
     let response: Response | Refusal;
     try {
       response = await send_within_sites(send, sites, {

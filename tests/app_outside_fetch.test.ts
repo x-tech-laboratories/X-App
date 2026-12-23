@@ -83,6 +83,15 @@ describe("the server's outside route", () => {
     await expect(outside_fetch("https://www.example.org/")).rejects.toThrow("Could not reach www.example.org: connection refused");
   });
 
+  it("keeps the site's request going while the browser waits for it", async () => {
+    const outside_fetch = await serve(async (_url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return new Response(init!.signal!.aborted ? "aborted" : "answered");
+    });
+
+    expect(await (await outside_fetch("https://www.example.org/slow")).text()).toBe("answered");
+  });
+
   it("follows a site's redirect within the sites itself, and gives back where it led", async () => {
     const sent: { url: string; init: RequestInit }[] = [];
     const outside_fetch = await serve(async (url, init) => {
@@ -147,8 +156,10 @@ describe("the server's outside route", () => {
   it("ends the answer quietly when the browser leaves mid-answer", async () => {
     const failed = vi.fn();
     let reached = false;
+    let site_signal: AbortSignal | undefined;
     const outside_fetch = await serve(async (_url, init) => {
       const signal = init!.signal!;
+      site_signal = signal;
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new Uint8Array(64 * 1024));
@@ -166,6 +177,7 @@ describe("the server's outside route", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect(reached).toBe(true);
+    expect(site_signal!.aborted).toBe(true);
     expect(failed).not.toHaveBeenCalled();
   });
 
