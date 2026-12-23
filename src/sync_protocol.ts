@@ -277,8 +277,9 @@ export interface InviteFrom extends PeerHello {
 export interface InviteView {
   id: string;
   role: "sent" | "received";
-  // The other device's name.
+  // The other device's name, and its id, which is the one to match it by.
   name: string;
+  device: string;
   kind?: DeviceKind;
   expires_at: string;
 }
@@ -411,6 +412,8 @@ export interface LinkView {
   role: "new" | "linked";
   // The other device's name, or the group member reached while no one has answered yet.
   name: string;
+  // The other device's id, as name is; once linked, the device linked with. Two devices may share a name, never an id.
+  device: string;
   state: LinkState;
   // The code both screens show, once both one-time keys are known.
   code: { emoji: string[]; numbers: number[] } | null;
@@ -523,7 +526,7 @@ export interface SyncDeviceMethods {
   start_linking: (address: string) => Promise<SyncStatus>;
   // On a member: takes up a waiting request, after which both screens show the same code.
   answer_link: (id: string) => SyncStatus;
-  // Once the codes match, on each side, with the template it gives the other device (Portable unless given).
+  // Once the codes match, on each side, with the template it gives the other device (Standard unless given).
   accept_link: (id: string, template?: PermissionTemplate) => SyncStatus;
   cancel_link: (id: string) => SyncStatus;
   // Devices of this app on the local network that are not in the group, by name, to offer for linking.

@@ -6,12 +6,15 @@ import { afterEach, expect, test } from "vitest";
 import type { CertificateClient } from "../src/certificate_protocol.ts";
 import { device_link, type PeerListening, type PeerListeningClient, type PeerStatus, type SyncDeviceClient, type SyncStatus } from "../src/sync_protocol.ts";
 import { SyncCertificatePrompt } from "../src/web/react/certificates.tsx";
-import { Dialogs } from "../src/web/react/dialog.tsx";
+import { close_all_dialogs, Dialogs } from "../src/web/react/dialog.tsx";
 import { ContextMenus } from "../src/web/react/menus.tsx";
-import { PeerListeningSettings, phone_addresses, reached_detail, reached_text, SyncButton, SyncSettings, synced_ago } from "../src/web/react/sync_settings.tsx";
+import { follow_link, PeerListeningSettings, phone_addresses, reached_detail, reached_text, SyncButton, SyncSettings, synced_ago } from "../src/web/react/sync_settings.tsx";
 import { Toasts } from "../src/web/react/toasts.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  close_all_dialogs();
+});
 
 const off: SyncStatus = { state: "off", device: "ABCDEFGHIJKLMNOP", name: "Laptop", addresses: [], peers: [], last_synced_at: "", pending_changes: 0, error: "" };
 const desktop: PeerStatus = { device: "QRSTUVWXYZ234567", name: "Desktop", kind: "computer", addresses: ["/ip4/192.168.1.5/tcp/23928/p2p/12D3KooWDesk"], state: "idle", last_synced_at: "", error: "" };
@@ -131,13 +134,13 @@ test("links a device found on this network with a click, or one typed by its dev
   await screen.findByText("Desktop");
   fireEvent.click(screen.getByText("Enter an address instead"));
   fireEvent.change(screen.getByLabelText("Address"), { target: { value: "qrstuvwx-yz234567" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
   await waitFor(() => expect(asked).toEqual([found[0]!.address, found[1]!.address]));
 
   fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
   fireEvent.click(await screen.findByText("Enter an address instead"));
   fireEvent.change(screen.getByLabelText("Address"), { target: { value: "/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
   await waitFor(() => expect(asked.at(-1)).toBe("/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar"));
 });
 
@@ -154,71 +157,113 @@ test("on a device already in a group, Link a device invites a found device or a 
 
   fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
   await screen.findByText("Pick the device to invite. It then asks to join your devices, and both show a code to compare.");
+  // Each found device has its own Invite; the bottom one is for a typed address only.
+  expect(screen.queryByRole("button", { name: "Invite" })).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: /Pixel 8.*Invite/ }));
   await waitFor(() => expect(invited).toEqual([found[0]!.address]));
 
   fireEvent.click(screen.getByRole("button", { name: "Link a device" }));
   fireEvent.click(await screen.findByText("Enter an address instead"));
   fireEvent.change(screen.getByLabelText("Address"), { target: { value: "/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar" } });
-  fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
   await waitFor(() => expect(invited.at(-1)).toBe("/ip4/10.0.0.2/tcp/23928/p2p/12D3KooWFar"));
   expect(linked).toEqual([]);
 });
 
-test("shows an invite received with Link and Ignore, and an invite sent with Cancel", async () => {
-  let status: SyncStatus = { ...off, invites: [{ id: "i1", role: "received", name: "Workstation", kind: "computer", expires_at: "" }] };
+test("shows an invite received with Link and Ignore, Link following the link in the dialog, and draws no invite sent in the card", async () => {
+  let status: SyncStatus = { ...off, invites: [{ id: "i1", role: "received", name: "Workstation", device: "WORKSTATION23456", kind: "computer", expires_at: "" }] };
   const answers: [string, boolean][] = [];
   const device = device_with(() => status, {
-    answer_invite: async (id, accept) => (answers.push([id, accept]), (status = { ...off, invites: [], links: accept ? [{ id: "r1", role: "new", name: "Workstation", state: "waiting", code: null, expires_at: "", error: "" }] : [] }), status),
+    answer_invite: async (id, accept) => (answers.push([id, accept]), (status = { ...off, invites: [], links: accept ? [{ id: "r1", role: "new", name: "Workstation", device: "WORKSTATION23456", state: "waiting", code: null, expires_at: "", error: "" }] : [] }), status),
   });
   render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
 
   const row = await screen.findByText("Workstation asks you to link with it");
   screen.getByText("Link asks to join its devices, and both then show a code to compare. Only link if it is yours.");
-  expect(row.compareDocumentPosition(screen.getByText("Your devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(row.compareDocumentPosition(screen.getByText("Devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   screen.getByRole("button", { name: "Ignore" });
   fireEvent.click(screen.getByRole("button", { name: "Link" }));
-  await screen.findByText("Asking Workstation");
+  await screen.findByText(/^Asking Workstation. Open Sync on Workstation/);
   expect(answers).toEqual([["i1", true]]);
 
   cleanup();
-  status = { ...off, state: "idle", peers: [desktop], invites: [{ id: "i2", role: "sent", name: "Pixel 8", kind: "phone", expires_at: "" }] };
+  close_all_dialogs();
+  status = { ...off, state: "idle", peers: [desktop], invites: [{ id: "i2", role: "sent", name: "Pixel 8", device: "PHONE234567ABCDE", kind: "phone", expires_at: "" }] };
   render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
-  await screen.findByText("Waiting for Pixel 8 to answer");
-  screen.getByText(/Pixel 8 shows your invite under Sync/);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(answers).toEqual([["i1", true], ["i2", false]]));
-  await waitFor(() => expect(screen.queryByText("Waiting for Pixel 8 to answer")).toBeNull());
+  await screen.findByText("Desktop");
+  expect(screen.queryByText(/Pixel 8/)).toBeNull();
 });
 
-test("asks through the device it picked, shows the same code, and accepts when they match", async () => {
-  const linking: SyncStatus["links"] = [{ id: "r1", role: "new", name: "Desktop", state: "waiting", code: null, expires_at: "", error: "" }];
-  let status: SyncStatus = { ...off, links: linking };
-  const calls: string[] = [];
+test("links in one dialog: picks the device, waits, compares the codes, accepts, and ends on the device linked", async () => {
   const code = { emoji: ["🐶", "🐱", "🦁", "🐎", "🦄", "🐷", "🐘"], numbers: [1234, 5678, 9012] };
+  const asking = { id: "r1", role: "new" as const, name: "Desktop", device: desktop.device, state: "waiting" as const, code: null, expires_at: "", error: "" };
+  let status: SyncStatus = off;
+  const calls: string[] = [];
   const device = device_with(() => status, {
-    accept_link: async (id) => (calls.push(`accept ${id}`), (status = { ...status, links: [{ ...linking[0]!, state: "accepted", code }] }), status),
+    start_linking: async (address) => (calls.push(`ask ${address}`), (status = { ...off, links: [asking] }), status),
+    accept_link: async (id, template) => (calls.push(`accept ${id} ${String(template)}`), (status = { ...status, links: [{ ...asking, state: "accepted", code }] }), status),
   });
   render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
 
-  await screen.findByText("Asking Desktop");
-  screen.getByText(/press Compare codes. The request lasts 10 minutes./);
-  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.5" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
+  await screen.findByText(/^Asking Desktop. Open Sync on Desktop, or on any device linked to it, and press Compare codes. The request lasts 10 minutes.$/);
+  // Nothing of the link is drawn in the card behind.
+  expect(screen.queryByText("Compare with Desktop")).toBeNull();
 
-  status = { ...status, links: [{ ...linking[0]!, state: "comparing", code }] };
-  cleanup();
-  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
-  await screen.findByText("🐶 🐱 🦁 🐎 🦄 🐷 🐘");
+  status = { ...off, links: [{ ...asking, state: "comparing", code }] };
+  await screen.findByText("🐶 🐱 🦁 🐎 🦄 🐷 🐘", {}, { timeout: 3000 });
   screen.getByText("1234 5678 9012");
   screen.getByText("Compare with Desktop");
   screen.getByRole("button", { name: "They don't match" });
   fireEvent.click(screen.getByRole("button", { name: "They match" }));
   await screen.findByText("Waiting for Desktop to accept too.");
-  expect(calls).toEqual(["accept r1"]);
+  expect(calls).toEqual(["ask 192.168.1.5", "accept r1 undefined"]);
+
+  status = { ...off, state: "idle", peers: [{ ...desktop, name: "Desktop" }] };
+  await screen.findByText("Linked.", {}, { timeout: 3000 });
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.queryByText("Linked.")).toBeNull());
+});
+
+test("says in the dialog when the codes don't match, the request ran out or failed, and starts again", async () => {
+  const asking = { id: "r1", role: "new" as const, name: "Desktop", device: desktop.device, state: "waiting" as const, code: null, expires_at: "", error: "" };
+  let status: SyncStatus = off;
+  const cancelled: string[] = [];
+  const device = device_with(() => status, {
+    start_linking: async () => ((status = { ...off, links: [asking] }), status),
+    cancel_link: async (id) => (cancelled.push(id), (status = off), status),
+  });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.5" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
+  await screen.findByText(/^Asking Desktop/);
+  status = { ...off, links: [{ ...asking, state: "failed", error: "nobody answered in time; start again" }] };
+  await screen.findByText("Linking failed. nobody answered in time; start again", {}, { timeout: 3000 });
+  fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+  await screen.findByText("Found on this network");
+
+  expect(follow_link({ kind: "link", id: "r1", device: desktop.device, name: "Desktop" }, [], off)).toEqual({ failed: "The link was cancelled on the other device, or it ran out after 10 minutes." });
+  expect(follow_link({ kind: "invite", id: "i1", device: "PHONE234567ABCDE", name: "Pixel 8" }, [], off)).toEqual({ failed: "Pixel 8 didn't answer the invite, or it ran out." });
+  const came_back: SyncStatus = { ...off, links: [{ id: "r9", role: "linked", name: "Pixel 8", device: "PHONE234567ABCDE", state: "waiting", code: null, expires_at: "", error: "" }] };
+  expect(follow_link({ kind: "invite", id: "i1", device: "PHONE234567ABCDE", name: "Pixel 8" }, [], came_back)).toEqual({ tracked: { kind: "link", id: "r9", device: "PHONE234567ABCDE", name: "Pixel 8" }, answer: "r9" });
+  // Two devices of the same name: the request answered and the device linked are the ones with the invited device's id.
+  const twin = { id: "r8", role: "linked" as const, name: "Pixel 8", device: "OTHERPIXEL234567", state: "waiting" as const, code: null, expires_at: "", error: "" };
+  const both: SyncStatus = { ...off, links: [twin, { ...twin, id: "r9", device: "PHONE234567ABCDE" }] };
+  expect(follow_link({ kind: "invite", id: "i1", device: "PHONE234567ABCDE", name: "Pixel 8" }, [], both)).toMatchObject({ answer: "r9" });
+  const twins: PeerStatus[] = [{ ...desktop, device: "OTHERPIXEL234567", name: "Pixel 8" }, { ...desktop, device: "PHONE234567ABCDE", name: "Pixel 8" }];
+  expect(follow_link({ kind: "invite", id: "i1", device: "PHONE234567ABCDE", name: "Pixel 8" }, [], { ...off, peers: twins })).toEqual({ linked: { device: "PHONE234567ABCDE", name: "Pixel 8" } });
+  expect(follow_link({ kind: "link", id: "r1", device: "PHONE234567ABCDE", name: "Pixel 8" }, ["OTHERPIXEL234567"], { ...off, peers: twins.slice(0, 1) })).toMatchObject({ failed: expect.any(String) });
+  expect(cancelled).toEqual([]);
 });
 
 test("shows a device that wants to link above the device list, and compares codes or declines", async () => {
-  const status: SyncStatus = { ...off, state: "idle", peers: [desktop], links: [{ id: "r2", role: "linked", name: "Phone", state: "waiting", code: null, expires_at: "", error: "" }] };
+  const status: SyncStatus = { ...off, state: "idle", peers: [desktop], links: [{ id: "r2", role: "linked", name: "Phone", device: "PHONE234567ABCDE", state: "waiting", code: null, expires_at: "", error: "" }] };
   const answered: string[] = [];
   const cancelled: string[] = [];
   const device = device_with(() => status, { answer_link: async (id) => (answered.push(id), status), cancel_link: async (id) => (cancelled.push(id), status) });
@@ -226,19 +271,20 @@ test("shows a device that wants to link above the device list, and compares code
 
   const request = await screen.findByText("Phone wants to link");
   screen.getByText("It asked to join your devices. Only accept if it is yours.");
-  expect(request.compareDocumentPosition(screen.getByText("Your devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(request.compareDocumentPosition(screen.getByText("Devices")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Compare codes" }));
   await waitFor(() => expect(answered).toEqual(["r2"]));
+  await screen.findByText("Getting the code to compare with Phone…");
   fireEvent.click(screen.getByRole("button", { name: "Decline" }));
   await waitFor(() => expect(cancelled).toEqual(["r2"]));
 });
 
-test("shows a link answered on the other device without any change to the data, reading the status again every two seconds", async () => {
-  let current: SyncStatus = { ...off, links: [{ id: "l1", role: "new", name: "Desktop", state: "waiting", code: null, expires_at: "", error: "" }] };
+test("draws nothing in the card of a link this device asked for, which only the link dialog follows", async () => {
+  const current: SyncStatus = { ...off, links: [{ id: "l1", role: "new", name: "Desktop", device: desktop.device, state: "comparing", code: { emoji: ["🐼"], numbers: [1234, 5678, 9012] }, expires_at: "", error: "" }] };
   render(<SyncSettings device={device_with(() => current)} />);
-  await screen.findByText("Asking Desktop");
-  current = { ...current, links: [{ id: "l1", role: "new", name: "Desktop", state: "comparing", code: { emoji: ["🐼"], numbers: [1234, 5678, 9012] }, expires_at: "", error: "" }] };
-  await waitFor(() => screen.getByRole("button", { name: "They match" }), { timeout: 3000 });
+  await screen.findByText("Laptop");
+  expect(screen.queryByText(/Desktop/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "They match" })).toBeNull();
 });
 
 test("says when a device last synced, and how it is reached", () => {
@@ -390,16 +436,16 @@ test("links a device at a typed IP address or name, with an optional port, and s
   expect_no_multiaddrs();
 
   fireEvent.change(field, { target: { value: "192.168.1.300" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
   expect(screen.getByRole("alert").textContent).toBe("192.168.1.300 isn't an IP address: each of its four numbers goes up to 255.");
   fireEvent.change(field, { target: { value: "host.example.org:port" } });
   expect(screen.queryByRole("alert")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
   screen.getByText(/host.example.org:port has no usable port/);
   expect(asked).toEqual([]);
 
   fireEvent.change(field, { target: { value: "host.example.org:23929" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
   await waitFor(() => expect(asked).toEqual(["host.example.org:23929"]));
 });
 
@@ -410,7 +456,7 @@ test("says in the dialog, in plain words, why linking at a typed address failed"
   fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
   fireEvent.click(await screen.findByText("Enter an address instead"));
   fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.5" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
 
   expect((await screen.findByRole("alert")).textContent).toBe("nothing answers at 192.168.1.5:23928: connection refused");
   expect_no_multiaddrs();
@@ -426,7 +472,7 @@ test("on a phone, a typed IP address no found device has says to scan the comput
   expect(screen.queryByRole("button", { name: "Show a code for a phone" })).toBeNull();
   fireEvent.click(await screen.findByText("Enter an address instead"));
   fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.5" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask to link" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
 
   expect((await screen.findByRole("alert")).textContent).toBe(phone_text);
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -451,7 +497,7 @@ test("never shows a multiaddr: device rows, errors, found devices, links and a d
   const phone: PeerStatus = { device: "PHONE234567ABCDE", name: "Pixel 8", kind: "phone", addresses: [`${desk_tcp}/p2p-circuit/p2p/12D3KooWPixel`], state: "idle", last_synced_at: "", error: "" };
   const status: SyncStatus = {
     ...off, state: "failed", error: `Home server cannot be reached: nothing answers at ${far}`, addresses: [desk_tcp, desk_webrtc], peers: [server, phone],
-    links: [{ id: "r1", role: "new", name: "Desktop", state: "failed", code: null, expires_at: "", error: `nothing answers at ${far}` }],
+    links: [{ id: "r1", role: "new", name: "Desktop", device: desktop.device, state: "failed", code: null, expires_at: "", error: `nothing answers at ${far}` }],
   };
   const found = [{ device: "QRSTUVWXYZ234567", name: "Laptop", kind: "computer" as const, address: "/ip4/192.168.1.7/tcp/23928/p2p/12D3KooWLap" }];
   render(<><SyncSettings device={device_with(() => status, { list_found_devices: async () => found })} link_scheme="x-test" /><Dialogs /><ContextMenus /><Toasts /></>);
@@ -459,7 +505,8 @@ test("never shows a multiaddr: device rows, errors, found devices, links and a d
   await screen.findByText("Home server");
   screen.getByText("Through Home server · not synced yet");
   screen.getByText(/nothing answers at 192.168.1.5:23928/);
-  screen.getByText("Linking failed. nothing answers at 10.0.0.9:23928");
+  // A failed link is said in the link dialog, never in the card.
+  expect(follow_link({ kind: "link", id: "r1", device: desktop.device, name: "Desktop" }, [], status)).toEqual({ failed: "Linking failed. nothing answers at 10.0.0.9:23928" });
   expect_no_multiaddrs();
 
   fireEvent.click(screen.getByRole("button", { name: "More for Home server" }));

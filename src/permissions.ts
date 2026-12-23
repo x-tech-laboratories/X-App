@@ -42,11 +42,14 @@ export interface PermissionScope {
 // An app's scopes by domain and id, as define_app's permission_scopes takes them.
 export type PermissionScopes = { readonly [Domain in PermissionDomain]?: Readonly<Record<string, PermissionScope>> };
 
-// X-App's own scopes: the rows about or addressed to a device itself, and the synced settings, which are sensitive.
+// X-App's own scopes: a device's own rows and secrets, and the synced settings, which are sensitive.
 export const base_permission_scopes = {
   data: {
     own: { label: "Its own rows" },
     settings: { sensitive: true, label: "Settings" },
+  },
+  secrets: {
+    own: { label: "Its own secrets" },
   },
 } as const satisfies PermissionScopes;
 
@@ -111,21 +114,30 @@ export function grant_in_force(grant: Grant, at: number): boolean {
 
 // ── Templates ────────────────────────────────────────────────────────────────
 
-// A named set of grants: what this device allows one other device. Managed's secrets are those of the device itself.
+// A named set of grants: what this device allows one other device. The page's words for them are its own.
 export const permission_templates = {
-  trusted: { label: "Trusted", grants: ["data:manage", "commands:manage", "secrets:manage", "devices:manage"] },
-  portable: { label: "Portable", grants: ["data:use", "commands:use", "devices:view"] },
-  managed: { label: "Managed", grants: ["data.own:use", "secrets.own:use"] },
-  read_only: { label: "Read-only", grants: ["data:view", "commands:view", "devices:view"] },
-} as const satisfies Record<string, { label: string; grants: readonly string[] }>;
+  view_only: { grants: ["data:view", "commands:view", "devices:view"] },
+  execute_only: { grants: ["data.own:use", "secrets.own:use"] },
+  standard: { grants: ["data:use", "commands:use", "devices:view"] },
+  full_access: { grants: ["data:manage", "commands:manage", "secrets:manage", "devices:manage"] },
+} as const satisfies Record<string, { grants: readonly string[] }>;
 
 export type PermissionTemplate = keyof typeof permission_templates;
 
 // The template a newly linked device gets unless the device linking says otherwise.
-export const default_link_template: PermissionTemplate = "portable";
+export const default_link_template: PermissionTemplate = "standard";
 
 export function is_permission_template(value: unknown): value is PermissionTemplate {
   return typeof value === "string" && Object.hasOwn(permission_templates, value);
+}
+
+// The ids 0.224.9 stored and published, by the template each now is, for reading what an older device wrote.
+export const former_template_ids: Readonly<Record<string, PermissionTemplate>> = { trusted: "full_access", portable: "standard", managed: "execute_only", read_only: "view_only" };
+
+// A template id as stored or published, a former one taken as its new name; null for anything else.
+export function template_named(value: unknown): PermissionTemplate | null {
+  if (is_permission_template(value)) return value;
+  return typeof value === "string" && Object.hasOwn(former_template_ids, value) ? former_template_ids[value]! : null;
 }
 
 // A template's grants, as entries for nobody yet.
@@ -142,6 +154,23 @@ export function template_of(grants: readonly Grant[]): PermissionTemplate | null
     if (wanted.length === written.length && wanted.every((text, index) => text === written[index])) return name as PermissionTemplate;
   }
   return null;
+}
+
+// ── Listing ──────────────────────────────────────────────────────────────────
+
+// A grant with its written form, as a listing gives it.
+export type WrittenGrant = Grant & { grant: string };
+
+// What this device allows one other device, and what that device allows this one, as list_device_permissions gives it.
+export interface DevicePermissions {
+  device: string;
+  // Whether this device lists it at all; one it does not list gets nothing.
+  listed: boolean;
+  // Its template, or null when its grants match none.
+  template: PermissionTemplate | null;
+  grants: WrittenGrant[];
+  // From that device's published list; null until its list names this device.
+  allows_this_device: { template: PermissionTemplate | null; grants: WrittenGrant[] } | null;
 }
 
 // ── The check ────────────────────────────────────────────────────────────────

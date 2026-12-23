@@ -306,7 +306,20 @@ describe("table rows by keyboard", () => {
 
     expect(on_row_key_down.mock.calls[0]![0]).toMatchObject({ id: "a" });
     expect(on_row_key_down.mock.calls[0]![1].key).toBe("Enter");
+    expect(on_row_key_down.mock.calls[0]![2].rows_per_page).toBeGreaterThan(0);
     expect(on_row_double_click.mock.calls[0]![0]).toMatchObject({ id: "c" });
+  });
+
+  it("tells the key handler how many rows a page holds, from the rows' height and what scrolls them", () => {
+    const on_row_key_down = vi.fn();
+    const rows = Array.from({ length: 500 }, (_, index) => ({ id: `r${index}`, title: `Row ${index}`, size: index }));
+    render(<DataTable columns={columns} rows={rows} row_key={(task) => task.id} active_row="r0" virtual={{ row_height: 40 }} on_row_key_down={on_row_key_down} />);
+    const box = screen.getByRole("table").parentElement!;
+    Object.defineProperty(box, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(box, "scrollHeight", { configurable: true, value: 20000 });
+
+    fireEvent.keyDown(screen.getAllByRole("row")[1]!, { key: "PageDown" });
+    expect(on_row_key_down.mock.calls[0]![2]).toEqual({ rows_per_page: 9 });
   });
 
   it("leaves rows out of the Tab order when no keys are wanted", () => {
