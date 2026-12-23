@@ -34,6 +34,7 @@ describe("x-app-new", () => {
     expect(files["nix/flake.nix"]).toContain("x-app.lib.desktop_package pkgs app");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-ci@main");
     expect(files[".github/workflows/ci.yml"]).toContain("\n  merge_group:\n");
+    expect(files[".github/workflows/ci.yml"]).toContain("\n      pull-requests: read\n");
     expect(files[".github/workflows/x-app-upgrade.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-upgrade-issue@main");
     expect(files["AGENTS.md"]).toContain("Before other work, run `npx x-app-upgrade`.");
     expect(files["AGENTS.md"]).toContain("[Halon](https://github.com/x-tech-laboratories/Halon)");
