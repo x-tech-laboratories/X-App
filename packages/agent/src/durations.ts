@@ -14,7 +14,16 @@ export interface DurationWording {
   largest_unit?: DurationUnit;
 }
 
-const words = new Intl.DurationFormat("en", { style: "long" });
+type Words = { format: (parts: Partial<Record<DurationUnit, number>>) => string };
+let made_words: Words | null = null;
+
+// Made at first use, and spelled out by hand where Intl.DurationFormat is missing, as in a phone's WebView before Chrome 129.
+function words(): Words {
+  if (made_words) return made_words;
+  const Format = (Intl as { DurationFormat?: new (locale: string, options: { style: string }) => Words }).DurationFormat;
+  made_words = Format ? new Format("en", { style: "long" }) : { format: (parts) => Object.entries(parts).map(([name, count]) => `${count} ${count === 1 ? name.slice(0, -1) : name}`).join(", ") };
+  return made_words;
+}
 
 // A duration in whole seconds; `key` names the setting in the error.
 export function parse_duration(value: unknown, key: string): number {
@@ -41,8 +50,8 @@ export function format_duration(seconds: number, wording: DurationWording = {}):
     parts[name] = Math.floor(remaining / size);
     remaining %= size;
   }
-  if (wording.separator === undefined) return words.format(parts);
-  return Object.entries(parts).map(([name, count]) => words.format({ [name]: count })).join(wording.separator);
+  if (wording.separator === undefined) return words().format(parts);
+  return Object.entries(parts).map(([name, count]) => words().format({ [name]: count })).join(wording.separator);
 }
 
 export function format_age(seconds: number): string {
