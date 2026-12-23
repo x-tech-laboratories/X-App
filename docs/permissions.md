@@ -104,6 +104,22 @@ For example, X-Control would declare:
 | Commands | `input` (touchpad, keyboard, presenter) | yes |
 | Commands | `send_message` | yes |
 
+## How long a request waits
+
+A request names the device that should act. If that device is off, the request waits, and each command scope says for
+how long.
+
+- The app sets the wait where it declares the scope. Pausing music is useless five minutes later; locking a lost
+  phone must still happen when the phone next connects, days later.
+- A scope that sets none waits two minutes.
+- The device asking may shorten the wait for one request, and never lengthen it.
+- The device asked decides whether a request has run out, by its own clock against the time in the signed request. A
+  sensitive command whose time looks wrong is refused and recorded.
+- The device asking sees the state of its request: waiting, done, refused, or ran out.
+
+X-Control, for example: `media`, `volume` and `input` two minutes; `power` and `run` ten minutes; `lock` and `find`
+seven days.
+
 ## Templates
 
 A template is a named set of grants: what this device allows one other device. Choosing one is the usual way to set a
@@ -208,7 +224,7 @@ Beside its tables and calls, an app states its scopes, and which scope each tabl
 define_app({
   permission_scopes: {
     data: { status: {}, messages: { sensitive: true, label: "Messages" } },
-    commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down" } },
+    commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } },
   },
   // a table names its Data scope; a command handler names its Commands scope
 });
@@ -226,10 +242,6 @@ checked: the page and its daemon are one device.
 - "Any linked device can approve a new one" in the connecting plan: a link sets what the two devices allow each
   other, and the rest of the mesh allows the new device only by following or by its own choice.
 - It does not bring back users or roles. Grants belong to devices and tokens; an install still has one owner.
-
-## Open questions
-
-- **A request that waits.** How long a request may wait for a device that is off, per scope, before it runs out.
 
 ## Building it
 
