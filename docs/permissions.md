@@ -356,7 +356,10 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     read and Manage to change. Listing backups is Data at View and making one Data at Use. Any other route needs Data
     at View to GET and Data at Use otherwise.
   - A call's spec may name its own grant instead (`grant: "data:manage"`); define_app refuses one naming a scope no
-    one declared. When secrets are built, a call on a Secrets table is Secrets the same way.
+    one declared.
+  - A call of a feature whose table has a secret column also needs Secrets in that column's scope: Use to read,
+    since the value comes back, and Manage to write. A catalogue export needs it for every such column. A secret
+    setting never needs it: every reader gets it hidden, and exporting it with its value is the page's alone.
   - A table whose rows' scope a column picks counts as every scope that column can give, its own included: a call on
     it needs a grant for each, at the call's level. A table whose scopes cannot be known, such as one taking its
     item's access from a table elsewhere, needs Data at Manage. An app narrows this by naming the grant on the call.

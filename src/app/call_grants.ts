@@ -36,7 +36,9 @@ function scopes_of(table: SyncedTable, every_table: ReadonlyMap<string, SyncedTa
   if (!item || item.access_of_item) return null;
   const domain = item.access?.domain ?? "data";
   const scopes = [item.access?.scope, ...Object.values(item.row_scope?.scopes ?? {})];
-  return scopes.map((scope) => (scope === undefined ? { domain } : { domain, scope }));
+  // A call reading a table with a secret column can return its values, so it needs the column's Secrets scope too.
+  const secrets = [...new Set(Object.values(table.secret_columns ?? {}))].map((scope): Part => ({ domain: "secrets", scope }));
+  return [...scopes.map((scope) => (scope === undefined ? { domain } : { domain, scope })), ...secrets];
 }
 
 // The domain and scope of each table, each once, the ordinary part of a domain having no scope; null when one is unknown.
@@ -70,13 +72,14 @@ function declared_grants(app: string, method: string, spec: MethodSpec, scopes: 
 export function call_grants(options: CallGrantsOptions): (method: string) => Grant[] {
   const needs = new Map<string, Grant[]>();
   const tables = new Map(options.features.flatMap((feature) => feature.tables).map((table) => [table.name, table]));
-  const every_table = table_parts([...tables.values()], tables)?.filter((part) => part.domain === "data") ?? null;
+  const every_table = table_parts([...tables.values()], tables)?.filter((part) => part.domain === "data" || part.domain === "secrets") ?? null;
   const derived = (method: string, parts: readonly Part[] | null): Grant[] => {
     // Scopes that cannot be known are covered only by Manage on Data.
     if (parts === null) return [{ domain: "data", level: "manage" }];
-    const level = options.is_read_only(method) ? "view" : "use";
+    const read_only = options.is_read_only(method);
     const used = parts.length > 0 ? parts : [{ domain: "data" as const }];
-    return used.map((part) => ({ ...part, level }));
+    // A secret is read at Use, the level it is sent at, and written at Manage.
+    return used.map((part): Grant => ({ ...part, level: part.domain === "secrets" ? (read_only ? "use" : "manage") : read_only ? "view" : "use" }));
   };
   for (const feature of options.features) {
     const parts = feature.id === options.every_table_feature ? every_table : table_parts(feature.tables, tables);
