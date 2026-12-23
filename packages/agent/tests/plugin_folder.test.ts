@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -66,6 +66,21 @@ describe("plugin folder", () => {
     const { plugins, problems } = await load_plugin_folder(root, "server");
     expect(plugins.map((plugin) => plugin.id).sort()).toEqual(["x.hello", "x.named"]);
     expect(problems).toEqual([{ name: "empty", problem: "Its server entry exports no plugin." }]);
+  });
+
+  it("imports a changed entry afresh with reload, and keeps the cached module without it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "x-libs-plugins-"));
+    const version = (v: string) => `export default { id: "x.reload", name: "Reload", version: "${v}", start() {} };`;
+    plugin_dir(root, "reload", { server: "server.js" }, { "server.js": version("1.0.0") });
+    const file = join(root, "reload", "server.js");
+    const loaded = async (reload?: boolean) => (await load_plugin_folder(root, "server", { reload })).plugins[0]?.version;
+
+    expect(await loaded()).toBe("1.0.0");
+    writeFileSync(file, version("1.1.0"));
+    utimesSync(file, new Date(), new Date(Date.now() + 5_000));
+    expect(await loaded()).toBe("1.0.0");
+    expect(await loaded(true)).toBe("1.1.0");
+    expect(await loaded(true)).toBe("1.1.0");
   });
 
   it("finds nothing in a folder that does not exist", async () => {
