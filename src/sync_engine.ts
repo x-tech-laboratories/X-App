@@ -184,7 +184,8 @@ export const sync_schema_sql = `
     answer_generation TEXT NOT NULL DEFAULT '',
     scope_moves_seen INTEGER NOT NULL DEFAULT 0,
     withdraw_due INTEGER NOT NULL DEFAULT 0,
-    sent_unknown INTEGER NOT NULL DEFAULT 1
+    sent_unknown INTEGER NOT NULL DEFAULT 1,
+    ask_again INTEGER NOT NULL DEFAULT 0
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS sync_sent (
     peer TEXT NOT NULL,
@@ -216,6 +217,8 @@ const added_peer_columns = {
   // Whether what the peer may see changed since its sent rows were last checked, and whether it was once sent all rows unrecorded.
   withdraw_due: "INTEGER NOT NULL DEFAULT 0",
   sent_unknown: "INTEGER NOT NULL DEFAULT 1",
+  // Counts the asks for all the peer's changes again since it last gave them, as after this device applied withdrawals.
+  ask_again: "INTEGER NOT NULL DEFAULT 0",
 };
 
 function add_missing_state_columns(database: SqlDatabase): void {
@@ -467,7 +470,8 @@ export function create_sync_engine(options: SyncEngineOptions) {
   function forget_history(database: SqlDatabase): void {
     const generation = crypto.randomUUID();
     write_state(database, { generation, claim_generation: generation });
-    database.exec("UPDATE sync_peers SET answer_generation = ''");
+    // What each peer holds is no longer known from records made before, so a withdraw check looks at every row.
+    database.exec("UPDATE sync_peers SET answer_generation = '', sent_unknown = 1");
   }
 
   // Whether the peer still has to be made to match a restore.
@@ -554,11 +558,37 @@ export function create_sync_engine(options: SyncEngineOptions) {
     database.prepare("UPDATE sync_peers SET withdraw_due = 0, sent_unknown = 0 WHERE device = ?").run(device);
   }
 
-  // The withdrawals waiting to reach a peer, children before the rows they point at.
-  function pending_withdrawals(database: SqlDatabase, device: string): WithdrawnRow[] {
+  // The withdrawals waiting to reach a peer, children before the rows they point at; one for a row gone or visible again is dropped.
+  function pending_withdrawals(database: SqlDatabase, device: string, may: MaySee): WithdrawnRow[] {
     const rows = database.prepare("SELECT table_name AS 'table', row_key AS key FROM sync_withdrawals WHERE peer = ?").all(device) as unknown as WithdrawnRow[];
+    const memo = new Map<string, boolean>();
+    const drop = database.prepare("DELETE FROM sync_withdrawals WHERE peer = ? AND table_name = ? AND row_key = ?");
+    const waiting = rows.filter((row) => {
+      const table = tables_by_name.get(row.table);
+      const values = table ? read_row(database, table, row.key) : undefined;
+      if (table && values && !may_send(database, table, row.key, values, may, memo)) return true;
+      drop.run(device, row.table, row.key);
+      return false;
+    });
     const order = (row: WithdrawnRow) => tables.findIndex((table) => table.name === row.table);
-    return rows.map((row) => ({ table: row.table, key: row.key })).sort((first, second) => order(second) - order(first));
+    const cells = database.prepare("SELECT column_name AS 'column', ts, site FROM sync_cells WHERE table_name = ? AND row_key = ?");
+    return waiting.map((row) => ({ table: row.table, key: row.key, cells: (cells.all(row.table, row.key) as { column: string; ts: number; site: string }[]).map((cell) => ({ column: cell.column, ts: cell.ts, site: cell.site })) })).sort((first, second) => order(second) - order(first));
+  }
+
+  // Asks every peer but the one named for all its changes again, so a row withdrawn by one comes back from another still showing it.
+  function ask_peers_again(database: SqlDatabase, except: string): void {
+    database.prepare("UPDATE sync_peers SET ask_again = ask_again + 1 WHERE device != ?").run(except);
+  }
+
+  // How many asks for all of a peer's changes wait, 0 for none.
+  function asked_again(database: SqlDatabase, device: string): number {
+    return (database.prepare("SELECT ask_again FROM sync_peers WHERE device = ?").get(device) as { ask_again: number } | undefined)?.ask_again ?? 0;
+  }
+
+  // The peer gave all its changes again; an ask made since, counted past the one read, still waits.
+  function answered_again(database: SqlDatabase, device: string, asked?: number): void {
+    if (asked === undefined) database.prepare("UPDATE sync_peers SET ask_again = 0 WHERE device = ?").run(device);
+    else database.prepare("UPDATE sync_peers SET ask_again = 0 WHERE device = ? AND ask_again = ?").run(device, asked);
   }
 
   // The peer dealt with these withdrawals, taking or refusing each, so they are not sent again.
@@ -583,29 +613,42 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return false;
   }
 
-  // Removes each withdrawn row the sender may write and that holds nothing unsent, triggers off and cells dropped, so nothing travels on.
-  function apply_withdrawals(database: SqlDatabase, withdrawn: readonly WithdrawnRow[], from: { sender: string; site: string; sent_up_to: number; check: ApplyCheck | null }): { removed: number; refused: number } {
+  // Removes each withdrawn row the sender may write and that nothing points at, triggers off and cells dropped, so nothing travels on; one holding an unsent change is kept for a later offer.
+  function apply_withdrawals(database: SqlDatabase, withdrawn: readonly WithdrawnRow[], from: { sender: string; sent_up_to: number; check: ApplyCheck | null }): { removed: number; refused: number; kept: WithdrawnRow[] } {
     return in_sync_transaction(database, () => {
       let removed = 0;
       let refused = 0;
-      for (const { table: table_name, key } of withdrawn) {
+      const kept: WithdrawnRow[] = [];
+      const local_cells = database.prepare("SELECT column_name AS 'column', ts, site FROM sync_cells WHERE table_name = ? AND row_key = ? AND seq > ?");
+      for (const { table: table_name, key, cells } of withdrawn) {
         const table = tables_by_name.get(table_name);
         if (!table || table.local_keys.includes(key)) continue;
         const held = read_row(database, table, key);
         if (!held) continue;
         const writes = (of: Table, of_key: string, values: Record<string, unknown>) => !from.check || from.check.may_write({ table: of.name, key: of_key, ...access_in(database, of, values) });
         const may_write = writes(table, key, held) && parents_of(database, table, key).every((parent) => { const row = read_row(database, parent.table, parent.key); return !row || writes(parent.table, parent.key, row); });
-        const unsent = database.prepare("SELECT 1 FROM sync_cells WHERE table_name = ? AND row_key = ? AND seq > ? AND site != ? LIMIT 1").get(table.name, key, from.sent_up_to, from.site) !== undefined;
-        if (!may_write || unsent || has_children(database, table, key)) {
+        // Unsent is a cell past what the sender was sent that wins over the sender's own, so one it holds or refused already does not count.
+        const theirs = new Map((cells ?? []).map((cell) => [cell.column, cell]));
+        const unsent = (local_cells.all(table.name, key, from.sent_up_to) as { column: string; ts: number; site: string }[]).some((cell) => {
+          const other = theirs.get(cell.column);
+          return !other || cell.ts > other.ts || (cell.ts === other.ts && cell.site > other.site);
+        });
+        const children = has_children(database, table, key);
+        if (!may_write || (children && kept.length === 0)) {
           record_refusal(database, from.sender, table.name, key);
           refused += 1;
+          continue;
+        }
+        // Nothing is recorded for a row kept this way, or one whose rows below were: the change goes out next and the row is offered again.
+        if (unsent || children) {
+          kept.push({ table: table.name, key });
           continue;
         }
         database.prepare(`DELETE FROM "${table.name}" AS row WHERE ${key_sql(table, "row")} = ? AND ${filter_sql(table, "row")}`).run(key);
         database.prepare("DELETE FROM sync_cells WHERE table_name = ? AND row_key = ?").run(table.name, key);
         removed += 1;
       }
-      return { removed, refused };
+      return { removed, refused, kept };
     });
   }
 
@@ -1107,6 +1150,9 @@ export function create_sync_engine(options: SyncEngineOptions) {
     pending_withdrawals,
     withdrawals_delivered,
     apply_withdrawals,
+    ask_peers_again,
+    asked_again,
+    answered_again,
     cursor_is_current,
     catch_up_scope_moves,
     may_send_row,

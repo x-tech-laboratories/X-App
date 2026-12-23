@@ -440,6 +440,7 @@ describe("a resend owed to a peer", () => {
     database.exec("INSERT INTO lists VALUES ('l1', 'Groceries')");
     const { generation } = engine.read_state(database);
     engine.write_peer(database, "phone", { sent_seq: 5 });
+    expect(database.prepare("SELECT sent_unknown FROM sync_peers WHERE device = 'phone'").get()).toEqual({ sent_unknown: 0 });
     expect(engine.answer_cursor(database, "phone", { generation, seq: 3 })).toEqual({ generation, since: 3 });
 
     mark_peer_for_resend(database, "phone");
@@ -456,5 +457,7 @@ describe("a resend owed to a peer", () => {
     // A restore answers every peer under its new generation.
     engine.forget_history(database);
     expect(engine.answer_cursor(database, "phone", { generation: resend.generation, seq: 2 })).toEqual({ generation: engine.read_state(database).generation, since: 0 });
+    // And no record of what a peer was sent is trusted after it, so a withdraw check looks at every row.
+    expect(database.prepare("SELECT sent_unknown FROM sync_peers WHERE device = 'phone'").get()).toEqual({ sent_unknown: 1 });
   });
 });
