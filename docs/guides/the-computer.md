@@ -89,7 +89,8 @@ All in the agent package, `@x-tech-laboratories/x-app-agent`, and re-exported un
 - `agent/long_runs`: `new LongRuns(state_directory, runner)` runs commands that outlive the connection and the agent,
   each with its output and exit code kept in its own folder; `start`, `poll`, `tail`, `stop`, `forget` and `prune`.
   With the `unit` option each run is a transient systemd unit, so a stop ends everything it started. A server follows
-  such a run with `server/runs`.
+  such a run with `server/runs`. `environment_text(environment)` writes an environment file systemd reads as written,
+  for a unit of the app's own.
 - `agent/stalls`: `watch_for_stalls(pid, write)` writes into a quiet run's output, after five minutes and then each
   half hour, the programs it still runs and the file locks they wait for, read from /proc.
 - `agent/inhibit`: `new IdleInhibitor({ who, why })` keeps the computer from idling into suspend while anything holds
