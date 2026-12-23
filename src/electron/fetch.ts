@@ -64,6 +64,61 @@ export function is_allowed_url(url: string, policy: FetchPolicy): boolean {
   return policy.hosts.some((host) => host.startsWith("*.") ? parsed.hostname.endsWith(host.slice(1)) : parsed.host === host || parsed.hostname === host);
 }
 
+// ── Redirects ────────────────────────────────────────────────────────────────
+
+// Redirects are followed here rather than by the fetch, each checked against the policy like the first URL.
+const most_redirects = 20;
+const redirect_statuses = new Set([301, 302, 303, 307, 308]);
+// The headers that describe a body, dropped with it when a redirect turns the request into a GET.
+const body_headers = new Set(["content-encoding", "content-language", "content-location", "content-type", "content-length"]);
+// The headers that carry credentials, which a redirect to another origin does not take along, as Node's fetch does.
+const credential_headers = new Set(["authorization", "cookie", "proxy-authorization"]);
+
+// Why a request was not sent on, and the HTTP status a server answers it with.
+export interface Refusal {
+  code: number;
+  refused: string;
+}
+
+export interface FollowOptions {
+  signal?: AbortSignal;
+  // Checks each URL before it is sent, the first one included, such as its host's addresses.
+  check_hop?: (url: URL) => Promise<Refusal | null>;
+}
+
+// The answer after any redirects within the policy, sent with redirect "manual", or why they were not followed.
+export async function fetch_within_policy(send: typeof fetch, policy: FetchPolicy, first: FetchRequest, options: FollowOptions = {}): Promise<Response | Refusal> {
+  let { url, method, headers, body } = first;
+  for (let redirects = 0; ; redirects++) {
+    const refused = await options.check_hop?.(new URL(url));
+    if (refused) return refused;
+    const response = await send(url, { method, headers, ...(body === undefined ? {} : { body }), ...(options.signal ? { signal: options.signal } : {}), redirect: "manual" });
+    const location = response.headers.get("location");
+    if (!redirect_statuses.has(response.status) || location === null) return response;
+    await response.body?.cancel().catch(() => {});
+    if (redirects === most_redirects) return { code: 502, refused: `${new URL(first.url).host} redirected more than ${most_redirects} times.` };
+    let next: URL;
+    try {
+      next = new URL(location, url);
+    } catch {
+      return { code: 502, refused: `${new URL(url).host} redirected to an address that is not one.` };
+    }
+    if (!is_allowed_url(next.href, policy)) return { code: 403, refused: `${new URL(url).host} redirected to ${next.href}, which is not allowed.` };
+    // As fetch does: a 303, or a 301 or 302 after a POST, goes on as a GET without the body; another origin gets no credentials.
+    if ((response.status === 303 && method !== "GET" && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
+      method = "GET";
+      body = undefined;
+      headers = headers.filter(([name]) => !body_headers.has(name.toLowerCase()));
+    }
+    if (next.origin !== new URL(url).origin) headers = headers.filter(([name]) => !credential_headers.has(name.toLowerCase()));
+    url = next.href;
+  }
+}
+
+export function is_refusal(answer: Response | Refusal): answer is Refusal {
+  return "refused" in answer;
+}
+
 // The body arrives already unpacked, so the headers describing the packed body are dropped.
 const DROPPED_ANSWER_HEADERS = new Set(["content-encoding", "content-length"]);
 
@@ -72,7 +127,8 @@ export function create_main_fetch(policy: FetchPolicy, send: typeof fetch = fetc
   return async (request) => {
     if (!is_allowed_url(request.url, policy)) throw new Error(`fetching ${request.url} is not allowed`);
 
-    const response = await send(request.url, { method: request.method, headers: request.headers, body: request.body });
+    const response = await fetch_within_policy(send, policy, request);
+    if (is_refusal(response)) throw new Error(response.refused);
 
     const headers: HeaderList = [];
     response.headers.forEach((value, name) => {
@@ -120,7 +176,14 @@ export function create_main_stream_fetch(policy: FetchPolicy, emit: (chunk: Stre
       const controller = new AbortController();
       open.set(request.stream_id, controller);
 
-      const response = await send(request.url, { method: request.method, headers: request.headers, body: request.body, signal: controller.signal });
+      const response = await fetch_within_policy(send, policy, request, { signal: controller.signal }).catch((error: unknown) => {
+        open.delete(request.stream_id);
+        throw error;
+      });
+      if (is_refusal(response)) {
+        open.delete(request.stream_id);
+        throw new Error(response.refused);
+      }
       const headers: HeaderList = [];
       response.headers.forEach((value, name) => {
         if (!DROPPED_ANSWER_HEADERS.has(name)) headers.push([name, value]);

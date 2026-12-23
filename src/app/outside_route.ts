@@ -7,62 +7,34 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { FastifyInstance } from "fastify";
 
 import { bytes_of_base64, DROPPED_HEADERS, headers_frame, is_outside_request, NULL_BODY_STATUSES, outside_route, status_header, status_text_header, with_site_headers, type OutsideSites } from "./outside_fetch.ts";
-import { is_allowed_url, type HeaderList } from "../electron/fetch.ts";
+import { fetch_within_policy, is_allowed_url, is_refusal, type HeaderList, type Refusal } from "../electron/fetch.ts";
+import { guarded_fetch, NotPublicAddress, public_addresses, type GuardOptions } from "../server/address_guard.ts";
 
-// ── Redirects ────────────────────────────────────────────────────────────────
+// ── Addresses ────────────────────────────────────────────────────────────────
 
-// Redirects are followed here, each checked like the first URL, so none takes the server outside the sites or into its own network.
-const most_redirects = 20;
-const redirect_statuses = new Set([301, 302, 303, 307, 308]);
-// The headers that describe a body, dropped with it when a redirect turns the request into a GET.
-const body_headers = new Set(["content-encoding", "content-language", "content-location", "content-type", "content-length"]);
-// The headers that carry credentials, which a redirect to another origin does not take along, as Node's fetch does.
-const credential_headers = new Set(["authorization", "cookie", "proxy-authorization"]);
-
-interface SiteRequest {
-  url: string;
-  method: string;
-  headers: HeaderList;
-  body?: Uint8Array<ArrayBuffer>;
-}
-
-interface Refusal {
-  code: number;
-  refused: string;
-}
-
-// The site's answer after any redirects within the sites, or why the server stopped following them.
-async function send_within_sites(send: typeof fetch, sites: OutsideSites, first: SiteRequest, signal: AbortSignal): Promise<Response | Refusal> {
-  let { url, method, headers, body } = first;
-  for (let redirects = 0; ; redirects++) {
-    const response = await send(url, { method, headers, ...(body === undefined ? {} : { body }), signal, redirect: "manual" });
-    const location = response.headers.get("location");
-    if (!redirect_statuses.has(response.status) || location === null) return response;
-    await response.body?.cancel().catch(() => {});
-    if (redirects === most_redirects) return { code: 502, refused: `${new URL(first.url).host} redirected more than ${most_redirects} times.` };
-    let next: URL;
+// Each hop's host must lead only to public addresses, unless the app allows private ones on purpose.
+function address_check(sites: OutsideSites, guard: GuardOptions): (url: URL) => Promise<Refusal | null> {
+  return async (url) => {
+    if (sites.allow_private_addresses) return null;
     try {
-      next = new URL(location, url);
-    } catch {
-      return { code: 502, refused: `${new URL(url).host} redirected to an address that is not one.` };
+      await public_addresses(url.hostname, guard);
+      return null;
+    } catch (error) {
+      // A host that cannot be found is left for the connection to say so.
+      return error instanceof NotPublicAddress ? { code: 403, refused: error.message } : null;
     }
-    if (!is_allowed_url(next.href, { hosts: sites.hosts })) return { code: 403, refused: `${new URL(url).host} redirected to ${next.href}, which is not allowed.` };
-    // As fetch does: a 303, or a 301 or 302 after a POST, goes on as a GET without the body; another origin gets no credentials.
-    if ((response.status === 303 && method !== "GET" && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
-      method = "GET";
-      body = undefined;
-      headers = headers.filter(([name]) => !body_headers.has(name.toLowerCase()));
-    }
-    if (next.origin !== new URL(url).origin) headers = headers.filter(([name]) => !credential_headers.has(name.toLowerCase()));
-    url = next.href;
-  }
+  };
 }
 
 // ── Server ───────────────────────────────────────────────────────────────────
 
 // POST <prefix>/outside: sends the posted request on to the site and streams its answer back, its status in the
 // x-outside- headers and its headers in a frame at the start of the body; refuses any URL outside the sites.
-export function register_outside_route(api: FastifyInstance, sites: OutsideSites, send: typeof fetch = fetch): void {
+// A host's addresses are checked as each hop is sent and again as it connects; `guard` is for tests, such as a resolver.
+export function register_outside_route(api: FastifyInstance, sites: OutsideSites, send?: typeof fetch, guard: GuardOptions = {}): void {
+  const reach = sites.allow_private_addresses ? { ...guard, allow_address: () => true } : guard;
+  const sender = send ?? guarded_fetch(reach);
+  const check_hop = address_check(sites, guard);
   api.post(outside_route, async (request, reply) => {
     const outside = request.body;
     if (!is_outside_request(outside)) return reply.code(400).type("text/plain").send("A request needs a url, a method and a list of headers.");
@@ -72,16 +44,17 @@ export function register_outside_route(api: FastifyInstance, sites: OutsideSites
     reply.raw.on("close", () => !reply.raw.writableFinished && controller.abort());
     let response: Response | Refusal;
     try {
-      response = await send_within_sites(send, sites, {
+      response = await fetch_within_policy(sender, { hosts: sites.hosts }, {
         url: outside.url,
         method: outside.method,
         headers: with_site_headers(outside.headers, sites),
         ...(outside.body === undefined ? {} : { body: bytes_of_base64(outside.body) }),
-      }, controller.signal);
+      }, { signal: controller.signal, check_hop });
     } catch (error) {
+      if (error instanceof NotPublicAddress) return reply.code(403).type("text/plain").send(error.message);
       return reply.code(502).type("text/plain").send(`Could not reach ${new URL(outside.url).host}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if ("refused" in response) return reply.code(response.code).type("text/plain").send(response.refused);
+    if (is_refusal(response)) return reply.code(response.code).type("text/plain").send(response.refused);
     const headers: HeaderList = [];
     response.headers.forEach((value, name) => {
       if (!DROPPED_HEADERS.has(name)) headers.push([name, value]);

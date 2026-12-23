@@ -39,7 +39,7 @@ describe("create_main_fetch", () => {
 
     const answer = await main_fetch({ url: "https://www.youtube.com/x", method: "POST", headers: [["origin", "https://www.youtube.com"]], body });
 
-    expect(send).toHaveBeenCalledWith("https://www.youtube.com/x", { method: "POST", headers: [["origin", "https://www.youtube.com"]], body });
+    expect(send).toHaveBeenCalledWith("https://www.youtube.com/x", { method: "POST", headers: [["origin", "https://www.youtube.com"]], body, redirect: "manual" });
     expect(answer.status).toBe(201);
     expect(answer.status_text).toBe("Created");
     expect(answer.headers).toEqual([["content-type", "text/plain"]]);
@@ -67,6 +67,30 @@ describe("create_main_fetch", () => {
 function answer_with(text: string, status = 200): FetchAnswer {
   return { status, status_text: "OK", headers: [["content-type", "application/json"]], body: new TextEncoder().encode(text) };
 }
+
+describe("redirects from the main process", () => {
+  const redirecting = (location: string) => vi.fn(async (url: string | URL | Request) =>
+    String(url) === "https://www.youtube.com/go" ? new Response(null, { status: 302, headers: { location } }) : new Response("there"));
+
+  test("follows one within the policy itself", async () => {
+    const send = redirecting("https://rr1.googlevideo.com/videoplayback");
+
+    const answer = await create_main_fetch(policy, send)({ url: "https://www.youtube.com/go", method: "GET", headers: [] });
+
+    expect(new TextDecoder().decode(answer.body!)).toBe("there");
+    expect(send.mock.calls.map(([url]) => String(url))).toEqual(["https://www.youtube.com/go", "https://rr1.googlevideo.com/videoplayback"]);
+  });
+
+  test("refuses one outside the policy or to plain http, on both fetches, and never sends to it", async () => {
+    for (const location of ["https://192.168.1.1/admin", "http://www.youtube.com/"]) {
+      const send = redirecting(location);
+      await expect(create_main_fetch(policy, send)({ url: "https://www.youtube.com/go", method: "GET", headers: [] })).rejects.toThrow(`www.youtube.com redirected to ${location}, which is not allowed.`);
+      const stream = create_main_stream_fetch(policy, () => {}, send);
+      await expect(stream.start({ stream_id: "s", url: "https://www.youtube.com/go", method: "GET", headers: [] })).rejects.toThrow("which is not allowed");
+      expect(send).toHaveBeenCalledTimes(2);
+    }
+  });
+});
 
 describe("create_page_fetch", () => {
   test("pins headers over the caller's and keeps the rest", async () => {
