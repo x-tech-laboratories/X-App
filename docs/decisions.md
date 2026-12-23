@@ -52,20 +52,19 @@ keeps offline sync between devices for people with no server.
 **Ruled out.** Dropping serverless sync, so that a server is the only hub. Keeping serverless sync with its current
 pairing unchanged.
 
-## Devices too small for a copy may be thin clients
+## No thin clients: small devices run the daemon too
 
-Decided 2026-12-13 (the user's choice). This is the one exception to
-[Every device keeps its own copy](#every-device-keeps-its-own-copy-there-is-no-remote-control-of-another-daemon).
+Decided 2026-12-22 (the user's choice). This withdraws the exception decided on 2026-12-13, which gave a device too
+small for a copy, such as Glass XE or a watch, a thin-client mode pinned to one host.
 
-A device that cannot hold an app's database or run its daemon, such as Glass XE or a watch, offers a thin-client mode.
-The mode is hidden under Advanced on the first start. Once a host is chosen it is pinned, and later starts open
-straight into the app. The thin client shows that host's copy and keeps none of its own. Its Settings show neither a
-list of daemons nor a way to switch between them.
+There is no thin client and no portal. An app either runs on the device with its own daemon and its own copy, or is
+used as the server's page in a browser. So
+[Every device keeps its own copy](#every-device-keeps-its-own-copy-there-is-no-remote-control-of-another-daemon) has no
+exception.
 
-**Why.** Glass XE is a real target, and a full SQLite copy with a daemon does not fit there. Keeping the mode out of
-sight leaves every other device with one model.
+**Why.** Glass XE is meant to run the full daemon; that is half the reason X-DE is being built.
 
-**Ruled out.** No exception, which would mean every device keeps a copy, small ones included.
+**Ruled out.** The thin-client mode for small devices. Keeping portals as a lasting mode on phones and desktops.
 
 ## Each user's devices form their own sync group
 

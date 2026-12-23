@@ -33,8 +33,8 @@ reasons are in [decisions.md](decisions.md).
 - A server is a peer that is always on and reachable. Its extra role is that devices find each other through it, and it
   introduces each new device to the rest of the group.
 - No window ever shows another device's database. `connections`, `daemon_link`, `daemon_router`, `ConnectionSettings`,
-  `desktop: "portal"`, `phone: "portal"` and `offers_local: false` go away, except for the
-  [thin client](#thin-clients) on devices too small for a copy.
+  `desktop: "portal"`, `phone: "portal"` and `offers_local: false` go away, with no exception: an app either runs on
+  the device with its own daemon, or is used as the server's page in a browser.
 
 ## Where the data lives
 
@@ -229,13 +229,6 @@ One section in Settings, named Sync, replaces Connections and Sync:
 
 `SyncButton` stays in the sidebar's foot.
 
-## Thin clients
-
-A device too small to keep a copy, such as Glass XE or a watch, is the one exception. The first start has a
-thin-client mode under Advanced: you choose a host once, the choice is pinned, and the app opens straight onto that
-host's copy from then on. It keeps no data of its own and never shows a list of daemons. Of `connections` and
-`daemon_link`, only this much remains.
-
 ## Users and shared spaces
 
 There are none. Every install belongs to one person, and every device that signs in to its server joins the owner's one
@@ -315,8 +308,7 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
    to reach another daemon's data; until then Connections stays, folded under Daemon settings.
    `daemon_router` sends every call to the local daemon. `connections`, the remote side of
    `daemon_link`, `desktop: "portal"`, `phone: "portal"` and `offers_local` go away. A device's saved remote daemon
-   becomes its server sign-in. The thin client (b11) keeps a pinned host and a small slice of `daemon_link`, offered
-   only on the first start under Advanced.
+   becomes its server sign-in.
 5. **Requests and live output.** An X-App `requests` feature: a synced table, requests signed with the asking
    device's key and checked against the group, a runner an app registers handlers on, and a `stream` call over the
    peer connection for live output.
