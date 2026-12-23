@@ -31,7 +31,7 @@ reasons are in [decisions.md](decisions.md).
 - Each copy is a peer in the sync engine as it is today (`sync_engine`, `sync_peer`). The newest write of each value
   wins, and nothing asks which copy to keep.
 - A server is a peer that is always on and reachable. Its extra role is that devices find each other through it, and it
-  introduces each new device to the rest of the group.
+  introduces each new device to the rest of the mesh.
 - No window ever shows another device's database. `connections`, `daemon_link`, `daemon_router`, `ConnectionSettings`,
   `desktop: "portal"`, `phone: "portal"` and `offers_local: false` go away, with no exception: an app either runs on
   the device with its own daemon, or is used as the server's page in a browser.
@@ -46,7 +46,7 @@ The first start, and the Sync section, offer three choices:
    Desktops let other devices connect from the start, since the mesh needs members that answer; "Let other devices
    connect" and the port sit under Advanced for turning it off or moving it.
 
-Choices 2 and 3 can be combined: a group with a server still lets two devices on the same network sync directly.
+Choices 2 and 3 can be combined: a mesh with a server still lets two devices on the same network sync directly.
 
 After choosing, the first start asks for this device's name, filled in from the host name, such as "odin" or
 "pinephone". The other devices list it by that name.
@@ -59,7 +59,7 @@ After choosing, the first start asks for this device's name, filled in from the 
    two-factor sign-in and the server's own rules apply, and this device never sees the password. As a fallback, the
    owner can type the password into the app. A server has one owner and no user names (see
    [One owner per install](decisions.md#one-owner-per-install-no-users)).
-3. The server gives this device a token of its own, as `connections` does today, and adds the device to the sync group
+3. The server gives this device a token of its own, as `connections` does today, and adds the device to the mesh
    at the same time. Signing in is the pairing: there is no second step.
 4. Whatever this device already holds merges with the server's copy, the newest write winning. The first sign-in says
    so in one line ("Your tasks on this device will be merged with the server's"), as Obsidian does.
@@ -81,13 +81,13 @@ new device is in.
    It is enough that one connection works, in either direction: the new device reaching any member, or any member
    reaching the new device. Whichever side connects, the request then travels the mesh to every other member.
 2. **The request.** On the new device, **Link a device** sends a linked device it reached a link request: its name, its
-   device key, a fresh one-time key, and a hash committing to that one-time key. That device keeps it for ten minutes and passes it on to the group.
-   **Either device can start.** On a device already in a group, Link a device invites the device picked instead (`invite`):
+   device key, a fresh one-time key, and a hash committing to that one-time key. That device keeps it for ten minutes and passes it on to the mesh.
+   **Either device can start.** On a device already in a mesh, Link a device invites the device picked instead (`invite`):
    it sends that device who it is and where to reach it, and shows "Waiting for Pixel to answer" with Cancel. The device
    invited shows "Desktop asks you to link with it" with Link and Ignore. The invite grants nothing: Link sends the
    ordinary link request back to the device that invited it, and everything below follows as if the new device had
-   started. A device in a group of its own refuses an invite, and the device inviting says to remove its devices on it
-   first; two groups that both have devices never merge. An invite runs out after ten minutes like a request, and a
+   started. A device in a mesh of its own refuses an invite, and the device inviting says to remove its devices on it
+   first; two meshes that both have devices never merge. An invite runs out after ten minutes like a request, and a
    device takes one invite at a time from the same device, refusing another within a minute.
    A phone announces nothing, so a daemon lists it among the devices found once the phone has connected to it, at its
    relayed address through that daemon, until the connection closes; a desktop can then invite a phone too.
@@ -97,8 +97,9 @@ new device is in.
    one its hash committed to. Each side derives the same short code from the shared secret of the two one-time keys and
    both device keys: seven emoji, or three groups of four digits for those who prefer numbers. Both screens show it.
 5. **Accept.** The user checks the codes match and presses Accept on both devices. Each device sends the other a
-   confirmation keyed by the shared secret. Once each has the other's, the linked device adds the new one to the group,
-   which travels on to every other device, and sends it the group's device list. Nothing else is asked.
+   confirmation keyed by the shared secret. Once each has the other's, the linked device adds the new one to the mesh,
+   which travels on to every other device, and sends it the mesh's device list. Nothing else is asked.
+   What the new device may then do on each device is that device's own choice: see [Permissions](permissions.md).
 6. **No match, or Cancel** on either side ends it, and the new device must start again. A request runs out after ten
    minutes, each device keeps a few at a time, and refuses a device that keeps asking.
 
@@ -106,7 +107,7 @@ The commitment matters: any device passing messages on sees every one, but since
 key before it saw the other's, nothing in between can try keys until the codes happen to match. Its one chance of
 faking a match is about one in a trillion. Two phones link directly when they share a network.
 
-Signing in to a server (above) stays as the way to join a group whose devices are all out of reach, or with no other
+Signing in to a server (above) stays as the way to join a mesh whose devices are all out of reach, or with no other
 device at hand.
 
 ## How daemons reach each other
@@ -116,7 +117,7 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
 
 - **Identity.** Each daemon's libp2p peer ID comes from a key made once and kept beside its data (`sync-peer-key`). A
   device's addresses are multiaddrs ending in that ID, such as `/ip4/192.168.1.5/tcp/3920/p2p/12D3KooW…`, and travel
-  with the group's device list. They stay inside: the page shows an IP address or name and a port (see
+  with the mesh's device list. They stay inside: the page shows an IP address or name and a port (see
   [Addresses on screen](#addresses-on-screen)).
 - **Transports.** A desktop or server daemon listens on TCP for other daemons and on WebRTC-Direct (UDP, same port) for
   phones. A phone's page only dials out, over WebRTC-Direct; the daemon's certificate hash is part of its address, so
@@ -128,7 +129,7 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
 - **Addresses you give a device.** As in Syncthing, Edit… in a device's ⋯ menu takes a list of addresses tried in order
   from the top (an IP address, IP:port, a name or a name and port; without a port the app's sync port is used, and the
   device's peer ID is added once it is known), and "Also find it automatically", on by default, tries the found and announced
-  addresses after them. The list is this device's own preference and never travels to the group. The device's row says
+  addresses after them. The list is this device's own preference and never travels to the mesh. The device's row says
   which address reached it ("192.168.1.10 · 1st address", "found automatically") or that none of its addresses answered.
 - **Hard networks.** Any daemon that can be reached relays for devices that cannot (Circuit Relay v2), such as a phone,
   which keeps a reservation on a linked always-on daemon. A relayed connection is upgraded to a direct one where a hole
@@ -182,7 +183,7 @@ An address the user reads or types is an IP address or a name and, at most, a po
   computer's WebRTC-Direct addresses, IPv4 first and at most four, URL-encoded and parted by commas. The phone's own
   camera opens the app on that link (`x-app-android` gives the main activity an intent filter for the app's scheme,
   and the page follows Capacitor's `appUrlOpen` and launch URL), which asks to link at each address in turn, or invites
-  the computer from a group, and opens Settings, where both devices then show the codes to compare. The link carries
+  the computer from a mesh, and opens Settings, where both devices then show the codes to compare. The link carries
   addresses only; it grants nothing, since linking still needs the codes to match on both.
 
 ## Work only one machine can do
@@ -193,7 +194,7 @@ to the daemon that does the work. Now:
 - The request is a row in a synced table: what to do, which device should do it, who asked, and its state (`waiting`,
   `running`, `done` or `failed`, with the result).
 - The asking device signs the request with its own key. The daemon named in the row checks that signature against the
-  group's device list before it does anything, so a row that arrived through other devices cannot be forged on the way.
+  mesh's device list before it does anything, so a row that arrived through other devices cannot be forged on the way.
 - The daemon named in the row picks it up when the row reaches it, does the work, and writes the state back. Every other
   copy sees the progress as it syncs. A request for a device that is offline waits and runs when that device is next
   reached, and the page says so ("Queued, runs when glass-xe is back").
@@ -232,7 +233,7 @@ One section in Settings, named Sync, replaces Connections and Sync:
 ## Users and shared spaces
 
 There are none. Every install belongs to one person, and every device that signs in to its server joins the owner's one
-sync group; synced rows carry no owner. Someone else runs their own install. See
+mesh; synced rows carry no owner. Someone else runs their own install. See
 [One owner per install](decisions.md#one-owner-per-install-no-users).
 
 ## The sync contract
@@ -280,9 +281,6 @@ to a version bump and a rebuild for every app, and keeps devices on different re
   leave out some tables or older rows on a phone, which the sync engine cannot do today.
 - **Secrets.** X-Control's and X-Nix's host keys and tokens live with their daemon today. Do they sync, or are they kept
   on their own device and left out of sync?
-- **Who vouches for a device.** Today the group's device list travels with sync, and any linked device can approve a
-  new one. Alternatively, an owner key could sign each device's key, so that any two of the owner's devices trust
-  each other with no list, and removing one device revokes just its signature.
 - **The Application Standard** describes the connection manager and portal apps
   (`src/content/docs/standards/application.mdx`). It needs the same change before apps follow this design.
 
@@ -299,7 +297,7 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
    phase, once the password route works.
 2. **Linking a device with matching codes.** This replaces `create_pairing_code` and `pair_device` with
    `start_linking(address)` on the new device and `list_link_requests`, `answer_link` and `accept_link` on a linked one,
-   with `sync/link` calls on every device and a peer call that passes waiting requests on through the group. A phone
+   with `sync/link` calls on every device and a peer call that passes waiting requests on through the mesh. A phone
    answers other devices from the app and its foreground service, and finds them through a Capacitor mDNS plugin.
 3. **One Sync section and the first start.** `SyncSettings` takes on the layout described above (status, devices,
    server, Link a device, and Advanced folded). The first start asks where the data lives and the device's name.
@@ -310,7 +308,7 @@ break nothing. Phase 4 removes Connections and portals, and is the breaking rele
    `daemon_link`, `desktop: "portal"`, `phone: "portal"` and `offers_local` go away. A device's saved remote daemon
    becomes its server sign-in.
 5. **Requests and live output.** An X-App `requests` feature: a synced table, requests signed with the asking
-   device's key and checked against the group, a runner an app registers handlers on, and a `stream` call over the
+   device's key and checked against the mesh, a runner an app registers handlers on, and a `stream` call over the
    peer connection for live output.
 6. **Moving the portal apps.** X-Backups, X-Nix, X-Monitor, and the X-Dev, X-Chat, X-Control and X-Music phone apps keep
    their own copies, and their actions become requests. This needs an answer first to the open question of data too
