@@ -91,11 +91,16 @@ describe("the server's outside route", () => {
       return new Response("video", { headers: { "content-type": "video/mp4" } });
     });
 
-    const response = await outside_fetch("https://www.example.org/watch");
+    const credentials = { authorization: "Bearer page", cookie: "session=page", "proxy-authorization": "Basic page" };
+    const response = await outside_fetch("https://www.example.org/watch", { headers: { ...credentials, accept: "video/*" } });
 
     expect(await response.text()).toBe("video");
     expect(sent.map(({ url }) => url)).toEqual(["https://www.example.org/watch", "https://cdn.example.org/video?n=2"]);
     expect(sent.every(({ init }) => init.redirect === "manual")).toBe(true);
+    // The credentials go to the first site only, not on to another origin it redirects to.
+    const [first, second] = sent.map(({ init }) => new Headers(init.headers));
+    for (const name of Object.keys(credentials)) expect([first!.has(name), second!.has(name)]).toEqual([true, false]);
+    expect(second!.get("accept")).toBe("video/*");
   });
 
   it("refuses a redirect to a host outside the sites or to plain http, and never sends to it", async () => {
