@@ -103,6 +103,9 @@ record "WebView request without the token" "401" "$(page_line no_token 30 || ech
 main_pid=$(sh_ pidof "${APP}")
 daemon_pid=$(sh_ pidof "${APP}:daemon")
 record "daemon runs in its own process" "${APP}:daemon" "$( [ -n "${daemon_pid}" ] && [ "${daemon_pid}" != "${main_pid}" ] && echo "${APP}:daemon pid ${daemon_pid}, app pid ${main_pid}" || echo "app pid '${main_pid}', daemon pid '${daemon_pid}'")" must
+sh_ run-as "${APP}" cat files/x-app-daemon-run/last_exit.json > "${RES}/2-last-exit.json" 2> /dev/null
+sh_ run-as "${APP}" cat files/x-app-daemon-run/node.log > "${RES}/2-node.log" 2> /dev/null
+if [ -s "${RES}/2-node.log" ]; then echo "== Node's output:"; cat "${RES}/2-node.log"; fi
 save_log 2-runtime
 
 # ── 3. After the app's own process ends ──────────────────────────────────────

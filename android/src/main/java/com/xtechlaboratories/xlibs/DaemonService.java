@@ -207,6 +207,7 @@ public class DaemonService extends Service {
             String[] args = { "node", entry.getAbsolutePath() };
             code = start_node(libnode, args, log_file(this).getAbsolutePath());
             Log.i(TAG, "Node ended with " + code);
+            if (code != 0) for (String line : tail(log_file(this), 4000).split("\n")) Log.w(TAG, "node: " + line);
             code = try_second_start(libnode, args, code);
         } catch (Throwable failure) {
             code = -1;
