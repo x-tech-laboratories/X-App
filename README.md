@@ -644,7 +644,8 @@ in a closed pane goes back to what had it when the pane opened, else to main. Th
 title. While `side_pane` is given, main's children sit in a `.main-pane` box and a closed pane's column takes no room,
 so pass it open or closed rather than leaving it out, or main's children are drawn anew; mark a child that fills main
 `.fills` rather than giving main the `fill` class. `labels.close_side_pane` and `labels.resize_side_pane` put the
-buttons' names in another language.
+buttons' names in another language; the pane's own `close_label` and `resize_label` replace them for one pane, such as
+"Close details" for a pane titled "Task details", and reach a page through the `use_chrome` hook's `side_pane`.
 
 ## The page's widgets
 
@@ -661,7 +662,8 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 The widgets are React components, so a page renders with React through `createRoot` from `react-dom/client`; `Shell`
 holds the toasts, dialogs and menus that `toast`, `confirm_dialog` and `open_context_menu` open from anywhere. `DataTable`
 is drawn on `@tanstack/react-table` with Halon's markup; its sorting, column order, widths, hidden columns and open rows
-are props with change callbacks, so the app keeps them in its own settings, and a column's filter is the app's own
+are props with change callbacks, so the app keeps them in its own settings (`use_table_layout` turns one saved value,
+with the grouping and folded groups too, into those props), and a column's filter is the app's own
 content in a popover X-App opens from the column's funnel. A table left to itself still sorts by a click, filters each
 column whose cells are text by the words typed into its funnel, and groups the rows by a column picked from its Group rows
 button; a column's `text` names what it shows when its cell is not plain text, and `sortable`, `filterable` and
