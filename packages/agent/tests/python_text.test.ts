@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   apply_format_spec, float_or_null, fnmatch, format_fixed, format_grouped, int_or_null, parse_float, parse_int, partition, python_dumps, python_float_repr,
+  close_matches, deep_equal, PythonFormatError, similarity_ratio,
   python_format, python_regex, python_repr, python_str, round_half_even, split_lines, split_words,
 } from "../src/python_text.ts";
 
@@ -111,6 +112,25 @@ describe("str.format", () => {
     expect(python_format("{value!r}", [], { value: "x" })).toBe("'x'");
   });
 
+  it("refuses with strict what Python's str.format would refuse, in Python's words", () => {
+    const refusal = (template: string, positional: unknown[] = [], keywords: Record<string, unknown> = {}) => {
+      try {
+        python_format(template, positional, keywords, { strict: true });
+        return null;
+      } catch (error) {
+        expect(error).toBeInstanceOf(PythonFormatError);
+        return (error as Error).message;
+      }
+    };
+    expect(refusal("{host}")).toBe("KeyError('host')");
+    expect(refusal("{} {}", ["a"])).toBe("IndexError('Replacement index 1 out of range for positional args tuple')");
+    expect(refusal("{2}", ["a"])).toBe("IndexError('Replacement index 2 out of range for positional args tuple')");
+    expect(refusal("a { b")).toBe(`ValueError("Single '{' encountered in format string")`);
+    expect(refusal("a } b")).toBe(`ValueError("Single '}' encountered in format string")`);
+    expect(refusal("{{ok}} {host.name:>4} {0!r}", ["x"], { host: { name: "nas" } })).toBeNull();
+    expect(python_format("{missing}")).toBe("None");
+  });
+
   it("applies format specs as Python does", () => {
     expect(apply_format_spec(1234.5, ",.1f")).toBe("1,234.5");
     expect(apply_format_spec(0.256, ".1%")).toBe("25.6%");
@@ -118,5 +138,24 @@ describe("str.format", () => {
     expect(apply_format_spec(7, "03d")).toBe("007");
     expect(python_str(null)).toBe("None");
     expect(python_str(false)).toBe("False");
+  });
+});
+
+describe("close matches and equality", () => {
+  it("scores and picks close words as difflib does", () => {
+    expect(similarity_ratio("abcd", "bcde")).toBe(0.75);
+    expect(similarity_ratio("", "")).toBe(1);
+    expect(close_matches("appel", ["ape", "apple", "peach", "puppy"])).toEqual(["apple", "ape"]);
+    expect(close_matches("wheel", ["while", "wheel", "whale"], 2)).toEqual(["wheel", "while"]);
+    expect(close_matches("x", ["abc"])).toEqual([]);
+  });
+
+  it("compares JSON values as Python's == does", () => {
+    expect(deep_equal({ a: [1, { b: "c" }], d: undefined }, { a: [1, { b: "c" }] })).toBe(true);
+    expect(deep_equal([1, 2], [2, 1])).toBe(false);
+    expect(deep_equal({ a: 1 }, [1])).toBe(false);
+    expect(deep_equal(new Date(5), new Date(5))).toBe(true);
+    expect(deep_equal(Number.NaN, Number.NaN)).toBe(true);
+    expect(deep_equal(1, "1")).toBe(false);
   });
 });
