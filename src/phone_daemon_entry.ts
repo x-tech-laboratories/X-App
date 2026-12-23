@@ -4,7 +4,8 @@
 // app's data folder, and POST /stop by closing, so Node's start returns.
 //
 // x-app-android copies the built file into the app as assets/x-app-daemon/main.mjs; the service runs it as
-// `node <filesDir>/x-app-daemon/main.mjs` with these in the environment, which the app's real daemon keeps to:
+// `node <filesDir>/x-app-daemon/main.mjs <start.json>`, a file of these names and values, which the app's real daemon
+// keeps to (the environment, where the file names none, as Android's setenv does not reach Node's process.env):
 //   X_APP_DAEMON_TOKEN      every request carries "Authorization: Bearer <token>"
 //   X_APP_DAEMON_PORT_FILE  written as {"port": n} once it listens, which tells the service it is ready
 //   X_APP_DATA_DIR          the app's data folder
@@ -13,7 +14,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -117,19 +118,26 @@ export async function start_phone_daemon_entry(options: PhoneDaemonEntryOptions)
 
 // ── Start ────────────────────────────────────────────────────────────────────
 
+// What the service hands this start: the file named after the entry, then the environment.
+export function start_options(argv: readonly string[], env: NodeJS.ProcessEnv, read: (path: string) => string = (path) => readFileSync(path, "utf8")): PhoneDaemonEntryOptions {
+  const given = { ...env, ...(argv[2] ? (JSON.parse(read(argv[2])) as Record<string, string>) : {}) };
+  return {
+    token: given.X_APP_DAEMON_TOKEN ?? "",
+    ...(given.X_APP_DAEMON_PORT_FILE ? { port_file: given.X_APP_DAEMON_PORT_FILE } : {}),
+    data_dir: given.X_APP_DATA_DIR ?? process.cwd(),
+    app_id: given.X_APP_ID ?? "",
+  };
+}
+
 if (import.meta.main) {
-  const { X_APP_DAEMON_TOKEN, X_APP_DAEMON_PORT_FILE, X_APP_DATA_DIR, X_APP_ID } = process.env;
-  start_phone_daemon_entry({
-    token: X_APP_DAEMON_TOKEN ?? "",
-    ...(X_APP_DAEMON_PORT_FILE ? { port_file: X_APP_DAEMON_PORT_FILE } : {}),
-    data_dir: X_APP_DATA_DIR ?? process.cwd(),
-    app_id: X_APP_ID ?? "",
-  }).then(
-    // The service logs the port once it reads it.
-    () => undefined,
-    (error: unknown) => {
-      console.error(error);
-      process.exitCode = 1;
-    },
-  );
+  Promise.resolve()
+    .then(() => start_phone_daemon_entry(start_options(process.argv, process.env)))
+    .then(
+      // The service logs the port once it reads it.
+      () => undefined,
+      (error: unknown) => {
+        console.error(error);
+        process.exitCode = 1;
+      },
+    );
 }

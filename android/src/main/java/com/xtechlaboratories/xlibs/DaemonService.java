@@ -4,8 +4,8 @@
 // fresh process. The page reaches the daemon over http on 127.0.0.1, at a port Node picks and with a token made at each
 // start, both of which the service writes to daemon.json for XLibsPhoneDaemon to hand the page.
 //
-// What the entry is given, which the app's real daemon keeps to:
-//   argv: node <filesDir>/x-app-daemon/main.mjs
+// What the entry is given, in x-app-daemon-run/start.json, which the app's real daemon keeps to:
+//   argv: node <filesDir>/x-app-daemon/main.mjs <start.json>
 //   X_APP_DAEMON_TOKEN       the token every request must carry as "Authorization: Bearer <token>"
 //   X_APP_DAEMON_PORT_FILE   where it writes {"port": n} once it listens on 127.0.0.1
 //   X_APP_DATA_DIR           the folder its data lives in
@@ -196,15 +196,19 @@ public class DaemonService extends Service {
             File data = data_folder(this);
             data.mkdirs();
             String token = new_token();
-            Os.setenv("X_APP_DAEMON_TOKEN", token, true);
-            Os.setenv("X_APP_DAEMON_PORT_FILE", port_file.getAbsolutePath(), true);
-            Os.setenv("X_APP_DATA_DIR", data.getAbsolutePath(), true);
-            Os.setenv("X_APP_ID", getPackageName(), true);
+            // Handed in a file named after the entry: on an API 34 emulator Node did not see what Os.setenv set.
+            JSONObject given = new JSONObject()
+                .put("X_APP_DAEMON_TOKEN", token)
+                .put("X_APP_DAEMON_PORT_FILE", port_file.getAbsolutePath())
+                .put("X_APP_DATA_DIR", data.getAbsolutePath())
+                .put("X_APP_ID", getPackageName());
+            File start_file = new File(run, "start.json");
+            write_text_atomically(start_file, given.toString());
             Os.setenv("TMPDIR", getCacheDir().getAbsolutePath(), true);
             Os.setenv("HOME", getFilesDir().getAbsolutePath(), true);
             new FileOutputStream(log_file(this)).close();
             hand_over_when_listening(port_file, token, status);
-            String[] args = { "node", entry.getAbsolutePath() };
+            String[] args = { "node", entry.getAbsolutePath(), start_file.getAbsolutePath() };
             code = start_node(libnode, args, log_file(this).getAbsolutePath());
             Log.i(TAG, "Node ended with " + code);
             if (code != 0) for (String line : tail(log_file(this), 4000).split("\n")) Log.w(TAG, "node: " + line);

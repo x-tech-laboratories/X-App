@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { check_phone_daemon, connect_phone_daemon, daemon_fetch, phone_daemon_words, runtime_action, type PhoneDaemonHandshake, type PhoneDaemonPlugin } from "../src/phone_daemon.ts";
-import { has_token, start_phone_daemon_entry, type PhoneDaemonEntry } from "../src/phone_daemon_entry.ts";
+import { has_token, start_options, start_phone_daemon_entry, type PhoneDaemonEntry } from "../src/phone_daemon_entry.ts";
 
 const token = "a".repeat(64);
 const running: PhoneDaemonEntry[] = [];
@@ -75,6 +75,12 @@ describe("the daemon entry", () => {
 
   it("refuses to start without a token", async () => {
     await expect(start_phone_daemon_entry({ token: "", data_dir: tmpdir(), app_id: "x" })).rejects.toThrow(/token/);
+  });
+
+  it("takes its start from the file the service names, and from the environment without one", () => {
+    const file = JSON.stringify({ X_APP_DAEMON_TOKEN: token, X_APP_DAEMON_PORT_FILE: "/run/port.json", X_APP_DATA_DIR: "/data", X_APP_ID: "com.x" });
+    expect(start_options(["node", "main.mjs", "/run/start.json"], { X_APP_DAEMON_TOKEN: "other" }, (path) => (expect(path).toBe("/run/start.json"), file))).toEqual({ token, port_file: "/run/port.json", data_dir: "/data", app_id: "com.x" });
+    expect(start_options(["node", "main.mjs"], { X_APP_DAEMON_TOKEN: token, X_APP_DATA_DIR: "/data", X_APP_ID: "com.x" })).toEqual({ token, data_dir: "/data", app_id: "com.x" });
   });
 
   it("compares tokens whole", () => {
