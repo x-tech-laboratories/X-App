@@ -17,7 +17,7 @@ const genres: FacetValue[] = [
 ];
 
 // A pane that keeps its own picks, as an app would.
-function Picking({ values = genres, multiple, virtual, on_change }: { values?: FacetValue[]; multiple?: boolean; virtual?: { row_height: number }; on_change?: (selected: string[]) => void }) {
+function Picking({ values = genres, multiple, virtual, on_change }: { values?: FacetValue[]; multiple?: boolean; virtual?: { row_height?: number }; on_change?: (selected: string[]) => void }) {
   const [selected, set_selected] = useState<string[]>([]);
   const change = (next: string[]) => {
     set_selected(next);
@@ -157,5 +157,20 @@ describe("facet pane", () => {
 
     expect(document.activeElement?.textContent).toBe("Artist 19991");
     expect(document.activeElement?.getAttribute("aria-posinset")).toBe("2001");
+  });
+
+  it("measures a drawn row when the app gives no height", () => {
+    const artists = Array.from({ length: 2000 }, (_, index) => ({ value: `Artist ${index}`, count: 1 }));
+    const drawn = (height: number) => {
+      const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height, width: 200, top: 0, left: 0, right: 200, bottom: height, x: 0, y: 0, toJSON: () => ({}) });
+      const { unmount } = render(<Picking values={artists} virtual={{}} />);
+      const options = screen.getAllByRole("option");
+      expect(options[0]!.style.height).toBe("");
+      expect(options[0]!.getAttribute("aria-setsize")).toBe("2001");
+      unmount();
+      spy.mockRestore();
+      return options.length;
+    };
+    expect(drawn(64)).toBeLessThan(drawn(28));
   });
 });
