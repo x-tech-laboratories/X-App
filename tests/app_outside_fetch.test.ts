@@ -151,14 +151,25 @@ describe("the server's outside route", () => {
   });
 
   it("refuses a listed name that leads to a loopback, private, link-local or metadata address, and never sends to it", async () => {
-    for (const address of ["127.0.0.1", "10.0.0.7", "169.254.169.254", "::1"]) {
+    // A name whose answers mix a public address with a private one, and IPv4 inside IPv6, are refused too.
+    for (const [addresses, leads_to] of [[["127.0.0.1"], "127.0.0.1"], [["10.0.0.7"], "10.0.0.7"], [["169.254.169.254"], "169.254.169.254"], [["::1"], "::1"], [["::ffff:127.0.0.1"], "::ffff:127.0.0.1"], [["93.184.216.34", "::1"], "::1"]] as const) {
       const send = vi.fn(async () => new Response("inside"));
-      const outside_fetch = await serve(send, undefined, { resolve: async () => [address] });
+      const outside_fetch = await serve(send, undefined, { resolve: async () => [...addresses] });
 
-      await expect(outside_fetch("https://www.example.org/")).rejects.toThrow(new RegExp(`^www\\.example\\.org is not a public address \\(it leads to ${address.replaceAll(".", "\\.")}\\)`));
+      await expect(outside_fetch("https://www.example.org/")).rejects.toThrow(`www.example.org is not a public address (it leads to ${leads_to})`);
       expect(send).not.toHaveBeenCalled();
       await server!.close();
     }
+  });
+
+  it("refuses a listed address that is not public, and a name with a trailing dot, without sending", async () => {
+    const send = vi.fn(async () => new Response("inside"));
+    const outside_fetch = await serve(send, undefined, undefined, { hosts: ["10.0.0.7", "[::1]", "*.example.org"] });
+
+    await expect(outside_fetch("https://10.0.0.7/")).rejects.toThrow(/^10\.0\.0\.7 is not a public address/);
+    await expect(outside_fetch("https://[::1]/")).rejects.toThrow(/^::1 is not a public address/);
+    await expect(outside_fetch("https://www.example.org./")).rejects.toThrow("Fetching https://www.example.org./ is not allowed.");
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("lets a private address through when the app allows it on purpose", async () => {

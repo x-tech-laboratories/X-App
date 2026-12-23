@@ -139,6 +139,24 @@ describe("guarded_fetch", () => {
     expect(reached).not.toContain("/elsewhere");
   });
 
+  it("never sends a request for one name over a connection kept alive for another", async () => {
+    const made = await make_web_ui_certificate("kept", { dns: ["first.test", "second.test"], ip: [] });
+    const requests: string[] = [];
+    const kept = createHttpsServer({ key: made.key, cert: made.cert, keepAlive: true }, (request, response) => {
+      requests.push(request.headers.host!);
+      response.end("ok");
+    });
+    await new Promise<void>((resolve) => kept.listen(0, "127.0.0.1", resolve));
+    const kept_port = (kept.address() as AddressInfo).port;
+    const send = guarded_fetch({ resolve: async (host) => [host === "first.test" ? "127.0.0.1" : "10.0.0.9"], allow_address: (address) => address === "127.0.0.1", ca: [made.cert] });
+
+    expect(await (await send(`https://first.test:${kept_port}/`)).text()).toBe("ok");
+    await expect(send(`https://second.test:${kept_port}/`)).rejects.toBeInstanceOf(NotPublicAddress);
+    expect(requests).toEqual([`first.test:${kept_port}`]);
+    kept.closeAllConnections();
+    await new Promise((resolve) => kept.close(resolve));
+  });
+
   it("refuses a name or an address in the URL that is not public, before connecting", async () => {
     const before = reached.length;
 
