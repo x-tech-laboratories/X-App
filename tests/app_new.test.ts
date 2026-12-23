@@ -33,6 +33,7 @@ describe("x-app-new", () => {
     expect(files["config/tsconfig.base.json"]).toContain("@x-tech-laboratories/x-app/config/tsconfig/base.json");
     expect(files["nix/flake.nix"]).toContain("x-app.lib.desktop_package pkgs app");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-ci@main");
+    expect(files[".github/workflows/ci.yml"]).toContain("\n  merge_group:\n");
     expect(files[".github/workflows/x-app-upgrade.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-upgrade-issue@main");
     expect(files["AGENTS.md"]).toContain("Before other work, run `npx x-app-upgrade`.");
     expect(files["AGENTS.md"]).toContain("wherever\n  X-Media-Notes could use it");
