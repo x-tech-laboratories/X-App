@@ -222,7 +222,15 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - All the changes to one row in one exchange are taken or refused together. A new row pointing at a row refused in
     the same exchange is refused with it, so nothing is left without its parent and nothing is removed as an orphan.
   - A refused change is dropped and counted, and the newest twenty are kept on this device with who sent them (the
-    record of a device's list, below, comes later). The sender counts it as sent, so it is not sent again.
+    record of a device's list, below, comes later). The sender counts it as sent. When this device later raises what
+    the sender may do, everything is taken from it again: from the start of what this device asks it for, and, when
+    the sender calls, it is answered under a new generation, which makes it send everything again.
+  - What a person will notice: a device takes a scope only from peers it lets write that scope. Two devices that pair
+    both start Standard, so the settings and the sensitive scopes pass between them only once each allows the other.
+  - A row passed on by a peer is judged by that peer, not by the device that made it, until passing on by origin is
+    built (below): a row of a scope reaches a device only through peers it lets write that scope.
+  - A grant that waits for someone to accept (confirm) does not let a peer send or write rows: no one is there to
+    accept a sync.
   - A device's published list is taken only from that device itself, or from a peer with Devices at Manage here; a
     list passed on by another peer waits until the device it belongs to syncs directly.
   - A peer with Data at Manage and Devices at Manage is taken in exactly as before lists existed.

@@ -53,10 +53,10 @@ export interface Refusals {
   latest: { at: string; sender: string; table: string; key: string }[];
 }
 
-// Marks a peer to be sent everything again, as after its access changed, both when called and calling; versions absorb repeats.
+// After a peer's access changed: everything goes both ways again, from the start of this device's and of the peer's.
 export function mark_peer_for_resend(database: SqlDatabase, device: string): void {
   try {
-    database.prepare("UPDATE sync_peers SET sent_seq = 0, resend = 1 WHERE device = ?").run(device);
+    database.prepare("UPDATE sync_peers SET sent_seq = 0, received_seq = 0, resend = 1 WHERE device = ?").run(device);
   } catch {
     // A database without sync tables has nothing to send again.
   }

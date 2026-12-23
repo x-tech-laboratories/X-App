@@ -349,6 +349,31 @@ describe("what a device takes from a peer", () => {
     expect(refusals.latest.map((each) => [each.sender, each.table, each.key])).toContainEqual([phone.peer.get_status().device, "settings", "currency"]);
   });
 
+  for (const calls of ["the peer calls", "this device calls"] as const) {
+    it(`takes a change it refused once the sender's access is raised, when ${calls}`, async () => {
+      const network = new Network();
+      const desktop = device(network, "Desktop");
+      const phone = device(network, "Phone");
+      fill(desktop);
+      await paired(desktop, phone);
+      trusts(phone, desktop);
+      phone.database.exec(`INSERT INTO settings (key, value) VALUES ('currency', '"JPY"') ON CONFLICT (key) DO UPDATE SET value = excluded.value`);
+      // Refused both ways, so neither side still owes the other a resend of its own.
+      await phone.peer.sync_now();
+      await desktop.peer.sync_now();
+      await phone.peer.sync_now();
+      await desktop.peer.sync_now();
+      expect(setting(desktop)).toBe('"EUR"');
+
+      set_holder_template(desktop.database, phone.peer.get_status().device, "full_access");
+      // The phone is answered under a generation of its own and sends everything again; the desktop asks from the start.
+      const caller = calls === "the peer calls" ? phone : desktop;
+      await caller.peer.sync_now();
+      await caller.peer.sync_now();
+      expect(setting(desktop)).toBe('"JPY"');
+    });
+  }
+
   it("takes nothing from a View only peer", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop");
