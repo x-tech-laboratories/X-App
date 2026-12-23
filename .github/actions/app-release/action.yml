@@ -1,5 +1,5 @@
 name: X-app release
-description: Publishes a push to main as the latest GitHub release, named v<version>.<run> so each one reads as newer to Obtainium, with every package the run's app-android and app-linux jobs kept (the APK, the AppImage and the Flatpak bundle), and notes made from the Conventional Commit subjects since the previous release.
+description: Publishes a push to main that changes what the app ships (anything outside docs/, tests/, .github/ and Markdown files since the latest release) as the latest GitHub release, named v<version>.<run> so each one reads as newer to Obtainium, with every package the run's app-android and app-linux jobs kept (the APK, the AppImage and the Flatpak bundle), and notes made from the Conventional Commit subjects since the previous release.
 
 inputs:
   github-token:
@@ -12,11 +12,22 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         fetch-depth: 0
+    # A push that changes only docs, tests or CI ships nothing new, so it builds and publishes nothing.
+    - id: ships
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        ships="$("$GITHUB_ACTION_PATH/../app-release/ships.sh")"
+        echo "ships=$ships" >> "$GITHUB_OUTPUT"
+        if [ "$ships" = false ]; then echo "::notice::Only docs, tests or CI changed since the latest release; nothing to build or publish."; fi
     - uses: actions/download-artifact@v4
+      if: steps.ships.outputs.ships == 'true'
       with:
         path: packages
         merge-multiple: true
     - name: Publish the release
+      if: steps.ships.outputs.ships == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}

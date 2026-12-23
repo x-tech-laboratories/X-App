@@ -22,8 +22,19 @@ runs:
   using: composite
   steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    # A push that changes only docs, tests or CI ships nothing new, so it builds and publishes nothing.
+    - id: ships
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        ships="$("$GITHUB_ACTION_PATH/../app-release/ships.sh")"
+        echo "ships=$ships" >> "$GITHUB_OUTPUT"
+        if [ "$ships" = false ]; then echo "::notice::Only docs, tests or CI changed since the latest release; nothing to build or publish."; fi
     - uses: cachix/install-nix-action@v31
+      if: steps.ships.outputs.ships == 'true'
     - name: Build the release APK
+      if: steps.ships.outputs.ships == 'true'
       shell: bash
       env:
         ANDROID_KEYSTORE_BASE64: ${{ inputs.keystore-base64 }}
@@ -58,12 +69,13 @@ runs:
         cp android/app/build/outputs/apk/release/app-release*.apk "$apk"
         echo "APK=$apk" >> "$GITHUB_ENV"
     - uses: actions/upload-artifact@v4
+      if: steps.ships.outputs.ships == 'true'
       with:
         name: android
         path: ${{ env.APK }}
     # With release set to tag, a version tag such as v1.2.3 publishes the package as a GitHub release, which Obtainium follows.
     - name: Publish the release
-      if: inputs.release == 'tag' && startsWith(github.ref, 'refs/tags/v')
+      if: steps.ships.outputs.ships == 'true' && inputs.release == 'tag' && startsWith(github.ref, 'refs/tags/v')
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
