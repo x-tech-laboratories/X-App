@@ -1124,7 +1124,7 @@ npm run lint
 
 The coverage floor in `vitest.config.ts` only rises: CI fails when coverage drops below it or a raised floor is not committed.
 
-A release is a version bump merged into `main`: the Publish workflow then publishes that version from CI with npm provenance, through npm's trusted publishing for this repository. `npm pack` and `npm publish` build first. `packages/agent/package.json` has its own version, bumped only when the agent package changes, with X-App's exact dependency on it bumped in the same pull request; the workflow publishes the agent package first. `AGENTS.md` says which part of a version a change raises. The tests read the agent package from its sources (an alias in `vitest.config.ts`), so they need no build.
+A release is a version raise merged into `main`, made by `scripts/cut_release.sh` as a pull request of its own; no other pull request touches a version, so merges in between publish nothing. The Publish workflow then publishes that version from CI with npm provenance, through npm's trusted publishing for this repository. `npm pack` and `npm publish` build first. `packages/agent/package.json` has its own version, raised only in a release that holds a change to the agent package, with X-App's exact dependency on it raised in the same commit; the workflow publishes the agent package first. `AGENTS.md` says which part of a version a change raises. The tests read the agent package from its sources (an alias in `vitest.config.ts`), so they need no build.
 
 ## License
 
