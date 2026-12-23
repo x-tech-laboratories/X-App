@@ -358,7 +358,7 @@ describe("module names in code", () => {
     return mounted(changes);
   };
   const text = [
-    "Use `durations`, `@x/tasks/web/view` and `web/view`, not `web`, `durations.ts`, `day` or `durations `.",
+    "Use `@x/tasks/durations`, `@x/tasks/web/view` and `web/view`, not `durations`, `web`, `durations.ts`, `day` or `web/view `.",
     "",
     "## `durations`",
     "",
@@ -380,17 +380,18 @@ describe("module names in code", () => {
   }
   const hrefs = (page: string) => [...page.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
 
-  it("links a module's path or import path to its page in the site's reference, only where the code is the whole name", async () => {
+  it("links a module's import path, or its path when that has a folder, to its page in the site's reference, only where the code is the whole name", async () => {
     const site = source({ sidebar: undefined, mounts: [], reference: { source: "../X-Tasks/src", package: "@x/tasks" } });
     const page = await compiled(site, join(site.content_folder, "guide.md"));
 
     expect(hrefs(page)).toEqual(["/repo/reference/durations/", "/repo/reference/web/view/", "/repo/reference/web/view/", "https://example.org/", "https://example.org/"]);
-    expect(page).toContain(`<_components.a href="/repo/reference/durations/"><_components.code>{"durations"}</_components.code></_components.a>`);
+    expect(page).toContain(`<_components.a href="/repo/reference/durations/"><_components.code>{"@x/tasks/durations"}</_components.code></_components.a>`);
+    expect(page).toContain(`{", not "}<_components.code>{"durations"}</_components.code>`);
   });
 
   it("links a mount's pages to the mount's own reference, and leaves the reference's pages and the site's own as they are", async () => {
     const site = source({ mounts: [{ ...mount, reference: { source: "../X-Tasks/src", package: "@x/tasks" } }] });
-    const value = "`durations` and `web/view`\n";
+    const value = "`@x/tasks/durations`, `durations` and `web/view`\n";
 
     expect(hrefs(await compiled(site, join(root, "X-Tasks/docs/user/tasks.md"), value))).toEqual(["/repo/projects/x-tasks/reference/durations/", "/repo/projects/x-tasks/reference/web/view/"]);
     expect(hrefs(await compiled(site, join(site.mounts![1].folder, "web/view.md"), value))).toEqual([]);

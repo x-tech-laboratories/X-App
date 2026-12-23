@@ -943,7 +943,8 @@ so it reads without JavaScript and its search, outline, menus and theme work wit
   other. Tests, `.d.ts` files and JavaScript are left out. The build names how many exports have no comment, and
   `undocumented_exports` from `site/reference` lists them. Inline code on the site's own pages, or a mount's, that is
   the whole path or import path of a module of its reference, such as `` `server/poller` ``, links to that module's
-  page, still shown as code; code blocks, headings and links are left alone. X-App's own `docs/` is such a site: `npm run build`, then
+  page, still shown as code; a module of one word links only by its import path, as a bare `` `settings` `` is as often
+  an option's name, and code blocks, headings and links are left alone. X-App's own `docs/` is such a site: `npm run build`, then
   `node dist/site/cli.js build docs`.
 
 ```ts
