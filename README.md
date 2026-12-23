@@ -86,7 +86,7 @@ an app may supply its own. Until 1.0 nothing is promised except [the sync contra
 | `tree_checks` | The Application Standard's rules for a repository's files, read from the whole checkout (see [Tree checks](#tree-checks)): `tree_findings(tree)` gives each finding as `{ rule, file, line }` for a checkout given as its paths and a reader, and `is_x_app(tree)` tells an app on X-App's base from a library. |
 | `change_checks`, `change_checks_git`, `change_checks_cli` | Checks on a change that any repository's CI runs, as `x-app-check` (see [Change checks](#change-checks)): `commits` (Conventional Commits, the `Assisted-by` trailer in the organisation's repositories and nowhere else, no AI mention outside it), `secrets` (keys and tokens in added lines, commit messages and added `.env` files, naming only the kind and place, never the value), `leftovers` (console logging, `debugger`, code commented out, a TODO without an issue), `comments` (a comment longer than one line, but for a file's overview), `descriptions` (a warning at a setting's or field's description longer than `description_max_length`, 150 characters; not run unless named), `coverage` (a floor lowered or code newly left out), `x-libs` (an import of a library X-App wraps) and `dependencies` (each new one named with its licence, failing a licence not allowed, read as SPDX by `spdx-satisfies`); each a pure function on a described `Change` giving `{ gate, outcome, findings }` with file:line, reading only the code around strings and regular expressions; `create_check_registry` for an app's own checks, `x_tech_options` the defaults, and `read_change` reading a change from git, its `base` resolved to a commit; `run_check_command` runs the command for an app with its own checks, defaults and name. |
 | `release_notes`, `upgrade_cli` | X-App's own release notes and `x-app-upgrade` (see [Keeping up with X-App](#keeping-up-with-x-app)): `notes_of` groups Conventional Commits under Breaking, Deprecated, Added, Fixed and Changed, `format_notes` and `parse_notes` write and read them as Markdown, `publish_missing_releases` makes a GitHub release `v<version>` for each version package.json held that has none, and `run_upgrade_command` prints the notes between an app's installed X-App and the latest from those releases. |
-| `certificates`, `certificate_protocol`, `electron/certificates` | Servers whose https certificate the device refuses, such as a home server's self-signed one: `check_certificate` reads the certificate and what is wrong with it (self-signed, unknown authority, wrong name, expired, not yet valid), `create_certificate_trust` keeps the ones the user trusts in a JSON file, each for its own host and exact fingerprint, re-checked before it is saved, and its `methods` are the page's calls; `trust_in_session` makes Chromium accept them in a session, the window's from the next start, and `trusting_fetch` sends the main process's requests, such as the sync client's, through a Chromium session made fresh each time the list changes, so a new choice holds at once; `use_in_node` also hands them to Node's own https, which then accepts a self-signed server whose name matches. |
+| `certificates`, `certificate_protocol`, `electron/certificates` | Servers whose https certificate the device refuses, such as a home server's self-signed one: `check_certificate` reads the certificate and what is wrong with it (self-signed, unknown authority, wrong name, expired, not yet valid), `create_certificate_trust` keeps the ones the user trusts in a JSON file, each for its own host and exact fingerprint, re-checked before it is saved, and its `methods` are the page's calls; `use_in_node` hands them to Node's own https, which then accepts a self-signed server whose name matches, at once and in every request after; the desktop's main process and its daemon both keep them so. `trust_in_session` and `trusting_fetch`, for Chromium sessions, are deprecated and used by nothing. |
 | `sync_file_storage`                      | `file_sync_storage({ file, back_up_before_replace })`: a sync peer's keys, paired devices and the name the user gave the device in a JSON file on Node, written only its owner can read (mode 0600, tightened on an existing file too), a missing or unreadable file read as none. |
 | `web/sync_storage`                       | `local_sync_storage({ key, back_up_before_replace })`: the same in a phone page's own local storage. `SyncDeviceMethods` and `sync_device_methods(peer)` in `sync_protocol` and `sync_peer` are the calls every app's bridge answers for its page. |
 | `backups`                                | Named backups of an app's data in any store, newest first, named by `backup_naming(prefix, extension)` after the time they were taken (`tasks-2026-06-10T09-30-00Z-auto.db`), with daily automatic ones on by default and the last 14 kept (`default_backup_schedule`); `keep_backing_up` takes them on a schedule the app keeps, `read_backup_schedule(saved)` reads a saved schedule back with the default where it is missing or damaged, and `BackupMethods` are the calls a page makes to whatever holds them. |
@@ -781,19 +781,18 @@ media_bridge.handle(ipcMain, { http_fetch: create_main_fetch({ hosts: ["api.exam
 const page_fetch = create_page_fetch((request) => window.x_media.http_fetch(request), { pinned_headers: { Origin: "https://example.com" } });
 ```
 
-A server with a self-signed or private certificate is reached once the user trusts it: the main process checks and
-keeps certificates with `create_certificate_trust`, Chromium honours them through `trust_in_session`, and the sync
-peer uses `trusting_fetch` so its requests go the same way. The page asks with `SyncCertificatePrompt`, or
-`with_certificate_prompt` around any other fetch.
+A server with a self-signed or private certificate is reached once the user trusts it: each Node process that talks
+to servers, the desktop's main process and its daemon, checks and keeps certificates with
+`create_certificate_trust({ file, use_in_node: true })`, which hands every trusted one to Node's https as soon as the
+list changes, so the sync peer's and the main process's requests take it at once. The page asks with
+`SyncCertificatePrompt`, or `with_certificate_prompt` around any other fetch.
 
 ```ts
 // shared
 export const certificate_bridge = define_bridge<CertificateMethods>("x_certificates", certificate_method_names);
 // main
-const trust = create_certificate_trust({ file: join(app.getPath("userData"), "trusted-certificates.json") });
-trust_in_session(session.defaultSession, trust.is_trusted);
+const trust = create_certificate_trust({ file: join(app.getPath("userData"), "trusted-certificates.json"), use_in_node: true });
 certificate_bridge.handle(ipcMain, trust.methods);
-const sync = create_sync_peer({ ...options, fetch: trusting_fetch(session, trust) });
 // web page
 <SyncCertificatePrompt device={window.x_sync} certificates={window.x_certificates} />
 ```
