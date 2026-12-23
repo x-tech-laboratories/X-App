@@ -401,6 +401,18 @@ function folder_page(reference: SiteReference, folder: string, modules: readonly
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
+// Each module's page file under the reference's folder, by the names a page may write it with: its import path, and its path when that has a folder, as a one-word path reads as a word too.
+export function module_page_files(reference: SiteReference, modules: readonly ReferenceModule[]): Map<string, string> {
+  const folders = folders_of(modules);
+  const files = new Map<string, string>();
+  for (const module of modules) {
+    const file = module_file(module.path, folders);
+    if (module.path.includes("/")) files.set(module.path, file);
+    if (reference.package) files.set(import_path(reference, module.path), file);
+  }
+  return files;
+}
+
 // Every page of the reference by its path under the reference's folder: one per module and an index per folder.
 export function reference_pages(reference: SiteReference, modules: readonly ReferenceModule[]): Map<string, string> {
   const folders = folders_of(modules);

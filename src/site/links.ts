@@ -10,6 +10,8 @@ export interface MountedFolder {
   at: string;
   // The folder's real path, with no symbolic link in it.
   folder: string;
+  // For a reference's mount, the pages that link to it, by their mount's `at` ("" for the site's own), and each module's page file by its names.
+  modules?: { of: string; files: Map<string, string> };
 }
 
 // The path inside a folder, or nothing when it leads outside.
