@@ -446,8 +446,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return { generation, since: cursor?.generation === generation ? Number(cursor.seq) || 0 : 0 };
   }
 
-  // A peer sent part of the rows is sent everything again after a row moved between scopes since it last was, so a row
-  // that came into its view arrives with the rows under it; a peer sent everything needs nothing more.
+  // After a row moved between scopes, a peer sent only part of the rows is sent everything again, children included.
   function catch_up_scope_moves(database: SqlDatabase, device: string, filtered: boolean): void {
     const { scope_moves } = database.prepare("SELECT scope_moves FROM sync_state").get() as { scope_moves: number };
     const seen = database.prepare("SELECT scope_moves_seen FROM sync_peers WHERE device = ?").get(device) as { scope_moves_seen: number } | undefined;
