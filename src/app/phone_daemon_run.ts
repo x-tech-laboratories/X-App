@@ -40,8 +40,7 @@ export interface TokenFront {
   close: () => Promise<void>;
 }
 
-// Passes every request carrying the token on to the daemon's socket, without the token, and streams the answer back, so
-// the event stream flows as it comes.
+// Passes each request carrying the token on to the socket without it, streaming the answer so events flow.
 export function start_token_front(options: { token: string; socket_path: string; port_file?: string; port?: number; health?: () => PhoneDaemonHealth }): Promise<TokenFront> {
   if (options.token.length < 32) throw new Error("the daemon's token is missing or too short");
   const server = createServer((incoming: IncomingMessage, answer: ServerResponse) => {
@@ -92,10 +91,7 @@ interface PhoneStartOptions {
   routes?: AppRoutes;
 }
 
-// Starts the daemon on its socket, then the front, whose port file tells the service the daemon is ready. When the
-// daemon stops, the front closes so Node's loop ends and its start returns to the service, which records it and ends
-// the process, since Node starts only once in a process; anything still holding the loop open after a few seconds is
-// cut short with an exit.
+// The daemon on its socket, then the front; when it stops, the front closes so Node's start returns, or an exit ends it.
 export async function run_phone_daemon(options: PhoneStartOptions): Promise<void> {
   const { app } = options;
   try {
@@ -114,7 +110,6 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
     const started = Date.now();
     const health = (): PhoneDaemonHealth => ({ app_id: given.app_id, pid: process.pid, versions: { ...process.versions }, sqlite: { version: process.versions.sqlite ?? "", file: paths.database_path }, uptime_ms: Date.now() - started });
     front = await start_token_front({ token: given.token, socket_path: paths.socket_path, health, ...(given.port_file ? { port_file: given.port_file } : {}) });
-    console.log(`${app.id} daemon on 127.0.0.1:${front.port}, using ${paths.database_path}`);
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void daemon.shut_down());
   } catch (error) {
     console.error(error instanceof Error ? (error.stack ?? error.message) : error);

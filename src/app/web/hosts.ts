@@ -106,8 +106,7 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
   };
 }
 
-// A daemon the page reaches at an address of its own with a token in every request, such as the phone's on 127.0.0.1,
-// rather than the server it was loaded from with the browser's sign-in.
+// A daemon at an address of its own with a token in every request, such as the phone's on 127.0.0.1.
 export interface DaemonAddress {
   // http://127.0.0.1:<port>, without a trailing slash.
   base_url: string;
@@ -210,9 +209,7 @@ async function blob_url(send: typeof fetch, path: string): Promise<string> {
   return URL.createObjectURL(await reply.blob());
 }
 
-// The daemon's event stream read with fetch, since EventSource sends no Authorization header. It acts as much of an
-// EventSource as follow_changes uses: named events, "error", readyState, close. A dropped stream ends CLOSED, and
-// follow_changes opens a new one.
+// The event stream read with fetch, as EventSource sends no header; as much of an EventSource as follow_changes uses.
 export function token_event_source(url: string, token: string, send: typeof fetch = (input, init) => fetch(input, init), on_refused?: () => void): EventSource {
   const target = new EventTarget() as EventTarget & { readyState: number; close: () => void };
   const stop = new AbortController();

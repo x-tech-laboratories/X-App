@@ -187,9 +187,7 @@ export function app_daemon_entry(app_folder: string, config: PhoneDaemonConfig):
   return existsSync(entry) ? entry : null;
 }
 
-// Builds the app's daemon into one ES module with everything it imports but Node's own modules, since nothing else is
-// beside it on the phone. A dynamic import stays lazy inside it, so code the phone never runs, such as WebRTC-Direct's
-// native addon, is never loaded there. Vite comes from the app, which builds its page with it.
+// The app's daemon as one ES module with all it imports but Node's own, built with the app's Vite; dynamic imports stay lazy.
 export async function bundle_app_daemon(app_folder: string, entry: string, out_dir = join(app_folder, "node_modules", ".cache", "x-app-daemon")): Promise<string> {
   const { build } = await import("vite");
   await build({

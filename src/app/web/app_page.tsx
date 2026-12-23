@@ -366,8 +366,7 @@ async function host_api(app: App, pages: AppPages): Promise<PageApi> {
     const api = await portal_api(app, { lifecycle: CapacitorApp, ...(pages.phone_notifications ? { notifications: await pages.phone_notifications() } : {}) });
     return { ...api, ...(await phone_outside(app)) };
   }
-  // The app's own daemon on the phone, reached on 127.0.0.1 with the token of its start; a new start makes a new token,
-  // so a refused one reloads the page, which asks the service again.
+  // The app's own daemon on the phone, on 127.0.0.1 with its start's token; a refused token reloads to get the new one.
   if (is_android() && app.phone === "daemon") {
     const { connect_phone_daemon } = await import("../../phone_daemon.ts");
     const connection = await connect_phone_daemon({ title: app.name });

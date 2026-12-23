@@ -138,16 +138,14 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     if (held_by_this_process(options.port).includes("udp")) throw new Error(`port ${options.port} is still held by this process's earlier sync node, whose WebRTC-Direct socket is only freed when the process ends`);
     await check_port_free(host, options.port);
   }
-  // WebRTC-Direct, through node-datachannel's native addon, everywhere but a phone, whose Node has no build of it yet;
-  // a phone dials and listens on TCP and is reached through a relay.
+  // WebRTC-Direct needs node-datachannel's native addon, which a phone's Node has no build of; a phone uses TCP and relays.
   const webrtc_direct = options.webrtc_direct ?? !is_phone_node();
   const listen = options.port === null ? [] : [
     `/ip4/${host}/tcp/${options.port}`,
     ...(webrtc_direct ? [`/ip4/${host}/udp/${options.port}/webrtc-direct`] : []),
     ...(options.host === undefined ? [`/ip6/::/tcp/${options.port}`, ...(webrtc_direct ? [`/ip6/::/udp/${options.port}/webrtc-direct`] : [])] : []),
   ];
-  // A phone opens no port on a router: it moves between networks and is reached through a relay. Loaded only where it
-  // is used, as its SSDP library reads its own package.json, which a phone's daemon bundle does not carry.
+  // A phone opens no router port; loaded only where used, as its SSDP library reads a package.json no bundle carries.
   const upnp = options.port !== null && options.open_router_port !== false && !is_phone_node() ? (await import("@libp2p/upnp-nat")).uPnPNAT() : null;
   // Loaded only when used, so a phone never loads the native addon.
   const webrtc = webrtc_direct ? [(await import("@libp2p/webrtc")).webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`) })] : [];
