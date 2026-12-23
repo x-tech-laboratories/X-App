@@ -3,7 +3,7 @@
 // line saying what the other device allows this one, and the select a link's accept step offers. On screen a grant is
 // never named: a device "allows" another to do things. See docs/permissions.md.
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { permission_domains, permission_levels, permission_templates, type DevicePermissions, type PermissionDomain, type PermissionLevel, type PermissionScopes, type PermissionTemplate, type WrittenGrant } from "../../permissions.ts";
 import { describe_call_error } from "../errors.ts";
 import { Select } from "./controls.tsx";
@@ -74,21 +74,14 @@ function error_toast(error: unknown): void {
 export interface AllowSelectProps {
   name: string;
   entry: DevicePermissions | undefined;
-  data_name: string;
   // Called with the template picked; Custom calls on_custom instead and changes nothing by itself.
   on_template: (template: PermissionTemplate) => void;
   on_custom: () => void;
 }
 
-// What this device allows another, with a sentence on the choice under it.
-export function AllowSelect({ name, entry, data_name, on_template, on_custom }: AllowSelectProps) {
-  const choice = choice_of(entry);
-  return (
-    <span className="allow-select" style={{ display: "grid", gap: "var(--space-1)", justifyItems: "start", maxWidth: "20rem" }}>
-      <Select bare label={`What ${name} may do here`} options={choice_options} value={choice} on_change={(picked) => (picked === "custom" ? on_custom() : on_template(picked))} />
-      <span className="setting-hint">{choice_description(choice, data_name, entry?.listed !== false)}</span>
-    </span>
-  );
+// What this device allows another; the row puts choice_description under it.
+export function AllowSelect({ name, entry, on_template, on_custom }: AllowSelectProps) {
+  return <Select bare label={`What ${name} may do here`} options={choice_options} value={choice_of(entry)} on_change={(picked) => (picked === "custom" ? on_custom() : on_template(picked))} />;
 }
 
 // ── Custom ───────────────────────────────────────────────────────────────────
@@ -137,20 +130,18 @@ export function CustomDialog({ name, entry, options, data_name, on_change, on_cl
   }
 
   return (
-    <Dialog title={`What ${name} may do here`} subtitle="Each level includes the ones above it in the list, and Manage reaches the parts kept apart too." on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
+    <Dialog title={`What ${name} may do here`} subtitle="Each level includes the ones before it: None, View, Use, Manage." on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
       {permission_domains.map((domain) => (
-        <div key={domain} className="allow-domain">
+        <Fragment key={domain}>
           <SettingRow label={domain_text[domain].label} hint={domain_text[domain].hint(data_name)}>
             <Select bare label={`${domain_text[domain].label} for ${name}`} options={level_options} value={level_in(current.grants, domain)} disabled={busy} on_change={(level) => void change(domain, undefined, level)} />
           </SettingRow>
           {scopes_shown(options.scopes, current.grants, domain).map((scope) => (
-            <div key={scope.id} style={{ paddingInlineStart: "var(--space-5)" }}>
-              <SettingRow label={scope.label} hint="Kept apart: allowed only here, or by Manage above.">
-                <Select bare label={`${scope.label} for ${name}`} options={level_options} value={level_in(current.grants, domain, scope.id)} disabled={busy} on_change={(level) => void change(domain, scope.id, level)} />
-              </SettingRow>
-            </div>
+            <SettingRow key={scope.id} label={`${domain_text[domain].label}: ${scope.label}`} hint={`Kept apart from the rest of ${domain_text[domain].label}: allowed only here, or by Manage on it.`}>
+              <Select bare label={`${scope.label} for ${name}`} options={level_options} value={level_in(current.grants, domain, scope.id)} disabled={busy} on_change={(level) => void change(domain, scope.id, level)} />
+            </SettingRow>
           ))}
-        </div>
+        </Fragment>
       ))}
     </Dialog>
   );
@@ -161,7 +152,7 @@ export function CustomDialog({ name, entry, options, data_name, on_change, on_cl
 // The template this device gives a device it is linking with, Portable unless changed.
 export function LinkAllowSelect({ name, value, on_change }: { name: string; value: PermissionTemplate; on_change: (template: PermissionTemplate) => void }) {
   return (
-    <label className="inline-row">
+    <label style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", flexWrap: "wrap" }}>
       <span>{`Allow ${name}`}</span>
       <Select bare label={`Allow ${name}`} options={template_options} value={value} on_change={on_change} />
     </label>

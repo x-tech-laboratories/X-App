@@ -14,7 +14,7 @@ import { Badge, StatusPill } from "./badges.tsx";
 import { offer_certificate_trust } from "./certificates.tsx";
 import { Switch } from "./controls.tsx";
 import { CopyButton } from "./copy_button.tsx";
-import { AllowSelect, allows_text, CustomDialog, LinkAllowSelect, type DevicePermissionsOptions } from "./device_permissions.tsx";
+import { AllowSelect, allows_text, choice_description, choice_of, CustomDialog, LinkAllowSelect, type DevicePermissionsOptions } from "./device_permissions.tsx";
 import type { DevicePermissions, PermissionTemplate } from "../../permissions.ts";
 import { confirm_dialog, Dialog, open_dialog } from "./dialog.tsx";
 import { FormGroup, FormRow, RowActions, SettingRow } from "./layout.tsx";
@@ -118,20 +118,19 @@ interface RowAllow {
 }
 
 function PeerRow({ peer, peers, on_edit, on_remove, allow }: { peer: PeerStatus; peers: PeerStatus[]; on_edit: () => void; on_remove: () => void; allow?: RowAllow }) {
+  const narrow = use_media_query("(max-width: 700px)");
   const reached = reached_detail(peer, peers);
   const synced = peer.last_synced_at ? `last synced ${synced_ago(peer.last_synced_at)}` : "not synced yet";
   const detail = [reached, synced, plain_words(peer.error)].filter(Boolean).join(" · ");
   const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} /></span>;
   const hint = reached ? detail : detail.charAt(0).toUpperCase() + detail.slice(1);
   const menu = [{ label: "Edit…", run: on_edit }, ...(allow ? [{ label: "Custom…", run: allow.on_custom }] : []), { label: "Remove", danger: true, run: on_remove }];
-  const controls = (
-    <Controls>
-      {allow && <AllowSelect name={peer.name} entry={allow.entry} data_name={allow.data_name} on_template={allow.on_template} on_custom={allow.on_custom} />}
-      <StatusPill tone={tones[peer.state]} busy={peer.state === "syncing"} label={state_text[peer.state]} />
-      <MenuButton label={`More for ${peer.name}`} glyph="⋯" items={menu} />
-    </Controls>
-  );
-  if (!allow) return <SettingRow label={label} hint={hint}>{controls}</SettingRow>;
+  const pill = <StatusPill tone={tones[peer.state]} busy={peer.state === "syncing"} label={state_text[peer.state]} />;
+  const more = <MenuButton label={`More for ${peer.name}`} glyph="⋯" items={menu} />;
+  if (!allow) return <SettingRow label={label} hint={hint}><Controls>{pill}{more}</Controls></SettingRow>;
+  // The select, the state and the menu stay on one line, so the row keeps its shape at any width.
+  const controls = <span style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", flexWrap: "nowrap" }}><AllowSelect name={peer.name} entry={allow.entry} on_template={allow.on_template} on_custom={allow.on_custom} />{pill}{more}</span>;
+  const described = choice_description(choice_of(allow.entry), allow.data_name, allow.entry?.listed !== false);
   // The other half of the link sits under the row's own line, so neither is cut.
   return (
     <div className="setting-row">
@@ -140,7 +139,10 @@ function PeerRow({ peer, peers, on_edit, on_remove, allow }: { peer: PeerStatus;
         <span className="setting-hint" title={hint}>{hint}</span>
         <span className="setting-hint">{allows_text(allow.entry)}</span>
       </span>
-      {controls}
+      <span className="allow-controls" style={{ display: "grid", gap: "var(--space-1)", justifyItems: narrow ? "start" : "end" }}>
+        {controls}
+        <span className="setting-hint" style={{ maxWidth: "22rem", textAlign: narrow ? "start" : "end" }}>{described}</span>
+      </span>
     </div>
   );
 }
@@ -412,10 +414,10 @@ function LinkRow({ link, device, on_status }: { link: LinkView; device: SyncDevi
       <SettingRow label={label} hint={hint}>
         <span style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
           {link.code && link.state !== "failed" && <LinkCodeShown code={link.code} />}
+          {link.state === "comparing" && <LinkAllowSelect name={link.name} value={template} on_change={set_template} />}
           <Controls>
             {waiting_here && <button type="button" className="accent" onClick={() => run(device.answer_link(link.id))}>Compare codes</button>}
             <button type="button" onClick={() => run(device.cancel_link(link.id))}>{cancel_text}</button>
-            {link.state === "comparing" && <LinkAllowSelect name={link.name} value={template} on_change={set_template} />}
             {link.state === "comparing" && <button type="button" className="accent solid" onClick={() => run(device.accept_link(link.id, template))}>They match</button>}
           </Controls>
         </span>
