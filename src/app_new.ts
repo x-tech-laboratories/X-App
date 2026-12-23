@@ -509,6 +509,7 @@ function github_files(options: NewAppOptions): Record<string, string> {
 on:
   push:
     branches: [main]
+  merge_group:
   pull_request:
     branches: [main]
   workflow_dispatch:

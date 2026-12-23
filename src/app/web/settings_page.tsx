@@ -11,7 +11,7 @@ import type { BackupClient } from "../../backups.ts";
 import { BackupSettings } from "../../web/react/backup_settings.tsx";
 import { DaemonSettings, OtherDaemonNotice } from "../../web/react/daemon_settings.tsx";
 import { LocalMcpSettings } from "../../web/react/local_mcp_settings.tsx";
-import { FileButton, Switch } from "../../web/react/controls.tsx";
+import { CommitInput, FileButton, Switch } from "../../web/react/controls.tsx";
 import type { IconGlyph } from "../../web/react/icons.tsx";
 import { PageHeading, SettingRow, SettingsPage, type SettingsCategory, type SettingsSection } from "../../web/react/layout.tsx";
 import type { ShellSidePane, SidebarWidth } from "../../web/react/shell.tsx";
@@ -91,7 +91,7 @@ export interface AppChrome {
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.
 export interface AppPages {
-  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme">>;
+  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme" | "features" | "history_days">>;
   pages: readonly AppPage[];
   // The app's plugins: given, a Plugins page joins the sidebar after the app's own pages, drawn by X-App from the host.
   // oxlint-disable-next-line no-explicit-any -- each app types its host by its own plugin API.
@@ -116,9 +116,35 @@ export interface AppPages {
   remote_access_reach?: string;
   // Offers "Include keys and tokens" on exporting the settings, for an app whose settings hold other services' keys.
   exports_secrets?: boolean;
+  // What the History section's hint says is kept, such as "Every change to a task is kept as a version you can restore."
+  history_hint?: string;
 }
 
 // ── Sections ─────────────────────────────────────────────────────────────────
+
+// The days a history keeps, each item keeping its newest version, set between these.
+const history_days_range = { min: 1, max: 3650 };
+
+// Whether any of the app's features keeps versions of its items, so its history has days to keep.
+export function keeps_history(app: AppPages["app"]): boolean {
+  return (app.features ?? []).some((feature) => (feature.histories ?? []).length > 0);
+}
+
+// History's "Delete old history" switch, off keeping every version (0), and the days kept while it is on.
+function HistoryRows({ days, default_days, set_setting }: { days: number; default_days: number; set_setting: PageSettingsProps["set_setting"] }) {
+  const on_days = default_days > 0 ? default_days : 365;
+  const keep = (value: number): number => Math.min(history_days_range.max, Math.max(history_days_range.min, Math.round(value) || history_days_range.min));
+  return (
+    <>
+      <SettingRow label="Delete old history" hint="Deletes versions older than the days below, on every device." as_label>
+        <Switch label="Delete old history" checked={days > 0} on_change={(on) => void set_setting("history_days", on ? on_days : 0)} />
+      </SettingRow>
+      <SettingRow label="Days of history to keep" hint="A deleted item can be restored while its last version is kept." as_label>
+        <CommitInput type="number" aria-label="Days of history to keep" min={history_days_range.min} max={history_days_range.max} step="1" className="input-xs" value={days > 0 ? days : on_days} disabled={days === 0} on_commit={(event) => void set_setting("history_days", keep(Number(event.currentTarget.value)))} />
+      </SettingRow>
+    </>
+  );
+}
 
 // A phone's backups go in a folder picked once in its storage, where file managers and sync apps reach them.
 function FolderBackups({ backups, folder, data_name }: { backups: BackupClient; folder: BackupFolder; data_name: string }) {
@@ -226,7 +252,7 @@ function SettingsFile({ app_id, secrets }: { app_id: string; secrets: boolean })
 }
 
 // A desktop window on a server's daemon, or a phone that keeps no data, works on the host's data, as a browser does.
-function storage_category(pages: AppPages, is_admin: boolean, catalogues: readonly CatalogueFormats[]): SettingsCategory[] {
+function storage_category(pages: AppPages, is_admin: boolean, catalogues: readonly CatalogueFormats[], props: PageSettingsProps, taken: ReadonlySet<string>): SettingsCategory[] {
   const { app } = pages;
   const { backups, backup_folder, certificates, connections, desktop, device, host, local_mcp, notice_switches, peer_listening, remote_access } = page();
   const { data_name, name } = app;
@@ -237,6 +263,11 @@ function storage_category(pages: AppPages, is_admin: boolean, catalogues: readon
   if (local_mcp) sections.push({ id: "mcp", heading: "MCP server", hint: `Let AI assistants such as Claude Code reach this computer's ${data_name} without the server.`, content: <LocalMcpSettings device={local_mcp} name={name} /> });
   if (device && (!on_server || is_admin)) {
     sections.push({ id: "sync", heading: "Sync", hint: `Keep your ${data_name} the same on every device you use.`, content: <SyncSettings device={device} subscribe={(listener) => data_watch.subscribe(listener)} data_name={data_name} link_scheme={app.link_scheme ?? app.id} {...(certificates ? { certificates } : {})} extra={peer_listening && <PeerListeningSettings listening={peer_listening} />} /> });
+  }
+  // Beside Sync, as the days kept reach every device; an app that still draws its own History section keeps it.
+  if (keeps_history(app) && !taken.has("history") && (!on_server || is_admin)) {
+    const days = Math.floor(Number(props.settings.history_days ?? app.history_days ?? 365));
+    sections.push({ id: "history", heading: "History", hint: pages.history_hint ?? `Every change to your ${data_name} is kept as a version you can compare and restore.`, content: <HistoryRows days={days} default_days={app.history_days ?? 365} set_setting={props.set_setting} /> });
   }
   if (desktop && !on_server) sections.push({ id: "storage", heading: "Storage", hint: `Where this computer keeps its ${data_name}.`, content: <DataFolder desktop={desktop} /> });
   // A row per format, JSON, CSV and then each plugin's, and the settings file last.
@@ -320,18 +351,15 @@ export function SettingsView({ pages }: { pages: AppPages }) {
             { id: "appearance", heading: "Appearance", content: <DensityRow app_id={pages.app.id} /> },
             ...(pages.general_settings?.(props) ?? []),
           ];
-          return (
-            <SettingsPage
-              categories={merge_categories([
-                ...(general.length > 0 ? [{ heading: "General", sections: general }] : []),
-                ...(pages.settings_categories?.(props) ?? []).filter((category) => category.sections.length > 0),
-                ...pages.pages
-                  .map((each) => ({ heading: each.label, sections: each.settings?.(props) ?? [] }))
-                  .filter((category) => category.sections.length > 0),
-                ...storage_category(pages, page().admin !== false, catalogues),
-              ])}
-            />
-          );
+          const own = [
+            ...(general.length > 0 ? [{ heading: "General", sections: general }] : []),
+            ...(pages.settings_categories?.(props) ?? []).filter((category) => category.sections.length > 0),
+            ...pages.pages
+              .map((each) => ({ heading: each.label, sections: each.settings?.(props) ?? [] }))
+              .filter((category) => category.sections.length > 0),
+          ];
+          const taken = new Set(own.flatMap((category) => category.sections.map((section) => section.id)));
+          return <SettingsPage categories={merge_categories([...own, ...storage_category(pages, page().admin !== false, catalogues, props, taken)])} />;
         }}
       </Loaded>
     </>
