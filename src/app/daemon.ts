@@ -20,6 +20,7 @@ import { DaemonRunningError, daemon_log_path, daemon_socket_path, listen_on_sock
 import { register_call_table } from "../server/call_table.ts";
 import { EventStream } from "../server/events.ts";
 import { register_error_replies, register_lenient_json_body } from "../server/replies.ts";
+import { read_build_stamp } from "../build_stamp.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { create_sync_peer, sync_device_methods } from "../sync_peer.ts";
 import { find_servers } from "../sync_peer_discovery.ts";
@@ -85,6 +86,8 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 
   // Backed up before an upgrade, before another copy replaces it, and daily, beside the database.
   const opened = open_app_database(app, database_path, join(profile, "backups"));
+  // Which build this daemon is, from the build.json beside it, for the About section.
+  app.know_build(read_build_stamp());
 
   // The app's services once started, which answer its host tables and hear of every change.
   let services: HostServices = no_services;

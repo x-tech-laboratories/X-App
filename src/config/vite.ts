@@ -5,6 +5,7 @@
 import react from "@vitejs/plugin-react";
 import type { Plugin, UserConfig } from "vite";
 
+import { build_stamp_plugin } from "./build_stamp.ts";
 import { capacitor_stand_in } from "./capacitor.ts";
 
 // ── Web ──────────────────────────────────────────────────────────────────────
@@ -29,7 +30,7 @@ export function web_vite_config({ port }: WebViteOptions): UserConfig {
   return {
     root: "src/web",
     base: "./",
-    plugins: [react(), capacitor_stand_in()],
+    plugins: [react(), capacitor_stand_in(), build_stamp_plugin()],
     build: {
       outDir: "../../out/web",
       emptyOutDir: true,
@@ -59,7 +60,7 @@ export function android_vite_config(): UserConfig {
     root: "src/web",
     base: "./",
     mode: "android",
-    plugins: [react(), set_content_policy()],
+    plugins: [react(), set_content_policy(), build_stamp_plugin()],
     optimizeDeps: { exclude: ["@sqlite.org/sqlite-wasm"] },
     build: { outDir: "../../out/android", emptyOutDir: true, rolldownOptions: { treeshake: { moduleSideEffects: has_side_effects } } },
   };

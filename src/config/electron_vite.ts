@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { externalizeDepsPlugin, type UserConfig } from "electron-vite";
 
+import { build_stamp_plugin } from "./build_stamp.ts";
 import { capacitor_stand_in } from "./capacitor.ts";
 
 // ── Desktop ──────────────────────────────────────────────────────────────────
@@ -20,7 +21,7 @@ export function desktop_vite_config(options: DesktopViteOptions = {}): UserConfi
   const daemon = options.daemon === undefined ? "src/daemon/main.ts" : options.daemon;
   return {
     main: {
-      plugins: [externalizeDepsPlugin()],
+      plugins: [externalizeDepsPlugin(), build_stamp_plugin()],
       build: { rollupOptions: { input: { index: resolve("src/main/index.ts"), ...(daemon ? { daemon: resolve(daemon) } : {}) } } },
     },
     preload: {
@@ -29,7 +30,7 @@ export function desktop_vite_config(options: DesktopViteOptions = {}): UserConfi
     },
     renderer: {
       root: resolve("src/web"),
-      plugins: [react(), capacitor_stand_in()],
+      plugins: [react(), capacitor_stand_in(), build_stamp_plugin()],
       build: { rollupOptions: { input: { index: resolve("src/web/index.html") } } },
     },
   };

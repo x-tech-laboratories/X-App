@@ -105,6 +105,20 @@ such as Sync, History (for an app that keeps one), Backups, Import and export, N
 - Adds settings of its own: `history_days`, the device's `backup_schedule`, the plugins' settings, and `theme` for an
   app with `synced_theme`.
 
+### About
+
+Every app's Settings ends with an About section, which the app writes nothing for. It shows which build answers: the
+app's name and version, the release's build number and the commit it was built from, the X-App version inside it,
+the licence from `package.json` and a link to its `repository`, with a Copy button for all of it in one line. A value
+the build did not stamp says Unknown. The daemon or server answers it through `get_about`, which a token may call too;
+on a desktop whose window was built apart from its daemon, a second line says so.
+
+The stamp comes from X-App's Vite configs (`build_stamp_plugin`), which write `build.json` beside each build and put
+the same stamp into the page. The commit is `X_APP_COMMIT` (Nix passes the flake's revision), else `GITHUB_SHA` in CI,
+else the checkout's `HEAD`; the build number is `X_APP_BUILD_NUMBER`, else the run number on GitHub Actions. A Nix
+build knows its commit only when the app's flake passes it: `app = import ./app.nix // { revision = self.rev or
+self.dirtyRev or null; };`.
+
 `app/conformance` finds a setting whose key looks like a credential, or that is drawn as a `secret` control, but is not
 marked `secret`, and checks that no secret shows in an export.
 
@@ -124,6 +138,7 @@ The Application Standard's rules on settings are on
 - `settings`
 - `web/react/setting_rows`
 - `app/web/settings_page`
+- `app/web/about_section`, `app/about`, `build_stamp`, `config/build_stamp`
 - `app/web/page`
 - `app/define`
 - `app/conformance`

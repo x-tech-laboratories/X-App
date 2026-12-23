@@ -1,5 +1,5 @@
 // The base app's Settings: the app's own general sections, each page's own settings, the desktop app's own settings,
-// sync on a device, backups of a device or the server, and the daemon's settings folded at the end.
+// sync on a device, backups of a device or the server, the daemon's settings folded near the end, and About last.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -27,6 +27,8 @@ import { TransferRows, use_transfer_formats } from "./catalogue_rows.tsx";
 import type { StartPhoneServices } from "./android.ts";
 import type { BackupFolder, DataPaths, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
 import { DensityRow } from "./density.tsx";
+import { AboutRows, about_text } from "./about_section.tsx";
+import type { About } from "../about.ts";
 import { calls, data_watch, page, use_settings } from "./page.ts";
 
 // ── Pages ────────────────────────────────────────────────────────────────────
@@ -263,6 +265,9 @@ function permissions_of(scopes: PermissionScopes | undefined): DevicePermissions
   return options;
 }
 
+// The answering build, asked of the daemon or server the page works on.
+const read_about = (): Promise<About> => (calls() as unknown as { get_about: () => Promise<About> }).get_about();
+
 // A desktop window on a server's daemon, or a phone that keeps no data, works on the host's data, as a browser does.
 function storage_category(pages: AppPages, is_admin: boolean, catalogues: readonly CatalogueFormats[], props: PageSettingsProps, taken: ReadonlySet<string>): SettingsCategory[] {
   const { app } = pages;
@@ -322,7 +327,9 @@ function storage_category(pages: AppPages, is_admin: boolean, catalogues: readon
       />
     ) });
   }
-  return sections.length === 0 ? [] : [{ heading: host === "web" ? "Server" : "This device", sections }];
+  // Which build answers, last, the same in every app.
+  sections.push({ id: "about", heading: about_text.heading, hint: about_text.hint, content: <AboutRows read={read_about} /> });
+  return [{ heading: host === "web" ? "Server" : "This device", sections }];
 }
 
 // Whether the app runs a daemon of its own here, which a portal app does not: it keeps no data and works on another's.

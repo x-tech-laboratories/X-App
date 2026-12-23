@@ -4,6 +4,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { read_build_stamp } from "../build_stamp.ts";
 import { clean_page_dashboards } from "../dashboard.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
@@ -518,6 +519,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   const https = read_https_files(config, prefix, options.env ?? process.env);
   const database_path = resolve(config.database);
   const opened = open_app_database(app, database_path, resolve(config.backups_folder));
+  // Which build this server is, from the build.json its page's build left, for the About section.
+  app.know_build(read_build_stamp());
 
   // Accounts are a file of their own beside the data, so restoring it never changes who can sign in.
   const accounts_database = new DatabaseSync(join(dirname(database_path), "accounts.db"));
