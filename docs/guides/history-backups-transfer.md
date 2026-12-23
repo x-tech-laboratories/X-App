@@ -75,8 +75,12 @@ calls `list_versions`, `list_recent_versions` and `restore_version`.
 Once a history is in a feature's `histories`, X-App installs its triggers when the database opens, records a version
 after every write (and after what opening changed), syncs the versions as rows that never change, and records each
 version only on the device that made the change. It prunes versions older than the `history_days` setting, 365 unless
-the app sets `history_days`, each item keeping its newest; 0 keeps them all. `history_days` is a synced setting like
-any other, so an app can draw it on its Settings page.
+the app sets `history_days`, each item keeping its newest; 0 keeps them all. `history_days` is a synced setting, and
+Settings shows it by itself as a History section beside Sync: a "Delete old history" switch (off keeps every version)
+and the days kept while it is on, from 1 to 3650. Switching it on sets the app's `history_days`, or 365 for an app whose
+default keeps everything. `render_app`'s `history_hint` words the section's hint, such as "Every change to a task is
+kept as a version you can compare and restore." The section shows only in an app whose features keep a history, and
+not where the app draws its own section with the id `history`.
 
 ## Backups
 
