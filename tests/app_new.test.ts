@@ -36,6 +36,7 @@ describe("x-app-new", () => {
     expect(files[".github/workflows/ci.yml"]).toContain("\n  merge_group:\n");
     expect(files[".github/workflows/x-app-upgrade.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-upgrade-issue@main");
     expect(files["AGENTS.md"]).toContain("Before other work, run `npx x-app-upgrade`.");
+    expect(files["AGENTS.md"]).toContain("[Halon](https://github.com/x-tech-laboratories/Halon)");
     expect(files["AGENTS.md"]).toContain("wherever\n  X-Media-Notes could use it");
     expect(JSON.parse(files[".oxlintrc.json"]!)).toEqual({ extends: ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"] });
     expect(JSON.parse(files["config/conformance-baseline.json"]!)).toEqual({ lint: {} });
