@@ -20,6 +20,8 @@ export interface SettingSpec {
   local?: boolean;
   // Another service's key or token: read as hidden_secret while set, kept when that comes back, and left out of an export unless asked for.
   secret?: boolean;
+  // The Secrets scope a secret setting is in, own unless named: it syncs only sealed, to a device given Secrets at Use there.
+  secret_scope?: string;
   // What the page and other programs read in place of the stored value, such as its tokens hidden.
   hide?: (value: unknown) => unknown;
   // What is stored when a value comes back, given the value held now, such as a hidden token put back as it was.
@@ -153,6 +155,7 @@ export interface SettingsTable {
   key_columns: ["key"];
   access: { scope: "settings" };
   local_keys?: readonly string[];
+  secret_keys?: Readonly<Record<string, string>>;
 }
 
 export interface SettingsMethods {
@@ -209,6 +212,7 @@ export function create_settings_store(tables: readonly Record<string, SettingSpe
   const defaults = Object.fromEntries(entries.filter(([, spec]) => Object.hasOwn(spec, "default")).map(([key, spec]) => [key, spec.default]));
   const user_only: ReadonlySet<string> = new Set(entries.filter(([, spec]) => spec.user_only).map(([key]) => key));
   const local_keys = entries.filter(([, spec]) => spec.local).map(([key]) => key);
+  const secret_keys = Object.fromEntries(entries.filter(([, spec]) => spec.secret && !spec.local).map(([key, spec]) => [key, spec.secret_scope ?? "own"]));
   const knows = (key: string) => Object.hasOwn(specs, key) || (options.knows?.(key) ?? false);
   const travels = (key: string) => !specs[key]?.local;
 
@@ -265,8 +269,8 @@ export function create_settings_store(tables: readonly Record<string, SettingSpe
   return {
     id: settings_owner,
     migrations: [settings_migration],
-    // The synced settings are the sensitive Data scope settings, sent only to a peer allowed it by name or by Manage.
-    tables: [{ name: "settings", key_columns: ["key"], access: { scope: "settings" }, ...(local_keys.length > 0 ? { local_keys } : {}) }],
+    // The synced settings are the sensitive Data scope settings, sent only to a peer allowed it by name or by Manage; a secret one only sealed.
+    tables: [{ name: "settings", key_columns: ["key"], access: { scope: "settings" }, ...(local_keys.length > 0 ? { local_keys } : {}), ...(Object.keys(secret_keys).length > 0 ? { secret_keys } : {}) }],
     specs,
     defaults,
     user_only,

@@ -32,6 +32,10 @@ export interface SyncedTable {
   device_column?: string;
   // A versions table: each row takes its item's access, read from the snapshot JSON column, else from the item's row.
   access_of_item?: { table: string; item_column: string; snapshot_column: string };
+  // Columns holding a secret, by the Secrets scope each is in: never sent as a cell, only sealed to a peer allowed it.
+  secret_columns?: Readonly<Record<string, string>>;
+  // Rows each a secret whole, by key and Secrets scope, such as a setting holding another service's key.
+  secret_keys?: Readonly<Record<string, string>>;
 }
 
 // The domains a synced row can need View in.
@@ -219,6 +223,8 @@ const added_peer_columns = {
   sent_unknown: "INTEGER NOT NULL DEFAULT 1",
   // Counts the asks for all the peer's changes again since it last gave them, as after this device applied withdrawals.
   ask_again: "INTEGER NOT NULL DEFAULT 0",
+  // Whether the peer said it takes secrets sealed beside an exchange, which a device older than that does not.
+  takes_secrets: "INTEGER NOT NULL DEFAULT 0",
 };
 
 function add_missing_state_columns(database: SqlDatabase): void {
@@ -260,6 +266,13 @@ export function create_sync_engine(options: SyncEngineOptions) {
     const at = cell_name.indexOf(map_separator);
     if (at < 0 || !table.map_columns.includes(cell_name.slice(0, at))) return null;
     return { column: cell_name.slice(0, at), key: cell_name.slice(at + map_separator.length) };
+  }
+
+  // The Secrets scope a cell is in, or null for an ordinary cell.
+  function secret_scope(table: Table, row_key: string, column: string): string | null {
+    if (table.secret_keys && Object.hasOwn(table.secret_keys, row_key)) return table.secret_keys[row_key]!;
+    const base = split_map_cell(table, column)?.column ?? column;
+    return table.secret_columns && Object.hasOwn(table.secret_columns, base) ? table.secret_columns[base]! : null;
   }
 
   function key_sql(table: Table, alias: string): string {
@@ -379,6 +392,8 @@ export function create_sync_engine(options: SyncEngineOptions) {
     for (const table of tables) {
       const names = column_names(database, table);
       if (table.device_column && names.length > 0 && !names.includes(table.device_column)) throw new Error(`The synced table ${table.name} names the device column ${table.device_column}, which it does not have.`);
+      const missing_secret = Object.keys(table.secret_columns ?? {}).find((column) => names.length > 0 && !names.includes(column));
+      if (missing_secret !== undefined) throw new Error(`The synced table ${table.name} names the secret column ${missing_secret}, which it does not have.`);
     }
 
     // A row whose scope or device column changes, here or from elsewhere, counts a move between scopes.
@@ -783,15 +798,15 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return visible;
   }
 
-  // Values are read as they are now; a row since removed sends only that it is gone; given a peer's view, only rows it may see.
-  function cells_to_changes(database: SqlDatabase, all_cells: CellRow[], may?: MaySee | null): SyncChange[] {
+  // Values are read as they are now; a row since removed sends only that it is gone; given a peer's view, only rows it may see; secrets apart.
+  function cells_to_changes(database: SqlDatabase, all_cells: CellRow[], may?: MaySee | null, secrets = false): SyncChange[] {
     const cells = may ? visible_cells(database, all_cells, may) : all_cells;
     const rows = new Map<string, Record<string, unknown> | undefined>();
     const changes: SyncChange[] = [];
 
     for (const cell of cells) {
       const table = tables_by_name.get(cell.table_name);
-      if (!table) continue;
+      if (!table || (secret_scope(table, cell.row_key, cell.column_name) !== null) !== secrets) continue;
       const row_id = `${cell.table_name}\u0000${cell.row_key}`;
       if (!rows.has(row_id)) rows.set(row_id, read_row(database, table, cell.row_key));
       const row = rows.get(row_id);
@@ -802,7 +817,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
         changes.push({ ...base, value: row ? 1 : 0 });
         // A row that never changes sends all its values under the version of its existence.
         if (row && table.rows_never_change) {
-          for (const column of Object.keys(row).filter((name) => !table.local_columns.includes(name))) changes.push({ ...base, column, value: row[column] });
+          for (const column of Object.keys(row).filter((name) => !table.local_columns.includes(name) && (secret_scope(table, cell.row_key, name) !== null) === secrets)) changes.push({ ...base, column, value: row[column] });
         }
       } else if (map_cell) {
         if (row && map_cell.column in row) changes.push({ ...base, value: object_of(row[map_cell.column])[map_cell.key] ?? null });
@@ -885,6 +900,28 @@ export function create_sync_engine(options: SyncEngineOptions) {
       changes.push(...cells_to_changes(database, cells, may));
     }
     return { changes, up_to_seq: last_seq };
+  }
+
+  // The secret cells after the cursor, up to the counter given, in the Secrets scopes the peer may have; a secret row goes whole.
+  function collect_secrets(database: SqlDatabase, cursor: number, up_to_seq: number, except_site: string, may_have: (scope: string) => boolean): SyncChange[] {
+    const holding = tables.filter((table) => table.secret_columns || table.secret_keys);
+    if (holding.length === 0) return [];
+    const cells = database
+      .prepare(`SELECT table_name, row_key, column_name, ts, site FROM sync_cells WHERE seq > ? AND seq <= ? AND site != ? AND table_name IN (${holding.map(() => "?").join(", ")}) ORDER BY seq`)
+      .all(cursor, up_to_seq, except_site, ...holding.map((table) => table.name)) as CellRow[];
+    const wanted: CellRow[] = [];
+    const whole = new Set<string>();
+    for (const cell of cells) {
+      const table = tables_by_name.get(cell.table_name)!;
+      const scope = secret_scope(table, cell.row_key, cell.column_name);
+      if (scope === null || !may_have(scope)) continue;
+      if (!table.secret_keys || !Object.hasOwn(table.secret_keys, cell.row_key)) wanted.push(cell);
+      else if (!whole.has(`${cell.table_name}\u0000${cell.row_key}`)) {
+        whole.add(`${cell.table_name}\u0000${cell.row_key}`);
+        wanted.push(...(database.prepare("SELECT table_name, row_key, column_name, ts, site FROM sync_cells WHERE table_name = ? AND row_key = ?").all(cell.table_name, cell.row_key) as CellRow[]));
+      }
+    }
+    return cells_to_changes(database, wanted, null, true);
   }
 
   // ── Applying changes ─────────────────────────────────────────────────────
@@ -1105,7 +1142,9 @@ export function create_sync_engine(options: SyncEngineOptions) {
     // A row the sender may not write is refused whole, and a new row pointing at one refused goes with it.
     const refused = new Set<string>();
     for (const row of ordered_rows) {
-      if ((check && !may_apply(database, row.table, row.key, row.changes, check, refused)) || (vet && !vet_takes(database, row.table, row.key, row.changes, vet))) {
+      // A secret never comes as an ordinary cell, whoever sends it; a device older than secrets sends it so and is refused.
+      const holds_secret = row.changes.some((change) => secret_scope(row.table, row.key, change.column) !== null);
+      if (holds_secret || (check && !may_apply(database, row.table, row.key, row.changes, check, refused)) || (vet && !vet_takes(database, row.table, row.key, row.changes, vet))) {
         refused.add(`${row.table.name}\u0000${row.key}`);
         record_refusal(database, check?.sender ?? sender ?? "", row.table.name, row.key);
         continue;
@@ -1113,6 +1152,50 @@ export function create_sync_engine(options: SyncEngineOptions) {
       applied += apply_row_changes(database, row.table, known_columns.get(row.table)!, row.key, row.changes);
     }
     return applied;
+  }
+
+  // Applies secrets a peer sent sealed, each row only when the sender may set its Secrets scope here, else refused and recorded; the newest write wins.
+  function apply_secrets(database: SqlDatabase, changes: SyncChange[], may_set: (scope: string) => boolean, sender: string): number {
+    return in_sync_transaction(database, () => {
+      const rows = new Map<string, { table: Table; key: string; changes: SyncChange[] }>();
+      for (const change of changes) {
+        const table = tables_by_name.get(change.table);
+        if (!table || table.local_keys.includes(change.key)) continue;
+        const row_id = `${change.table}\u0000${change.key}`;
+        const row = rows.get(row_id) ?? { table, key: String(change.key), changes: [] };
+        row.changes.push(change);
+        rows.set(row_id, row);
+      }
+      let applied = 0;
+      for (const row of rows.values()) {
+        const scopes = row.changes.map((change) => secret_scope(row.table, row.key, change.column));
+        if (!scopes.every((scope) => scope !== null && may_set(scope))) {
+          record_refusal(database, sender, row.table.name, row.key);
+          continue;
+        }
+        // A secret column of a row not here yet waits for a resend, so its version is not recorded without its value.
+        const whole = row.table.secret_keys !== undefined && Object.hasOwn(row.table.secret_keys, row.key);
+        if (!whole && !read_row(database, row.table, row.key)) continue;
+        applied += apply_row_changes(database, row.table, { columns: synced_columns(database, row.table), map_columns: synced_map_columns(database, row.table) }, row.key, row.changes);
+      }
+      return applied;
+    });
+  }
+
+  // Whether the peer said it takes secrets sealed; the first time it does, a peer synced before is sent everything again, so it gets the secrets it missed.
+  function heard_takes_secrets(database: SqlDatabase, device: string): boolean {
+    const row = database.prepare("SELECT takes_secrets, sent_seq, received_seq FROM sync_peers WHERE device = ?").get(device) as { takes_secrets: number; sent_seq: number; received_seq: number } | undefined;
+    if (!row || row.takes_secrets) return false;
+    database.prepare("UPDATE sync_peers SET takes_secrets = 1 WHERE device = ?").run(device);
+    const holds_secrets = collect_secrets(database, 0, read_state(database).last_seq, "", () => true).length > 0;
+    if (!holds_secrets || (row.sent_seq === 0 && row.received_seq === 0)) return false;
+    mark_peer_for_resend(database, device);
+    return true;
+  }
+
+  function takes_secrets(database: SqlDatabase, device: string): boolean {
+    const row = database.prepare("SELECT takes_secrets FROM sync_peers WHERE device = ?").get(device) as { takes_secrets: number } | undefined;
+    return row?.takes_secrets === 1;
   }
 
   // Applies changes from another device as one transaction, given its sender only the rows it may write and the vetted rows their vet takes; returns how many were newer.
@@ -1129,7 +1212,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
       for (const change of theirs) {
         const table = tables_by_name.get(change.table);
         const is_unstamped = table?.rows_never_change && change.column !== exists_column;
-        if (table && !table.local_keys.includes(change.key) && !is_unstamped) add_cell.run(change.table, change.key, change.column, change.ts);
+        if (table && !table.local_keys.includes(change.key) && !is_unstamped && secret_scope(table, change.key, change.column) === null) add_cell.run(change.table, change.key, change.column, change.ts);
       }
       const newest_here = (database.prepare("SELECT coalesce(max(ts), 0) AS ts FROM sync_cells").get() as { ts: number }).ts;
       const newest = Math.max(Date.now(), newest_here + 1, ...theirs.map((change) => change.ts + 1));
@@ -1157,6 +1240,11 @@ export function create_sync_engine(options: SyncEngineOptions) {
     catch_up_scope_moves,
     may_send_row,
     read_refusals,
+    record_refusal,
+    collect_secrets,
+    apply_secrets,
+    heard_takes_secrets,
+    takes_secrets,
     install,
     drop_triggers,
     stamp_existing_rows,

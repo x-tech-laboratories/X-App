@@ -314,6 +314,26 @@ skip a check that does not run on it, and cannot raise what it holds, since that
   - The rows of both tables are removed a day after they end, by their answer or by running out, on every device.
   - Not yet: confirm, a token asking, and live output (the `stream` call).
 - **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device this device grants Secrets at Use.
+  - An app marks a secret where it declares the rest: a setting with `secret` (in its `secret_scope`, `own` unless
+    named), or a synced table's `secret_columns`, each column by its Secrets scope. A secret setting is a row whole; a
+    secret column is that one value of each row, the row itself going as the Data checks say.
+  - The sending side leaves every secret out of the changes it sends, to every peer, Full access included, and the
+    receiving side refuses one that comes as an ordinary change, as from a device older than this, recording it with
+    the other refusals.
+  - Beside each exchange, either way, a device sends the secrets written since the peer's cursor that it may have:
+    Secrets at Use in each one's scope, a sensitive scope needing a grant naming it or Manage. They go as one list
+    sealed to that peer with the box every call uses, naming both devices, so a device that passes the exchange on, or
+    replays the list, can neither read it nor have it taken as another's. A device passes a secret on only as far as
+    each hop's own list allows, never through a device not allowed it.
+  - A secret is taken only from a peer given Secrets at Manage in its scope here ("may make, change"); any other is
+    refused and recorded, and the value here stays. The newest write wins, by the same time and site as a cell.
+  - Lowering what a peer may have stops further sends; what it has stays with it (see A lost device).
+  - A device says in each exchange that it takes secrets. One that does not, an older release, is sent none and
+    sends its secret settings as ordinary rows, which are refused. A peer first heard to take them is sent everything
+    again once, so it gets the secrets it missed.
+  - A secret column of a row the peer does not hold yet waits for the row: it arrives with the next resend.
+  - Not yet: View in Secrets showing that a secret exists without its value, and the secrets inside the plugins
+    setting, which still travel with the settings in the sensitive Data scope `settings`.
 - **Devices.** A change to this device's list from outside counts only from the device it follows, or from a holder
   with Devices at Manage, who grants only what it holds here itself.
 - **Tokens.** A token is a holder in the list of the daemon it was made on, with the same grants and the same choices
@@ -390,11 +410,15 @@ define_app({
 
 // A table of rows each about one device names the column holding its id, so that device has them through own.
 { name: "device_status", key_columns: ["id"], device_column: "device" }
+
+// A column holding a secret names its Secrets scope; it syncs only sealed. A secret setting does the same.
+{ name: "hosts", key_columns: ["id"], secret_columns: { deploy_key: "deploy" } }
+settings: { "hosts.token": { secret: true, secret_scope: "deploy" } }
 ```
 
 A table or command with no scope is in its domain's ordinary part. A handler runs on the daemon or server of the device
 asked, never in a page, told the device that asked, this device's id and name, the database and the services.
-define_app refuses at start a table or command naming a scope no one declared, a command name a grant could not carry,
+define_app refuses at start a table, command or secret naming a scope no one declared, a command name a grant could not carry,
 and a command offered twice, and a device column in a domain with no `own` (Data has one; Devices does not); opening the store
 refuses a device column its table lacks. define_entity takes `device_column` as one of its fields, and the Drizzle
 helper `synced_tables` takes `device_columns` by table name.
@@ -402,7 +426,8 @@ helper `synced_tables` takes `device_columns` by table name.
 X-App's own command is `ping`, in the ordinary Commands scope `ping` ("Check that it answers"): the device answers
 with its name and its time. The Access dialog's Ping button asks it.
 
-X-App's own tables: the synced settings are the sensitive Data scope `settings`; the published lists need Devices at
+X-App's own tables: the synced settings are the sensitive Data scope `settings`, and a `secret` setting is in Secrets
+`own` unless it names another scope; the published lists need Devices at
 View; a history's versions take their item's access, the scope and the device read from the version's snapshot, or
 from the item's row when the snapshot lacks it, and are sent only while the item's parents may be. Calls the page makes
 to its own daemon are not checked: the page and its daemon are one device.
@@ -428,7 +453,9 @@ Each step is its own X-App release, and nothing is removed until the apps have m
 4. Commands: the `command_requests` and `command_results` tables and the runner of the connecting plan, sealed between the two
    devices, with the check, sent at once and not on the timer; `ping` and the Ping button.
 5. The `stream` call over the peer connection, opened by a command.
-6. Secrets: kept out of sync and sent sealed.
+6. Secrets: kept out of sync and sent sealed. Built: secret settings and `secret_columns` leave ordinary sync both ways,
+   and go beside each exchange sealed to a peer given Secrets at Use, taken only from one given Manage; no new
+   migration step.
 7. A daemon that runs without a page and takes the device it follows from its configuration.
 8. Tokens take the same grants, checked at the API and over MCP; tokens made before are adopted with what they could
    do; `token_scopes` is deprecated. Built.

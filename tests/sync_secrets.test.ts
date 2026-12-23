@@ -1,0 +1,256 @@
+// Secrets between devices: real engines and peers of a small app, linked over an in-memory network.
+
+import { DatabaseSync } from "node:sqlite";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { define_app, define_feature } from "../src/app/define.ts";
+import { set_holder_grant, set_holder_template } from "../src/permission_store.ts";
+import type { SqlDatabase } from "../src/sql.ts";
+import type { SyncChange } from "../src/sync_protocol.ts";
+import { create_sync_peer, schema_of, type SyncPeer } from "../src/sync_peer.ts";
+import { peer_device_header, peer_key_header, type PeerIdentity, type PeerRecord, type PeerStorage, type SavedServer } from "../src/sync_protocol.ts";
+import { open_sealed, seal } from "../src/sync_seal.ts";
+import { open_secrets, seal_secrets } from "../src/sync_secrets.ts";
+import { sample_app_options } from "./app/sample_app.ts";
+
+// ── The app ──────────────────────────────────────────────────────────────────
+
+// A secret setting in X-App's Secrets scope own, and hosts whose deploy key is a secret in the sensitive scope deploy.
+const hosts = define_feature({
+  id: "hosts",
+  migrations: ["CREATE TABLE hosts (id TEXT PRIMARY KEY, name TEXT NOT NULL, deploy_key TEXT)"],
+  tables: [{ name: "hosts", key_columns: ["id"], secret_columns: { deploy_key: "deploy" } }],
+  methods: {},
+  api: {},
+  settings: { "notes.api_key": { secret: true } },
+});
+
+const app = define_app({ ...sample_app_options, features: [hosts], permission_scopes: { secrets: { deploy: { sensitive: true, label: "Deploy keys" } } } });
+
+const api_key = "notes.api_key";
+
+// ── Devices ──────────────────────────────────────────────────────────────────
+
+function memory_storage(): PeerStorage {
+  let identity: PeerIdentity | null = null;
+  let peers: PeerRecord[] = [];
+  let server: SavedServer | null = null;
+  return {
+    read_identity: () => identity,
+    write_identity: (written) => void (identity = written),
+    read_peers: () => peers,
+    write_peers: (written) => void (peers = written),
+    read_server: () => server,
+    write_server: (written) => void (server = written),
+    back_up_before_replace: vi.fn(),
+  };
+}
+
+// Delivers each call to the device answering at the address's origin, keeping each answer with who called whom.
+class Network {
+  devices = new Map<string, SyncPeer>();
+  answers: { caller: string; callee: string; body: Uint8Array }[] = [];
+  fetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const device = this.devices.get(url.origin);
+    if (!device) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
+    if (url.pathname.endsWith("/sync/peer/hello")) return new Response(JSON.stringify(device.hello()), { status: 200 });
+    const headers = init?.headers as Record<string, string>;
+    const reply = await device.answer({ device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init!.body as Uint8Array) });
+    if (reply.body instanceof Uint8Array) this.answers.push({ caller: headers[peer_device_header]!, callee: device.device, body: reply.body });
+    return new Response(reply.body as BodyInit, { status: reply.status });
+  };
+}
+
+interface Device {
+  id: string;
+  peer: SyncPeer;
+  database: SqlDatabase;
+  storage: PeerStorage;
+  // Every change this device took in through ordinary sync.
+  ordinary: SyncChange[];
+}
+
+function device(network: Network, name: string): Device {
+  const database = new DatabaseSync(":memory:");
+  database.exec("PRAGMA foreign_keys = ON");
+  app.open_store(database);
+  const ordinary: SyncChange[] = [];
+  const engine = { ...app.sync_engine, apply_changes: (...args: Parameters<typeof app.sync_engine.apply_changes>) => (ordinary.push(...args[1]), app.sync_engine.apply_changes(...args)) };
+  const address = `https://${name.toLowerCase()}.lan:3920/`;
+  const storage = memory_storage();
+  const peer = create_sync_peer({ app: app.id, engine, database: () => database, storage, device_name: name, addresses: () => [address], fetch: network.fetch, retry_after_failure_ms: 0 });
+  network.devices.set(new URL(address).origin, peer);
+  return { id: peer.device, peer, database, storage, ordinary };
+}
+
+async function paired(first: Device, second: Device): Promise<void> {
+  await second.peer.pair_device(first.peer.create_pairing_code().code);
+}
+
+const set = (each: Device, key: string, value: unknown) => app.settings_store.methods.set_setting(each.database, key, value);
+const stored = (each: Device, key: string) => app.settings_store.value_of(each.database, key);
+const secret_of = (each: Device) => each.storage.read_identity()!.secret_key;
+const public_of = (each: Device) => each.storage.read_identity()!.public_key;
+const refused_tables = (each: Device) => app.sync_engine.read_refusals(each.database).latest.map((refusal) => refusal.table);
+
+// An exchange as the sender would make it, with the changes and sealed secrets given.
+async function exchange_as(sender: Device, receiver: Device, extra: { changes?: SyncChange[]; secrets?: string; takes_secrets?: boolean }): Promise<Record<string, unknown>> {
+  const state = app.sync_engine.read_state(sender.database);
+  const args = { site: state.site, generation: state.generation, cursor: { generation: "", seq: 0 }, changes: extra.changes ?? [], up_to_seq: state.last_seq, replaces: false, peers: [], schema: schema_of(sender.database), ...extra };
+  const sealed = seal({ to: receiver.id, at: Date.now(), call: "exchange", args }, undefined, public_of(receiver), secret_of(sender));
+  const reply = await receiver.peer.answer({ device: sender.id, body: sealed.body });
+  const opened = open_sealed(reply.body as Uint8Array, public_of(receiver), secret_of(sender))!.json as { result?: Record<string, unknown>; error?: string };
+  if (opened.error) throw new Error(opened.error);
+  return opened.result!;
+}
+
+// A desktop holding the secret setting, and a laptop that trusts it and is given Secrets at Use.
+async function desktop_and_laptop(network: Network): Promise<{ desktop: Device; laptop: Device }> {
+  const desktop = device(network, "Desktop");
+  const laptop = device(network, "Laptop");
+  await paired(desktop, laptop);
+  set_holder_template(laptop.database, desktop.id, "full_access");
+  set_holder_grant(desktop.database, laptop.id, { domain: "secrets", level: "use" });
+  set(desktop, api_key, "the garden key");
+  return { desktop, laptop };
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+describe("secrets between devices", () => {
+  it("never sends a secret as an ordinary cell, even to a peer given the settings", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    await paired(desktop, phone);
+    set_holder_template(phone.database, desktop.id, "full_access");
+    set_holder_grant(desktop.database, phone.id, { domain: "data", scope: "settings", level: "use" });
+    set(desktop, "currency", "EUR");
+    set(desktop, api_key, "the garden key");
+    await phone.peer.sync_now();
+
+    expect(stored(phone, "currency")).toBe("EUR");
+    expect(stored(phone, api_key)).toBeUndefined();
+    expect(phone.ordinary.filter((change) => change.key === api_key)).toEqual([]);
+  });
+
+  it("sends a peer given Secrets at Use the secret sealed, which a device relaying the rest can neither read nor forge", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await desktop_and_laptop(network);
+    const phone = device(network, "Phone");
+    await paired(desktop, phone);
+    await paired(laptop, phone);
+    // The phone carries every row between the two, but is given no Secrets on either.
+    for (const [giver, taker] of [[desktop, phone], [laptop, phone], [phone, desktop], [phone, laptop]] as const) {
+      set_holder_template(giver.database, taker.id, "full_access");
+      set_holder_grant(giver.database, taker.id, { domain: "secrets", level: "none" });
+    }
+    await phone.peer.sync_now();
+    await laptop.peer.sync_now();
+
+    expect(stored(laptop, api_key)).toBe("the garden key");
+    expect(laptop.ordinary.filter((change) => change.key === api_key)).toEqual([]);
+    expect(stored(phone, api_key)).toBeUndefined();
+
+    // What the desktop sealed to the laptop does not open for the phone.
+    const sealed = network.answers
+      .filter((answer) => answer.caller === laptop.id && answer.callee === desktop.id)
+      .map((answer) => (open_sealed(answer.body, public_of(desktop), secret_of(laptop))?.json as { result?: { secrets?: string } } | undefined)?.result?.secrets)
+      .find((secrets) => secrets !== undefined)!;
+    expect(sealed).not.toContain("garden");
+    expect(open_secrets(sealed, { me: phone.id, secret_key: secret_of(phone), other: desktop.id, other_key: public_of(desktop) })).toBeNull();
+
+    // Passed on by the phone, it does not open as the phone's, and one the phone seals itself it may not set.
+    await exchange_as(phone, laptop, { secrets: sealed });
+    expect(refused_tables(laptop)).toContain("secrets");
+    const forged: SyncChange[] = [{ table: "settings", key: api_key, column: "value", value: JSON.stringify("forged"), ts: Date.now() + 60_000, site: "phone" }];
+    await exchange_as(phone, laptop, { secrets: seal_secrets(forged, { me: phone.id, secret_key: secret_of(phone), other: laptop.id, other_key: public_of(laptop) }) });
+    expect(refused_tables(laptop)[0]).toBe("settings");
+    expect(stored(laptop, api_key)).toBe("the garden key");
+  });
+
+  it("refuses a secret from a peer this device does not let set it, keeping its own", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const laptop = device(network, "Laptop");
+    await paired(desktop, laptop);
+    set_holder_grant(desktop.database, laptop.id, { domain: "secrets", level: "use" });
+    // The laptop lets the desktop have its secrets, not set them.
+    set_holder_grant(laptop.database, desktop.id, { domain: "secrets", level: "use" });
+    set(laptop, api_key, "mine");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    set(desktop, api_key, "theirs");
+    await laptop.peer.sync_now();
+
+    expect(stored(laptop, api_key)).toBe("mine");
+    expect(refused_tables(laptop)).toContain("settings");
+  });
+
+  it("stops sending a peer secrets once its access is lowered, leaving what it already has", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await desktop_and_laptop(network);
+    await laptop.peer.sync_now();
+    expect(stored(laptop, api_key)).toBe("the garden key");
+
+    set_holder_template(desktop.database, laptop.id, "standard");
+    set(desktop, api_key, "the new key");
+    await laptop.peer.sync_now();
+    await desktop.peer.sync_now();
+    expect(stored(laptop, api_key)).toBe("the garden key");
+  });
+
+  it("refuses a secret that comes as an ordinary cell, as from a device older than secrets, even from Full access", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await desktop_and_laptop(network);
+    await laptop.peer.sync_now();
+
+    const old_style: SyncChange[] = [{ table: "settings", key: api_key, column: "value", value: JSON.stringify("from an old release"), ts: Date.now() + 60_000, site: "old" }];
+    await exchange_as(desktop, laptop, { changes: old_style });
+    expect(stored(laptop, api_key)).toBe("the garden key");
+    expect(refused_tables(laptop)[0]).toBe("settings");
+  });
+
+  it("sends a device that does not say it takes secrets none, and the ones it missed once it does", async () => {
+    const network = new Network();
+    const { desktop, laptop } = await desktop_and_laptop(network);
+    await laptop.peer.sync_now();
+    set(desktop, api_key, "changed while the laptop was older");
+
+    const older = await exchange_as(laptop, desktop, { takes_secrets: undefined });
+    expect(older.secrets).toBeUndefined();
+    expect(older.changes).not.toContainEqual(expect.objectContaining({ key: api_key }));
+
+    // As if the laptop took everything else while older: its cursor is current, and neither side knows the other takes secrets.
+    laptop.database.prepare("UPDATE sync_peers SET received_seq = ? WHERE device = ?").run(app.sync_engine.read_state(desktop.database).last_seq, desktop.id);
+    desktop.database.prepare("UPDATE sync_peers SET takes_secrets = 0 WHERE device = ?").run(laptop.id);
+    laptop.database.prepare("UPDATE sync_peers SET takes_secrets = 0 WHERE device = ?").run(desktop.id);
+    await laptop.peer.sync_now();
+    expect(stored(laptop, api_key)).toBe("changed while the laptop was older");
+  });
+
+  it("sends a secret column in a sensitive scope only to a peer given that scope by name, the row going as usual", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const laptop = device(network, "Laptop");
+    const phone = device(network, "Phone");
+    await paired(desktop, laptop);
+    await paired(desktop, phone);
+    for (const taker of [laptop, phone]) set_holder_template(taker.database, desktop.id, "full_access");
+    set_holder_grant(desktop.database, laptop.id, { domain: "secrets", scope: "deploy", level: "use" });
+    set_holder_grant(desktop.database, phone.id, { domain: "secrets", level: "use" });
+    desktop.database.prepare("INSERT INTO hosts (id, name, deploy_key) VALUES ('h1', 'Web', 'ssh-ed25519 AAAA')").run();
+    await laptop.peer.sync_now();
+    await phone.peer.sync_now();
+
+    expect(laptop.database.prepare("SELECT name, deploy_key FROM hosts").get()).toEqual({ name: "Web", deploy_key: "ssh-ed25519 AAAA" });
+    expect(phone.database.prepare("SELECT name, deploy_key FROM hosts").get()).toEqual({ name: "Web", deploy_key: null });
+    expect([...laptop.ordinary, ...phone.ordinary].filter((change) => change.column === "deploy_key")).toEqual([]);
+  });
+
+  it("refuses at start a secret in a Secrets scope no one declared", () => {
+    const loose = define_feature({ id: "loose", migrations: [], tables: [], methods: {}, api: {}, settings: { token: { secret: true, secret_scope: "vault" } } });
+    expect(() => define_app({ ...sample_app_options, features: [loose] })).toThrow(/secrets scope vault/);
+  });
+});
