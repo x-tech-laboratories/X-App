@@ -89,6 +89,15 @@ describe("the server's outside route", () => {
     await expect(outside_fetch("https://www.example.org/")).rejects.toThrow("Could not reach www.example.org: connection refused");
   });
 
+  it("keeps the site's request going while the browser waits for it", async () => {
+    const outside_fetch = await serve(async (_url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return new Response(init!.signal!.aborted ? "aborted" : "answered");
+    });
+
+    expect(await (await outside_fetch("https://www.example.org/slow")).text()).toBe("answered");
+  });
+
   it("follows a site's redirect within the sites itself, and gives back where it led", async () => {
     const sent: { url: string; init: RequestInit }[] = [];
     const outside_fetch = await serve(async (url, init) => {

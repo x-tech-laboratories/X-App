@@ -9,6 +9,16 @@ to="${2:-HEAD}"
 range="$to"
 [ -n "$from" ] && range="$from..$to"
 
+# Each footer under the token in $1, read from stdin, its wrapped lines joined, up to a blank line or the next footer.
+footers() {
+  awk -v token="$1" '
+    $0 ~ "^" token { if (text != "") print text; text = $0; sub("^" token "[[:space:]]*", "", text); open = 1; next }
+    open && NF && $0 !~ /^(BREAKING[ -]CHANGE|[A-Za-z0-9_-]+):[[:space:]]/ { gsub(/^[[:space:]]+|[[:space:]]+$/, ""); text = text " " $0; next }
+    { if (open && text != "") print text; open = 0; text = "" }
+    END { if (open && text != "") print text }
+  '
+}
+
 declare -A sections=([breaking]="" [deprecated]="" [added]="" [fixed]="" [changed]="")
 while IFS=$'\x1f' read -r -d $'\x1e' subject body; do
   subject="${subject#$'\n'}"
@@ -18,7 +28,7 @@ while IFS=$'\x1f' read -r -d $'\x1e' subject body; do
     bang="${BASH_REMATCH[3]}"
     text="${BASH_REMATCH[4]}"
     [ -n "$scope" ] && text="**${scope:1:-1}:** $text"
-    footer="$(printf '%s\n' "$body" | sed -n 's/^BREAKING[ -]CHANGE:[[:space:]]*//p' | head -n 1)"
+    footer="$(printf '%s\n' "$body" | footers 'BREAKING[ -]CHANGE:' | head -n 1)"
     if [ -n "$footer" ]; then
       sections[breaking]+="- $text: $footer"$'\n'
     elif [ -n "$bang" ]; then
@@ -26,7 +36,7 @@ while IFS=$'\x1f' read -r -d $'\x1e' subject body; do
     fi
     while IFS= read -r deprecated; do
       [ -n "$deprecated" ] && sections[deprecated]+="- $deprecated"$'\n'
-    done < <(printf '%s\n' "$body" | sed -n 's/^Deprecated:[[:space:]]*//p')
+    done < <(printf '%s\n' "$body" | footers 'Deprecated:')
     case "$type" in
       feat) sections[added]+="- $text"$'\n' ;;
       fix) sections[fixed]+="- $text"$'\n' ;;

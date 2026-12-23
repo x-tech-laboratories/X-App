@@ -59,6 +59,8 @@ import {
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
+import { adopt_linked_devices, record_linked_device } from "./permission_store.ts";
+import { default_link_template, is_permission_template, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
 
@@ -888,10 +890,12 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // This device's own side of each link: the new device's one request, or the answers it gave as a member.
   let my_request: {
     id: string; contact: PeerRecord; once: OneTimeKey; accepted: boolean; stop: AbortController; expires_at: number;
+    // What this device gives the device it links with, chosen on accepting.
+    template: PermissionTemplate;
     // The device's name as the page shows it: the member reached, then the member that answered.
     name: string; state: LinkView["state"]; code: LinkView["code"]; error: string;
   } | null = null;
-  const my_answers = new Map<string, { once: OneTimeKey; accepted: boolean; done: boolean }>();
+  const my_answers = new Map<string, { once: OneTimeKey; accepted: boolean; done: boolean; template: PermissionTemplate }>();
 
   function forget_expired_links(): void {
     const now = Date.now();
@@ -970,6 +974,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (entry.new_proof && checks_proof(entry.new_proof, secret, "new", entry.new_device.public_key)) {
         mine.done = true;
         add_paired({ ...entry.new_device, updated_at: 0, removed: false });
+        record_linked_device(database(), entry.new_device.device, mine.template);
       }
     }
   }
@@ -980,20 +985,25 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (!entry || entry.cancelled) throw new Error("that device is no longer waiting to be linked");
     if (!my_answers.has(id)) {
       const once = one_time_key();
-      my_answers.set(id, { once, accepted: false, done: false });
+      my_answers.set(id, { once, accepted: false, done: false, template: default_link_template });
       put_link({ ...entry, answers: { ...entry.answers, [me]: { by: me, device_key: identity.public_key, name: device_name(), one_time: once.public_key } } });
     }
     return get_status();
   }
 
-  function accept_link(id: string): SyncStatus {
+  // Each side sets its own half: the template it gives the other device once both accepted, Portable unless given.
+  function accept_link(id: string, template?: PermissionTemplate): SyncStatus {
+    if (template !== undefined && !is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use trusted, portable, managed or read_only`);
+    const given = template ?? default_link_template;
     if (my_request?.id === id) {
       my_request.accepted = true;
+      my_request.template = given;
       if (my_request.state === "comparing") my_request.state = "accepted";
     } else {
       const mine = my_answers.get(id);
       if (!mine) throw new Error("answer that device first");
       mine.accepted = true;
+      mine.template = given;
       advance_answers();
     }
     options.on_status?.(get_status());
@@ -1047,7 +1057,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       commitment: commitment_of(id, identity.public_key, once.public_key),
     };
     await call(contact, "link_request", { entry }, { pairing: true });
-    const current: NonNullable<typeof my_request> = { id, contact, once, accepted: false, stop: new AbortController(), expires_at: entry.expires_at, name: contact.name, state: "waiting", code: null, error: "" };
+    const current: NonNullable<typeof my_request> = { id, contact, once, accepted: false, template: default_link_template, stop: new AbortController(), expires_at: entry.expires_at, name: contact.name, state: "waiting", code: null, error: "" };
     my_request = current;
     board_version += 1;
     void follow_my_request(current, entry);
@@ -1100,6 +1110,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       my_request = null;
       const linked = chosen.answer;
       add_paired({ device: linked.by, public_key: linked.device_key, name: linked.name, addresses: peers.find((peer) => peer.device === linked.by)?.addresses ?? [], updated_at: 0, removed: false });
+      record_linked_device(database(), linked.by, current.template);
       merge_roster(peers);
       found_addresses.set(current.contact.device, current.contact.addresses[0]!);
       await sync_with(current.contact.device).catch(() => {});
@@ -1489,6 +1500,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (running) return;
     running = true;
     my_record();
+    // Devices linked before each device kept its own list may still do everything, as they could then.
+    adopt_linked_devices(database(), active_peers().map((peer) => peer.device));
     timers.push(setInterval(check_local_changes, local_check_ms), setInterval(() => void sync_now(), full_sync_ms));
     refresh_links();
     void sync_now();

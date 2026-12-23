@@ -83,6 +83,15 @@ export function shift_month(month: string, months: number): string {
   return `${String(Math.floor(index / 12)).padStart(4, "0")}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
 
+// The Monday that starts a day's week, such as "2026-06-08" for "2026-06-10".
+export function week_of(local_date: string): string {
+  return shift_day(local_date, -((parse_local(local_date).getDay() + 6) % 7));
+}
+
+export function this_week(now = new Date()): string {
+  return week_of(today(now));
+}
+
 // The months from first to last, both included, oldest first.
 export function months_from(first: string, last: string): string[] {
   const months: string[] = [];
@@ -98,6 +107,11 @@ export function format_day(day: string, locale?: string): string {
 // A month in the reader's language, such as "June 2026", or "Jun 2026" when short.
 export function format_month(month: string, locale?: string, short = false): string {
   return parse_local(`${month}-01`).toLocaleDateString(locale || undefined, { month: short ? "short" : "long", year: "numeric" });
+}
+
+// A week by its first and last days in the reader's language, such as "Jun 8 – 14, 2026".
+export function format_week(week: string, locale?: string): string {
+  return new Intl.DateTimeFormat(locale || undefined, { day: "numeric", month: "short", year: "numeric" }).formatRange(parse_local(week), parse_local(shift_day(week, 6)));
 }
 
 // ── Labels ───────────────────────────────────────────────────────────────────
