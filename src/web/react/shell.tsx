@@ -279,6 +279,9 @@ export interface ShellSidePane {
   tools?: ReactNode;
   // Makes the pane's left edge draggable on wide screens, as sidebar_width does the sidebar's; 360px wide unless set.
   width?: SidebarWidth;
+  // The close button's and the resize edge's names in place of "Close <title>" and "Resize <title>", such as "Close details".
+  close_label?: string;
+  resize_label?: string;
   content: ReactNode;
 }
 
@@ -466,7 +469,7 @@ export function Shell({
     close_pane();
   }
 
-  const close_label = side_pane && (labels.close_side_pane ?? shell_labels.close_side_pane!)(side_pane.title);
+  const close_label = side_pane && (side_pane.close_label ?? (labels.close_side_pane ?? shell_labels.close_side_pane!)(side_pane.title));
   const pane_head = side_pane && (
     <header className="side-pane-head" onKeyDown={escape_pane}>
       {side_pane.head ?? <h2 className="side-pane-title" style={pane_title_style}>{side_pane.title}</h2>}
@@ -570,7 +573,7 @@ export function Shell({
                     default_size={side_pane.width.default_width}
                     on_resize={(next) => change_pane_width(next, false)}
                     on_resize_end={(next) => change_pane_width(next, true)}
-                    label={(labels.resize_side_pane ?? shell_labels.resize_side_pane!)(side_pane.title)}
+                    label={side_pane.resize_label ?? (labels.resize_side_pane ?? shell_labels.resize_side_pane!)(side_pane.title)}
                   />
                 )}
                 {narrow && pane_head}
