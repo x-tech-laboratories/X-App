@@ -104,7 +104,7 @@ export function scopes_shown(scopes: PermissionScopes, grants: readonly WrittenG
 const done_text = "Done";
 const may_do_here = "What it may do on this device";
 const may_do_there = "What this device may do on it";
-const follow_text = { label: "Follow this device", sentence: "Add the devices it knows to this device, and remove them when it does. What each may do here stays yours to choose." };
+const follow_text = { label: "Follow this device", sentence: "Add the devices it knows here, and remove them when it does." };
 
 const names_text = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`);
 

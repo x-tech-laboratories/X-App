@@ -192,7 +192,7 @@ describe("following", () => {
     const client = memory_client([entry_for(phone.device, "standard")], calls);
     render(<><AccessDialog name="Pixel 8" device={phone.device} options={{ client, scopes }} data_name="tasks" on_close={() => {}} /><Toasts /></>);
 
-    await screen.findByText("Add the devices it knows to this device, and remove them when it does. What each may do here stays yours to choose.");
+    await screen.findByText("Add the devices it knows here, and remove them when it does.");
     const follow = await screen.findByRole("switch", { name: "Follow this device" });
     await waitFor(() => expect(follow.getAttribute("aria-checked")).toBe("false"));
     fireEvent.click(follow);
