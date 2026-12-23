@@ -405,7 +405,8 @@ The rest of an app's files are short calls into X-App too:
   app is behind, holding `x-app-upgrade`'s notes, and closes it once the app catches up. `app-ci` writes the same notes
   into each run's summary. The `ci` job grants `pull-requests: read`, so its merge queue run checks the pull request's
   title as it lands. Every push to
-  `main` is a release: an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
+  `main` that changes what the app ships is a release (one changing only `docs/`, `tests/`, `.github/` or Markdown
+  files since the latest release builds and publishes nothing): an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
   secrets, a desktop app's `linux` job runs `app-linux@main` for the AppImage and Flatpak bundle from
   `config/electron-builder.mjs`, and a `release` job after them runs `app-release@main`, which publishes them as the
   latest GitHub release `v<version>.<run>`, so Obtainium sees each one as newer. A published APK must be signed: without

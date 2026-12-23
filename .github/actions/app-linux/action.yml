@@ -10,27 +10,42 @@ runs:
   using: composite
   steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    # A push that changes only docs, tests or CI ships nothing new, so it builds and publishes nothing.
+    - id: ships
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        ships="$("$GITHUB_ACTION_PATH/../app-release/ships.sh")"
+        echo "ships=$ships" >> "$GITHUB_OUTPUT"
+        if [ "$ships" = false ]; then echo "::notice::Only docs, tests or CI changed since the latest release; nothing to build or publish."; fi
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      if: steps.ships.outputs.ships == 'true'
       with:
         node-version: 24
         cache: npm
     # electron-builder's Flatpak target installs the Freedesktop runtime and the Electron base app from Flathub.
     - name: Install the Flatpak tools
+      if: steps.ships.outputs.ships == 'true'
       shell: bash
       run: |
         sudo apt-get update
         sudo apt-get install -y flatpak flatpak-builder
         flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     - run: npm ci
+      if: steps.ships.outputs.ships == 'true'
       shell: bash
     - run: npm run build:desktop
+      if: steps.ships.outputs.ships == 'true'
       shell: bash
     - name: Build the AppImage and the Flatpak bundle
+      if: steps.ships.outputs.ships == 'true'
       shell: bash
       env:
         CONFIG: ${{ inputs.config }}
       run: npx electron-builder --linux --publish never --config "$CONFIG"
     - uses: actions/upload-artifact@v4
+      if: steps.ships.outputs.ships == 'true'
       with:
         name: linux
         path: |
