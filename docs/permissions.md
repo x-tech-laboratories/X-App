@@ -119,9 +119,11 @@ how long.
   phone must still happen when the phone next connects, days later.
 - A scope that sets none waits two minutes.
 - The device asking may shorten the wait for one request, and never lengthen it.
-- The device asked decides whether a request has run out, by its own clock against the time in the signed request. A
-  sensitive command whose time looks wrong is refused and recorded.
-- The device asking sees the state of its request: waiting, done, refused, or ran out.
+- The device asked decides whether a request has run out, by its own clock against the time in the sealed request. A
+  request asked more than five minutes ahead of its clock is refused and recorded, whatever its scope.
+- The device asking sees the state of its request: waiting, done, refused, failed, or ran out. It counts its own
+  request as ran out once the time passes with no answer; nothing is written for that.
+- X-App's own scope `ping` waits fifteen seconds.
 
 X-Control, for example: `media`, `volume` and `input` two minutes; `power` and `run` ten minutes; `lock` and `find`
 seven days.
@@ -265,9 +267,28 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     its content.
   - The zips of plugins added by the owner belong to the synced settings, the sensitive scope `settings`.
   - A peer with Full access moves files exactly as before lists existed.
-- **Commands.** A request is signed by the device asking. The device asked checks, when it is about to act, that it
-  grants the asker Commands for that scope, and that the request has not run out. A request from a holder without the
-  grant is ignored and recorded.
+- **Commands.** A request is a row of the synced table `command_requests` (who asks, who is asked, the command, its scope,
+  when it was asked and when it runs out), and its answer a row of `command_results` (the device that answered, done,
+  refused, failed or ran out, and when). The arguments and the result travel sealed between the two devices with the
+  same box as every peer call, which also repeats every column in the clear, so a device passing them on can neither
+  read them nor change or forge them; no other key is needed.
+  - Both rows go to the two devices they are between and to any peer this device gives Commands at View. A request is
+    taken from any peer this device lists; a row this device is party to is taken only when its seal opens as the
+    other device's, from any peer, Full access included; a result for a request to this device is never taken from
+    elsewhere.
+  - Asking (`ask_device`) and reading the answer (`get_request`) are the page's alone: a token, over a server's
+    `/api/sync` or MCP, reaches neither until tokens take grants.
+  - Asking writes the request and starts a sync toward the device asked at once, not on the timer; the device asked
+    runs it when it arrives, and at start for any still waiting, then syncs the answer back at once.
+  - The device asked checks, when it is about to act: that the asker is in its device list and the seal opens as its,
+    that the request has not run out by its own clock and was not asked ahead of it, that it has the command, and that
+    it grants the asker Commands at Use in the command's scope as this device declares it, a sensitive scope needing a
+    grant naming it or Manage. A grant with confirm refuses with "needs confirming here" until confirming is built.
+  - It runs a request once: the run is recorded on this device before the handler starts, and a request with a result
+    or a record is never run again, however often it arrives. Every outcome is recorded on this device
+    (`command_runs`), refused and failed with a reason in words, which travels sealed to the asker.
+  - The rows of both tables are removed a day after they end, by their answer or by running out, on every device.
+  - Not yet: confirm, a token asking, and live output (the `stream` call).
 - **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device this device grants Secrets at Use.
 - **Devices.** A change to this device's list from outside counts only from the device it follows, or from a holder
   with Devices at Manage, who grants only what it holds here itself.
@@ -308,7 +329,10 @@ define_app({
     data: { status: {}, messages: { sensitive: true, label: "Messages" } },
     commands: { media: {}, power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } },
   },
-  // a table names its Data scope; a command handler names its Commands scope
+  // each command names its Commands scope, or none for the ordinary part; a feature can bring its own the same way
+  commands: {
+    suspend: { scope: "power", handler: async (args, { from, database, services }) => suspend_now() },
+  },
 });
 
 // A synced table's access: View in a domain (data unless named) and scope (the ordinary part unless named), and a
@@ -319,10 +343,15 @@ define_app({
 { name: "device_status", key_columns: ["id"], device_column: "device" }
 ```
 
-A table or command with no scope is in its domain's ordinary part. define_app refuses at start a table naming a scope
-no one declared, and a device column in a domain with no `own` (Data has one; Devices does not); opening the store
+A table or command with no scope is in its domain's ordinary part. A handler runs on the daemon or server of the device
+asked, never in a page, told the device that asked, this device's id and name, the database and the services.
+define_app refuses at start a table or command naming a scope no one declared, a command name a grant could not carry,
+and a command offered twice, and a device column in a domain with no `own` (Data has one; Devices does not); opening the store
 refuses a device column its table lacks. define_entity takes `device_column` as one of its fields, and the Drizzle
 helper `synced_tables` takes `device_columns` by table name.
+
+X-App's own command is `ping`, in the ordinary Commands scope `ping` ("Check that it answers"): the device answers
+with its name and its time. The Access dialog's Ping button asks it.
 
 X-App's own tables: the synced settings are the sensitive Data scope `settings`; the published lists need Devices at
 View; a history's versions take their item's access, the scope and the device read from the version's snapshot, or
@@ -346,7 +375,8 @@ Each step is its own X-App release, and nothing is removed until the apps have m
 1. Each device's list, the templates, the published row and the Devices page. Checked in linking first.
 2. Following.
 3. Data checks: sync sends a peer part of the data and refuses changes outside a peer's grants.
-4. Commands: the `requests` table and runner of the connecting plan, with the check, sent at once and not on the timer.
+4. Commands: the `command_requests` and `command_results` tables and the runner of the connecting plan, sealed between the two
+   devices, with the check, sent at once and not on the timer; `ping` and the Ping button.
 5. The `stream` call over the peer connection, opened by a command.
 6. Secrets: kept out of sync and sent sealed.
 7. A daemon that runs without a page and takes the device it follows from its configuration.

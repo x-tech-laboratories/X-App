@@ -155,6 +155,8 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
     app: app.id, require_peer_schema: app.require_peer_schema === true, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, device_kind: "phone", sync_port: app.ports.peer, on_remote_change: announce,
     addresses: () => mesh.addresses(), found_servers: () => mesh.found_servers(), peer_fetch: (address, path, init) => mesh.fetch(address, path, init),
     ...(synced ? { files: { store: synced, referenced: app.synced_files!.referenced } } : {}),
+    // A phone asks other devices but runs no command itself.
+    commands: app.sync_commands(),
   });
 
   // Each kept file is read from IndexedDB once and shown from a blob address after; one not here yet is asked for

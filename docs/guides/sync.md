@@ -66,6 +66,25 @@ A row two devices may make at once needs an id both work out alike; see [Entitie
 The app's services can follow changes too: `after_change(change)` runs after every change the pages hear of,
 whoever made it, and `after_remote_change()` only after changes that came by sync.
 
+## Asking another device
+
+Work only one device can do, such as locking a phone or running a backup on a host, is a command the app offers in
+`define_app` (or a feature) beside its scopes. Its handler runs on the daemon or server of the device asked, after that
+device checked its own list:
+
+```ts
+define_app({
+  permission_scopes: { commands: { lock: { label: "Lock the screen", wait: "7d" } } },
+  commands: { lock: { scope: "lock", handler: async (_args, { from }) => lock_screen(from) } },
+});
+```
+
+The page asks through the device's calls, which no token reaches: `ask_device(device, command, args, wait)` sends the request at once and
+gives its state, and `get_request(id)` gives it again (waiting, done, refused, failed or ran out, with the result on
+the device that asked). `ask_and_follow` and `follow_request` (`web/requests`) follow one to its end, and
+`use_request(client, id)` (`web/react/requests`) keeps a component's copy current. Every app has `ping`, which the
+Access dialog's Ping button asks. How the request travels and is checked: [Permissions](../permissions.md), Commands.
+
 ## Synced files
 
 A picture or other large file does not belong in a row that syncs with every change. `synced_files` keeps such files

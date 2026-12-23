@@ -11,6 +11,7 @@ import { Select, Switch } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { SettingRow } from "./layout.tsx";
 import { toast } from "./toasts.tsx";
+import { ask_and_follow, type RequestClient } from "../requests.ts";
 
 // The calls the dialog makes, as every app's page answers them.
 export interface DevicePermissionsClient {
@@ -130,14 +131,54 @@ export interface AccessSectionsProps {
 
 export interface AccessDialogProps extends AccessSectionsProps {
   on_close: () => void;
+  // Asks the device to answer, for the Ping button under its name; no button unless set.
+  requests?: RequestClient;
 }
 
 // One device's access in its own dialog, opened from its row.
-export function AccessDialog({ on_close, ...props }: AccessDialogProps) {
+export function AccessDialog({ on_close, requests, ...props }: AccessDialogProps) {
   return (
     <Dialog title={props.name} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
+      {requests && <PingRow client={requests} device={props.device} name={props.name} />}
       <AccessSections {...props} />
     </Dialog>
+  );
+}
+
+export const ping_text = {
+  button: "Ping",
+  asking: "Asking…",
+  answered: (seconds: string) => `Answered in ${seconds} s`,
+  no_answer: "No answer",
+  refused: (name: string) => `Not allowed on ${name}`,
+};
+
+type PingShown = { step: "idle" } | { step: "asking" } | { step: "answered"; ms: number } | { step: "no_answer" } | { step: "refused" } | { step: "failed"; reason: string };
+
+// Asks the device to answer and says how it went: how long it took, that it did not answer in time, or that it refused.
+export function PingRow({ client, device, name }: { client: RequestClient; device: string; name: string }) {
+  const [shown, set_shown] = useState<PingShown>({ step: "idle" });
+
+  async function ping(): Promise<void> {
+    set_shown({ step: "asking" });
+    try {
+      const { view, took_ms } = await ask_and_follow(client, device, "ping");
+      if (view?.state === "done") set_shown({ step: "answered", ms: took_ms });
+      else if (view?.state === "refused") set_shown({ step: "refused" });
+      else if (view?.state === "failed") set_shown({ step: "failed", reason: view.reason ?? "" });
+      else set_shown({ step: "no_answer" });
+    } catch (error) {
+      set_shown({ step: "failed", reason: describe_call_error(error) });
+    }
+  }
+
+  const text = { idle: "", asking: ping_text.asking, answered: shown.step === "answered" ? ping_text.answered((shown.ms / 1000).toFixed(1)) : "", no_answer: ping_text.no_answer, refused: ping_text.refused(name), failed: shown.step === "failed" ? shown.reason : "" }[shown.step];
+  const tone = { idle: "", asking: "", answered: "tone-good", no_answer: "tone-warn", refused: "tone-bad", failed: "tone-bad" }[shown.step];
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-5)", marginBlockEnd: "var(--space-6)" }}>
+      <button type="button" disabled={shown.step === "asking"} onClick={() => void ping()}>{ping_text.button}</button>
+      <span className={tone || "setting-hint"} role="status">{text}</span>
+    </div>
   );
 }
 

@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it } from "vitest";
 
 import { base_permission_scopes, format_grant, read_grant, template_grants, template_of, type DevicePermissions, type PermissionScopes, type PermissionTemplate } from "../src/permissions.ts";
-import type { PeerStatus, SyncDeviceClient, SyncStatus } from "../src/sync_protocol.ts";
+import type { PeerStatus, RequestView, SyncDeviceClient, SyncStatus } from "../src/sync_protocol.ts";
+import type { RequestClient } from "../src/web/requests.ts";
 import { access_choices, access_label, AccessDialog, allows_text, choice_description, scopes_shown, type DevicePermissionsClient } from "../src/web/react/device_permissions.tsx";
 import { close_all_dialogs, Dialogs } from "../src/web/react/dialog.tsx";
 import { ContextMenus } from "../src/web/react/menus.tsx";
@@ -68,6 +69,7 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     start_server_sign_in: async () => ({ address: "", code: "", link: "", expires_at: "", error: "" }),
     start_linking: answer, answer_link: answer, accept_link: answer, cancel_link: answer, list_found_devices: async () => [], rename_device: answer,
     invite_device: answer, answer_invite: answer, set_device_addresses: answer,
+    ask_device: async () => { throw new Error("asks nothing"); }, get_request: async () => null,
     ...overrides,
   };
 }
@@ -226,5 +228,38 @@ describe("following", () => {
     const client = memory_client([{ ...entry_for(phone.device, "full_access"), followed: true }]);
     render(<SyncSettings device={device_with(() => ({ ...off, peers: [phone] }))} data_name="tasks" permissions={{ client, scopes }} />);
     await screen.findByText("Followed");
+  });
+});
+
+describe("pinging a device", () => {
+  // A device that answers each ping as told, after one look that finds it still waiting.
+  function answering(state: "done" | "ran_out" | "refused" | "never"): { client: RequestClient; asked: string[] } {
+    const asked: string[] = [];
+    let looks = 0;
+    const view = (now: RequestView["state"]): RequestView => ({ id: "r1", from_device: "ME", to_device: phone.device, command: "ping", scope: "ping", asked_at: 0, expires_at: 15_000, state: now, answered_at: null });
+    return {
+      asked,
+      client: {
+        ask_device: async (device, command) => (asked.push(`${command} ${device}`), view("waiting")),
+        get_request: async () => (state === "never" || (looks += 1) < 2 ? view("waiting") : view(state)),
+      },
+    };
+  }
+
+  for (const [state, shown] of [["done", /^Answered in \d+\.\d s$/], ["ran_out", /^No answer$/], ["refused", /^Not allowed on Pixel 8$/], ["never", /^Asking…$/]] as const) {
+    it(`shows ${String(shown)} under the device's name when the ping is ${state}`, async () => {
+      const { client, asked } = answering(state);
+      render(<AccessDialog name="Pixel 8" device={phone.device} options={{ client: memory_client([entry_for(phone.device, "standard")]), scopes }} data_name="tasks" on_close={() => {}} requests={client} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Ping" }));
+      await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(shown));
+      expect(asked).toEqual([`ping ${phone.device}`]);
+      expect((screen.getByRole("button", { name: "Ping" }) as HTMLButtonElement).disabled).toBe(state === "never");
+    });
+  }
+
+  it("shows no Ping button where the page cannot ask", async () => {
+    render(<AccessDialog name="Pixel 8" device={phone.device} options={{ client: memory_client([entry_for(phone.device, "standard")]), scopes }} data_name="tasks" on_close={() => {}} />);
+    await screen.findByRole("radio", { name: /Standard/ });
+    expect(screen.queryByRole("button", { name: "Ping" })).toBeNull();
   });
 });

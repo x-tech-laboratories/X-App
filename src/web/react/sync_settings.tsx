@@ -177,7 +177,7 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
 
   function open_access(peer: Pick<PeerStatus, "device" | "name">): void {
     if (!permissions) return;
-    open_dialog((close) => <AccessDialog name={peer.name} device={peer.device} options={permissions} data_name={data_name} on_change={keep_entry} name_of={name_of} on_close={close} />);
+    open_dialog((close) => <AccessDialog name={peer.name} device={peer.device} options={permissions} data_name={data_name} on_change={keep_entry} name_of={name_of} on_close={close} requests={device} />);
   }
 
   function access_of(peer: PeerStatus): RowAccess | undefined {

@@ -506,6 +506,25 @@ export interface SyncStatus {
 // ── Device calls ─────────────────────────────────────────────────────────────
 
 // What a page asks of the app that keeps its copy, such as through Electron's preload or a phone's bridge.
+// What became of a request one device made of another: waiting until answered or run out.
+export type ResultState = "done" | "refused" | "failed" | "ran_out";
+export type RequestState = "waiting" | ResultState;
+
+// A request as this device sees it: the opened result and reason only on the device that asked.
+export interface RequestView {
+  id: string;
+  from_device: string;
+  to_device: string;
+  command: string;
+  scope: string | null;
+  asked_at: number;
+  expires_at: number;
+  state: RequestState;
+  answered_at: number | null;
+  result?: unknown;
+  reason?: string;
+}
+
 export interface SyncDeviceMethods {
   get_sync_status: () => SyncStatus;
   // A one-time code another device enters to pair with this one; refused when no other device can reach this one.
@@ -543,6 +562,10 @@ export interface SyncDeviceMethods {
   set_device_addresses: (device: string, addresses: string[], find_automatically: boolean) => SyncStatus;
   // Gives this device the name the others list it by; kept on this device and passed on to the group.
   rename_device: (name: string) => SyncStatus;
+  // Asks another device to run one of the app's commands, sent at once, waiting as long as its scope says or the shorter wait given, such as "10s".
+  ask_device: (device: string, command: string, args?: unknown, wait?: string) => RequestView;
+  // A request's state, with the opened result or reason on the device that asked; null for one not kept here.
+  get_request: (id: string) => RequestView | null;
 }
 
 export const sync_device_method_names = [
@@ -565,6 +588,8 @@ export const sync_device_method_names = [
   "invite_device",
   "answer_invite",
   "set_device_addresses",
+  "ask_device",
+  "get_request",
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];
 
 // The same calls as the page makes them, each answered later, as a bridge's client gives them.

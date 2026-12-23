@@ -285,6 +285,9 @@ export const backup_tools: Record<"list_backups" | "create_backup" | "get_backup
 // Backup calls only the owner at the page may make, since a restored backup could undo what only the user may change.
 export const user_only_backup_calls: ReadonlySet<string> = new Set(["restore_backup", "remove_backup", "set_backup_schedule"]);
 
+// The device calls only the user at the page may make, as the permission writes are: asking another device and reading the answer.
+export const page_only_sync_calls: ReadonlySet<string> = new Set(["ask_device", "get_request"]);
+
 export async function build_server(app: App, options: ServerOptions): Promise<FastifyInstance> {
   // A reverse proxy on this machine passes on the visitor's address and whether they came over https.
   const server = fastify({ forceCloseConnections: true, trustProxy: ["127.0.0.1", "::1"], ...(options.https ? { https: options.https } : {}) } as FastifyServerOptions);
@@ -392,7 +395,10 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
 
       if (options.sync) {
         register_sync_peer_routes(api, options.sync);
-        register_call_table(api, "/sync", sync_device_methods(options.sync), { is_read_only: app.is_read_only });
+        register_call_table(api, "/sync", sync_device_methods(options.sync), {
+          is_read_only: app.is_read_only,
+          refusal: (method, request) => (page_only_sync_calls.has(method) && request.viewer?.via !== "session" && request.viewer?.via !== "proxy" ? app.page_only.refusal : null),
+        });
       }
       if (options.peer_listening) register_call_table(api, "/peer_listening", options.peer_listening, { is_read_only: app.is_read_only });
     },
@@ -580,6 +586,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     device_name: `${app.name} server on ${hostname()}`,
     device_kind: "always_on",
     sync_port: app.ports.peer,
+    // Requests other devices make of this server run here, with its database and services.
+    commands: app.sync_commands({ database: opened.database, services: () => services }),
     addresses: () => [...(listening?.addresses() ?? []), ...(config.sync_address ? [config.sync_address] : [])],
     peer_fetch: (address, path, init) => listening!.fetch(address, path, init),
     on_remote_change: () => {

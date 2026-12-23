@@ -251,6 +251,11 @@ describe("app server", () => {
     expect(backup_methods.restore_backup).not.toHaveBeenCalled();
     expect((await as_token("/api/call/set_setting", ["currency", "EUR"])).statusCode).toBe(204);
     expect((await as_token("/api/backups/list_backups", [])).statusCode).toBe(200);
+    // Asking another device and reading its answer are the page's alone, as the permission writes are.
+    expect((await as_token("/api/sync/ask_device", ["SOMEDEVICE", "ping"])).statusCode).toBe(403);
+    expect((await as_token("/api/sync/get_request", ["r1"])).statusCode).toBe(403);
+    expect((await as_token("/api/sync/get_sync_status", [])).statusCode).toBe(200);
+    expect((await server!.inject({ method: "POST", url: "/api/sync/get_request", payload: ["r1"], headers: { cookie } })).statusCode).not.toBe(403);
     expect((await as_token("/api/call/get_note_caller", [])).json()).toBe("program");
 
     expect((await server!.inject({ method: "POST", url: "/api/call/clear_notes", payload: [], headers: { cookie } })).statusCode).toBe(204);

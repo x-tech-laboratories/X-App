@@ -193,15 +193,16 @@ to the daemon that does the work. Now:
 
 - The request is a row in a synced table: what to do, which device should do it, who asked, and its state (`waiting`,
   `running`, `done` or `failed`, with the result).
-- The asking device signs the request with its own key. The daemon named in the row checks that signature against the
-  mesh's device list before it does anything, so a row that arrived through other devices cannot be forged on the way.
+- The asking device seals the request to the device asked with its own key, the box every peer call uses. The daemon
+  named in the row opens it with the asker's key from the device list before it does anything, so a row that arrived
+  through other devices can be neither read nor forged on the way (see [Permissions](permissions.md), Commands).
 - The daemon named in the row picks it up when the row reaches it, does the work, and writes the state back. Every other
   copy sees the progress as it syncs. A request for a device that is offline waits and runs when that device is next
   reached, and the page says so ("Queued, runs when glass-xe is back").
 - What a machine reports about itself, such as its NixOS generation, its last backup or its disk use, is written by that
   machine alone, in rows keyed by its device id, so two machines never write the same value. Pages show the machine as
   a column or a filter, not as a server to connect to.
-- This is a feature of X-App (a `requests` table and a runner an app registers handlers on), so every app does it the
+- This is a feature of X-App (a `command_requests` table and a runner an app registers handlers on), so every app does it the
   same way.
 
 ## Live output and big files

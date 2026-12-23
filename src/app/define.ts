@@ -35,6 +35,8 @@ import { hide_secrets, keep_secrets, type PluginKind, type PluginManifest, type 
 import { added_plugin_files, added_plugins_key, plugin_installs_table, plugin_installs_table_name, plugins_key } from "./plugin_installs_table.ts";
 import { permission_scopes_of, permissions_feature, type PermissionMethods } from "./permissions_feature.ts";
 import type { PermissionScopes } from "../permissions.ts";
+import { command_migrations, command_owner, command_tables, type CommandContext, type CommandSpec } from "../command_requests.ts";
+import type { HostServices } from "./services.ts";
 import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
 
 // ── Features ─────────────────────────────────────────────────────────────────
@@ -46,8 +48,19 @@ export type StoreMethod = (database: SqlDatabase, ...args: never[]) => unknown;
 // drop_triggers takes its triggers off while migrations reshape the tables they name.
 export type KeptHistory = Pick<History<unknown>, "synced_table" | "install" | "forget_touched" | "record" | "prune"> & Partial<Pick<History<unknown>, "drop_triggers">>;
 
+// What a command's handler is told on the device asked: the device that asked, this one, and the host's database and services.
+export interface AppCommandContext extends CommandContext {
+  database: () => SqlDatabase;
+  services: () => HostServices;
+}
+
+// A command other devices may ask of this one, in a declared Commands scope or the ordinary part; it runs on a daemon or server, never in a page.
+export type AppCommand = CommandSpec<AppCommandContext>;
+
 export interface Feature<Methods extends Record<string, StoreMethod> = Record<string, StoreMethod>> {
   id: string;
+  // The commands it offers other devices, by name such as "lock".
+  commands?: Readonly<Record<string, AppCommand>>;
   // Each step runs once, in order; a released step is never edited, only followed by a new one.
   migrations: readonly MigrationStep[];
   // Parents before children; every table the page writes syncs unless it is only this device's.
@@ -78,6 +91,24 @@ function checked_table_access(app: string, tables: readonly SyncedTable[], scope
       if (!Object.hasOwn(scopes[domain] ?? {}, scope)) throw new Error(`${app}'s table ${table.name} names the ${domain} scope ${scope}, which no permission_scopes declares; declare it, such as permission_scopes: { ${domain}: { ${scope}: {} } }.`);
     }
   }
+}
+
+// X-App's own command: the device answers with its name and its time, so every app has something to ask.
+const ping_command: AppCommand = { scope: "ping", handler: (_args, context) => ({ name: context.device_name, at: new Date().toISOString() }) };
+
+// Each command has a plain name, one owner, and a Commands scope the app or X-App declared.
+function checked_commands(app: string, sets: readonly Readonly<Record<string, AppCommand>>[], scopes: PermissionScopes): Readonly<Record<string, AppCommand>> {
+  const merged: Record<string, AppCommand> = {};
+  for (const set of sets) {
+    for (const [name, command] of Object.entries(set)) {
+      if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`${app}'s command ${name} needs a name of lower case letters, digits and underscores, starting with a letter.`);
+      if (Object.hasOwn(merged, name)) throw new Error(`${app} offers the command ${name} twice; give one of them another name.`);
+      if (typeof command?.handler !== "function") throw new Error(`${app}'s command ${name} needs a handler.`);
+      if (command.scope !== undefined && !Object.hasOwn(scopes.commands ?? {}, command.scope)) throw new Error(`${app}'s command ${name} names the commands scope ${command.scope}, which no permission_scopes declares; declare it, such as permission_scopes: { commands: { ${command.scope}: {} } }.`);
+      merged[name] = command;
+    }
+  }
+  return merged;
 }
 
 export function define_feature<Methods extends Record<string, StoreMethod>>(feature: Feature<Methods>): Feature<Methods> {
@@ -228,6 +259,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   token_scopes?: Readonly<Record<string, TokenScope>>;
   // Parts of each permission domain granted apart, such as { commands: { power: { sensitive: true, wait: "10m" } } }.
   permission_scopes?: PermissionScopes;
+  // The commands other devices may ask of this one beside its features', by name, such as { lock: { scope: "lock", handler } }.
+  commands?: Readonly<Record<string, AppCommand>>;
   // How many days of changes the history keeps until the user chooses; 365 unless set.
   history_days?: number;
   // The desktop app's own switches beside the base's, kept on the computer, such as which notifications it shows.
@@ -484,7 +517,19 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   const permission_scopes = permission_scopes_of(options.name, options.permission_scopes);
   const permission_feature = permissions_feature(permission_scopes);
 
-  const features: readonly Feature[] = [settings_feature, transfer_feature, permission_feature, ...(options.features as readonly Feature[])];
+  // Requests other devices make of this one and their results, which every app keeps, with X-App's own ping.
+  const command_feature: Feature = { id: command_owner, migrations: command_migrations, tables: command_tables, methods: {}, api: {}, catalogue: false, commands: { ping: ping_command } };
+
+  const features: readonly Feature[] = [settings_feature, transfer_feature, permission_feature, command_feature, ...(options.features as readonly Feature[])];
+  const commands = checked_commands(options.name, [...features.map((feature) => feature.commands ?? {}), options.commands ?? {}], permission_scopes);
+
+  // What sync needs to answer requests: each command's scope, and its handler run with the host's database and services.
+  function sync_commands(host?: { database: () => SqlDatabase; services: () => HostServices }) {
+    return {
+      scope_of: (command: string): string | undefined | null => (Object.hasOwn(commands, command) ? commands[command]!.scope : null),
+      ...(host ? { run: (command: string, args: unknown, context: CommandContext) => commands[command]!.handler(args, { ...context, ...host }) } : {}),
+    };
+  }
   const histories = features.flatMap((feature) => feature.histories ?? []);
 
   // ── Sync ─────────────────────────────────────────────────────────────
@@ -738,6 +783,9 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     features,
     // The app's permission scopes with X-App's own.
     permission_scopes,
+    // The commands other devices may ask of this one, X-App's ping included, and what sync answers them with.
+    commands,
+    sync_commands,
     catalogues,
     plugin_kinds,
     // The host adds the plugins in its plugins folder, their server side, as added ones.
