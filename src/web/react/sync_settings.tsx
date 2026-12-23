@@ -109,17 +109,20 @@ export function reached_detail(peer: PeerStatus, peers: PeerStatus[]): string {
   return `${where} · ${peer.reached.rank === null ? "found automatically" : `${ordinal(peer.reached.rank + 1)} address`}`;
 }
 
-// What this device allows a device: the word its row shows, and how to open its Access dialog.
+// What this device allows a device: the word its row shows, whether it is followed, and how to open its Access dialog.
 interface RowAccess {
   label: string;
+  followed: boolean;
   open: () => void;
 }
+
+const followed_text = "Followed";
 
 function PeerRow({ peer, peers, on_edit, on_remove, access }: { peer: PeerStatus; peers: PeerStatus[]; on_edit: () => void; on_remove: () => void; access?: RowAccess }) {
   const reached = reached_detail(peer, peers);
   const synced = peer.last_synced_at ? `last synced ${synced_ago(peer.last_synced_at)}` : "not synced yet";
   const detail = [reached, synced, plain_words(peer.error)].filter(Boolean).join(" · ");
-  const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} /></span>;
+  const label = <span className="inline-row">{peer.name}<KindBadge kind={peer.kind} />{access?.followed && <Badge title="This device takes its list of devices from it">{followed_text}</Badge>}</span>;
   const hint = reached ? detail : detail.charAt(0).toUpperCase() + detail.slice(1);
   const menu = [...(access ? [{ label: "Access…", run: access.open }] : []), { label: "Edit…", run: on_edit }, { label: "Remove", danger: true, run: on_remove }];
   const controls = (
@@ -169,14 +172,18 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
   // One device's entry, as a change answered it, in place of the one read before.
   const keep_entry = (entry: DevicePermissions) => set_allowed((entries) => [...entries.filter((each) => each.device !== entry.device), entry]);
 
+  // A device's name as sync knows it, for who set an entry.
+  const name_of = (id: string) => status?.peers.find((peer) => peer.device === id)?.name;
+
   function open_access(peer: Pick<PeerStatus, "device" | "name">): void {
     if (!permissions) return;
-    open_dialog((close) => <AccessDialog name={peer.name} device={peer.device} options={permissions} data_name={data_name} on_change={keep_entry} on_close={close} />);
+    open_dialog((close) => <AccessDialog name={peer.name} device={peer.device} options={permissions} data_name={data_name} on_change={keep_entry} name_of={name_of} on_close={close} />);
   }
 
   function access_of(peer: PeerStatus): RowAccess | undefined {
     if (!permissions) return undefined;
-    return { label: access_label(allowed.find((each) => each.device === peer.device)), open: () => open_access(peer) };
+    const entry = allowed.find((each) => each.device === peer.device);
+    return { label: access_label(entry), followed: entry?.followed === true, open: () => open_access(peer) };
   }
 
   function remove(peer: PeerStatus): void {

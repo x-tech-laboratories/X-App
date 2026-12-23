@@ -3,7 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { define_app } from "../src/app/define.ts";
-import { adopt_linked_devices, forget_holder, list_unlisted_devices, permission_migrations, publish_permissions, read_permission_list, read_published, record_linked_device, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
+import { adopt_linked_devices, follow_device, followed_devices, follows_to_refresh, forget_holder, list_unlisted_devices, permission_migrations, publish_permissions, read_holder, read_holders, read_permission_list, read_published, receive_followed_list, record_linked_device, set_holder_grant, set_holder_template, unfollow_device, type HolderPermissions } from "../src/permission_store.ts";
+import { read_grant, template_grants } from "../src/permissions.ts";
 import { sample_app, sample_app_options } from "./app/sample_app.ts";
 
 // The sample app with command scopes of its own, an ordinary one and a sensitive one.
@@ -126,7 +127,7 @@ describe("the permission calls", () => {
     expect(sample_app.is_read_only("list_device_permissions")).toBe(true);
     expect(sample_app.is_read_only("set_device_grant")).toBe(false);
     // Only the user at the page changes the list until tokens take grants; reading it stays open.
-    for (const name of ["set_device_template", "set_device_grant", "remove_device_grant", "unlist_device"]) expect(sample_app.page_only.is_page_only(name)).toBe(true);
+    for (const name of ["set_device_template", "set_device_grant", "remove_device_grant", "unlist_device", "follow_device", "unfollow_device"]) expect(sample_app.page_only.is_page_only(name)).toBe(true);
     expect(sample_app.page_only.is_page_only("list_device_permissions")).toBe(false);
   });
 
@@ -200,5 +201,94 @@ describe("permission_scopes", () => {
     expect(with_scopes({ data: { photos: { wait: "2m" } } })).toThrow("only a command scope has");
     expect(with_scopes({ commands: { power: { wait: "soon" } } })).toThrow("must be a duration");
     expect(with_scopes({ commands: { power: { wait: "0s" } } })).toThrow("longer than nothing");
+  });
+});
+
+// A list as a followed device sends it, each holder with a template's grants and any more named.
+function list_of(...holders: [string, string, ...string[]][]): HolderPermissions[] {
+  return holders.map(([holder, template, ...more]) => ({ holder, kind: "device", template: null, grants: [...template_grants(template as "standard"), ...more.map(read_grant)] }));
+}
+
+const summary = (database: DatabaseSync) => read_holders(database).map((holder) => [holder.holder, holder.template ?? holder.grants.map((grant) => `${grant.domain}${grant.scope ? `.${grant.scope}` : ""}:${grant.level}`).join(" "), (holder.set_by ?? []).join(",")]);
+
+describe("following", () => {
+  it("gives the device followed Full access, publishes that it follows it, and takes its list only once it came from it", () => {
+    const database = open_database();
+    follow_device(database, "desk");
+    expect(followed_devices(database)).toEqual(["desk"]);
+    expect(read_holder(database, "desk")?.template).toBe("full_access");
+    // It keeps Full access while followed; only ending the follow, or unlisting it, changes that.
+    expect(() => calls(database).set_device_template("desk", "standard")).toThrow("has Full access while this device follows it");
+    expect(() => calls(database).set_device_grant("desk", "data:view")).toThrow("has Full access while this device follows it");
+    expect(() => calls(database).remove_device_grant("desk", "data")).toThrow("has Full access while this device follows it");
+    expect(read_published(database)[0]).toMatchObject({ device: "laptop", follows: ["desk"] });
+    expect(follows_to_refresh(database)).toEqual(["desk"]);
+    expect(receive_followed_list(database, "stranger", list_of(["phone", "full_access"]), "")).toBe(false);
+    expect(receive_followed_list(database, "desk", list_of(["phone", "standard"], ["laptop", "view_only"], ["desk", "view_only"]), "")).toBe(true);
+    // Itself and the device followed are left out; the rest is the same as the device followed has it.
+    expect(summary(database)).toEqual([["desk", "full_access", ""], ["phone", "standard", "desk"]]);
+    expect(follows_to_refresh(database)).toEqual([]);
+  });
+
+  it("changes and removes an entry as the device followed does, and leaves an entry made here alone", () => {
+    const database = open_database();
+    set_holder_template(database, "tv", "view_only");
+    follow_device(database, "desk");
+    receive_followed_list(database, "desk", list_of(["phone", "standard"], ["server", "execute_only"]), "1");
+    receive_followed_list(database, "desk", list_of(["phone", "view_only"]), "2");
+    expect(summary(database)).toEqual([["desk", "full_access", ""], ["phone", "view_only", "desk"], ["tv", "view_only", ""]]);
+    // An entry taken from the device followed is changed there, not here.
+    expect(() => calls(database).set_device_template("phone", "full_access")).toThrow(/set by the device this one follows/);
+  });
+
+  it("with two devices followed, keeps an entry while either lists it, at the most either gives, and never lowers one of them", () => {
+    const database = open_database();
+    follow_device(database, "desk");
+    follow_device(database, "nas");
+    receive_followed_list(database, "desk", list_of(["phone", "view_only", "commands.power:use"], ["nas", "view_only"]), "");
+    receive_followed_list(database, "nas", list_of(["phone", "standard"], ["tablet", "view_only"]), "");
+    expect(summary(database)).toEqual([
+      ["desk", "full_access", ""],
+      ["nas", "full_access", ""],
+      ["phone", "commands:use commands.power:use data:use devices:view", "desk,nas"],
+      ["tablet", "view_only", "nas"],
+    ]);
+    receive_followed_list(database, "nas", list_of(["phone", "standard"]), "");
+    receive_followed_list(database, "desk", [], "");
+    expect(summary(database)).toEqual([["desk", "full_access", ""], ["nas", "full_access", ""], ["phone", "standard", "nas"]]);
+  });
+
+  it("on stopping, keeps the entries as this device's own; on removing the device followed, drops the ones only it gave", () => {
+    const database = open_database();
+    follow_device(database, "desk");
+    receive_followed_list(database, "desk", list_of(["phone", "standard"]), "");
+    unfollow_device(database, "desk");
+    expect(summary(database)).toEqual([["desk", "full_access", ""], ["phone", "standard", ""]]);
+    expect(read_published(database)[0]?.follows).toEqual([]);
+
+    follow_device(database, "desk");
+    follow_device(database, "nas");
+    receive_followed_list(database, "desk", list_of(["phone", "standard"], ["tablet", "view_only"]), "");
+    receive_followed_list(database, "nas", list_of(["phone", "standard"]), "");
+    forget_holder(database, "desk");
+    expect(followed_devices(database)).toEqual(["nas"]);
+    expect(summary(database)).toEqual([["nas", "full_access", ""], ["phone", "standard", "nas"]]);
+  });
+
+  it("refuses to follow a device whose list says it follows this one", () => {
+    const database = open_database();
+    database.prepare("INSERT INTO published_permissions (device, holders, follows, updated_at) VALUES (?, ?, ?, ?)").run("desk", "[]", JSON.stringify(["laptop"]), "");
+    expect(() => follow_device(database, "desk")).toThrow("two devices may not follow each other");
+    expect(followed_devices(database)).toEqual([]);
+  });
+
+  it("asks again for the list of a followed device whose published row changed", () => {
+    const database = open_database();
+    follow_device(database, "desk");
+    database.prepare("INSERT INTO published_permissions (device, holders, follows, updated_at) VALUES (?, ?, ?, ?)").run("desk", "[]", "[]", "t1");
+    receive_followed_list(database, "desk", [], "t1");
+    expect(follows_to_refresh(database)).toEqual([]);
+    database.prepare("UPDATE published_permissions SET updated_at = 't2' WHERE device = 'desk'").run();
+    expect(follows_to_refresh(database)).toEqual(["desk"]);
   });
 });

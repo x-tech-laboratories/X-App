@@ -266,6 +266,8 @@ export interface PeerCalls {
   // From a device of a group to one it found outside it: an invitation to ask to link, which grants nothing; the
   // device invited answers by sending an ordinary link request back. Either side ends an invite with `cancelled`.
   invite: { args: { id: string; from: InviteFrom; cancelled?: boolean }; result: { kept: boolean } };
+  // A device's own list and the devices it follows, answered only to a device it lists; followers mirror from this.
+  permission_list: { args: Record<string, never>; result: { holders: unknown[]; follows: string[] } };
 }
 
 // Who sends an invite, and where the device invited reaches it to ask to link.

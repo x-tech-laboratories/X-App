@@ -161,6 +161,16 @@ along, and not following each other are as Syncthing has them.
 - Following is chosen on the follower: on its page, or in its configuration file. It is ended the same way, and that
   is always possible, whatever the followed device says.
 - Whoever holds the followed device holds its followers. Follow a computer that stays at home, not a phone.
+- A follower takes T's list from T itself, over the sealed connection between them (the `permission_list` call),
+  never from T's published row, which any device could write. T answers only a device its list names. The follower
+  asks after each sync with T, and whenever T's published row changes, the row being only a hint to ask; while T
+  cannot be reached, it keeps the last list it got.
+- An entry taken from T names T as the device that set it, and can be changed only on T; the follower's page shows
+  "Set by T". Stopping the follow keeps those entries as the follower's own. Removing or unlisting T itself on the
+  follower ends the follow and removes the entries only T gave.
+- Two devices do not follow each other: a device whose published row says it follows this one cannot be followed.
+- T keeps Full access on the follower while it is followed; it is changed there only by ending the follow.
+- Not yet: T giving one follower entries that differ from its own list.
 
 A typical mesh: the phone, the glasses and the servers follow the laptop. The laptop lists the phone and glasses as
 Standard and the servers as Execute only. A new tablet is linked once, with the laptop, and every follower then allows it
@@ -174,6 +184,7 @@ A removal travels the same way as everything else in a list: to followers, and t
 - A device that follows nobody is changed only at itself, so the removal is made there by hand.
 - No device acts on a removal from a device it does not follow, whatever else it allows that device. Trust is given
   by following and nothing goes around it.
+- A removal from T takes the device off the follower's list. It stays in the follower's sync until removed there.
 
 ## Where each grant is checked
 
