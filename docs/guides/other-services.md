@@ -34,6 +34,10 @@ The page then calls `page().outside_fetch(url, init)` as it would `fetch`; it is
 Each host refuses a URL outside `hosts` (https only; `*.example.net` stands for every subdomain) and sets `headers`
 last, over the page's own, such as an `Origin` the site insists on that a page cannot set.
 
+The server follows a site's redirects itself, up to 20, and refuses one that leads outside `hosts` or to plain http, so
+no redirect takes it into its own network. A site that redirects to another host, such as a CDN, needs that host in
+`hosts` too.
+
 ## Addresses a user gives the server
 
 When a server fetches an address a user or a program typed in, `server/address_guard` keeps it from reaching the

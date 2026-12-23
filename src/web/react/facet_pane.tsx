@@ -46,8 +46,8 @@ interface FacetPaneProps {
   // Shows the failure with Retry in place of the list while there are no values.
   error?: unknown;
   on_retry?: () => void;
-  // Draws only the rows in view, for long lists such as every artist; the row height is in pixels.
-  virtual?: { row_height: number; overscan?: number };
+  // Draws only the rows in view, for long lists such as every artist; the row height is in pixels, measured from a drawn row when not given.
+  virtual?: { row_height?: number; overscan?: number };
   labels?: Partial<FacetPaneLabels>;
 }
 
@@ -91,7 +91,16 @@ export function FacetPane({
 
   // ── Virtual rows ──
 
-  const row_height = virtual?.row_height;
+  // A row's height until a drawn one is measured, then the drawn one's, which the density and font decide.
+  const [measured_height, set_measured_height] = useState(28);
+  const is_virtual = virtual !== undefined;
+  const given_height = virtual?.row_height;
+  const row_height = is_virtual ? given_height ?? measured_height : undefined;
+  useLayoutEffect(() => {
+    if (!is_virtual || given_height !== undefined) return;
+    const height = options.current.values().next().value?.getBoundingClientRect().height ?? 0;
+    if (height > 0 && Math.abs(height - measured_height) > 0.25) set_measured_height(height);
+  }, [is_virtual, given_height, measured_height, values.length]);
   const measure = () => {
     const element = scroller.current;
     if (element) set_view({ top: element.scrollTop, height: element.clientHeight });
@@ -197,7 +206,7 @@ export function FacetPane({
         aria-setsize={row_height === undefined ? undefined : line_count}
         aria-posinset={row_height === undefined ? undefined : index + 1}
         tabIndex={index === tab_stop ? 0 : -1}
-        style={row_height === undefined ? undefined : { height: row_height }}
+        style={given_height === undefined ? undefined : { height: given_height }}
         onClick={(event) => click(index, event)}
         onFocus={() => set_focused(index)}
       >

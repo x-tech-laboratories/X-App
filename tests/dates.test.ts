@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   add_days, add_months, days_between, format_day, format_local, format_month, has_time, is_day, is_month, is_overdue, month_of, months_from, parse_local, relative_day_label,
-  shift_day, shift_month, start_of_day, this_month, today,
+  shift_day, shift_month, start_of_day, this_month, today, week_of, this_week, format_week,
 } from "../src/dates.ts";
 
 // ── Text and dates ───────────────────────────────────────────────────────────
@@ -92,6 +92,17 @@ describe("days and months", () => {
   test("names today and this month on the device's clock", () => {
     expect(today(now)).toBe("2026-01-31");
     expect(this_month(now)).toBe("2026-01");
+  });
+
+  test("starts a week on its Monday and names it by its first and last days", () => {
+    expect(week_of("2026-06-10")).toBe("2026-06-08");
+    expect(week_of("2026-06-08")).toBe("2026-06-08");
+    expect(week_of("2026-06-14")).toBe("2026-06-08");
+    expect(week_of("2026-01-01")).toBe("2025-12-29");
+    expect(this_week(now)).toBe("2026-01-26");
+    expect(format_week("2026-06-08", "en-US")).toMatch(/^Jun 8\s–\s14, 2026$/);
+    expect(format_week("2026-06-29", "en-US")).toMatch(/^Jun 29\s–\sJul 5, 2026$/);
+    expect(format_week("2025-12-29", "en-US")).toMatch(/^Dec 29, 2025\s–\sJan 4, 2026$/);
   });
 
   test("steps days across a month's end", () => {

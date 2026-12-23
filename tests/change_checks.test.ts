@@ -130,6 +130,13 @@ describe("code without its strings", () => {
     expect(code_only("const half = total / 2 / count;")).toBe("const half = total / 2 / count;");
     expect(check_leftovers([changed("src/a.ts", ['[/\\bdebugger\\b/, "stops in the debugger"],', 'const note = "TODO";'])]).outcome).toBe("passed");
   });
+
+  it("blanks a class holding a slash, and reads a line of many [] in linear time", () => {
+    expect(code_only("const ok = /[/]x/.test(path);")).toBe("const ok = /./.test(path);");
+    const started = performance.now();
+    expect(code_only(`x = /${"[]".repeat(40)}`)).toBe(`x = /${"[]".repeat(40)}`);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe("the comments check", () => {
