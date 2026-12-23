@@ -101,10 +101,10 @@ export function GroupSections<Item>({ groups, name_of, level, children }: GroupS
 }
 
 // A part of a form or page folded under a line that opens it, such as "More options": Halon's .form-group.
-export function FormGroup({ summary, open = false, class_name, children }: { summary: ReactNode; open?: boolean; class_name?: string; children: ReactNode }) {
+export function FormGroup({ summary, open = false, class_name, on_toggle, children }: { summary: ReactNode; open?: boolean; class_name?: string; on_toggle?: (open: boolean) => void; children: ReactNode }) {
   const [is_open, set_open] = useState(open);
   return (
-    <details className={class_name ? `form-group ${class_name}` : "form-group"} open={is_open} onToggle={(event) => set_open(event.currentTarget.open)}>
+    <details className={class_name ? `form-group ${class_name}` : "form-group"} open={is_open} onToggle={(event) => (set_open(event.currentTarget.open), on_toggle?.(event.currentTarget.open))}>
       <summary>{summary}</summary>
       {children}
     </details>

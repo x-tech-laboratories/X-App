@@ -899,8 +899,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
     id: string; contact: PeerRecord; once: OneTimeKey; accepted: boolean; stop: AbortController; expires_at: number;
     // What this device gives the device it links with, chosen on accepting.
     template: PermissionTemplate;
-    // The device's name as the page shows it: the member reached, then the member that answered.
-    name: string; state: LinkView["state"]; code: LinkView["code"]; error: string;
+    // The device's name and id as the page shows them: the member reached, then the member that answered.
+    name: string; device: string; state: LinkView["state"]; code: LinkView["code"]; error: string;
   } | null = null;
   const my_answers = new Map<string, { once: OneTimeKey; accepted: boolean; done: boolean; template: PermissionTemplate }>();
 
@@ -998,9 +998,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
     return get_status();
   }
 
-  // Each side sets its own half: the template it gives the other device once both accepted, Portable unless given.
+  // Each side sets its own half: the template it gives the other device once both accepted, Standard unless given.
   function accept_link(id: string, template?: PermissionTemplate): SyncStatus {
-    if (template !== undefined && !is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use trusted, portable, managed or read_only`);
+    if (template !== undefined && !is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use view_only, execute_only, standard or full_access`);
     const given = template ?? default_link_template;
     if (my_request?.id === id) {
       my_request.accepted = true;
@@ -1064,7 +1064,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       commitment: commitment_of(id, identity.public_key, once.public_key),
     };
     await call(contact, "link_request", { entry }, { pairing: true });
-    const current: NonNullable<typeof my_request> = { id, contact, once, accepted: false, template: default_link_template, stop: new AbortController(), expires_at: entry.expires_at, name: contact.name, state: "waiting", code: null, error: "" };
+    const current: NonNullable<typeof my_request> = { id, contact, once, accepted: false, template: default_link_template, stop: new AbortController(), expires_at: entry.expires_at, name: contact.name, device: contact.device, state: "waiting", code: null, error: "" };
     my_request = current;
     board_version += 1;
     void follow_my_request(current, entry);
@@ -1107,6 +1107,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
         current.state = current.accepted ? "accepted" : "comparing";
         current.code = link_code(secret);
         current.name = answer.name;
+        current.device = answer.by;
         options.on_status?.(get_status());
         continue;
       }
@@ -1129,8 +1130,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
   function link_views(): LinkView[] {
     const views: LinkView[] = [];
     if (my_request) {
-      const { id, name, state, code, expires_at, error } = my_request;
-      views.push({ id, role: "new", name, state, code, expires_at: new Date(expires_at).toISOString(), error });
+      const { id, name, device, state, code, expires_at, error } = my_request;
+      views.push({ id, role: "new", name, device, state, code, expires_at: new Date(expires_at).toISOString(), error });
     }
     for (const entry of board_entries()) {
       if (entry.cancelled || entry.new_device.device === me) continue;
@@ -1144,7 +1145,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
         code = secret ? link_code(secret) : null;
       }
       views.push({
-        id: entry.id, role: "linked", name: entry.new_device.name, code,
+        id: entry.id, role: "linked", name: entry.new_device.name, device: entry.new_device.device, code,
         state: !mine ? "waiting" : mine.accepted ? "accepted" : code ? "comparing" : "waiting",
         expires_at: new Date(entry.expires_at).toISOString(), error: "",
       });
@@ -1170,7 +1171,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
   function invite_views(): InviteView[] {
     forget_expired_invites();
     const view = (id: string, role: InviteView["role"], other: PeerRecord, expires_at: number): InviteView =>
-      ({ id, role, name: other.name, ...(other.kind ? { kind: other.kind } : {}), expires_at: new Date(expires_at).toISOString() });
+      ({ id, role, name: other.name, device: other.device, ...(other.kind ? { kind: other.kind } : {}), expires_at: new Date(expires_at).toISOString() });
     return [
       ...[...received_invites.values()].map((each) => view(each.id, "received", each.from, each.expires_at)),
       ...[...sent_invites.values()].map((each) => view(each.id, "sent", each.to, each.expires_at)),

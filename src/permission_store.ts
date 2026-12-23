@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { default_link_template, grant_in_force, is_permission_domain, is_permission_level, template_grants, template_of, type Grant, type HolderKind, type PermissionDomain, type PermissionEntry, type PermissionTemplate } from "./permissions.ts";
+import { default_link_template, grant_in_force, is_permission_domain, is_permission_level, template_grants, template_named, template_of, type Grant, type HolderKind, type PermissionDomain, type PermissionEntry, type PermissionTemplate } from "./permissions.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "./sql.ts";
 import type { SyncedTable } from "./sync_engine.ts";
 
@@ -13,7 +13,7 @@ import type { SyncedTable } from "./sync_engine.ts";
 export const permission_owner = "permissions";
 export const published_permissions_table = "published_permissions";
 
-// The holders and grants never sync; permission_upgrade marks devices linked earlier as still to be made Trusted.
+// The holders and grants never sync; permission_upgrade marks devices linked earlier as still to be given Full access.
 export const permission_migrations: readonly MigrationStep[] = [
   `CREATE TABLE permission_holders (
      holder TEXT PRIMARY KEY,
@@ -40,6 +40,10 @@ export const permission_migrations: readonly MigrationStep[] = [
      adopt_linked INTEGER NOT NULL
    );
    INSERT INTO permission_upgrade (id, adopt_linked) VALUES (1, 1);`,
+  // The templates' ids from 0.224.9 take their new names.
+  `UPDATE permission_holders SET template = CASE template
+     WHEN 'trusted' THEN 'full_access' WHEN 'portable' THEN 'standard' WHEN 'managed' THEN 'execute_only' WHEN 'read_only' THEN 'view_only'
+     ELSE template END`,
 ];
 
 // Only the published row syncs.
@@ -114,7 +118,8 @@ export function read_holders(database: SqlDatabase, at: number = Date.now()): Ho
   const holders = database.prepare("SELECT holder, kind, template FROM permission_holders ORDER BY holder").all() as { holder: string; kind: string; template: string | null }[];
   return holders.map((row) => {
     const grants = list.filter((entry) => entry.holder === row.holder).map(({ holder: _holder, ...grant }) => grant);
-    return { holder: row.holder, kind: row.kind === "token" ? "token" : "device", template: template_of(grants) === row.template ? (row.template as PermissionTemplate) : null, grants };
+    const stored = template_named(row.template);
+    return { holder: row.holder, kind: row.kind === "token" ? "token" : "device", template: stored !== null && template_of(grants) === stored ? stored : null, grants };
   });
 }
 
@@ -130,7 +135,8 @@ export function read_published(database: SqlDatabase): PublishedPermissions[] {
     let holders: HolderPermissions[] = [];
     try {
       const parsed = JSON.parse(row.holders) as unknown;
-      if (Array.isArray(parsed)) holders = parsed as HolderPermissions[];
+      // A device still on 0.224.9 publishes the templates' former ids, read here as their new names.
+      if (Array.isArray(parsed)) holders = (parsed as HolderPermissions[]).map((holder) => (holder && typeof holder === "object" ? { ...holder, template: template_named(holder.template) } : holder));
     } catch {
       holders = [];
     }
@@ -225,14 +231,15 @@ function listed_holders(database: SqlDatabase): Set<string> {
   return new Set((database.prepare("SELECT holder FROM permission_holders").all() as { holder: string }[]).map((row) => row.holder));
 }
 
-// As the sync peer starts: devices linked before lists existed, which could do everything, get Trusted, once.
+// As the sync peer starts: devices linked before lists existed, which could do everything, get Full access, once.
 export function adopt_linked_devices(database: SqlDatabase, devices: readonly string[]): void {
   if (!has_permission_tables(database)) return;
   const pending = database.prepare("SELECT adopt_linked FROM permission_upgrade WHERE id = 1").get() as { adopt_linked: number } | undefined;
-  if (!pending?.adopt_linked) return;
+  // Otherwise the published row is written again only where it differs, such as one published under the former ids.
+  if (!pending?.adopt_linked) return publish_permissions(database);
   in_transaction(database, () => {
     const listed = listed_holders(database);
-    for (const device of devices) if (!listed.has(device)) apply_template(database, device, "trusted", "device");
+    for (const device of devices) if (!listed.has(device)) apply_template(database, device, "full_access", "device");
     database.prepare("UPDATE permission_upgrade SET adopt_linked = 0 WHERE id = 1").run();
     publish_permissions(database);
   });

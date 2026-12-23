@@ -1,7 +1,7 @@
 // What this device allows each of your other devices: the word a device's row shows, and the device's Access dialog,
-// with a choice from Nothing to Trusted or Custom (whose levels per domain and per kept-apart scope open in place), and
-// what the other device allows this one. The words for the choices are kept in one table, access_choices. On screen a
-// grant is never named: a device "may" do things. See docs/permissions.md.
+// with a choice from No access to Full access or Custom (whose levels per domain and per kept-apart scope open in
+// place), and what the other device allows this one. The words for the choices are kept in one table, access_choices.
+// On screen a grant is never named: a device "may" do things. See docs/permissions.md.
 
 import { Fragment, useEffect, useId, useState } from "react";
 import { permission_domains, permission_levels, type DevicePermissions, type PermissionDomain, type PermissionLevel, type PermissionScopes, type PermissionTemplate, type WrittenGrant } from "../../permissions.ts";
@@ -26,16 +26,19 @@ export interface DevicePermissionsOptions {
   scopes: PermissionScopes;
 }
 
-// What a device may do here: Nothing for a device not listed, a template, or Custom for any other set.
-export type AccessChoice = "nothing" | PermissionTemplate | "custom";
+// What a device may do here: no access for a device not listed, a template, or Custom for any other set.
+export type AccessChoice = "no_access" | PermissionTemplate | "custom";
 
 // Every choice with its name and its one sentence, from the least a device may do to the most, Custom last.
+// A choice's sentence is shown whole, not cut at two lines as a row's hint is.
+const whole_sentence = { display: "block" } as const;
+
 export const access_choices: readonly { id: AccessChoice; label: string; sentence: (data_name: string) => string }[] = [
-  { id: "nothing", label: "Nothing", sentence: () => "Allowed nothing until you choose." },
-  { id: "read_only", label: "Read-only", sentence: (data_name) => `May see your ${data_name} and your devices, but change nothing.` },
-  { id: "portable", label: "Portable", sentence: (data_name) => `May change your ${data_name} and ask for everyday actions, but not settings or secrets.` },
-  { id: "managed", label: "Managed", sentence: (data_name) => `May only change its own ${data_name} and use its own secrets, as a server that does work.` },
-  { id: "trusted", label: "Trusted", sentence: () => "May do everything here, including change what your other devices may do." },
+  { id: "no_access", label: "No access", sentence: () => "Gets nothing from this device until you choose." },
+  { id: "view_only", label: "View only", sentence: (data_name) => `Sees your ${data_name} and what was done, and changes nothing.` },
+  { id: "execute_only", label: "Execute only", sentence: () => "Does the work it is asked and keeps its own records; sees nothing else and asks nothing. For a server." },
+  { id: "standard", label: "Standard", sentence: (data_name) => `Changes your ${data_name} and asks for everyday actions; no settings, secrets or sensitive actions. For a phone or anything that can be lost.` },
+  { id: "full_access", label: "Full access", sentence: () => "May do everything here, including changing what your other devices may do." },
   { id: "custom", label: "Custom", sentence: () => "May do what you choose below, part by part." },
 ];
 
@@ -52,7 +55,7 @@ const level_options: [PermissionLevel, string][] = permission_levels.map((level)
 
 // The choice an entry stands for.
 export function choice_of(entry: Pick<DevicePermissions, "template" | "listed"> | undefined): AccessChoice {
-  if (!entry?.listed) return "nothing";
+  if (!entry?.listed) return "no_access";
   return entry.template ?? "custom";
 }
 
@@ -98,18 +101,30 @@ const done_text = "Done";
 const may_do_here = "What it may do on this device";
 const may_do_there = "What this device may do on it";
 
-export interface AccessDialogProps {
+export interface AccessSectionsProps {
   name: string;
   device: string;
   options: DevicePermissionsOptions;
   data_name: string;
   // Told of each change, so the row shows it at once.
   on_change?: (entry: DevicePermissions) => void;
+}
+
+export interface AccessDialogProps extends AccessSectionsProps {
   on_close: () => void;
 }
 
-// One device's access: a choice saved as soon as it is picked, Custom's levels in place, and the other half of the link.
-export function AccessDialog({ name, device, options, data_name, on_change, on_close }: AccessDialogProps) {
+// One device's access in its own dialog, opened from its row.
+export function AccessDialog({ on_close, ...props }: AccessDialogProps) {
+  return (
+    <Dialog title={props.name} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
+      <AccessSections {...props} />
+    </Dialog>
+  );
+}
+
+// One device's access, a choice saved at once with Custom's levels in place; its own dialog and the link dialog show it.
+export function AccessSections({ name, device, options, data_name, on_change }: AccessSectionsProps) {
   const [entry, set_entry] = useState<DevicePermissions | null>(null);
   const [custom_open, set_custom_open] = useState(false);
   const [busy, set_busy] = useState(false);
@@ -135,7 +150,7 @@ export function AccessDialog({ name, device, options, data_name, on_change, on_c
   function pick(id: AccessChoice): void {
     if (id === "custom") return set_custom_open(true);
     set_custom_open(false);
-    void save(() => (id === "nothing" ? options.client.unlist_device(device) : options.client.set_device_template(device, id)));
+    void save(() => (id === "no_access" ? options.client.unlist_device(device) : options.client.set_device_template(device, id)));
   }
 
   function change(domain: PermissionDomain, scope: string | undefined, level: PermissionLevel): void {
@@ -145,7 +160,7 @@ export function AccessDialog({ name, device, options, data_name, on_change, on_c
 
   const picked: AccessChoice = custom_open ? "custom" : choice_of(entry ?? undefined);
   return (
-    <Dialog title={name} on_close={on_close} buttons={<button type="button" className="accent" onClick={on_close}>{done_text}</button>}>
+    <>
       <h3 className="settings-heading">{may_do_here}</h3>
       <div role="radiogroup" aria-label={may_do_here}>
         {access_choices.map((each) => (
@@ -153,7 +168,7 @@ export function AccessDialog({ name, device, options, data_name, on_change, on_c
             <input type="radio" name={group} value={each.id} checked={picked === each.id} disabled={!entry || busy} onChange={() => pick(each.id)} style={{ marginBlockStart: "0.2em" }} />
             <span className="setting-text">
               <span className="setting-label">{each.label}</span>
-              <span className="setting-hint">{each.sentence(data_name)}</span>
+              <span className="setting-hint" style={whole_sentence}>{each.sentence(data_name)}</span>
             </span>
           </label>
         ))}
@@ -176,6 +191,6 @@ export function AccessDialog({ name, device, options, data_name, on_change, on_c
       )}
       <h3 className="settings-heading" style={{ marginBlockStart: "var(--space-5)" }}>{may_do_there}</h3>
       <p className="setting-hint">{entry ? allows_text(entry) : ""}</p>
-    </Dialog>
+    </>
   );
 }

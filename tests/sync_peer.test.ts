@@ -579,10 +579,10 @@ describe("linking a device with matching codes", () => {
     desktop.database.exec("INSERT INTO lists VALUES ('l1', 'From the group')");
 
     await phone.peer.start_linking("https://desktop.lan:3920");
-    expect(phone.peer.get_status().links).toMatchObject([{ role: "new", name: "Desktop", state: "waiting" }]);
+    expect(phone.peer.get_status().links).toMatchObject([{ role: "new", name: "Desktop", device: desktop.peer.device, state: "waiting" }]);
     await settle(laptop);
     const [request] = laptop.peer.get_status().links!;
-    expect(request).toMatchObject({ role: "linked", name: "Phone", state: "waiting", code: null });
+    expect(request).toMatchObject({ role: "linked", name: "Phone", device: phone.peer.device, state: "waiting", code: null });
     expect(desktop.peer.get_status().links).toMatchObject([{ name: "Phone", state: "waiting" }]);
 
     laptop.peer.answer_link(request!.id);
@@ -594,7 +594,7 @@ describe("linking a device with matching codes", () => {
     const on_laptop = laptop.peer.get_status().links![0]!;
     const on_phone = phone.peer.get_status().links![0]!;
     expect(on_phone.code).toEqual(on_laptop.code);
-    expect(on_phone).toMatchObject({ name: "Laptop", state: "comparing" });
+    expect(on_phone).toMatchObject({ name: "Laptop", device: laptop.peer.device, state: "comparing" });
     // The desktop passed the messages on but is not the one comparing, so it shows nothing more.
     expect(desktop.peer.get_status().links).toEqual([]);
 
@@ -786,9 +786,9 @@ describe("inviting a device to link", () => {
     const phone = device(network, "Phone", "https://phone.lan:3920/", { link_poll_ms: 5, device_kind: "phone" });
 
     const sent = await sync_device_methods(desktop.peer).invite_device("https://phone.lan:3920");
-    expect(sent.invites).toMatchObject([{ role: "sent", name: "Phone", kind: "phone" }]);
+    expect(sent.invites).toMatchObject([{ role: "sent", name: "Phone", device: phone.peer.device, kind: "phone" }]);
     const [received] = phone.peer.get_status().invites!;
-    expect(received).toMatchObject({ role: "received", name: "Desktop" });
+    expect(received).toMatchObject({ role: "received", name: "Desktop", device: desktop.peer.device });
     // The invite grants nothing: the phone is in no group, and the desktop's group has not changed.
     expect(phone.peer.get_status().peers).toEqual([]);
     expect(desktop.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Laptop"]);
@@ -958,7 +958,7 @@ describe("what each side of a link allows the other", () => {
     return each;
   }
 
-  it("records the template each side chose on accepting, Portable unless it chose one", async () => {
+  it("records the template each side chose on accepting, Standard unless it chose one", async () => {
     const network = new Network();
     const desktop = keeps_lists(device(network, "Desktop", "https://desktop.lan:3920/"));
     const phone = keeps_lists(device(network, "Phone", null, { link_poll_ms: 5 }));
@@ -968,15 +968,15 @@ describe("what each side of a link allows the other", () => {
     desktop.peer.answer_link(request.id);
     await vi.waitFor(() => expect(phone.peer.get_status().links![0]!.code).not.toBeNull());
     expect(() => phone.peer.accept_link(request.id, "owner" as never)).toThrow("is not a template");
-    phone.peer.accept_link(request.id, "read_only");
+    phone.peer.accept_link(request.id, "view_only");
     desktop.peer.accept_link(request.id);
     await vi.waitFor(() => {
       expect(phone.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Desktop"]);
       expect(desktop.peer.get_status().peers.map((peer) => peer.name)).toEqual(["Phone"]);
     });
 
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("read_only");
-    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("view_only");
+    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("standard");
   });
 
   it("gives a device paired by a code the default on each side, and forgets it once removed here", async () => {
@@ -985,8 +985,8 @@ describe("what each side of a link allows the other", () => {
     const phone = keeps_lists(device(network, "Phone", null));
     await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
 
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
-    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("portable");
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("standard");
+    expect(read_holder(desktop.database, phone.peer.device)?.template).toBe("standard");
 
     phone.peer.remove_device(desktop.peer.device);
     expect(read_holder(phone.database, desktop.peer.device)).toBeNull();
@@ -1007,7 +1007,7 @@ describe("what each side of a link allows the other", () => {
     await phone.peer.sync_now();
 
     expect(phone.peer.get_status().peers.map((peer) => peer.name).sort()).toEqual(["Desktop", "Laptop"]);
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("portable");
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("standard");
     expect(read_holder(phone.database, laptop.peer.device)).toBeNull();
   });
 
@@ -1017,14 +1017,14 @@ describe("what each side of a link allows the other", () => {
     keeps_lists(srv);
     const laptop = keeps_lists(device(network, "Laptop", null));
     await laptop.peer.sign_in_to_server("srv.example", { name: "alice", password: "secret" });
-    expect(read_holder(laptop.database, srv.peer.device)?.template).toBe("portable");
-    expect(read_holder(srv.database, laptop.peer.device)?.template).toBe("portable");
+    expect(read_holder(laptop.database, srv.peer.device)?.template).toBe("standard");
+    expect(read_holder(srv.database, laptop.peer.device)?.template).toBe("standard");
 
     await laptop.peer.sign_out_of_server();
     expect(read_holder(laptop.database, srv.peer.device)).toBeNull();
   });
 
-  it("gives devices linked before lists existed Trusted when it starts", async () => {
+  it("gives devices linked before lists existed Full access when it starts", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop", "https://desktop.lan:3920/");
     const phone = device(network, "Phone", null);
@@ -1034,6 +1034,6 @@ describe("what each side of a link allows the other", () => {
     phone.peer.start();
     phone.peer.stop();
 
-    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("trusted");
+    expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("full_access");
   });
 });

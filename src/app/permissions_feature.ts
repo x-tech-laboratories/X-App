@@ -146,11 +146,11 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
   const device_param = { name: "device", schema: { type: "string", description: "The other device's id, as list_device_permissions gives it." } };
   const api: ApiSpec<PermissionMethods> = {
     list_device_permissions: {
-      description: "Every other device this device knows, with what this device allows it: whether it is listed (one that is not gets nothing), its template (trusted, portable, managed or read_only; null when its grants match none) and each grant, written domain.scope:level such as commands.media:use, with its end time and whether someone at this device must accept first. It also gives what that device allows this one, from the list it published, or null until that list names this device. Grants are this device's own and nothing in sync or elsewhere checks them yet.",
+      description: "Every other device this device knows, with what this device allows it: whether it is listed (one that is not gets nothing), its template (view_only, execute_only, standard or full_access; null when its grants match none) and each grant, written domain.scope:level such as commands.media:use, with its end time and whether someone at this device must accept first. It also gives what that device allows this one, from the list it published, or null until that list names this device. Grants are this device's own and nothing in sync or elsewhere checks them yet.",
       params: [],
     },
     set_device_template: {
-      description: "Gives another device exactly a template's grants on this device, replacing the ones it had: trusted (manage in every domain), portable (use of data and commands, view of the device list), managed (use of its own rows and its own secrets) or read_only (view of data, commands and the device list).",
+      description: "Gives another device exactly a template's grants on this device, replacing the ones it had: view_only (view of data, commands and the device list), execute_only (use of its own rows and its own secrets, as a server that only does work), standard (use of data and commands, view of the device list) or full_access (manage in every domain).",
       params: [device_param, { name: "template", schema: { type: "string", enum: Object.keys(permission_templates) } }],
       destructive: true,
       page_only: true,
