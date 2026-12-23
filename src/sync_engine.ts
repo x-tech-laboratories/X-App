@@ -561,6 +561,13 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return allowed;
   }
 
+  // Whether the peer may be sent one row by table and key, as a change to it would be; an unknown table is ordinary Data.
+  function may_send_row(database: SqlDatabase, table_name: string, key: string, may: MaySee): boolean {
+    const table = tables_by_name.get(table_name);
+    if (!table) return may("data", undefined);
+    return may_send(database, table, key, read_row(database, table, key), may, new Map());
+  }
+
   // The cells of the rows the peer may be sent, each whole so a row new to its view arrives complete; a hidden row sends nothing.
   function visible_cells(database: SqlDatabase, cells: CellRow[], may: MaySee): CellRow[] {
     const memo = new Map<string, boolean>();
@@ -925,6 +932,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     answer_cursor,
     cursor_is_current,
     catch_up_scope_moves,
+    may_send_row,
     read_refusals,
     install,
     drop_triggers,

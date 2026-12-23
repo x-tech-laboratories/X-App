@@ -6,6 +6,7 @@
 import type { AddedPlugin } from "../plugin_install.ts";
 import { read_setting } from "../settings.ts";
 import type { SqlDatabase } from "../sql.ts";
+import type { FileReference } from "../sync_files.ts";
 import type { HostTable } from "./define.ts";
 
 // ── Table ────────────────────────────────────────────────────────────────────
@@ -37,10 +38,10 @@ export const plugin_installs_table: HostTable<PluginInstallMethods> = {
   },
 };
 
-// The synced files the added plugins' zips are kept in, so sync carries them.
-export function added_plugin_files(database: SqlDatabase): string[] {
+// The synced files the added plugins' zips are kept in, so sync carries them to peers allowed the settings row naming them.
+export function added_plugin_files(database: SqlDatabase): FileReference[] {
   const added = read_setting(database, added_plugins_key);
   if (typeof added !== "object" || added === null) return [];
-  return Object.values(added as Record<string, Partial<AddedPlugin>>).flatMap((plugin) => (typeof plugin?.file === "string" ? [plugin.file] : []));
+  return Object.values(added as Record<string, Partial<AddedPlugin>>).flatMap((plugin) => (typeof plugin?.file === "string" ? [{ name: plugin.file, table: "settings", key: added_plugins_key }] : []));
 }
 

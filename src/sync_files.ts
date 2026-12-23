@@ -34,10 +34,17 @@ export async function put_file(store: SyncFileStore, bytes: Uint8Array): Promise
 
 // ── Sync ─────────────────────────────────────────────────────────────────────
 
+// A file and a row that refers to it, by the synced table and the row's key, so the file goes where the row may go.
+export interface FileReference {
+  name: string;
+  table: string;
+  key: string;
+}
+
 export interface SyncFilesOptions<Database> {
   store: SyncFileStore;
-  // Every file name the rows hold, such as each cover's column; empty names are skipped.
-  referenced: (database: Database) => string[];
+  // Each file the rows hold, empty names skipped: a plain name is ordinary Data, a reference goes where its row may.
+  referenced: (database: Database) => (string | FileReference)[];
 }
 
 // What a device sends to learn which of its files the server lacks.

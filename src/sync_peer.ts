@@ -9,7 +9,7 @@
 
 import type { SqlDatabase } from "./sql.ts";
 import type { ApplyCheck, MaySee, SyncEngine } from "./sync_engine.ts";
-import { hash_bytes, is_file_name, type SyncFilesOptions } from "./sync_files.ts";
+import { hash_bytes, is_file_name, type FileReference, type SyncFilesOptions } from "./sync_files.ts";
 import {
   is_change_list,
   peer_device_header,
@@ -599,6 +599,36 @@ export function create_sync_peer(options: SyncPeerOptions) {
     };
   }
 
+  // ── What files a peer may have ───────────────────────────────────────────
+
+  // Whether the peer is sent only some files: it is, unless it may see everything.
+  function files_filtered(device: string): boolean {
+    return sending_filter(device) !== null;
+  }
+
+  // The files the peer may have: each a row referring to it may be sent, a plain name as ordinary Data; all for Full access.
+  function files_for(device: string): Set<string> {
+    const files = options.files;
+    if (!files) return new Set();
+    const opened = database();
+    const references: (string | FileReference)[] = files.referenced(opened);
+    const may = sending_filter(device);
+    const names = new Set<string>();
+    for (const reference of references) {
+      const name = typeof reference === "string" ? reference : reference?.name;
+      if (!is_file_name(name) || names.has(name)) continue;
+      if (!may || (typeof reference === "string" ? may("data", undefined) : engine.may_send_row(opened, String(reference.table), String(reference.key), may))) names.add(name);
+    }
+    return names;
+  }
+
+  // Whether this device takes files from the peer: one with Data at Use in the ordinary part, so no other fills its disk.
+  function takes_files_from(device: string): boolean {
+    const opened = database();
+    if (!has_permission_tables(opened)) return true;
+    return check_permission(read_permission_list(opened), { holder: device, domain: "data", level: "use", at: Date.now() }, engine.permission_scopes ?? base_permission_scopes) === "allowed";
+  }
+
   // One exchange with the device at a time; a call made while one runs waits for it.
   function sync_with(device: string): Promise<void> {
     const peer = find_peer(device);
@@ -640,7 +670,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const files = options.files;
     if (!files) return false;
     const settled = link_of(peer.device).settled_files;
-    const names = [...new Set(files.referenced(database()))].filter((name) => is_file_name(name) && !settled.has(name));
+    const names = [...files_for(peer.device)].filter((name) => !settled.has(name));
     if (names.length === 0) return false;
 
     const here: string[] = [];
@@ -657,6 +687,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     }
 
     let arrived = false;
+    if (!takes_files_from(peer.device)) return arrived;
     await each_few(absent, async (name) => {
       const { result, bytes } = await call(peer, "file_get", { name }, { timeout_ms: file_timeout_ms });
       if (!result.found || (await hash_bytes(bytes)) !== name) return;
@@ -1397,17 +1428,22 @@ export function create_sync_peer(options: SyncPeerOptions) {
       }
     },
 
-    files_missing: async (args: PeerCalls["files_missing"]["args"]) => {
+    // Answers only about the files the caller may have, and asks for none from a device that may not fill this one.
+    files_missing: async (args: PeerCalls["files_missing"]["args"], from) => {
       const store = options.files?.store;
       if (!store || !Array.isArray(args.names) || !args.names.every(is_file_name)) throw new CallRefused("send the names of files as sha256 hex");
       const missing: string[] = [];
-      for (const name of args.names) if (!(await store.has(name))) missing.push(name);
+      if (!takes_files_from(from.device)) return { result: { missing } };
+      const allowed = files_filtered(from.device) ? files_for(from.device) : null;
+      for (const name of args.names) if ((!allowed || allowed.has(name)) && !(await store.has(name))) missing.push(name);
       return { result: { missing } };
     },
 
-    file_get: async (args: PeerCalls["file_get"]["args"]) => {
+    // A file the caller may not have is answered as one this device does not hold.
+    file_get: async (args: PeerCalls["file_get"]["args"], from) => {
       const store = options.files?.store;
       if (!store || !is_file_name(args.name)) throw new CallRefused("a file's name is the sha256 of its bytes");
+      if (files_filtered(from.device) && !files_for(from.device).has(args.name)) return { result: { found: false } };
       const bytes = await store.read(args.name);
       return bytes ? { result: { found: true }, bytes } : { result: { found: false } };
     },
@@ -1487,9 +1523,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
       return { result: { holders: read_holders(opened), follows: followed_devices(opened) } };
     },
 
-    file_put: async (args: PeerCalls["file_put"]["args"], _from, bytes) => {
+    file_put: async (args: PeerCalls["file_put"]["args"], from, bytes) => {
       const store = options.files?.store;
       if (!store || !is_file_name(args.name)) throw new CallRefused("a file's name is the sha256 of its bytes");
+      if (!takes_files_from(from.device)) throw new CallRefused("this device takes no files from that one");
       if ((await hash_bytes(bytes)) !== args.name) throw new CallRefused("the bytes do not match the name");
       if (!(await store.has(args.name))) await store.write(args.name, bytes);
       return { result: { kept: true } };
