@@ -171,6 +171,10 @@ export interface DevicePermissions {
   grants: WrittenGrant[];
   // From that device's published list; null until its list names this device.
   allows_this_device: { template: PermissionTemplate | null; grants: WrittenGrant[] } | null;
+  // Whether this device follows it, taking its list from it.
+  followed: boolean;
+  // The followed devices this entry was taken from, by id; empty for an entry made here.
+  set_by: string[];
 }
 
 // ── The check ────────────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@
 
 import type { ApiSpec } from "../api_spec.ts";
 import { parse_duration } from "../durations.ts";
-import { forget_holder, has_permission_tables, permission_migrations, permission_owner, permission_tables, read_holders, read_published, remove_holder_grant, set_holder_grant, set_holder_template, this_device, type HolderPermissions } from "../permission_store.ts";
+import { follow_device, followed_devices, forget_holder, has_permission_tables, permission_migrations, permission_owner, permission_tables, read_holders, read_published, remove_holder_grant, set_holder_grant, set_holder_template, this_device, unfollow_device, type HolderPermissions } from "../permission_store.ts";
 import { base_permission_scopes, format_grant, is_permission_domain, is_permission_template, is_scope_id, parse_grant, permission_domains, permission_templates, read_grant, template_of, type Grant, type PermissionDomain, type PermissionScope, type PermissionScopes, type DevicePermissions, type PermissionTemplate } from "../permissions.ts";
 import type { SqlDatabase } from "../sql.ts";
 import type { Feature, StoreMethod } from "./define.ts";
@@ -46,6 +46,8 @@ export interface PermissionMethods {
   set_device_grant: (database: SqlDatabase, device: string, grant: string, until?: string, confirm?: boolean) => DevicePermissions;
   remove_device_grant: (database: SqlDatabase, device: string, grant: string) => DevicePermissions;
   unlist_device: (database: SqlDatabase, device: string) => DevicePermissions;
+  follow_device: (database: SqlDatabase, device: string) => DevicePermissions;
+  unfollow_device: (database: SqlDatabase, device: string) => DevicePermissions;
 }
 
 // The devices sync knows of, the ones the list names, and the ones that published a list, this device left out.
@@ -78,8 +80,15 @@ function allowed_by(database: SqlDatabase, device: string): DevicePermissions["a
   return { template: template_of(grants), grants: written(grants) };
 }
 
-function device_permissions(database: SqlDatabase, device: string, holder: HolderPermissions | undefined): DevicePermissions {
-  return { device, listed: holder !== undefined, template: holder?.template ?? null, grants: written(holder?.grants ?? []), allows_this_device: allowed_by(database, device) };
+function device_permissions(database: SqlDatabase, device: string, holder: HolderPermissions | undefined, followed: readonly string[]): DevicePermissions {
+  return { device, listed: holder !== undefined, template: holder?.template ?? null, grants: written(holder?.grants ?? []), allows_this_device: allowed_by(database, device), followed: followed.includes(device), set_by: holder?.set_by ?? [] };
+}
+
+// An entry taken from a followed device changes only there, or here once this device stops following it.
+function checked_own(database: SqlDatabase, device: string): string {
+  const set_by = read_holders(database).find((holder) => holder.holder === device)?.set_by ?? [];
+  if (set_by.length > 0) throw new Error(`What ${device} may do here is set by the device this one follows (${set_by.join(", ")}); change it there, or stop following that device to change it here.`);
+  return device;
 }
 
 // A device other than this one, named by its id.
@@ -98,23 +107,24 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
   }
 
   function one(database: SqlDatabase, device: string): DevicePermissions {
-    return device_permissions(database, device, read_holders(database).find((holder) => holder.holder === device));
+    return device_permissions(database, device, read_holders(database).find((holder) => holder.holder === device), followed_devices(database));
   }
 
   const methods: PermissionMethods = {
     list_device_permissions: (database) => {
       if (!has_permission_tables(database)) return [];
       const holders = read_holders(database);
-      return known_devices(database, holders).map((device) => device_permissions(database, device, holders.find((holder) => holder.holder === device)));
+      const followed = followed_devices(database);
+      return known_devices(database, holders).map((device) => device_permissions(database, device, holders.find((holder) => holder.holder === device), followed));
     },
     set_device_template: (database, device, template) => {
-      const id = checked_device(database, device);
+      const id = checked_own(database, checked_device(database, device));
       if (!is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use ${Object.keys(permission_templates).join(", ")}.`);
       set_holder_template(database, id, template);
       return one(database, id);
     },
     set_device_grant: (database, device, grant, until, confirm) => {
-      const id = checked_device(database, device);
+      const id = checked_own(database, checked_device(database, device));
       const read = read_grant(String(grant));
       checked_scope(read.domain, read.scope);
       let end: string | undefined;
@@ -128,7 +138,7 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       return one(database, id);
     },
     remove_device_grant: (database, device, grant) => {
-      const id = checked_device(database, device);
+      const id = checked_own(database, checked_device(database, device));
       const text = String(grant).trim();
       // The level is not needed to name a grant, so "commands.media" and "commands.media:use" both name it.
       const read = parse_grant(text.includes(":") ? text : `${text}:none`);
@@ -137,8 +147,18 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       return one(database, id);
     },
     unlist_device: (database, device) => {
-      const id = checked_device(database, device);
+      const id = checked_own(database, checked_device(database, device));
       forget_holder(database, id);
+      return one(database, id);
+    },
+    follow_device: (database, device) => {
+      const id = checked_device(database, device);
+      follow_device(database, id);
+      return one(database, id);
+    },
+    unfollow_device: (database, device) => {
+      const id = checked_device(database, device);
+      unfollow_device(database, id);
       return one(database, id);
     },
   };
@@ -172,9 +192,20 @@ export function permissions_feature(scopes: PermissionScopes): Feature {
       page_only: true,
     },
     unlist_device: {
-      description: "Takes another device off this device's list with every grant it had, so it is allowed nothing here until it is given a template or a grant again.",
+      description: "Takes another device off this device's list with every grant it had, so it is allowed nothing here until it is given a template or a grant again. A device this one follows is then no longer followed.",
       params: [device_param],
       destructive: true,
+      page_only: true,
+    },
+    follow_device: {
+      description: "Follows another device: it gets full_access here, and this device's list is kept the same as that device's own, which it asks that device for over sync. Each device that device lists gets here what it gives there, and an entry it changes or removes changes or goes here too; entries taken from it can be changed only there. Refused for a device that follows this one.",
+      params: [device_param],
+      destructive: true,
+      page_only: true,
+    },
+    unfollow_device: {
+      description: "Stops following another device. The entries taken from it stay as they are, now this device's own.",
+      params: [device_param],
       page_only: true,
     },
   };

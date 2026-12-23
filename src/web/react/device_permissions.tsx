@@ -1,12 +1,13 @@
 // What this device allows each of your other devices: the word a device's row shows, and the device's Access dialog,
 // with a choice from No access to Full access or Custom (whose levels per domain and per kept-apart scope open in
 // place), and what the other device allows this one. The words for the choices are kept in one table, access_choices.
-// On screen a grant is never named: a device "may" do things. See docs/permissions.md.
+// On screen a grant is never named: a device "may" do things. The dialog also follows a device, and an entry taken from
+// a followed device shows who set it, its choices fixed here. See docs/permissions.md.
 
 import { Fragment, useEffect, useId, useState } from "react";
 import { permission_domains, permission_levels, type DevicePermissions, type PermissionDomain, type PermissionLevel, type PermissionScopes, type PermissionTemplate, type WrittenGrant } from "../../permissions.ts";
 import { describe_call_error } from "../errors.ts";
-import { Select } from "./controls.tsx";
+import { Select, Switch } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { SettingRow } from "./layout.tsx";
 import { toast } from "./toasts.tsx";
@@ -18,6 +19,8 @@ export interface DevicePermissionsClient {
   set_device_grant: (device: string, grant: string) => Promise<DevicePermissions>;
   remove_device_grant: (device: string, grant: string) => Promise<DevicePermissions>;
   unlist_device: (device: string) => Promise<DevicePermissions>;
+  follow_device: (device: string) => Promise<DevicePermissions>;
+  unfollow_device: (device: string) => Promise<DevicePermissions>;
 }
 
 // The calls and the app's scopes, which Custom lists under their domains.
@@ -100,6 +103,18 @@ export function scopes_shown(scopes: PermissionScopes, grants: readonly WrittenG
 const done_text = "Done";
 const may_do_here = "What it may do on this device";
 const may_do_there = "What this device may do on it";
+const follow_text = { label: "Follow this device", sentence: "Take the list of devices and what each may do from it. It gets Full access here." };
+
+// Who set an entry taken from followed devices, and how to change it here, by their names.
+export function set_by_text(names: readonly string[]): { set_by: string; change: string } {
+  const named = names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
+  return { set_by: `Set by ${named}`, change: `Stop following ${named} to change it here.` };
+}
+
+// An entry for a device this device does not list.
+function unlisted(device: string): DevicePermissions {
+  return { device, listed: false, template: null, grants: [], allows_this_device: null, followed: false, set_by: [] };
+}
 
 export interface AccessSectionsProps {
   name: string;
@@ -108,6 +123,8 @@ export interface AccessSectionsProps {
   data_name: string;
   // Told of each change, so the row shows it at once.
   on_change?: (entry: DevicePermissions) => void;
+  // A device's name by its id, for the followed devices that set an entry; the id is shown without it.
+  name_of?: (device: string) => string | undefined;
 }
 
 export interface AccessDialogProps extends AccessSectionsProps {
@@ -124,14 +141,14 @@ export function AccessDialog({ on_close, ...props }: AccessDialogProps) {
 }
 
 // One device's access, a choice saved at once with Custom's levels in place; its own dialog and the link dialog show it.
-export function AccessSections({ name, device, options, data_name, on_change }: AccessSectionsProps) {
+export function AccessSections({ name, device, options, data_name, on_change, name_of }: AccessSectionsProps) {
   const [entry, set_entry] = useState<DevicePermissions | null>(null);
   const [custom_open, set_custom_open] = useState(false);
   const [busy, set_busy] = useState(false);
   const group = useId();
 
   useEffect(() => {
-    void options.client.list_device_permissions().then((entries) => set_entry(entries.find((each) => each.device === device) ?? { device, listed: false, template: null, grants: [], allows_this_device: null }), error_toast);
+    void options.client.list_device_permissions().then((entries) => set_entry(entries.find((each) => each.device === device) ?? unlisted(device)), error_toast);
   }, [options, device]);
 
   async function save(work: () => Promise<DevicePermissions>): Promise<void> {
@@ -159,13 +176,17 @@ export function AccessSections({ name, device, options, data_name, on_change }: 
   }
 
   const picked: AccessChoice = custom_open ? "custom" : choice_of(entry ?? undefined);
+  // An entry a followed device set is shown, not changed, here.
+  const set_by = entry && entry.set_by.length > 0 ? set_by_text(entry.set_by.map((id) => name_of?.(id) ?? id)) : null;
+  const fixed = !entry || busy || set_by !== null;
   return (
     <>
       <h3 className="settings-heading">{may_do_here}</h3>
+      {set_by && <p className="setting-hint" role="note"><strong>{set_by.set_by}</strong>. {set_by.change}</p>}
       <div role="radiogroup" aria-label={may_do_here}>
         {access_choices.map((each) => (
-          <label key={each.id} className="setting-row" style={{ gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", cursor: "pointer" }}>
-            <input type="radio" name={group} value={each.id} checked={picked === each.id} disabled={!entry || busy} onChange={() => pick(each.id)} style={{ marginBlockStart: "0.2em" }} />
+          <label key={each.id} className="setting-row" style={{ gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", cursor: set_by ? "default" : "pointer" }}>
+            <input type="radio" name={group} value={each.id} checked={picked === each.id} disabled={fixed} onChange={() => pick(each.id)} style={{ marginBlockStart: "0.2em" }} />
             <span className="setting-text">
               <span className="setting-label">{each.label}</span>
               <span className="setting-hint" style={whole_sentence}>{each.sentence(data_name)}</span>
@@ -178,16 +199,21 @@ export function AccessSections({ name, device, options, data_name, on_change }: 
           {permission_domains.map((domain) => (
             <Fragment key={domain}>
               <SettingRow label={domain_text[domain].label} hint={domain_text[domain].hint(data_name)}>
-                <Select bare label={`${domain_text[domain].label} for ${name}`} options={level_options} value={level_in(entry.grants, domain)} disabled={busy} on_change={(level) => change(domain, undefined, level)} />
+                <Select bare label={`${domain_text[domain].label} for ${name}`} options={level_options} value={level_in(entry.grants, domain)} disabled={fixed} on_change={(level) => change(domain, undefined, level)} />
               </SettingRow>
               {scopes_shown(options.scopes, entry.grants, domain).map((scope) => (
                 <SettingRow key={scope.id} label={`${domain_text[domain].label}: ${scope.label}`} hint={`Kept apart from the rest of ${domain_text[domain].label}: allowed only here, or by Manage on it.`}>
-                  <Select bare label={`${scope.label} for ${name}`} options={level_options} value={level_in(entry.grants, domain, scope.id)} disabled={busy} on_change={(level) => change(domain, scope.id, level)} />
+                  <Select bare label={`${scope.label} for ${name}`} options={level_options} value={level_in(entry.grants, domain, scope.id)} disabled={fixed} on_change={(level) => change(domain, scope.id, level)} />
                 </SettingRow>
               ))}
             </Fragment>
           ))}
         </div>
+      )}
+      {entry && (
+        <SettingRow label={follow_text.label} hint={follow_text.sentence}>
+          <Switch label={follow_text.label} checked={entry.followed} disabled={busy} on_change={(on) => save(() => (on ? options.client.follow_device(device) : options.client.unfollow_device(device)))} />
+        </SettingRow>
       )}
       <h3 className="settings-heading" style={{ marginBlockStart: "var(--space-5)" }}>{may_do_there}</h3>
       <p className="setting-hint">{entry ? allows_text(entry) : ""}</p>

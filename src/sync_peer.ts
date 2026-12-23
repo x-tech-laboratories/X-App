@@ -59,7 +59,7 @@ import {
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
-import { adopt_linked_devices, forget_holder, list_unlisted_devices, record_linked_device } from "./permission_store.ts";
+import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, published_at, read_holder, read_holders, receive_followed_list, record_linked_device } from "./permission_store.ts";
 import { default_link_template, is_permission_template, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
@@ -534,7 +534,38 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (applied > 0) options.on_remote_change?.();
     if (await move_files(peer)) options.on_remote_change?.();
     set_link(peer.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
+    await refresh_follows(peer.device);
     if (restarted) sync_soon(peer.device);
+  }
+
+  // ── Following ────────────────────────────────────────────────────────────
+
+  // Lists being asked for now, by the followed device's id, so one is asked for once at a time.
+  const refreshing = new Set<string>();
+
+  // Asks each followed device for its list, from the device itself over the sealed connection: the one just synced
+  // with always, and any other whose published row changed, the row being only a hint. A list that cannot be had
+  // leaves the last one in place.
+  async function refresh_follows(synced?: string): Promise<void> {
+    const opened = database();
+    if (!has_permission_tables(opened)) return;
+    const followed = followed_devices(opened);
+    const due = new Set(follows_to_refresh(opened));
+    if (synced !== undefined && followed.includes(synced)) due.add(synced);
+    await Promise.all([...due].map(async (device) => {
+      const peer = find_peer(device);
+      if (!peer || refreshing.has(device) || addresses_of(peer).length === 0) return;
+      refreshing.add(device);
+      try {
+        const seen = published_at(database(), device);
+        const { result } = await call(peer, "permission_list", {});
+        if (receive_followed_list(database(), device, result?.holders, seen)) options.on_remote_change?.();
+      } catch {
+        // Kept as it was until the device answers.
+      } finally {
+        refreshing.delete(device);
+      }
+    }));
   }
 
   // One exchange with the device at a time; a call made while one runs waits for it.
@@ -1311,6 +1342,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       merge_links(args.links);
       if (applied > 0) options.on_remote_change?.();
       set_link(from.device, { state: "idle", last_synced_at: new Date().toISOString(), error: "" });
+      void refresh_follows();
       return { result: { site: state.site, generation: state.generation, changes: outgoing.changes, up_to_seq: outgoing.up_to_seq, more: outgoing.more, peers: group(), schema: mine, links: board_entries() } };
     },
 
@@ -1415,6 +1447,12 @@ export function create_sync_peer(options: SyncPeerOptions) {
       received_invites.set(args.id, { id: args.id, from: record, expires_at: now + link_ms });
       options.on_status?.(get_status());
       return { result: { kept: true } };
+    },
+
+    permission_list: async (_args: PeerCalls["permission_list"]["args"], from) => {
+      const opened = database();
+      if (!has_permission_tables(opened) || !read_holder(opened, from.device)) throw new CallRefused("this device does not list that one, so it does not show it its list");
+      return { result: { holders: read_holders(opened), follows: followed_devices(opened) } };
     },
 
     file_put: async (args: PeerCalls["file_put"]["args"], _from, bytes) => {
