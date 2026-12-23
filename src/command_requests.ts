@@ -185,7 +185,7 @@ export function read_request(database: SqlDatabase, keys: CommandKeys, id: strin
   const result = result_row(database, id);
   const is_party = request.from_device === keys.me || request.to_device === keys.me;
   const sealed = result && is_party ? opened_result(result, request, keys) : null;
-  if (result && result_states.includes(result.state) && (sealed || !is_party)) return { ...view, state: result.state as ResultState, answered_at: result.at, ...(sealed ?? {}) };
+  if (result && result_states.includes(result.state) && (sealed || !is_party)) return { ...view, state: result.state as ResultState, answered_at: result.at, ...sealed };
   return now > request.expires_at ? { ...view, state: "ran_out" } : view;
 }
 
@@ -196,8 +196,7 @@ export function read_command_runs(database: SqlDatabase, limit = 20): CommandRun
 
 // ── Checks on arrival ────────────────────────────────────────────────────────
 
-// Rows this device is party to are taken only when their seal opens as the other device's; a result for a request to
-// this device never comes from elsewhere. A device passing rows on cannot open them and takes them as they come.
+// A row this device is party to is taken only when its seal opens as the other device's, a result for a request to it never; a relay takes rows as they come.
 export function command_vet(database: () => SqlDatabase, keys: CommandKeys): RowVet {
   return {
     tables: command_table_names,

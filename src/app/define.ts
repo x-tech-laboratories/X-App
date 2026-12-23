@@ -54,8 +54,7 @@ export interface AppCommandContext extends CommandContext {
   services: () => HostServices;
 }
 
-// A command other devices may ask of this one, in a Commands scope the app declared (the ordinary part unless named); its
-// handler runs on a daemon or server, never in a page.
+// A command other devices may ask of this one, in a declared Commands scope or the ordinary part; it runs on a daemon or server, never in a page.
 export type AppCommand = CommandSpec<AppCommandContext>;
 
 export interface Feature<Methods extends Record<string, StoreMethod> = Record<string, StoreMethod>> {

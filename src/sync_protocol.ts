@@ -562,8 +562,7 @@ export interface SyncDeviceMethods {
   set_device_addresses: (device: string, addresses: string[], find_automatically: boolean) => SyncStatus;
   // Gives this device the name the others list it by; kept on this device and passed on to the group.
   rename_device: (name: string) => SyncStatus;
-  // Asks another device to run one of the app's commands, sending it at once; it waits as long as its scope says, or
-  // the shorter wait given, such as "10s". Page only.
+  // Asks another device to run one of the app's commands, sent at once, waiting as long as its scope says or the shorter wait given, such as "10s".
   ask_device: (device: string, command: string, args?: unknown, wait?: string) => RequestView;
   // A request's state, with the opened result or reason on the device that asked; null for one not kept here.
   get_request: (id: string) => RequestView | null;
