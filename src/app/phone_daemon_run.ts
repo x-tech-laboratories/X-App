@@ -11,17 +11,14 @@ import { createServer, request, type IncomingMessage, type Server, type ServerRe
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
-import { has_token, start_options, write_port_file } from "../phone_daemon_entry.ts";
+import { has_token, start_options, write_port_file } from "../phone_daemon_start.ts";
 import type { PhoneDaemonHealth } from "../phone_daemon_protocol.ts";
 import type { App } from "./define.ts";
 import type { AppRoutes, StartServices } from "./services.ts";
 
 // ── Where it runs ────────────────────────────────────────────────────────────
 
-// The X-Tech Node runtime names its build in process.versions.mobile, which no computer's Node has.
-export function is_phone_node(versions: NodeJS.ProcessVersions = process.versions): boolean {
-  return typeof (versions as Record<string, string | undefined>).mobile === "string";
-}
+export { is_phone_node } from "../phone_daemon_start.ts";
 
 // The database and socket in the app's data folder; the socket's path stays well under the 107 bytes a socket may have.
 export function phone_daemon_paths(data_dir: string, app_id: string): { database_path: string; socket_path: string } {

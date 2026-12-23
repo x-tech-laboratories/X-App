@@ -24,13 +24,14 @@ import { noise } from "@libp2p/noise";
 import { ping } from "@libp2p/ping";
 import { tcp } from "@libp2p/tcp";
 import { uPnPNAT } from "@libp2p/upnp-nat";
-import { webRTCDirect, type TransportCertificate } from "@libp2p/webrtc";
+import type { TransportCertificate } from "@libp2p/webrtc";
 import { yamux } from "@libp2p/yamux";
 import { createLibp2p } from "libp2p";
 import { base64url } from "multiformats/bases/base64";
 import { sha256 } from "multiformats/hashes/sha2";
 
 import { make_web_ui_certificate } from "./web_ui_certificate.ts";
+import { is_phone_node } from "./phone_daemon_start.ts";
 
 import { serve_wire, wire_fetch, type WireAnswerer, type WireFetch } from "./peer_wire.ts";
 
@@ -38,6 +39,8 @@ import { serve_wire, wire_fetch, type WireAnswerer, type WireFetch } from "./pee
 
 export interface DaemonNodeOptions {
   app: string;
+  // Whether it dials and listens on WebRTC-Direct too; everywhere but a phone unless set.
+  webrtc_direct?: boolean;
   // Where the node's key is kept, such as "<profile>/sync-peer-key"; made the first time.
   key_file: string;
   // The port other devices connect to, on TCP and UDP alike, or null to only reach out.
@@ -136,11 +139,16 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     if (held_by_this_process(options.port).includes("udp")) throw new Error(`port ${options.port} is still held by this process's earlier sync node, whose WebRTC-Direct socket is only freed when the process ends`);
     await check_port_free(host, options.port);
   }
+  // WebRTC-Direct, through node-datachannel's native addon, everywhere but a phone, whose Node has no build of it yet;
+  // a phone dials and listens on TCP and is reached through a relay.
+  const webrtc_direct = options.webrtc_direct ?? !is_phone_node();
   const listen = options.port === null ? [] : [
     `/ip4/${host}/tcp/${options.port}`,
-    `/ip4/${host}/udp/${options.port}/webrtc-direct`,
-    ...(options.host === undefined ? [`/ip6/::/tcp/${options.port}`, `/ip6/::/udp/${options.port}/webrtc-direct`] : []),
+    ...(webrtc_direct ? [`/ip4/${host}/udp/${options.port}/webrtc-direct`] : []),
+    ...(options.host === undefined ? [`/ip6/::/tcp/${options.port}`, ...(webrtc_direct ? [`/ip6/::/udp/${options.port}/webrtc-direct`] : [])] : []),
   ];
+  // Loaded only when used, so a phone never loads the native addon.
+  const webrtc = webrtc_direct ? [(await import("@libp2p/webrtc")).webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`) })] : [];
   const local_discovery = options.local_discovery !== false;
   // Made stopped and then started, so a listen that fails (a port another program holds) stops whatever the node had
   // opened already, rather than leaving its other sockets bound.
@@ -148,7 +156,7 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     start: false,
     privateKey,
     addresses: { listen },
-    transports: [tcp(), webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`) }), circuitRelayTransport()],
+    transports: [tcp(), ...webrtc, circuitRelayTransport()],
     connectionEncrypters: [noise()],
     streamMuxers: [yamux()],
     peerDiscovery: local_discovery ? [mdns({ serviceTag: `_${options.app}._udp.local` })] : [],
