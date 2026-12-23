@@ -91,6 +91,13 @@ describe("define_entity", () => {
     expect(define_entity({ name: "person", plural: "people", label: "Person", plural_label: "People", table: "people", fields: {}, add_with: [], order: "rowid" }).plural_label).toBe("People");
   });
 
+  it("names the column of the device a record is about for sync, by its field", () => {
+    const device_field = { device: { type: "text", column: "device_id", hint: "The device it is about." } } satisfies Record<string, EntityField>;
+    expect(define_entity({ name: "token", plural: "tokens", label: "Token", table: "tokens", fields: device_field, add_with: ["device"], order: "rowid", device_column: "device" }).synced_table.device_column).toBe("device_id");
+    expect(item.synced_table.device_column).toBeUndefined();
+    expect(() => define_entity({ name: "token", plural: "tokens", label: "Token", table: "tokens", fields: device_field, add_with: [], order: "rowid", device_column: "missing" as "device" })).toThrow("token's device_column missing is not one of its fields.");
+  });
+
   it("describes its calls for programs, aliases included", () => {
     expect(Object.keys(item.api)).toEqual(["list_items", "get_item", "add_item", "update_item", "remove_item", "delete_item"]);
     expect(item.api.add_item!.params.map((param) => param.name)).toEqual(["list_id", "day"]);

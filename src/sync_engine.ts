@@ -28,6 +28,8 @@ export interface SyncedTable {
   access?: { domain?: AccessDomain; scope?: string };
   // A column whose value, as a string, picks the row's scope from the map; any other value leaves the table's own scope.
   row_scope?: { column: string; scopes: Readonly<Record<string, string>> };
+  // The column holding the id of the device a row is about: for that device the row is also in its domain's scope own.
+  device_column?: string;
   // A versions table: each row takes its item's access, read from the snapshot JSON column, else from the item's row.
   access_of_item?: { table: string; item_column: string; snapshot_column: string };
 }
@@ -35,11 +37,11 @@ export interface SyncedTable {
 // The domains a synced row can need View in.
 export type AccessDomain = "data" | "devices";
 
-// Whether the peer being sent to may see rows of a domain and scope (the ordinary part when the scope is undefined).
-export type MaySee = (domain: AccessDomain, scope: string | undefined) => boolean;
+// Whether the peer being sent to may see rows of a domain and scope (the ordinary part when undefined), about the device a row's device column names.
+export type MaySee = (domain: AccessDomain, scope: string | undefined, about?: string) => boolean;
 
-// Whether the peer changes came from may write a row of a table, by its key, domain and scope.
-export type MayWrite = (row: { table: string; key: string; domain: AccessDomain; scope: string | undefined }) => boolean;
+// Whether the peer changes came from may write a row of a table, by its key, domain, scope and the device it is about.
+export type MayWrite = (row: { table: string; key: string; domain: AccessDomain; scope: string | undefined; about?: string }) => boolean;
 
 // Who sent changes and what it may write here; changes to a row it may not write are refused whole and recorded.
 export interface ApplyCheck {
@@ -340,11 +342,19 @@ export function create_sync_engine(options: SyncEngineOptions) {
         BEGIN ${stamp_cell_sql(table, old_key, exists_column)} END`);
     }
 
-    // A row whose scope column changes, here or from elsewhere, counts a move between scopes.
-    for (const table of tables.filter((each) => each.row_scope && column_names(database, each).includes(each.row_scope.column))) {
-      const column = `"${table.row_scope!.column}"`;
-      database.exec(`CREATE TRIGGER sync_${table.name}_scope_move AFTER UPDATE OF ${column} ON "${table.name}"
-        WHEN OLD.${column} IS NOT NEW.${column}
+    // A device column names a column of its table, once the table exists.
+    for (const table of tables) {
+      const names = column_names(database, table);
+      if (table.device_column && names.length > 0 && !names.includes(table.device_column)) throw new Error(`The synced table ${table.name} names the device column ${table.device_column}, which it does not have.`);
+    }
+
+    // A row whose scope or device column changes, here or from elsewhere, counts a move between scopes.
+    for (const table of tables) {
+      const names = column_names(database, table);
+      const moving = [table.row_scope?.column, table.device_column].filter((column): column is string => column !== undefined && names.includes(column)).map((column) => `"${column}"`);
+      if (moving.length === 0) continue;
+      database.exec(`CREATE TRIGGER sync_${table.name}_scope_move AFTER UPDATE OF ${moving.join(", ")} ON "${table.name}"
+        WHEN ${moving.map((column) => `OLD.${column} IS NOT NEW.${column}`).join(" OR ")}
         BEGIN UPDATE sync_state SET scope_moves = scope_moves + 1; END`);
     }
 
@@ -551,11 +561,11 @@ export function create_sync_engine(options: SyncEngineOptions) {
     if (table.access_of_item && item) {
       const item_key = row?.[table.access_of_item.item_column];
       const item_row = item_key === undefined || item_key === null ? undefined : read_row(database, item, String(item_key));
-      const snapshot = snapshot_of(row?.[table.access_of_item.snapshot_column]);
-      const values = snapshot && item.row_scope && Object.hasOwn(snapshot, item.row_scope.column) ? snapshot : item_row;
-      allowed = may(item.access?.domain ?? "data", scope_in(item, values)) && (item_row === undefined || parents_allowed(item, String(item_key)));
+      const { domain, scope, about } = access_in(database, table, row);
+      allowed = may(domain, scope, about) && (item_row === undefined || parents_allowed(item, String(item_key)));
     } else {
-      allowed = may(table.access?.domain ?? "data", scope_in(table, row)) && (row === undefined || parents_allowed(table, key));
+      const { domain, scope, about } = access_in(database, table, row);
+      allowed = may(domain, scope, about) && (row === undefined || parents_allowed(table, key));
     }
     memo.set(id, allowed);
     return allowed;
@@ -814,13 +824,22 @@ export function create_sync_engine(options: SyncEngineOptions) {
   }
 
   // The domain and scope a row's values put it in, a version's by its item.
-  function access_in(database: SqlDatabase, table: Table, values: Record<string, unknown> | undefined): { domain: AccessDomain; scope: string | undefined } {
+  function access_in(database: SqlDatabase, table: Table, values: Record<string, unknown> | undefined): { domain: AccessDomain; scope: string | undefined; about?: string } {
     const item = table.access_of_item ? tables_by_name.get(table.access_of_item.table) : undefined;
-    if (!table.access_of_item || !item) return { domain: table.access?.domain ?? "data", scope: scope_in(table, values) };
+    if (!table.access_of_item || !item) return { domain: table.access?.domain ?? "data", scope: scope_in(table, values), ...about_in(table, values) };
     const snapshot = snapshot_of(values?.[table.access_of_item.snapshot_column]);
     const item_key = values?.[table.access_of_item.item_column];
-    const from = snapshot && item.row_scope && Object.hasOwn(snapshot, item.row_scope.column) ? snapshot : item_key === undefined || item_key === null ? undefined : read_row(database, item, String(item_key));
-    return { domain: item.access?.domain ?? "data", scope: scope_in(item, from) };
+    const item_row = () => (item_key === undefined || item_key === null ? undefined : read_row(database, item, String(item_key)));
+    const has = (column: string | undefined) => snapshot !== undefined && column !== undefined && Object.hasOwn(snapshot, column);
+    const scope_from = has(item.row_scope?.column) ? snapshot : item_row();
+    const about_from = has(item.device_column) ? snapshot : item_row();
+    return { domain: item.access?.domain ?? "data", scope: scope_in(item, scope_from), ...about_in(item, about_from) };
+  }
+
+  // The device a row is about, by its table's device column; none for a table without one.
+  function about_in(table: Table, values: Record<string, unknown> | undefined): { about?: string } {
+    const value = table.device_column && values ? values[table.device_column] : undefined;
+    return value === undefined || value === null ? {} : { about: String(value) };
   }
 
   // The key of the row a foreign key points at, from a row's values; null when it names no synced row's key.

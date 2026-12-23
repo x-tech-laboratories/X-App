@@ -8,7 +8,7 @@ import { define_app, define_feature } from "../src/app/define.ts";
 import { create_history } from "../src/history.ts";
 import { forget_holder, read_published, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
 import type { SqlDatabase } from "../src/sql.ts";
-import type { ApplyCheck, MaySee } from "../src/sync_engine.ts";
+import type { ApplyCheck, MaySee, SyncedTable } from "../src/sync_engine.ts";
 import { put_file, type SyncFileStore } from "../src/sync_files.ts";
 import { create_sync_peer, type SyncPeer } from "../src/sync_peer.ts";
 import { open_sealed, seal } from "../src/sync_seal.ts";
@@ -32,11 +32,11 @@ const list_history = create_history<List>({
   apply: (database, id, list) => void database.prepare("INSERT INTO lists (id, name, kind) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind").run(id, list.name, list.kind),
 });
 
-// Lists whose kind "private" puts them in the sensitive scope messages, and cards that point at their list.
+// Lists whose kind "private" puts them in the sensitive scope messages, cards that point at their list, and tokens each about one device.
 const boards = define_feature({
   id: "boards",
-  migrations: ["CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT ''); CREATE TABLE cards (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, text TEXT NOT NULL); CREATE TABLE pictures (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, file TEXT NOT NULL)"],
-  tables: [{ name: "lists", key_columns: ["id"], row_scope: { column: "kind", scopes: { private: "messages" } } }, { name: "cards", key_columns: ["id"] }, { name: "pictures", key_columns: ["id"] }],
+  migrations: ["CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT ''); CREATE TABLE cards (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, text TEXT NOT NULL); CREATE TABLE pictures (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, file TEXT NOT NULL); CREATE TABLE tokens (id TEXT PRIMARY KEY, device TEXT NOT NULL, note TEXT NOT NULL)"],
+  tables: [{ name: "lists", key_columns: ["id"], row_scope: { column: "kind", scopes: { private: "messages" } } }, { name: "cards", key_columns: ["id"] }, { name: "pictures", key_columns: ["id"] }, { name: "tokens", key_columns: ["id"], device_column: "device" }],
   methods: {},
   api: {},
   histories: [list_history],
@@ -583,5 +583,73 @@ describe("the files a peer is sent and taken from", () => {
 
     for (const name of [ordinary, hidden, plugin]) expect(await phone.files.has(name)).toBe(true);
     expect(await desktop.files.has(from_phone)).toBe(true);
+  });
+});
+
+describe("the rows about a device, in its scope own", () => {
+  const id = (each: Device) => each.peer.get_status().device;
+  const tokens = (each: Device) => rows(each.database, "tokens").map((row) => [row.id, row.device, row.note]);
+
+  // The desktop's tokens about the phone, the laptop and itself, and its ordinary data; the phone is given the template.
+  async function given(template: "execute_only" | "standard" | "full_access") {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    const laptop = device(network, "Laptop");
+    await paired(desktop, phone);
+    await paired(desktop, laptop);
+    fill(desktop);
+    desktop.database.exec(`INSERT INTO tokens VALUES ('t1', '${id(phone)}', 'phone'), ('t2', '${id(laptop)}', 'laptop'), ('t3', '${id(desktop)}', 'desktop')`);
+    set_holder_template(desktop.database, id(phone), template);
+    return { desktop, phone, laptop };
+  }
+
+  it("sends an Execute only peer exactly its own rows of a device table and nothing of an ordinary table", async () => {
+    const { phone } = await given("execute_only");
+    await phone.peer.sync_now();
+    expect(ids(phone.database, "tokens")).toEqual(["t1"]);
+    expect(ids(phone.database, "lists")).toEqual([]);
+    expect(ids(phone.database, "cards")).toEqual([]);
+  });
+
+  it("takes an Execute only peer's writes to its own rows, and refuses its rows about another device and a row retargeted", async () => {
+    const { desktop, phone, laptop } = await given("execute_only");
+    await phone.peer.sync_now();
+    phone.database.exec(`UPDATE tokens SET note = 'renamed' WHERE id = 't1'; INSERT INTO tokens VALUES ('t4', '${id(phone)}', 'new'), ('t5', '${id(laptop)}', 'forged'), ('t2', '${id(phone)}', 'taken')`);
+    await phone.peer.sync_now();
+    expect(tokens(desktop).sort()).toEqual([["t1", id(phone), "renamed"], ["t2", id(laptop), "laptop"], ["t3", id(desktop), "desktop"], ["t4", id(phone), "new"]].sort());
+
+    phone.database.exec(`UPDATE tokens SET device = '${id(laptop)}', note = 'moved' WHERE id = 't1'`);
+    await phone.peer.sync_now();
+    expect(tokens(desktop).find((row) => row[0] === "t1")).toEqual(["t1", id(phone), "renamed"]);
+    const refused = app.sync_engine.read_refusals(desktop.database).latest.map((each) => each.key);
+    expect(refused).toEqual(expect.arrayContaining(["t1", "t2", "t5"]));
+  });
+
+  it("leaves a Standard peer as before: every token and the ordinary rows both ways, a row about another device included", async () => {
+    const { desktop, phone, laptop } = await given("standard");
+    trusts(phone, desktop);
+    await phone.peer.sync_now();
+    expect(ids(phone.database, "tokens")).toEqual(["t1", "t2", "t3"]);
+    expect(ids(phone.database, "lists")).toEqual(["l1"]);
+    phone.database.exec(`UPDATE tokens SET device = '${id(phone)}' WHERE id = 't2'; INSERT INTO tokens VALUES ('t5', '${id(laptop)}', 'for the laptop')`);
+    await phone.peer.sync_now();
+    expect(tokens(desktop).filter((row) => row[0] === "t2" || row[0] === "t5")).toEqual([["t2", id(phone), "laptop"], ["t5", id(laptop), "for the laptop"]]);
+  });
+
+  it("refuses at start a device column whose domain has no scope own, or that its table lacks", () => {
+    const with_table = (table: SyncedTable, sql: string) => () => define_app({ ...sample_app_options, features: [define_feature({ id: "extra", migrations: [sql], tables: [table], methods: {}, api: {} })] }).open_store(new DatabaseSync(":memory:"));
+    expect(with_table({ name: "notes", key_columns: ["id"], access: { domain: "devices" }, device_column: "device" }, "CREATE TABLE notes (id TEXT PRIMARY KEY, device TEXT)")).toThrow("names the devices scope own");
+    expect(with_table({ name: "notes", key_columns: ["id"], device_column: "device" }, "CREATE TABLE notes (id TEXT PRIMARY KEY)")).toThrow("names the device column device, which it does not have");
+  });
+
+  it("sends and takes everything with a Full access peer, unfiltered as on main", async () => {
+    const { desktop, phone } = await given("full_access");
+    trusts(phone, desktop);
+    desktop.filters.length = 0;
+    await phone.peer.sync_now();
+    expect(desktop.filters.every((filter) => filter === null)).toBe(true);
+    expect(ids(phone.database, "tokens")).toEqual(["t1", "t2", "t3"]);
+    expect(ids(phone.database, "lists")).toEqual(["l1", "l2"]);
   });
 });
