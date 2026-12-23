@@ -327,10 +327,7 @@ final class WorkerSockets {
     // TLS
     // ========================================================================
 
-    // Starts TLS on a connected socket with the given certificate and key. The request says how the peer is trusted:
-    // peer_fingerprint, the SHA-256 its leaf certificate must have, checked during the handshake so a different peer
-    // fails it before any byte flows, or any_peer while pairing, the worker then keeping the certificate handed back.
-    // The TCP role and the TLS role need not match.
+    // Starts TLS in either role, the peer held to peer_fingerprint during the handshake, or any_peer while pairing.
     private JSONObject tls_start(JSONObject request) throws Exception {
         int id = request.getInt("socket");
         Entry entry = entry(request);
