@@ -14,26 +14,17 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { timingSafeEqual } from "node:crypto";
 
 import type { PhoneDaemonHealth } from "./phone_daemon_protocol.ts";
+import { has_token, start_options, write_port_file, type PhoneDaemonEntryOptions } from "./phone_daemon_start.ts";
+
+export { has_token, is_phone_node, start_options, write_port_file, type PhoneDaemonEntryOptions } from "./phone_daemon_start.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
-
-export interface PhoneDaemonEntryOptions {
-  token: string;
-  // Where {"port": n} is written once the server listens; nowhere unless set.
-  port_file?: string;
-  data_dir: string;
-  app_id: string;
-  // 0, a port the system picks, unless a test sets one.
-  port?: number;
-}
 
 export interface PhoneDaemonEntry {
   server: Server;
@@ -42,13 +33,6 @@ export interface PhoneDaemonEntry {
 }
 
 // ── Server ───────────────────────────────────────────────────────────────────
-
-// Whether the request carries the token, compared in constant time.
-export function has_token(header: string | undefined, token: string): boolean {
-  const given = Buffer.from(/^Bearer (.+)$/.exec(header ?? "")?.[1] ?? "");
-  const wanted = Buffer.from(token);
-  return given.length === wanted.length && timingSafeEqual(given, wanted);
-}
 
 function sqlite_check(data_dir: string): PhoneDaemonHealth["sqlite"] {
   const file = join(data_dir, "daemon-check.db");
@@ -107,27 +91,13 @@ export async function start_phone_daemon_entry(options: PhoneDaemonEntryOptions)
     server.once("error", reject);
     server.listen(options.port ?? 0, "127.0.0.1", () => {
       const port = (server.address() as AddressInfo).port;
-      if (options.port_file) {
-        writeFileSync(`${options.port_file}.part`, JSON.stringify({ port }));
-        renameSync(`${options.port_file}.part`, options.port_file);
-      }
+      if (options.port_file) write_port_file(options.port_file, port);
       resolve({ server, port, close });
     });
   });
 }
 
 // ── Start ────────────────────────────────────────────────────────────────────
-
-// What the service hands this start: the file named after the entry, then the environment.
-export function start_options(argv: readonly string[], env: NodeJS.ProcessEnv, read: (path: string) => string = (path) => readFileSync(path, "utf8")): PhoneDaemonEntryOptions {
-  const given = { ...env, ...(argv[2] ? (JSON.parse(read(argv[2])) as Record<string, string>) : {}) };
-  return {
-    token: given.X_APP_DAEMON_TOKEN ?? "",
-    ...(given.X_APP_DAEMON_PORT_FILE ? { port_file: given.X_APP_DAEMON_PORT_FILE } : {}),
-    data_dir: given.X_APP_DATA_DIR ?? process.cwd(),
-    app_id: given.X_APP_ID ?? "",
-  };
-}
 
 if (import.meta.main) {
   Promise.resolve()

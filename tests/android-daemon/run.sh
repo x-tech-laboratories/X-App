@@ -4,10 +4,12 @@
 # Usage: tests/android-daemon/run.sh <app.apk> <runtime.apk> <results>
 #
 # 1. Without the X-Tech Node runtime: the page reports not_installed and shows the Install screen.
-# 2. With the released runtime: the page starts the daemon, gets its port and token, reads /health, and a request
-#    without the token is refused; the daemon runs in the :daemon process.
+# 2. With the released runtime: the page starts the test app's own daemon (bundled by x-app-android), gets its port and
+#    token, reads /health, a request without the token is refused, and the page's calls and event stream reach it
+#    through web_api; the daemon runs in the :daemon process.
 # 3. The daemon keeps answering after the app's own process ends.
-# 4. Whether Node can start twice in one process (recorded, never failed).
+# 4. After the daemon is told to stop: Node's start returns, and whether it can start twice in one process (recorded,
+#    never failed).
 set -uo pipefail
 
 APK=$1
@@ -98,8 +100,10 @@ record "runtime state with the released runtime" '"state":"ok"' "${state}" must
 check=$(page_line check 180 || echo "no line")
 record "page reached the daemon's /health" '"answered":true' "${check}" must
 record "health has process.versions.mobile" '"mobile":"' "${check}" must
-record "health opened SQLite in the app's data folder" "/files/x-app-data/daemon-check.db" "${check}" must
+record "health names the app's database in its data folder" "/files/x-app-data/x-app-daemon-test.db" "${check}" must
 record "WebView request without the token" "401" "$(page_line no_token 30 || echo "no line")" must
+record "page's calls through web_api with the token" '"from the page"' "$(page_line calls 60 || echo "no line")" must
+record "another window heard the change on its event stream" '"heard":true' "$(page_line event 60 || echo "no line")" must
 main_pid=$(sh_ pidof "${APP}")
 daemon_pid=$(sh_ pidof "${APP}:daemon")
 record "daemon runs in its own process" "${APP}:daemon" "$( [ -n "${daemon_pid}" ] && [ "${daemon_pid}" != "${main_pid}" ] && echo "${APP}:daemon pid ${daemon_pid}, app pid ${main_pid}" || echo "app pid '${main_pid}', daemon pid '${daemon_pid}'")" must
@@ -127,7 +131,7 @@ save_log 3-app-closed
 adb logcat -c
 first_pid=$(sh_ pidof "${APP}:daemon")
 sh_ run-as "${APP}" touch files/x-app-daemon-run/try_second_start
-curl -s -m 10 -X POST -H "Authorization: Bearer ${token}" http://127.0.0.1:18765/stop > /dev/null
+curl -s -m 10 -X POST -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '[]' http://127.0.0.1:18765/api/daemon/stop_daemon > /dev/null
 sleep 20
 save_log 4-second-start
 second=$(grep -E 'XAppDaemon|Fatal signal|Abort message|F DEBUG' "${RES}/4-second-start.log" | grep -E 'second start|node::Start|Fatal signal|Abort message|Check failed' | head -n 8 | sed 's/^.*\(XAppDaemon\|libc\|DEBUG\)/\1/')

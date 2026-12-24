@@ -32,6 +32,7 @@ import { folder_file_store } from "../node_file_store.ts";
 import { register_synced_files } from "../server/synced_file_route.ts";
 import { notice_event, notice_withdrawn_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
 import { create_remote_access, type RemoteAccess } from "./remote_access.ts";
+import { is_phone_node, run_phone_daemon } from "./phone_daemon_run.ts";
 import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 import { build_server, call_body_limit, data_change_text, open_app_database, register_app_calls, watch_outside_changes } from "./server.ts";
 
@@ -45,6 +46,8 @@ export interface DaemonOptions {
   // How long it waits after its last window closed before it stops, when it is not to keep running in the background.
   unused_exit_ms?: number;
   unused_check_ms?: number;
+  // Set where something else decides when it stops, such as the phone's daemon service: it then never stops for want of windows.
+  keep_running?: boolean;
   // The port other devices reach this computer's sync on once it lets them connect; the app's own unless set.
   default_peer_port?: number;
   // A port the system set, such as a NixOS option through <PREFIX>_PEER_PORT, which wins over one saved in Settings.
@@ -359,7 +362,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // Without "Keep running in the background", the daemon stops a while after its last window has gone.
   let unused_since = Date.now();
   unused_timer = setInterval(() => {
-    if (changes.client_count > 0 || read_desktop().keep_running_in_background) unused_since = Date.now();
+    if (options.keep_running || changes.client_count > 0 || read_desktop().keep_running_in_background) unused_since = Date.now();
     else if (Date.now() - unused_since >= unused_exit_ms) void shut_down();
   }, unused_check_ms);
 
@@ -371,6 +374,8 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
 // Starts the daemon on the database and socket the window names in <PREFIX>_DB and <PREFIX>_SOCKET, and ends the
 // process once it stops.
 export async function run_daemon(app: App, env: NodeJS.ProcessEnv = process.env, extra: { services?: StartServices; routes?: AppRoutes; web_folder?: URL } = {}): Promise<void> {
+  // On a phone, X-App's daemon service started this Node from the X-Tech Node runtime and named its start file.
+  if (is_phone_node()) return run_phone_daemon({ app, argv: process.argv, env, start: start_daemon, ...(extra.services ? { services: extra.services } : {}), ...(extra.routes ? { routes: extra.routes } : {}) });
   const database_path = env[`${app.env_prefix}_DB`];
   if (!database_path) {
     console.error(`${app.id} daemon: ${app.env_prefix}_DB must name the database`);

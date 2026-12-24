@@ -107,6 +107,8 @@ export function apply_link_scheme(app_folder: string): boolean {
 export interface PhoneDaemonConfig {
   enabled?: boolean;
   minRuntimeVersion?: number;
+  // The app's daemon entry, from the app's folder; src/daemon/main.ts unless set.
+  entry?: string;
 }
 
 export function phone_daemon_config(app_folder: string): PhoneDaemonConfig | null {
@@ -179,6 +181,34 @@ export function apply_phone_daemon_gradle(app_folder: string): boolean {
 // The daemon entry X-App ships: the built phone_daemon_entry beside this file.
 export const default_daemon_entry = join(dirname(fileURLToPath(import.meta.url)), "phone_daemon_entry.js");
 
+// The app's own daemon entry, when it has one: what the config names, or src/daemon/main.ts.
+export function app_daemon_entry(app_folder: string, config: PhoneDaemonConfig): string | null {
+  const entry = resolve(app_folder, config.entry ?? join("src", "daemon", "main.ts"));
+  return existsSync(entry) ? entry : null;
+}
+
+// The app's daemon as one ES module with all it imports but Node's own, built with the app's Vite; dynamic imports stay lazy.
+export async function bundle_app_daemon(app_folder: string, entry: string, out_dir = join(app_folder, "node_modules", ".cache", "x-app-daemon")): Promise<string> {
+  const { build } = await import("vite");
+  await build({
+    configFile: false,
+    root: app_folder,
+    logLevel: "warn",
+    ssr: { noExternal: true, target: "node" },
+    build: {
+      ssr: entry,
+      outDir: out_dir,
+      emptyOutDir: true,
+      target: "node24",
+      minify: false,
+      sourcemap: false,
+      copyPublicDir: false,
+      rolldownOptions: { output: { format: "es", entryFileNames: "main.mjs", codeSplitting: false } },
+    },
+  });
+  return join(out_dir, "main.mjs");
+}
+
 // Copies the daemon entry into the app's assets as x-app-daemon/main.mjs, with a version file the service compares to decide when to copy it out again; says whether either changed.
 export function apply_phone_daemon_entry(app_folder: string, entry_file = default_daemon_entry): boolean {
   const folder = join(app_folder, "android", "app", "src", "main", "assets", "x-app-daemon");
@@ -229,9 +259,17 @@ export function prepare_android(app_folder: string, run: RunCapacitor = run_capa
   return done;
 }
 
+// The app's own daemon bundled, for an app that runs its daemon on the phone and has one; X-App's test entry otherwise.
+export async function daemon_entry_of(app_folder: string, bundle = bundle_app_daemon): Promise<string> {
+  const config = existsSync(join(app_folder, "capacitor.config.json")) ? phone_daemon_config(app_folder) : null;
+  const entry = config ? app_daemon_entry(app_folder, config) : null;
+  return entry ? bundle(app_folder, entry) : default_daemon_entry;
+}
+
 if (import.meta.main) {
   try {
-    for (const line of prepare_android(resolve(process.argv[2] ?? "."))) console.info(line);
+    const app_folder = resolve(process.argv[2] ?? ".");
+    for (const line of prepare_android(app_folder, run_capacitor, await daemon_entry_of(app_folder))) console.info(line);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

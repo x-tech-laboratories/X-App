@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
-import { apply_phone_daemon, phone_daemon_permissions, runtime_package } from "../src/app_android.ts";
+import { apply_phone_daemon, daemon_entry_of, default_daemon_entry, phone_daemon_permissions, runtime_package } from "../src/app_android.ts";
 
 const stock_manifest = '<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n    <application\n        android:allowBackup="true">\n        <activity android:name=".MainActivity" />\n    </application>\n\n    <uses-permission android:name="android.permission.INTERNET" />\n</manifest>\n';
 
@@ -86,4 +86,21 @@ test("a receiver and permissions the app already declares, such as for phone_ser
   const manifest = manifest_of(app);
   expect(manifest.split("PhoneServiceBoot")).toHaveLength(2);
   expect(manifest.split("android.permission.WAKE_LOCK")).toHaveLength(2);
+});
+
+test("x-app-android bundles the app's own daemon when it has one, and ships X-App's test entry otherwise", async () => {
+  const bundled: string[] = [];
+  const bundle = async (_folder: string, entry: string): Promise<string> => (bundled.push(entry), "/built/main.mjs");
+  const { app } = android_app({ enabled: true });
+  expect(await daemon_entry_of(app, bundle)).toBe(default_daemon_entry);
+  mkdirSync(join(app, "src", "daemon"), { recursive: true });
+  writeFileSync(join(app, "src", "daemon", "main.ts"), "");
+  expect(await daemon_entry_of(app, bundle)).toBe("/built/main.mjs");
+  expect(bundled).toEqual([join(app, "src", "daemon", "main.ts")]);
+  // An app that does not run its daemon on the phone gets nothing bundled.
+  const { app: other } = android_app();
+  mkdirSync(join(other, "src", "daemon"), { recursive: true });
+  writeFileSync(join(other, "src", "daemon", "main.ts"), "");
+  expect(await daemon_entry_of(other, bundle)).toBe(default_daemon_entry);
+  expect(bundled).toHaveLength(1);
 });

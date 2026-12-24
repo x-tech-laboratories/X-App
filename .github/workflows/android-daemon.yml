@@ -1,8 +1,9 @@
 name: Android daemon
 
-# Builds a small Android app from X-App with the phone daemon turned on (tests/android-daemon), then on an emulator
-# checks the runtime screen without the X-Tech Node runtime, and with its released APK that the daemon starts in its
-# own process and answers the page on 127.0.0.1 with its token (tests/android-daemon/run.sh).
+# Builds a small Android app from X-App with the phone daemon turned on (tests/android-daemon), its own daemon bundled
+# by x-app-android, then on an emulator checks the runtime screen without the X-Tech Node runtime, and with its released
+# APK that the daemon starts in its own process and answers the page's calls on 127.0.0.1 with its token
+# (tests/android-daemon/run.sh).
 on:
   pull_request:
     paths:
@@ -10,6 +11,10 @@ on:
       - src/phone_daemon*.ts
       - src/app_android.ts
       - src/app/web/phone_runtime_screen.tsx
+      - src/app/phone_daemon_run.ts
+      - src/app/daemon.ts
+      - src/app/web/hosts.ts
+      - src/peer_node.ts
       - tests/android-daemon/**
       - .github/workflows/android-daemon.yml
   workflow_dispatch:
@@ -66,6 +71,8 @@ jobs:
         run: |
           apk=tests/android-daemon/app/android/app/build/outputs/apk/debug/app-debug.apk
           unzip -l "$apk" | grep -E 'libxappnode\.so|x-app-daemon/(main\.mjs|version)'
+          # The test app's own daemon, bundled by x-app-android, not X-App's test entry.
+          unzip -p "$apk" assets/x-app-daemon/main.mjs | grep -q 'x-app-daemon-test' || { echo "::error::the APK does not carry the test app's own daemon"; exit 1; }
           if unzip -l "$apk" | grep -E 'libnode\.so|libc\+\+_shared\.so'; then
             echo "::error::the app carries Node itself; it must load it from the runtime package"
             exit 1

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { format_age, format_clock, format_duration, parse_duration } from "../src/durations.ts";
 
 describe("durations", () => {
@@ -69,5 +69,20 @@ describe("format_clock", () => {
   it("takes the empty text among the options too", () => {
     expect(format_clock(null, { empty: "—", hours: "always" })).toBe("—");
     expect(format_clock(null, {})).toBe("0:00");
+  });
+});
+
+describe("format_duration without Intl.DurationFormat", () => {
+  it("spells the units out by hand, as an older phone's WebView needs", async () => {
+    const kept = (Intl as { DurationFormat?: unknown }).DurationFormat;
+    delete (Intl as { DurationFormat?: unknown }).DurationFormat;
+    try {
+      vi.resetModules();
+      const fresh = await import("../src/durations.ts");
+      expect(fresh.format_duration(86400 + 7200)).toBe("1 day, 2 hours");
+      expect(fresh.format_duration(3 * 3600 + 60, { separator: " " })).toBe("3 hours 1 minute");
+    } finally {
+      (Intl as { DurationFormat?: unknown }).DurationFormat = kept;
+    }
   });
 });
