@@ -9,6 +9,7 @@ on:
     paths:
       - android/**
       - src/phone_daemon*.ts
+      - src/phone_bridge.ts
       - src/app_android.ts
       - src/app/web/phone_runtime_screen.tsx
       - src/app/phone_daemon_run.ts
