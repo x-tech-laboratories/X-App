@@ -105,10 +105,10 @@ test("x-app-android bundles the app's own daemon when it has one, and ships X-Ap
   expect(bundled).toHaveLength(1);
 });
 
-test("x-app-android names the app's bridge handlers in the manifest and copies its Java from src/android", () => {
+test("x-app-android names the app's bridge handlers in the manifest and copies its Java from src/java", () => {
   const { app, entry } = android_app({ enabled: true, handlers: ["com.example.app.Handlers"] });
-  mkdirSync(join(app, "src", "android", "com", "example", "app"), { recursive: true });
-  writeFileSync(join(app, "src", "android", "com", "example", "app", "Handlers.java"), "package com.example.app;\n");
+  mkdirSync(join(app, "src", "java", "com", "example", "app"), { recursive: true });
+  writeFileSync(join(app, "src", "java", "com", "example", "app", "Handlers.java"), "package com.example.app;\n");
   expect(apply_phone_daemon(app, entry)).toBe(true);
   const manifest = readFileSync(join(app, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
   expect(manifest).toContain('<meta-data android:name="com.xtechlaboratories.xlibs.BRIDGE_HANDLERS" android:value="com.example.app.Handlers" />');

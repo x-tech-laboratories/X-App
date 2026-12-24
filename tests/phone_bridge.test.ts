@@ -28,6 +28,18 @@ describe("phone bridge", () => {
     await expect(answer).resolves.toEqual({ sdk: 34 });
   });
 
+  it("keeps Node running only while a call waits for its answer", async () => {
+    const java = new JavaEnd();
+    const held: boolean[] = [];
+    Object.assign(java, { ref: () => held.push(true), unref: () => held.push(false) });
+    const bridge = bridge_over(java);
+    const answer = bridge.call("wifi.multicast_lock", { held: true });
+    expect(held).toEqual([true]);
+    java.from_java({ id: 1, result: true });
+    await answer;
+    expect(held).toEqual([true, false]);
+  });
+
   it("rejects with Java's message, and when the bridge closes", async () => {
     const java = new JavaEnd();
     const bridge = bridge_over(java);

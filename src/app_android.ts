@@ -189,9 +189,9 @@ export function apply_phone_daemon_gradle(app_folder: string): boolean {
   return true;
 }
 
-// Copies the app's own Java (bridge handlers) from src/android into the Android project; says whether any file changed.
+// Copies the app's own Java (bridge handlers) from src/java into the Android project; says whether any file changed.
 export function apply_phone_daemon_java(app_folder: string): boolean {
-  const source = join(app_folder, "src", "android");
+  const source = join(app_folder, "src", "java");
   if (!existsSync(source)) return false;
   const target = join(app_folder, "android", "app", "src", "main", "java");
   let changed = false;

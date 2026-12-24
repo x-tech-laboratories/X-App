@@ -26,9 +26,16 @@ export function bridge_over(stream: Duplex): PhoneBridge {
   const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   const listeners = new Map<string, Set<(data: unknown) => void>>();
   let buffer = "";
+  // A socket is kept from holding Node open, except while a call waits for its answer.
+  const hold = (held: boolean): void => {
+    const socket = stream as Partial<Socket>;
+    if (held) socket.ref?.();
+    else socket.unref?.();
+  };
   const fail_all = (error: Error): void => {
     for (const { reject } of waiting.values()) reject(error);
     waiting.clear();
+    hold(false);
   };
   stream.setEncoding("utf8");
   stream.on("data", (chunk: string) => {
@@ -51,6 +58,7 @@ export function bridge_over(stream: Duplex): PhoneBridge {
       const pending = typeof message.id === "number" ? waiting.get(message.id) : undefined;
       if (!pending) continue;
       waiting.delete(message.id!);
+      if (waiting.size === 0) hold(false);
       if (typeof message.error === "string") pending.reject(new Error(message.error));
       else pending.resolve(message.result ?? null);
     }
@@ -62,6 +70,7 @@ export function bridge_over(stream: Duplex): PhoneBridge {
       new Promise<T>((resolve, reject) => {
         const id = next_id++;
         waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
+        hold(true);
         stream.write(`${JSON.stringify({ id, call: name, args })}\n`);
       }),
     on: (event, listener) => {
@@ -78,7 +87,7 @@ export function bridge_over(stream: Duplex): PhoneBridge {
 
 let current: PhoneBridge | null = null;
 
-// Opens the bridge on the fd the service handed in; it does not keep Node running by itself.
+// Opens the bridge on the fd the service handed in; it keeps Node running only while a call waits.
 export function open_phone_bridge(fd: number): PhoneBridge {
   const socket = new Socket({ fd, readable: true, writable: true });
   socket.unref();
