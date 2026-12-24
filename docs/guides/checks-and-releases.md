@@ -89,7 +89,10 @@ With no checks named it runs these:
 
 In X-App's own merge queue the CI reads the pull request's title as it is then and runs `title` on it again, since a
 retitle starts no pull request run, and `scripts/queued_version_check.sh` fails a pull request that raises X-App's or
-the agent package's version to one not above the version on the queue's base, so it is rebased and raised again.
+the agent package's version to one not above the version on the queue's base, so it is rebased and raised again. A
+`chore(release): ...` pull request must also raise what `scripts/cut_release.sh` raises on that base
+(`scripts/queued_release_check.sh`): a breaking commit or a change to `packages/agent` that landed after the cut sends
+it back to be cut again.
 
 `descriptions` runs only when named, or added with `--also descriptions`: a warning at a setting's or field's
 description longer than 150 characters. The rules can change under an `"x-app-check"` key in `package.json`
