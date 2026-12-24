@@ -10,7 +10,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -109,6 +109,8 @@ export interface PhoneDaemonConfig {
   minRuntimeVersion?: number;
   // The app's daemon entry, from the app's folder; src/daemon/main.ts unless set.
   entry?: string;
+  // The app's own Java handlers for the daemon's bridge: classes implementing DaemonBridge.Handlers, by full name.
+  handlers?: string[];
 }
 
 export function phone_daemon_config(app_folder: string): PhoneDaemonConfig | null {
@@ -128,9 +130,19 @@ export const phone_daemon_permissions = [
   "android.permission.RECEIVE_BOOT_COMPLETED",
   "android.permission.WAKE_LOCK",
   "android.permission.REQUEST_INSTALL_PACKAGES",
+  "android.permission.CHANGE_WIFI_MULTICAST_STATE",
 ];
 
 const min_runtime_meta = "com.xtechlaboratories.xlibs.NODE_RUNTIME_MIN_VERSION";
+const bridge_handlers_meta = "com.xtechlaboratories.xlibs.BRIDGE_HANDLERS";
+
+// Sets one meta-data entry in <application>, replacing the one there, or takes it out when the value is null.
+function set_meta(manifest: string, name: string, value: string | null): string {
+  const meta = value === null ? "" : `        <meta-data android:name="${name}" android:value="${value}" />\n`;
+  const kept = new RegExp(`^[ \\t]*<meta-data android:name="${name.replaceAll(".", "\\.")}"[^>]*/>\\n`, "m");
+  if (kept.test(manifest)) return manifest.replace(kept, meta);
+  return meta ? manifest.replace(/^[ \t]*<\/application>/m, (found) => `${meta}${found}`) : manifest;
+}
 
 function phone_daemon_components(manifest: string): string {
   const boot = manifest.includes("com.xtechlaboratories.xlibs.PhoneServiceBoot") ? "" : `        <receiver android:name="com.xtechlaboratories.xlibs.PhoneServiceBoot" android:exported="false">
@@ -161,9 +173,8 @@ export function apply_phone_daemon_manifest(app_folder: string, config: PhoneDae
     const components = phone_daemon_components(manifest);
     manifest = manifest.replace(/^[ \t]*<\/application>/m, (found) => `${components}${found}`);
   }
-  const meta = config.minRuntimeVersion ? `        <meta-data android:name="${min_runtime_meta}" android:value="${config.minRuntimeVersion}" />\n` : "";
-  const kept = new RegExp(`^[ \\t]*<meta-data android:name="${min_runtime_meta.replaceAll(".", "\\.")}"[^>]*/>\\n`, "m");
-  manifest = kept.test(manifest) ? manifest.replace(kept, meta) : meta ? manifest.replace(/^[ \t]*<\/application>/m, (found) => `${meta}${found}`) : manifest;
+  manifest = set_meta(manifest, min_runtime_meta, config.minRuntimeVersion ? String(config.minRuntimeVersion) : null);
+  manifest = set_meta(manifest, bridge_handlers_meta, config.handlers?.length ? config.handlers.join(",") : null);
   if (manifest === before) return false;
   writeFileSync(manifest_file, manifest);
   return true;
@@ -176,6 +187,25 @@ export function apply_phone_daemon_gradle(app_folder: string): boolean {
   if (/^xAppPhoneDaemon=true$/m.test(text)) return false;
   writeFileSync(file, `${text.trimEnd()}\n\n# X-App builds the glue that starts the app's daemon on the phone.\nxAppPhoneDaemon=true\n`.trimStart());
   return true;
+}
+
+// Copies the app's own Java (bridge handlers) from src/android into the Android project; says whether any file changed.
+export function apply_phone_daemon_java(app_folder: string): boolean {
+  const source = join(app_folder, "src", "android");
+  if (!existsSync(source)) return false;
+  const target = join(app_folder, "android", "app", "src", "main", "java");
+  let changed = false;
+  for (const name of readdirSync(source, { recursive: true, encoding: "utf8" })) {
+    const from = join(source, name);
+    if (!statSync(from).isFile() || !name.endsWith(".java")) continue;
+    const to = join(target, name);
+    const text = readFileSync(from, "utf8");
+    if (existsSync(to) && readFileSync(to, "utf8") === text) continue;
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, text);
+    changed = true;
+  }
+  return changed;
 }
 
 // The daemon entry X-App ships: the built phone_daemon_entry beside this file.
@@ -228,7 +258,8 @@ export function apply_phone_daemon(app_folder: string, entry_file = default_daem
   const manifest = apply_phone_daemon_manifest(app_folder, config);
   const gradle = apply_phone_daemon_gradle(app_folder);
   const entry = apply_phone_daemon_entry(app_folder, entry_file);
-  return manifest || gradle || entry;
+  const java = apply_phone_daemon_java(app_folder);
+  return manifest || gradle || entry || java;
 }
 
 // ── Command ──────────────────────────────────────────────────────────────────

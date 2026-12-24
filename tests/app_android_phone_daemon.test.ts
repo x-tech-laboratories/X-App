@@ -104,3 +104,15 @@ test("x-app-android bundles the app's own daemon when it has one, and ships X-Ap
   expect(await daemon_entry_of(other, bundle)).toBe(default_daemon_entry);
   expect(bundled).toHaveLength(1);
 });
+
+test("x-app-android names the app's bridge handlers in the manifest and copies its Java from src/android", () => {
+  const { app, entry } = android_app({ enabled: true, handlers: ["com.example.app.Handlers"] });
+  mkdirSync(join(app, "src", "android", "com", "example", "app"), { recursive: true });
+  writeFileSync(join(app, "src", "android", "com", "example", "app", "Handlers.java"), "package com.example.app;\n");
+  expect(apply_phone_daemon(app, entry)).toBe(true);
+  const manifest = readFileSync(join(app, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
+  expect(manifest).toContain('<meta-data android:name="com.xtechlaboratories.xlibs.BRIDGE_HANDLERS" android:value="com.example.app.Handlers" />');
+  expect(manifest).toContain('android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"');
+  expect(readFileSync(join(app, "android", "app", "src", "main", "java", "com", "example", "app", "Handlers.java"), "utf8")).toBe("package com.example.app;\n");
+  expect(apply_phone_daemon(app, entry)).toBe(false);
+});

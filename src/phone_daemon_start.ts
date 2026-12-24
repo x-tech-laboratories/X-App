@@ -16,6 +16,8 @@ export interface PhoneDaemonEntryOptions {
   app_id: string;
   // 0, a port the system picks, unless a test sets one.
   port?: number;
+  // Node's end of the bridge to Android's Java side (phone_bridge), when the service made one.
+  bridge_fd?: number;
 }
 
 // The X-Tech Node runtime names its build in process.versions.mobile, which no computer's Node has.
@@ -44,5 +46,6 @@ export function start_options(argv: readonly string[], env: NodeJS.ProcessEnv, r
     ...(given.X_APP_DAEMON_PORT_FILE ? { port_file: given.X_APP_DAEMON_PORT_FILE } : {}),
     data_dir: given.X_APP_DATA_DIR ?? process.cwd(),
     app_id: given.X_APP_ID ?? "",
+    ...(given.X_APP_BRIDGE_FD && /^\d+$/.test(given.X_APP_BRIDGE_FD) ? { bridge_fd: Number(given.X_APP_BRIDGE_FD) } : {}),
   };
 }

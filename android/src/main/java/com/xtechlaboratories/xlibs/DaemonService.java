@@ -10,6 +10,7 @@
 //   X_APP_DAEMON_PORT_FILE   where it writes {"port": n} once it listens on 127.0.0.1
 //   X_APP_DATA_DIR           the folder its data lives in
 //   X_APP_ID                 the app's package name
+//   X_APP_BRIDGE_FD          the fd of Node's end of the bridge to Java (DaemonBridge)
 package com.xtechlaboratories.xlibs;
 
 import android.app.Notification;
@@ -201,7 +202,9 @@ public class DaemonService extends Service {
                 .put("X_APP_DAEMON_TOKEN", token)
                 .put("X_APP_DAEMON_PORT_FILE", port_file.getAbsolutePath())
                 .put("X_APP_DATA_DIR", data.getAbsolutePath())
-                .put("X_APP_ID", getPackageName());
+                .put("X_APP_ID", getPackageName())
+                // Node's end of the bridge to this process's Java side (DaemonBridge).
+                .put("X_APP_BRIDGE_FD", String.valueOf(DaemonBridge.open(this).node_fd()));
             File start_file = new File(run, "start.json");
             write_text_atomically(start_file, given.toString());
             Os.setenv("TMPDIR", getCacheDir().getAbsolutePath(), true);
