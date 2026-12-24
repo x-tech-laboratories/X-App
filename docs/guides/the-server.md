@@ -79,8 +79,8 @@ X-App makes by itself serves a desktop daemon's network address, as [The desktop
 
 The config file also takes `plugins_folder`, `sync_address`, `sync_port`, `announce_on_network`, `session_seconds`,
 `remembered_seconds`, `theme` (a scheme and Halon colours pinned for every browser), `notify_channels`,
-`second_factor_required`, `token_days`, `admin_name`, `proxy_user_header`, `trusted_proxies`, `https_cert_file` and
-`https_key_file`. The app's own keys sit
+`second_factor_required`, `token_days`, `admin_name`, `proxy_user_header`, `trusted_proxies`, `https_cert_file`,
+`https_key_file` and `sync` (below). The app's own keys sit
 beside them; its services read them from `context.config`.
 
 A server that should pick up a changed config without a restart watches it from its services with `watch_config`.
@@ -194,6 +194,28 @@ Each entry gives `token_hash`, `token_file` or `token` (plain text, which is war
 and a token shorter than 16 characters is refused. A scope with `signs_in: false` is not a sign-in at all: only the
 app's own routes check it. A `limitable` scope takes a list of the items the token is limited to (`limited_to`, or the
 `limit_key` the app names). These tokens never show on Your account and cannot be revoked there.
+
+### Devices from the config
+
+A server that no one opens a page on takes the devices it syncs with from its config, by device id:
+
+```json
+{ "sync": {
+  "devices": { "<laptop's device id>": "full_access", "<phone's device id>": ["data:view"] },
+  "follow": ["<laptop's device id>"]
+} }
+```
+
+Each device takes `no_access`, `view_only`, `execute_only`, `standard`, `full_access`, or grants in the written form.
+With a `sync` section the server links only with the devices named above No access, compares no codes with them, and
+refuses every other. On the laptop, Link a device reaches the server as any device; the server answers on its own, and
+the dialog shows the server's device ID, which the server prints in its log at start, to check and confirm in place of a
+code. The laptop lists the server as Execute only unless chosen otherwise.
+
+X-App watches the config file itself, as `watch_config` does: at start and after each change it gives each device
+named the access written, removes a device taken out of the section, and makes the server follow exactly the devices
+in `follow`. What it named is kept in `sync-declared.json` beside the database. [Permissions](../permissions.md),
+under A host without a page, has the whole of it.
 
 ## Choices
 

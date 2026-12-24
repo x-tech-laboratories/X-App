@@ -63,7 +63,8 @@ import {
   type SyncDeviceMethods,
   type SyncStatus,
 } from "./sync_protocol.ts";
-import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, introduced_list, lists_above_none, published_at, read_holder, published_permissions_table, read_permission_list, receive_followed_list, record_linked_device } from "./permission_store.ts";
+import { adopt_linked_devices, followed_devices, follows_to_refresh, forget_holder, has_permission_tables, list_unlisted_devices, introduced_list, lists_above_none, published_at, read_holder, published_permissions_table, read_permission_list, receive_followed_list, record_linked_device, set_declared_grants } from "./permission_store.ts";
+import { trusts_device, type DeclaredSync } from "./sync_declared.ts";
 import { base_permission_scopes, check_permission, default_link_template, is_permission_template, type PermissionScopes, type PermissionTemplate } from "./permissions.ts";
 import { accept_proof, checks_proof, commitment_of, link_code, link_secret, matches_commitment, one_time_key, type OneTimeKey } from "./sync_link.ts";
 import { create_identity, decode_pairing_offer, device_id_of, encode_pairing_offer, open_sealed, random_secret, seal } from "./sync_seal.ts";
@@ -123,6 +124,8 @@ export interface SyncPeerOptions {
   changes_per_call?: number;
   // The commands other devices may ask of this one: each one's scope (null for one the app lacks), and what runs it here, absent where it only asks.
   commands?: { scope_of: (command: string) => string | undefined | null; run?: (command: string, args: unknown, context: CommandContext) => unknown };
+  // The devices a host without a page takes from its configuration: it links only with those, without comparing codes; null or unset links as before.
+  declared?: () => DeclaredSync | null;
 }
 
 // A call as the listening side hands it over, from any transport.
@@ -190,6 +193,7 @@ const most_link_requests = 8;
 export const phone_needs_code_text = "A phone can't reach a computer by its address alone. On that computer, open Link a device and scan its code.";
 // What a device in a group of its own answers an invite with, which the device inviting turns into its own words.
 const in_a_group_text = "this device is linked with other devices of its own";
+const not_declared_text = "this device links only with the devices its configuration names";
 // Calls a device not in the group yet may make, sealed with the key it sends along.
 const unpaired_calls = new Set<PeerCallName>(["pair", "link_request", "link_poll", "invite"]);
 const device_sign_in_start_path = "/api/login/device/start";
@@ -280,6 +284,9 @@ export function create_sync_peer(options: SyncPeerOptions) {
   const identity: PeerIdentity = storage.read_identity() ?? create_identity();
   if (storage.read_identity() === null) storage.write_identity(identity);
   const me = identity.device;
+  // Whether this device takes the devices it links with from its configuration, and whether it trusts one.
+  const configured = (): boolean => (options.declared?.() ?? null) !== null;
+  const trusts = (device: string): boolean => trusts_device(options.declared?.() ?? null, device);
 
   let roster = storage.read_peers();
   // The addresses the user gave each device, kept on this device only.
@@ -1158,6 +1165,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
     template: PermissionTemplate;
     // The device's name and id as the page shows them: the member reached, then the member that answered.
     name: string; device: string; state: LinkView["state"]; code: LinkView["code"]; error: string;
+    // Whether the device answering takes this one from its configuration, so its id is checked instead of a code.
+    configured: boolean;
   } | null = null;
   const my_answers = new Map<string, { once: OneTimeKey; accepted: boolean; done: boolean; template: PermissionTemplate }>();
 
@@ -1216,6 +1225,13 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // The group's device list the linked device vouches for, in an order every device computes alike.
   const roster_text = (peers: PeerRecord[]) => JSON.stringify([...peers].map((peer) => [peer.device, peer.public_key]).sort());
 
+  // The template chosen on accepting, then on a host with a configuration the access it gives that device.
+  function record_link(device: string, template: PermissionTemplate): void {
+    record_linked_device(database(), device, template);
+    const declared = options.declared?.()?.devices.get(device);
+    if (declared) set_declared_grants(database(), device, declared);
+  }
+
   // On a member: once the new device revealed its key to this device's answer, checks it against the commitment, and once
   // both sides accepted, adds the device to the group.
   function advance_answers(): void {
@@ -1238,7 +1254,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (entry.new_proof && checks_proof(entry.new_proof, secret, "new", entry.new_device.public_key)) {
         mine.done = true;
         add_paired({ ...entry.new_device, updated_at: 0, removed: false });
-        record_linked_device(database(), entry.new_device.device, mine.template);
+        record_link(entry.new_device.device, mine.template);
       }
     }
   }
@@ -1250,7 +1266,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (!my_answers.has(id)) {
       const once = one_time_key();
       my_answers.set(id, { once, accepted: false, done: false, template: default_link_template });
-      put_link({ ...entry, answers: { ...entry.answers, [me]: { by: me, device_key: identity.public_key, name: device_name(), one_time: once.public_key } } });
+      put_link({ ...entry, answers: { ...entry.answers, [me]: { by: me, device_key: identity.public_key, name: device_name(), one_time: once.public_key, ...(configured() ? { configured: true } : {}) } } });
     }
     return get_status();
   }
@@ -1258,7 +1274,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
   // Each side sets its own half: the template it gives the other device once both accepted, Standard unless given.
   function accept_link(id: string, template?: PermissionTemplate): SyncStatus {
     if (template !== undefined && !is_permission_template(template)) throw new Error(`${JSON.stringify(template)} is not a template; use view_only, execute_only, standard or full_access`);
-    const given = template ?? default_link_template;
+    // A host that takes this device from its configuration is listed as Execute only unless chosen otherwise.
+    const given = template ?? (link_is_configured(id) ? "execute_only" : default_link_template);
     if (my_request?.id === id) {
       my_request.accepted = true;
       my_request.template = given;
@@ -1272,6 +1289,12 @@ export function create_sync_peer(options: SyncPeerOptions) {
     }
     options.on_status?.(get_status());
     return get_status();
+  }
+
+  // Whether the other device of a link takes this one from its configuration, as its answer or its request says.
+  function link_is_configured(id: string): boolean {
+    if (my_request?.id === id) return my_request.configured;
+    return board.get(id)?.configured === true;
   }
 
   function cancel_link(id: string): SyncStatus {
@@ -1319,9 +1342,11 @@ export function create_sync_peer(options: SyncPeerOptions) {
       id, contact: contact.device, answers: {}, expires_at: Date.now() + link_ms,
       new_device: { ...my_record(), addresses: addresses() },
       commitment: commitment_of(id, identity.public_key, once.public_key),
+      ...(configured() ? { configured: true } : {}),
     };
     await call(contact, "link_request", { entry }, { pairing: true });
-    const current: NonNullable<typeof my_request> = { id, contact, once, accepted: false, template: default_link_template, stop: new AbortController(), expires_at: entry.expires_at, name: contact.name, device: contact.device, state: "waiting", code: null, error: "" };
+    // A host with a configuration has accepted already: it only takes an answer from a device the configuration names.
+    const current: NonNullable<typeof my_request> = { id, contact, once, accepted: configured(), template: default_link_template, stop: new AbortController(), expires_at: entry.expires_at, name: contact.name, device: contact.device, state: "waiting", code: null, error: "", configured: false };
     my_request = current;
     board_version += 1;
     void follow_my_request(current, entry);
@@ -1356,7 +1381,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
       if (entry.cancelled) return fail("the link was cancelled, or the codes did not match");
       if (!chosen) {
         // The first answer, in an order every device sees alike, is the one this device reveals its key to.
-        const answer: LinkAnswer | undefined = Object.values(entry.answers).sort((a, b) => a.by.localeCompare(b.by))[0];
+        // An answer whose key is not the one its id is the hash of is passed over, and a host with a configuration takes only one it names.
+        const answer: LinkAnswer | undefined = Object.values(entry.answers)
+          .filter((each) => typeof each?.device_key === "string" && device_id_of(each.device_key) === each.by && (!configured() || trusts(each.by)))
+          .sort((a, b) => a.by.localeCompare(b.by))[0];
         if (!answer) continue;
         const secret = link_secret({ request: current.id, new_device_key: identity.public_key, new_one_time: current.once.public_key, linked_device_key: answer.device_key, linked_one_time: answer.one_time }, current.once.secret_key, answer.one_time);
         if (!secret) return fail(`${answer.name} answered with a key that cannot be used; start again`);
@@ -1365,6 +1393,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
         current.code = link_code(secret);
         current.name = answer.name;
         current.device = answer.by;
+        current.configured = answer.configured === true;
         options.on_status?.(get_status());
         continue;
       }
@@ -1375,7 +1404,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       my_request = null;
       const linked = chosen.answer;
       add_paired({ device: linked.by, public_key: linked.device_key, name: linked.name, addresses: peers.find((peer) => peer.device === linked.by)?.addresses ?? [], updated_at: 0, removed: false });
-      record_linked_device(database(), linked.by, current.template);
+      record_link(linked.by, current.template);
       merge_roster(peers);
       found_addresses.set(current.contact.device, current.contact.addresses[0]!);
       await sync_with(current.contact.device).catch(() => {});
@@ -1388,7 +1417,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const views: LinkView[] = [];
     if (my_request) {
       const { id, name, device, state, code, expires_at, error } = my_request;
-      views.push({ id, role: "new", name, device, state, code, expires_at: new Date(expires_at).toISOString(), error });
+      views.push({ id, role: "new", name, device, state, code, expires_at: new Date(expires_at).toISOString(), error, ...(my_request.configured ? { configured: true } : {}) });
     }
     for (const entry of board_entries()) {
       if (entry.cancelled || entry.new_device.device === me) continue;
@@ -1404,7 +1433,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       views.push({
         id: entry.id, role: "linked", name: entry.new_device.name, device: entry.new_device.device, code,
         state: !mine ? "waiting" : mine.accepted ? "accepted" : code ? "comparing" : "waiting",
-        expires_at: new Date(entry.expires_at).toISOString(), error: "",
+        expires_at: new Date(entry.expires_at).toISOString(), error: "", ...(entry.configured === true ? { configured: true } : {}),
       });
     }
     return views;
@@ -1642,6 +1671,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
         throw new CallRefused("a link request names the device that sealed it");
       }
       if (find_peer(from.device)) throw new CallRefused("that device is in the group already");
+      if (configured() && !trusts(from.device)) throw new CallRefused(not_declared_text);
       forget_expired_links();
       const waiting = [...board.values()].filter((each) => !each.cancelled);
       if (waiting.length >= most_link_requests || waiting.some((each) => each.new_device.device === from.device && each.id !== entry.id)) {
@@ -1651,10 +1681,16 @@ export function create_sync_peer(options: SyncPeerOptions) {
         id: entry.id, commitment: String(entry.commitment), contact: me, answers: {},
         new_device: { ...entry.new_device, name: String(entry.new_device.name).slice(0, 120), addresses: [], updated_at: 0, removed: false },
         expires_at: Math.min(Number(entry.expires_at) || 0, Date.now() + link_ms),
+        ...(entry.configured === true ? { configured: true } : {}),
       };
       for (const [id, sent] of sent_invites) if (sent.to.device === from.device) sent_invites.delete(id);
       put_link(kept);
-      return { result: { entry: kept } };
+      // A host with a configuration answers and accepts a device it names at once, with no code to compare.
+      if (configured()) {
+        answer_link(kept.id);
+        accept_link(kept.id);
+      }
+      return { result: { entry: board.get(kept.id) ?? kept } };
     },
 
     link_poll: async (args: PeerCalls["link_poll"]["args"], from) => {
@@ -1684,6 +1720,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
         return { result: { kept: false } };
       }
       if (find_peer(from.device)) throw new CallRefused("that device is in the group already");
+      if (configured() && !trusts(from.device)) throw new CallRefused(not_declared_text);
       if (active_peers().length > 0) throw new CallRefused(`${in_a_group_text}; remove them on it first to link it with another group`);
       const now = Date.now();
       const last = last_invited.get(from.device);
@@ -1702,6 +1739,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const record: PeerRecord = { device: from.device, public_key: from.key, name: String(sender.name).slice(0, 120), ...(kind ? { kind } : {}), addresses: usable, updated_at: 0, removed: false };
       received_invites.set(args.id, { id: args.id, from: record, expires_at: now + link_ms });
       options.on_status?.(get_status());
+      // A host with a configuration links back at once, once this answer is on its way.
+      if (configured()) setTimeout(() => void answer_invite(args.id, true).catch(() => {}), 0);
       return { result: { kept: true } };
     },
 

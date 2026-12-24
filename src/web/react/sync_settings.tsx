@@ -407,6 +407,7 @@ function LinkCodeShown({ code }: { code: NonNullable<LinkView["code"]> }) {
 const link_text = {
   decline: "Decline", compare: "Compare codes", ignore: "Ignore", link: "Link", done: "Done", close: "Close", again: "Start again",
   no_match: "They don't match", match: "They match", cancel: "Cancel",
+  check_id: "Check device ID", not_it: "Not this device", confirm: "Confirm",
 };
 
 // The rows a request from another device draws in the card, the one part of linking that is not in the link dialog.
@@ -423,10 +424,10 @@ function IncomingLinkRow({ link, device, on_status, on_follow }: { link: LinkVie
   };
   return (
     <div className="picked" style={incoming_style}>
-      <SettingRow label={`${link.name} wants to link`} hint="It asked to join your devices. Only accept if it is yours.">
+      <SettingRow label={`${link.name} wants to link`} hint={link.configured ? "It takes this device from its configuration. Only accept if it is yours." : "It asked to join your devices. Only accept if it is yours."}>
         <Controls>
           <button type="button" disabled={busy} onClick={() => run(device.cancel_link(link.id))}>{link_text.decline}</button>
-          <button type="button" className="accent" disabled={busy} onClick={() => run(device.answer_link(link.id), (status) => on_follow({ tracked: tracked_link(link), known: status.peers.map((peer) => peer.device) }))}>{link_text.compare}</button>
+          <button type="button" className="accent" disabled={busy} onClick={() => run(device.answer_link(link.id), (status) => on_follow({ tracked: tracked_link(link), known: status.peers.map((peer) => peer.device) }))}>{link.configured ? link_text.check_id : link_text.compare}</button>
         </Controls>
       </SettingRow>
     </div>
@@ -474,9 +475,10 @@ export type LinkProgress = { tracked: LinkTracked; answer?: string } | { linked:
 export function follow_link(tracked: LinkTracked, known: readonly string[], status: SyncStatus): LinkProgress {
   const joined = status.peers.find((peer) => !known.includes(peer.device) && peer.device === tracked.device);
   if (tracked.kind === "invite") {
-    if ((status.invites ?? []).some((invite) => invite.id === tracked.id)) return { tracked };
+    // A request from the device invited goes first, as a host with a configuration may ask before the invite is shown as sent.
     const asked = (status.links ?? []).find((link) => link.role === "linked" && link.device === tracked.device && link.state === "waiting");
     if (asked) return { tracked: tracked_link(asked), answer: asked.id };
+    if ((status.invites ?? []).some((invite) => invite.id === tracked.id)) return { tracked };
     if (joined) return { linked: { device: joined.device, name: joined.name } };
     return { failed: `${tracked.name} didn't answer the invite, or it ran out.` };
   }
@@ -676,6 +678,24 @@ function LinkFlowDialog({ device, in_group, on_phone, phone_code, certificates, 
     const { tracked } = step;
     const link = tracked.kind === "link" ? (status?.links ?? []).find((each) => each.id === tracked.id) : undefined;
     const name = tracked.name;
+    // A host that takes this device from its configuration has no one to compare codes with: its device ID is checked here instead.
+    if (link?.configured && link.code && (link.state === "comparing" || link.state === "accepted")) {
+      const checking = link.state === "comparing";
+      const buttons = checking
+        ? <><button type="button" disabled={busy} onClick={() => (cancel(), set_step({ step: "failed", error: `You said it isn't ${name}, so nothing was linked.` }))}>{link_text.not_it}</button><button type="button" className="accent solid" disabled={busy} onClick={() => run(device.accept_link(link.id))}>{link_text.confirm}</button></>
+        : close_button(link_text.cancel);
+      const subtitle = checking
+        ? `${name} links with this device because its configuration names it. Check that this is the device ID ${name} prints when it starts, then press Confirm. It is listed as Execute only.`
+        : `Waiting for ${name} to finish linking.`;
+      return (
+        <Dialog title={`Check ${name}`} subtitle={subtitle} on_close={close} buttons={buttons}>
+          <div style={{ display: "grid", justifyItems: "center", gap: "var(--space-3)", paddingBlock: "var(--space-4)" }}>
+            <span className="link-device-id" style={{ fontFamily: "var(--font-family-monospace)", fontSize: "1.1rem", letterSpacing: "0.05em", textAlign: "center", overflowWrap: "anywhere" }}>{format_device_id(link.device)}</span>
+            <CopyButton text={link.device} label="Copy device ID" />
+          </div>
+        </Dialog>
+      );
+    }
     if (link?.code && (link.state === "comparing" || link.state === "accepted")) {
       const comparing = link.state === "comparing";
       const buttons = comparing

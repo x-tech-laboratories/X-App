@@ -6,7 +6,7 @@
 
 import { read_build_stamp } from "../build_stamp.ts";
 import { clean_page_dashboards } from "../dashboard.ts";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -49,6 +49,8 @@ import { tidy_database, tidy_every_ms, type SqlDatabase } from "../sql.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { read_server_theme, type ServerTheme } from "../web/theme.ts";
 import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_peer.ts";
+import { apply_declared_sync, read_declared_sync, type DeclaredSync, type DeclaredSyncRecord } from "../sync_declared.ts";
+import { file_digest, watch_config } from "../config_watch.ts";
 import { announce_server, sign_in_address_of } from "../sync_peer_discovery.ts";
 import { data_change_of, type DataChange, type PeerListeningMethods } from "../sync_protocol.ts";
 import { keep_listening_for_peers, type PeerListeningControl } from "../sync_peer_listening.ts";
@@ -492,6 +494,8 @@ interface ServerConfig {
   // The certificate and its key, in PEM files, to serve the page over https; plain http without them.
   https_cert_file?: string;
   https_key_file?: string;
+  // The devices a host without a page links with and follows: { devices: { <device id>: <access> }, follow: [<device id>] }.
+  sync?: unknown;
 }
 
 // The certificate and key the config or <PREFIX>_HTTPS_CERT_FILE and <PREFIX>_HTTPS_KEY_FILE name, the variables winning.
@@ -536,6 +540,57 @@ export interface RunningServer {
   address: string;
   // Closes the server, then sync, the database and the accounts.
   stop: () => Promise<void>;
+}
+
+// What the config's sync section named when last applied, kept beside the database; nothing before it was first applied.
+export function read_declared_record(file: string): DeclaredSyncRecord {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<DeclaredSyncRecord>;
+    const ids = (value: unknown) => (Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : []);
+    return { devices: ids(parsed.devices), follows: ids(parsed.follows) };
+  } catch {
+    return { devices: [], follows: [] };
+  }
+}
+
+export interface DeclaredSyncOptions {
+  sync: SyncPeer;
+  database: () => SqlDatabase;
+  config_file: string;
+  // Where what the section named is kept between starts, beside the database.
+  record_file: string;
+  // The section as last read, and taking the one read from a changed file.
+  current: () => DeclaredSync | null;
+  take: (declared: DeclaredSync | null) => void;
+  report: { error: (message: string) => void; warn: (message: string) => void };
+  // How often the file is checked; config_watch's 3 seconds unless set.
+  interval_ms?: number;
+}
+
+// Applies the config's sync section now and whenever the file changes; returns how to stop.
+export async function keep_declared_sync(options: DeclaredSyncOptions): Promise<() => void> {
+  const { sync, config_file, record_file, current, report } = options;
+  const apply = (): void => {
+    const before = read_declared_record(record_file);
+    const declared = current();
+    if (declared === null && before.devices.length === 0 && before.follows.length === 0) return;
+    const after = apply_declared_sync(options.database(), declared, before, (device) => void sync.remove_device(device), report);
+    writeFileSync(record_file, `${JSON.stringify(after, null, 2)}\n`);
+  };
+  apply();
+  let digest = await file_digest(config_file);
+  const watch = watch_config({
+    path: config_file,
+    loaded_digest: () => digest,
+    reload: async () => {
+      const config = JSON.parse(readFileSync(config_file, "utf8")) as { sync?: unknown };
+      digest = await file_digest(config_file);
+      options.take(read_declared_sync(config.sync, report));
+      apply();
+    },
+    ...(options.interval_ms !== undefined ? { interval_in_milliseconds: options.interval_ms } : {}),
+  });
+  return () => watch.stop();
 }
 
 // Starts the app's web server on the database its config names, and stops it on SIGINT and SIGTERM.
@@ -621,6 +676,9 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     ...(fixed_port !== undefined ? { fixed_port } : {}),
   });
 
+  // The config's sync section, read again whenever the file changes; null where it has none, which links as before.
+  const report = { error: (message: string) => console.error(message), warn: (message: string) => console.warn(message) };
+  let declared: DeclaredSync | null = read_declared_sync(config.sync, report);
   const sync: SyncPeer | null = app.sync === false ? null : create_sync_peer({
     app: app.id,
     require_peer_schema: app.require_peer_schema === true,
@@ -635,6 +693,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     commands: app.sync_commands({ database: opened.database, services: () => services }),
     addresses: () => [...(listening?.addresses() ?? []), ...(config.sync_address ? [config.sync_address] : [])],
     peer_fetch: (address, path, init) => listening!.fetch(address, path, init),
+    declared: () => declared,
     on_remote_change: () => {
       changes.announce_change();
       services.after_remote_change?.();
@@ -663,6 +722,10 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   if (plain_http) console.warn(plain_http);
   await listening?.start();
   sync?.start();
+  const stop_declaring = sync ? await keep_declared_sync({
+    sync, database: opened.database, config_file: resolve(server_config.values.config!), record_file: join(dirname(database_path), "sync-declared.json"),
+    current: () => declared, take: (next) => void (declared = next), report,
+  }) : () => {};
   const announcement = sync && config.sync_address && config.announce_on_network !== false
     ? (options.announce ?? announce_server)({ app: app.id, name: `${app.name} server on ${hostname()}`, address: sign_in_address_of(config.sync_address), port: server_config.port })
     : null;
@@ -715,12 +778,14 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   }
   await add_folder_transfer_plugins(app, plugins_folder);
   opened.on_restore({ before: () => services.before_restore?.(), after: () => services.after_restore?.() });
-  console.info(`${app.name} is serving ${address}/`);
+  // A host that takes its devices from its config says its own device id, which those devices check when they link.
+  console.info(`${app.name} is serving ${address}/${sync && declared !== null ? `; its device id is ${sync.device}` : ""}`);
 
   let stopping: Promise<void> | null = null;
   const stop = (): Promise<void> =>
     (stopping ??= server.close().then(async () => {
       await services.stop();
+      stop_declaring();
       stop_watching();
       announcement?.stop();
       sync?.stop();
