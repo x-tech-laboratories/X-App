@@ -53,6 +53,8 @@ jobs:
           number="${number%%-*}"
           title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .title)"
           node src/change_checks_cli.ts --base "$BASE" --title="$title" title | tee -a "$GITHUB_STEP_SUMMARY"
+          # A release raises what cut_release.sh raises on the main it lands on, the agent package included.
+          scripts/queued_release_check.sh "$BASE" HEAD "$title"
       - run: npm run coverage
       - run: git diff --exit-code vitest.config.ts
       - run: npm run lint
