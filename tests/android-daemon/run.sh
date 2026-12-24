@@ -107,6 +107,14 @@ record "another window heard the change on its event stream" '"heard":true' "$(p
 main_pid=$(sh_ pidof "${APP}")
 daemon_pid=$(sh_ pidof "${APP}:daemon")
 record "daemon runs in its own process" "${APP}:daemon" "$( [ -n "${daemon_pid}" ] && [ "${daemon_pid}" != "${main_pid}" ] && echo "${APP}:daemon pid ${daemon_pid}, app pid ${main_pid}" || echo "app pid '${main_pid}', daemon pid '${daemon_pid}'")" must
+bridge=$(sh_ run-as "${APP}" cat files/x-app-data/bridge-check.json 2> /dev/null || echo "no bridge-check.json")
+echo "${bridge}" > "${RES}/2-bridge.json"
+record "daemon called Java over the bridge" '"echo":{"word":"hi"}' "${bridge}" must
+record "bridge: device.info" '"package":"'"${APP}"'"' "${bridge}" must
+record "bridge: the app's own handler" '"greeting":"hello daemon"' "${bridge}" must
+record "bridge: multicast lock held" '"multicast":true' "${bridge}" must
+record "bridge: unknown handler refused" '"missing":{"error":' "${bridge}" must
+record "bridge: event from Java reached the daemon" '"event":{"n":1}' "${bridge}" must
 sh_ run-as "${APP}" cat files/x-app-daemon-run/last_exit.json > "${RES}/2-last-exit.json" 2> /dev/null
 sh_ run-as "${APP}" cat files/x-app-daemon-run/node.log > "${RES}/2-node.log" 2> /dev/null
 if [ -s "${RES}/2-node.log" ]; then echo "== Node's output:"; cat "${RES}/2-node.log"; fi
