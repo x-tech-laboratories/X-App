@@ -7,10 +7,11 @@ sidebar:
 
 # The phone
 
-On Android an app is its own web page inside Capacitor. Today the page does the daemon's work itself while it is
-open: it keeps its own SQLite database, answers its calls on it, backs it up and syncs it with the app's other devices.
-The app writes no phone code for any of that. An app can also run its own Node daemon on the phone, which is being
-built in steps: see [The app's own daemon](#the-apps-own-daemon).
+On Android an app is its own web page inside Capacitor. Unless the app runs its own daemon, the page does the
+daemon's work itself while it is open: it keeps its own SQLite database, answers its calls on it, backs it up and syncs
+it with the app's other devices. The app writes no phone code for any of that. An app that opts in runs the same Node
+daemon on the phone as on a computer, and its page is then only the interface: see
+[The app's own daemon](#the-apps-own-daemon).
 
 ## What the app writes
 
@@ -82,9 +83,10 @@ X-app on the phone. An app opts in in two places: `phone: "daemon"` on `define_a
 { "plugins": { "XLibsPhoneDaemon": { "enabled": true, "minRuntimeVersion": 14 } } }
 ```
 
-From it `x-app-android` adds the daemon's service, its permissions and the
-daemon entry to the Android project. `minRuntimeVersion` is the oldest runtime the app works with, as the runtime's
-version code; it is 14 (runtime v24.22.1.14) unless set.
+From it `x-app-android` adds the daemon's service and its permissions to the Android project, and bundles the app's
+daemon into it: `src/daemon/main.ts`, the same file a computer runs, or the file `entry` names beside `enabled`.
+`minRuntimeVersion` is the oldest runtime the app works with, as the runtime's version code; it is 14 (runtime
+v24.22.1.14) unless set.
 
 What X-App then does on the phone:
 
@@ -95,14 +97,59 @@ What X-App then does on the phone:
   from GitHub and hands it to Android's installer; when the user has not yet let the app install apps, it opens that
   setting first. The runtime is checked again each time the app comes back to the front.
 - **Starts the daemon** in a foreground service in a process of its own, which keeps running after the app closes and
-  starts at boot unless that is turned off.
-- **Reaches it** over http on `127.0.0.1`, at a port the system picks, with a token made for that start in every
-  request (`connect_phone_daemon`, `daemon_fetch`). Settings, About shows how the daemon is.
+  starts at boot unless that is turned off. The daemon keeps the app's database in the app's data folder and runs
+  whether or not a page is open (`app/phone_daemon_run`).
+- **Syncs from the daemon**: its sync node dials and listens on TCP, finds the app's other devices on the network and
+  is reached through a relay. WebRTC-Direct and UPnP are left out on the phone.
+- **Makes the page its interface**: the page keeps no data. It sends every call, file and event stream to the daemon
+  over http on `127.0.0.1`, at a port the system picks, with a token made for that start in every request
+  (`connect_phone_daemon`, `web_api` in `app/web/hosts`). A daemon that started again has a new token, and the page
+  reloads to get it. Settings, About shows how the daemon is.
 
-This is the first step, and no app has opted in yet. The daemon it runs is X-App's own small entry
-(`phone_daemon_entry`), which only answers `GET /health` and `POST /stop`; the page still keeps its own copy of the
-data and does the work described above. The entry's opening comment lists what the service hands a daemon at its
-start (the token, the file to write its port to, the data folder, the app's id), which an app's real daemon keeps to.
+Data a page kept before the app opted in is not moved into the daemon. An app with no daemon file of its own gets
+X-App's small test entry (`phone_daemon_entry`), which only answers `GET /health` and `POST /stop`.
+
+### Reaching Android from the daemon
+
+A daemon that needs Android's own services, such as notifications or the battery, calls Java through the bridge.
+On the Node side, `phone_bridge()` from `phone_bridge` gives null anywhere but a phone, and on a phone:
+
+```ts
+const bridge = phone_bridge();
+if (bridge) {
+  const info = await bridge.call("device.info");
+  const stop = bridge.on("battery.changed", (data) => store.set_battery(data));
+}
+```
+
+`call(name, args)` resolves with the handler's result and rejects with its message when it throws; `on` returns the
+function that stops listening. Arguments, results and events are JSON values.
+
+The app's Java goes in `src/java/<package path>/`. A class implements `DaemonBridge.Handlers` and names its handlers:
+
+```java
+package com.example.app;
+
+import com.xtechlaboratories.xlibs.DaemonBridge;
+
+public class BatteryHandlers implements DaemonBridge.Handlers {
+  @Override
+  public void register(DaemonBridge bridge) {
+    bridge.handle("battery.level", (context, args) -> BatteryReader.level(context));
+  }
+}
+```
+
+`bridge.emit(event, data)` sends an event to the daemon's listeners. The classes are listed by full name in
+`capacitor.config.json`:
+
+```json
+{ "plugins": { "XLibsPhoneDaemon": { "enabled": true, "handlers": ["com.example.app.BatteryHandlers"] } } }
+```
+
+`x-app-android` copies the Java into the Android project. The handlers run in the daemon's process, not the page's.
+X-App's own handlers are `bridge.echo`, `bridge.emit`, `bridge.handlers`, `device.info` and `wifi.multicast_lock`;
+the daemon takes the multicast lock itself at its start, since finding devices on the network needs it.
 
 ## Work while the app is closed
 
@@ -183,6 +230,9 @@ The Application Standard's rules for the Android app are on its
 - `phone_mesh`
 - `phone_daemon`
 - `phone_daemon_entry`
+- `phone_daemon_start`
+- `app/phone_daemon_run`
+- `phone_bridge`
 - `app/web/phone_runtime_screen`
 - `phone_backups`
 - `phone_certificates`
