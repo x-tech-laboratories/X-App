@@ -11,6 +11,7 @@ import { createServer, request, type IncomingMessage, type Server, type ServerRe
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
+import { open_phone_bridge } from "../phone_bridge.ts";
 import { has_token, start_options, write_port_file } from "../phone_daemon_start.ts";
 import type { PhoneDaemonHealth } from "../phone_daemon_protocol.ts";
 import type { App } from "./define.ts";
@@ -97,6 +98,9 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
   try {
     const given = start_options(options.argv, options.env);
     const paths = phone_daemon_paths(given.data_dir, app.id);
+    // The bridge first, so the app's services find it; Android passes multicast, which sync's mDNS needs, only under a lock.
+    const bridge = given.bridge_fd === undefined ? null : open_phone_bridge(given.bridge_fd);
+    await bridge?.call("wifi.multicast_lock", { held: true }).catch((error: unknown) => console.error(`${app.id} daemon: no multicast lock: ${error instanceof Error ? error.message : String(error)}`));
     let front: TokenFront | null = null;
     const on_stopped = (): void => {
       void front?.close();

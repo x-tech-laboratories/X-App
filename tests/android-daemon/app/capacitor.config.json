@@ -2,6 +2,15 @@
   "appId": "com.xtechlaboratories.xappdaemontest",
   "appName": "X-App daemon test",
   "webDir": "www",
-  "android": { "allowMixedContent": true },
-  "plugins": { "XLibsPhoneDaemon": { "enabled": true } }
+  "android": {
+    "allowMixedContent": true
+  },
+  "plugins": {
+    "XLibsPhoneDaemon": {
+      "enabled": true,
+      "handlers": [
+        "com.xtechlaboratories.xappdaemontest.TestHandlers"
+      ]
+    }
+  }
 }
