@@ -14,7 +14,9 @@ import { template_grants } from "../src/permissions.ts";
 import type { SqlDatabase } from "../src/sql.ts";
 import { apply_declared_sync, read_declared_sync, read_device_id, type DeclaredSync } from "../src/sync_declared.ts";
 import { create_sync_peer, type SyncPeer, type SyncPeerOptions } from "../src/sync_peer.ts";
-import { format_device_id, peer_device_header, peer_key_header, type PeerIdentity, type PeerRecord, type PeerStorage } from "../src/sync_protocol.ts";
+import { one_time_key } from "../src/sync_link.ts";
+import { create_identity, open_sealed, seal } from "../src/sync_seal.ts";
+import { format_device_id, peer_device_header, peer_key_header, type LinkEntry, type PeerAnswerBody, type PeerCallBody, type PeerIdentity, type PeerRecord, type PeerStorage } from "../src/sync_protocol.ts";
 import { sample_app } from "./app/sample_app.ts";
 
 // ── Devices ──────────────────────────────────────────────────────────────────
@@ -34,14 +36,18 @@ function memory_storage(): PeerStorage {
 // Delivers each call to the device answering at the address's origin.
 class Network {
   devices = new Map<string, SyncPeer>();
+  // Changes a device's sealed answer on the way back, as a member passing on a forged answer could.
+  tamper: ((reply: Uint8Array, request: { device: string; key?: string; body: Uint8Array }) => Uint8Array) | null = null;
   fetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     const device = this.devices.get(url.origin);
     if (!device) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
     if (url.pathname.endsWith("/sync/peer/hello")) return new Response(JSON.stringify(device.hello()), { status: 200 });
     const headers = init?.headers as Record<string, string>;
-    const reply = await device.answer({ device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init!.body as Uint8Array) });
-    return new Response(reply.body as BodyInit, { status: reply.status });
+    const request = { device: headers[peer_device_header]!, key: headers[peer_key_header], body: new Uint8Array(init!.body as Uint8Array) };
+    const reply = await device.answer(request);
+    const body = this.tamper && reply.status === 200 ? this.tamper(reply.body as Uint8Array, request) : reply.body;
+    return new Response(body as BodyInit, { status: reply.status });
   };
 }
 
@@ -50,6 +56,7 @@ interface Device {
   database: SqlDatabase;
   id: string;
   address: string;
+  storage: PeerStorage;
 }
 
 function device(network: Network, name: string, extra: Partial<SyncPeerOptions> = {}): Device {
@@ -57,10 +64,11 @@ function device(network: Network, name: string, extra: Partial<SyncPeerOptions> 
   database.exec("PRAGMA foreign_keys = ON");
   sample_app.open_store(database);
   const address = `https://${name.toLowerCase()}.lan:3920/`;
-  const peer = create_sync_peer({ app: sample_app.id, engine: sample_app.sync_engine, database: () => database, storage: memory_storage(), device_name: name, addresses: () => [address], fetch: network.fetch, retry_after_failure_ms: 0, link_poll_ms: 5, ...extra });
+  const storage = memory_storage();
+  const peer = create_sync_peer({ app: sample_app.id, engine: sample_app.sync_engine, database: () => database, storage, device_name: name, addresses: () => [address], fetch: network.fetch, retry_after_failure_ms: 0, link_poll_ms: 5, ...extra });
   network.devices.set(new URL(address).origin, peer);
   peer.get_status();
-  return { peer, database, id: peer.device, address };
+  return { peer, database, id: peer.device, address, storage };
 }
 
 // A host whose configuration's sync section is the one given, which a test may change.
@@ -167,6 +175,31 @@ describe("linking with a host that takes its devices from its configuration", ()
     await expect(stranger.peer.invite_device(server.address)).rejects.toThrow("this device links only with the devices its configuration names");
     expect(server.peer.get_status().links).toEqual([]);
     expect(server.peer.get_status().invites).toEqual([]);
+  });
+
+  it("passes over a link answer whose key is not the one its device id is the hash of", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    const contact = desktop.storage.read_identity()!;
+    const stranger = create_identity();
+    // An answer claiming an id that sorts first, with a key that id is not the hash of.
+    const forged = { by: "A".repeat(32), device_key: stranger.public_key, name: "Forger", one_time: one_time_key().public_key, configured: true };
+    network.tamper = (reply, request) => {
+      const asked = open_sealed(request.body, request.key ?? phone.storage.read_identity()!.public_key, contact.secret_key)?.json as PeerCallBody | undefined;
+      if (asked?.call !== "link_poll") return reply;
+      const opened = open_sealed(reply, request.key ?? phone.storage.read_identity()!.public_key, contact.secret_key)!;
+      const answer = opened.json as PeerAnswerBody;
+      const entry = (answer.result as { entry: LinkEntry | null }).entry;
+      if (!entry) return reply;
+      const changed = { ...answer, result: { entry: { ...entry, answers: { ...entry.answers, [forged.by]: forged } } } };
+      return seal(changed, undefined, request.key ?? phone.storage.read_identity()!.public_key, contact.secret_key).body;
+    };
+    await phone.peer.start_linking(desktop.address);
+    desktop.peer.answer_link(desktop.peer.get_status().links![0]!.id);
+    await vi.waitFor(() => expect(phone.peer.get_status().links![0]).toMatchObject({ state: "comparing", code: expect.anything() }));
+    expect(phone.peer.get_status().links![0]).toMatchObject({ device: desktop.id, name: "Desktop" });
+    expect(phone.peer.get_status().links![0]!.configured).toBeUndefined();
   });
 
   it("links as before on a device whose configuration has no sync section: the request waits for someone to compare codes", async () => {
