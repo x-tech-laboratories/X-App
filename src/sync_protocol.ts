@@ -410,6 +410,8 @@ export interface LinkAnswer {
   device_key: string;
   name: string;
   one_time: string;
+  // Set by a host that takes the device asking from its configuration: its id is checked in place of a code.
+  configured?: boolean;
 }
 
 // The new device's one-time key, revealed to the one answer it chose, after that answer arrived.
@@ -433,6 +435,8 @@ export interface LinkEntry {
   new_proof?: string;
   linked_proof?: { proof: string; peers: PeerRecord[] };
   cancelled?: boolean;
+  // Set by a new device that takes the device it links with from its configuration, so no one compares codes on it.
+  configured?: boolean;
 }
 
 export type LinkState = "waiting" | "comparing" | "accepted" | "linked" | "failed";
@@ -451,6 +455,8 @@ export interface LinkView {
   code: { emoji: string[]; numbers: number[] } | null;
   expires_at: string;
   error: string;
+  // The other device takes this one from its configuration: the person checks its device ID instead of the code.
+  configured?: boolean;
 }
 
 export type PeerCallName = keyof PeerCalls;

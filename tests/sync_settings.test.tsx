@@ -230,6 +230,44 @@ test("links in one dialog: picks the device, waits, compares the codes, accepts,
   await waitFor(() => expect(screen.queryByText("Linked.")).toBeNull());
 });
 
+test("checks a host's device ID in place of a code when the host takes this device from its configuration", async () => {
+  const code = { emoji: ["🐶", "🐱", "🦁", "🐎", "🦄", "🐷", "🐘"], numbers: [1234, 5678, 9012] };
+  const host = "HOSTHOSTHOSTHOSTHOSTHOSTHOST2345";
+  const asking = { id: "r2", role: "new" as const, name: "Host", device: host, state: "waiting" as const, code: null, expires_at: "", error: "" };
+  let status: SyncStatus = off;
+  const calls: string[] = [];
+  const device = device_with(() => status, {
+    start_linking: async () => ((status = { ...off, links: [asking] }), status),
+    accept_link: async (id, template) => (calls.push(`accept ${id} ${String(template)}`), (status = { ...status, links: [{ ...asking, state: "accepted", code, configured: true }] }), status),
+  });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.9" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to link" }));
+  await screen.findByText(/^Asking Host/);
+  status = { ...off, links: [{ ...asking, state: "comparing", code, configured: true }] };
+  await screen.findByText("Check Host", {}, { timeout: 3000 });
+  screen.getByText("HOSTHOST-HOSTHOST-HOSTHOST-HOST2345");
+  expect(screen.queryByText("🐶 🐱 🦁 🐎 🦄 🐷 🐘")).toBeNull();
+  // One copy button in the dialog beside this device's own under Advanced.
+  expect(screen.getAllByRole("button", { name: "Copy device ID" })).toHaveLength(2);
+  screen.getByRole("button", { name: "Not this device" });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  await screen.findByText("Waiting for Host to finish linking.");
+  expect(calls).toEqual(["accept r2 undefined"]);
+});
+
+test("offers to check the device ID of a host asking to link from its configuration, in the card", async () => {
+  const status: SyncStatus = { ...off, state: "idle", peers: [desktop], links: [{ id: "r3", role: "linked", name: "Host", device: "HOSTHOSTHOSTHOSTHOSTHOSTHOST2345", state: "waiting", code: null, expires_at: "", error: "", configured: true }] };
+  render(<><SyncSettings device={device_with(() => status)} /><Dialogs /></>);
+  await screen.findByText("Host wants to link");
+  screen.getByText("It takes this device from its configuration. Only accept if it is yours.");
+  screen.getByRole("button", { name: "Check device ID" });
+  expect(screen.queryByRole("button", { name: "Compare codes" })).toBeNull();
+});
+
 test("says in the dialog when the codes don't match, the request ran out or failed, and starts again", async () => {
   const asking = { id: "r1", role: "new" as const, name: "Desktop", device: desktop.device, state: "waiting" as const, code: null, expires_at: "", error: "" };
   let status: SyncStatus = off;

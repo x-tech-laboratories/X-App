@@ -1,7 +1,7 @@
 # Permissions
 
-**Status: steps 1 to 4, 6 and 8 are built** (the lists, following, data checks, commands, secrets and tokens); 5 (the
-`stream` call), 7 (a daemon without a page) and 9 (the apps moving) are not. What each device of an install, and each token, is allowed to do. It adds to
+**Status: steps 1 to 4 and 6 to 8 are built** (the lists, following, data checks, commands, secrets, a host without a
+page and tokens); 5 (the `stream` call) and 9 (the apps moving) are not. What each device of an install, and each token, is allowed to do. It adds to
 [Connecting devices](connecting.md): that plan makes every device a peer in one mesh, and today every peer may do
 everything. With this, a device does only what it was granted.
 
@@ -148,8 +148,8 @@ Full access, and Custom. The ids are `view_only`, `execute_only`, `standard` and
 
 - When two devices link with matching codes, each picks the template it gives the other, Standard unless it says
   otherwise. The same screen offers to follow the other device.
-- A host without a page names in its configuration the device it follows. That device lists the host as Execute only unless
-  it says otherwise.
+- A host without a page names in its configuration the devices it links with and the device it follows, and compares no
+  codes (A host without a page, below). The device linking with it lists the host as Execute only unless it says otherwise.
 - Execute only is what an agent is today. It is a template and nothing else: the same daemon, with these grants.
 
 ## Following
@@ -208,6 +208,47 @@ A removal travels to followers, and to nobody else.
 - A device that followed T under the earlier rule, which took T's levels as well, keeps every entry it took from T at
   the level it had, now its own and marked as introduced by T; T keeps the Full access it was given then, as an
   ordinary entry the follower may now change. Nothing is raised or lowered by the upgrade, and no migration runs.
+
+## A host without a page
+
+A server whose configuration file has a `sync` section takes from it the devices it links with, what it allows each,
+and the devices it follows:
+
+```json
+{ "sync": {
+  "devices": { "<device id>": "full_access", "<another device id>": ["commands.ping:use", "data:view"] },
+  "follow": ["<device id>"]
+} }
+```
+
+- A device is named by its device id. The id is a hash of the device's key, so naming it pins that device: a device
+  with another key has another id. It may be written in groups of eight, as Settings shows it under Sync, Advanced,
+  with a button that copies it; the host prints its own id in its log when it starts.
+- Each device takes an access name (`no_access`, `view_only`, `execute_only`, `standard`, `full_access`) or grants in
+  the written form. An entry that cannot be read is said in the log and the device is left as it is.
+- **Linking.** The host takes a link request or an invite only from a device the section names above No access, and
+  refuses every other: no one is at a page to compare codes. A request from a device it names it answers and accepts
+  at once; an invite it answers by asking to link back, accepted on its side already. It says so in its answer or its
+  request, and the device linking with it shows the host's device id in place of the code, to check against the id
+  the host printed, and Confirm in place of They match. That device lists the host as Execute only unless it chooses
+  otherwise. A device asking to link checks that each answer's key is the one its id is the hash of.
+- A device the section names that is already in the mesh the host joined needs no link of its own: the host knows its
+  key from the device list, and gives it the access written.
+- **Access.** The section is applied at start and again whenever the file changes (it is checked every 3 seconds). Each
+  device named gets exactly the access written, as an entry of the host's own: a follow neither introduces it nor
+  removes it. A change made to it on the host's page lasts until the file is read again.
+- **Taken out.** A device the section named and names no longer, or every one it named when the section is gone, is
+  removed as Remove on a page removes it: it leaves the device list, which reaches the other devices with the next
+  exchange, and its entry stays at No access while a device the host follows still lists it. The host keeps what the
+  section named in `sync-declared.json` beside its database, so a device taken out while the host was stopped is
+  removed when it starts.
+- **Devices it never named** are left as they are: a device a followed device introduced, at Standard as on any
+  follower, and a device linked before the section named any. They are changed as before, on the host's page.
+- **Following.** `follow` names the devices the host follows, as in Following above. With a section, the host's follows
+  are exactly these: a follow the section does not name is ended. A device whose published row says it follows the
+  host is not followed, and the log says so. When the section is gone, only the follows it made are ended.
+- A server whose configuration has no `sync` section links and follows as before. Pairing with a one-time code made on
+  the host's own page is not limited by the section.
 
 ## Where each grant is checked
 
@@ -485,7 +526,9 @@ Each step is its own X-App release, and nothing is removed until the apps have m
 6. Secrets: kept out of sync and sent sealed. Built: secret settings and `secret_columns` leave ordinary sync both ways,
    and go beside each exchange sealed to a peer given Secrets at Use, taken only from one given Manage; no new
    migration step.
-7. A daemon that runs without a page and takes the device it follows from its configuration.
+7. A daemon that runs without a page and takes the device it follows from its configuration. Built: a server's `sync`
+   section names the devices it links with, without codes, what it allows each and the devices it follows, applied at
+   start and when the file changes; no new migration step.
 8. Tokens take the same grants, checked at the API and over MCP; tokens made before are adopted with what they could
    do; `token_scopes` is deprecated. Built.
 9. The apps move: X-Control, X-Nix, X-Backups, X-Monitor. Then the agent package's connection and X-Control's KDE

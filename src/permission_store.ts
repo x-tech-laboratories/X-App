@@ -394,6 +394,27 @@ export function forget_holder(database: SqlDatabase, holder: string): void {
   });
 }
 
+// A device the configuration names gets exactly these grants as an entry of this device's own, no longer introduced by a follow.
+export function set_declared_grants(database: SqlDatabase, holder: string, grants: readonly Grant[]): void {
+  if (!has_permission_tables(database)) return;
+  in_transaction(database, () => {
+    ensure_holder(database, holder, "device");
+    database.prepare("DELETE FROM permission_grants WHERE holder = ?").run(holder);
+    for (const grant of grants) if (grant.level !== "none") write_grant(database, holder, grant);
+    mark_holder(database, holder, template_of(grants.filter((grant) => grant.level !== "none")));
+    write_set_by(database, holder, []);
+    forget_ended(database, Date.now());
+    publish_permissions(database);
+  });
+}
+
+// Before a device the configuration no longer names is removed, it is marked as introduced by each followed device still listing it, so it stays at No access.
+export function release_declared_holder(database: SqlDatabase, holder: string, at: number = Date.now()): void {
+  if (!has_permission_tables(database)) return;
+  const listing = read_follows(database).filter((follow) => (follow.holders ?? []).some((each) => each.holder === holder && lists_device(each, at))).map((follow) => follow.device);
+  if (listing.length > 0 && listed_holders(database).has(holder)) write_set_by(database, holder, listing);
+}
+
 // ── Following ────────────────────────────────────────────────────────────────
 
 // The devices this one follows, by id.
