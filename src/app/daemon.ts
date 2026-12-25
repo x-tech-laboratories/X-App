@@ -33,7 +33,7 @@ import { register_synced_files } from "../server/synced_file_route.ts";
 import { notice_event, notice_withdrawn_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
 import { create_remote_access, type RemoteAccess } from "./remote_access.ts";
 import { is_phone_node, run_phone_daemon } from "./phone_daemon_run.ts";
-import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
+import { declared_file_of, no_services, services_ask_device, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 import { build_server, call_body_limit, data_change_text, open_app_database, register_app_calls, watch_outside_changes } from "./server.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
@@ -340,6 +340,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       icon_path: options.icon_path ?? null,
       notify,
       withdraw,
+      ask_device: services_ask_device(sync),
     });
   }
   if (app.plugin_kinds && files) {

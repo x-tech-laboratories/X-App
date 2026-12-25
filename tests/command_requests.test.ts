@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import { define_app } from "../src/app/define.ts";
-import { no_services } from "../src/app/services.ts";
+import { DeviceRequestError, no_services, services_ask_device } from "../src/app/services.ts";
 import { read_command_runs, results_table } from "../src/command_requests.ts";
 import { forget_holder, set_holder_grant, set_holder_template } from "../src/permission_store.ts";
 import type { SqlDatabase } from "../src/sql.ts";
@@ -262,6 +262,49 @@ describe("asking another device", () => {
     const asked = phone.peer.ask_device(desktop.id, "broken");
     await settle(phone, desktop);
     expect(state_of(phone, asked)).toMatchObject({ state: "failed", reason: "The disk is full." });
+  });
+});
+
+describe("an app's services asking another device", () => {
+  it("writes the same request the page does and resolves with the result the device sent back", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    await paired(desktop, phone);
+    const ask = services_ask_device(phone.peer);
+
+    await expect(ask(desktop.id, "count", { note: "dismissed" })).resolves.toEqual({ got: { note: "dismissed" } });
+    expect(counted.filter((run) => run.device === "Desktop" && run.from === phone.id).map((run) => run.args)).toEqual([{ note: "dismissed" }]);
+    expect(read_command_runs(desktop.database)).toEqual([expect.objectContaining({ from_device: phone.id, command: "count", state: "done" })]);
+  });
+
+  it("rejects with the refusal's reason when the asking device has no grant, running nothing", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    await paired(desktop, phone);
+    set_holder_template(desktop.database, phone.id, "view_only");
+    const before = counted.length;
+
+    const asked = services_ask_device(phone.peer)(desktop.id, "count", 5);
+    await settle(phone, desktop);
+    const error = await asked.then(() => null, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(DeviceRequestError);
+    expect(error).toMatchObject({ state: "refused", message: "Not allowed on this device." });
+    expect(counted.length).toBe(before);
+  });
+
+  it("rejects when the wait runs out, and for a device or command it does not know", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    await paired(desktop, phone);
+    network.down.add(desktop.id);
+    const ask = services_ask_device(phone.peer);
+
+    await expect(ask(desktop.id, "count", 6, { wait: "1s" })).rejects.toMatchObject({ name: "DeviceRequestError", state: "ran_out", message: "No answer came before the request ran out." });
+    await expect(ask("NOTADEVICE", "count")).rejects.toThrow("is not one of this device's devices");
+    await expect(ask(desktop.id, "fly")).rejects.toThrow("There is no command fly.");
   });
 });
 

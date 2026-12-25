@@ -56,6 +56,10 @@ none; X-Tasks starts its reminders and Pomodoro notices this way, on the desktop
 - `back_up()`: a backup of the main database made now, such as before the services change much of it.
 - `notify(notice)` and `withdraw(key)`: tell the user; see [notifications](./notifications.md).
 - `files`: the app's synced files, or null; `plugins_folder`: where plugins are unpacked, or null.
+- `ask_device(device, command, args?, { wait?, signal? })`: asks another device to run one of the app's commands and
+  waits for its end, as the page's `ask_device` does (see [Permissions](../permissions.md), Commands); it resolves
+  with the result and rejects with a `DeviceRequestError` naming why it was refused, failed or ran out. The other
+  device checks this device's grants. Absent on a server that does not sync, so check it before use.
 - `device_id()`: this device's sync id, as other devices and the permission lists name it; empty while sync has not
   given it one, as on a server that does not sync.
 - `profile`, `device_name`, `declared_file`, `icon_path` and `window_in_front()` describe the host. On the server,

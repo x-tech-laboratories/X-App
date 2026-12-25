@@ -1,9 +1,13 @@
 // Following a request this page made of another device until it ends: done, refused, failed or ran out. The device
 // answers get_request from its own copy, so asking it again is cheap; see docs/permissions.md.
 
-import type { RequestView, SyncDeviceClient } from "../sync_protocol.ts";
+import type { RequestView } from "../sync_protocol.ts";
 
-export type RequestClient = Pick<SyncDeviceClient, "ask_device" | "get_request">;
+// The page's client, or a sync peer itself, which answers at once.
+export interface RequestClient {
+  ask_device: (device: string, command: string, args?: unknown, wait?: string) => RequestView | Promise<RequestView>;
+  get_request: (id: string) => RequestView | null | Promise<RequestView | null>;
+}
 
 const follow_every_ms = 250;
 

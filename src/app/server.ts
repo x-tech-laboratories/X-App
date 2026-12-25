@@ -59,7 +59,7 @@ import { route_of, type App, type HostKind } from "./define.ts";
 import { call_body_limit, call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
 import { add_folder_transfer_plugins, with_plugin_installs } from "./plugin_installs.ts";
 import { notice_event, notice_withdrawn_event, type AppNotice } from "./protocol.ts";
-import { declared_file_of, no_services, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
+import { declared_file_of, no_services, services_ask_device, side_databases, type AppRoutes, type HostServices, type StartServices } from "./services.ts";
 
 
 // The server and the daemon run on Node, so a call's caller holds across its awaits.
@@ -766,6 +766,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
           changes.send(JSON.stringify(notice), { event: notice_event });
         },
         withdraw: (key) => changes.send(JSON.stringify(key), { event: notice_withdrawn_event }),
+        ...(sync ? { ask_device: services_ask_device(sync) } : {}),
       })
     : no_services;
   if (app.plugin_kinds && files && plugins_folder) {

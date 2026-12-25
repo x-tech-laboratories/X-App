@@ -367,6 +367,12 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     elsewhere.
   - Asking (`ask_device`) and reading the answer (`get_request`) are the page's alone: a token, over a server's
     `/api/sync` or MCP, reaches neither, whatever its grants.
+  - The app's own services may ask too, through `HostContext.ask_device(device, command, args, { wait, signal })`, on
+    the desktop daemon and on a server that syncs. It writes the same request the page does, through the same sync
+    peer, and follows it until it ends: it resolves with the result, and rejects with a `DeviceRequestError` (its
+    `state` refused, failed or ran out, its message the reason) or when the device or command is not known here. It is
+    a function handed to the app's daemon code, not a call: no API path, MCP tool or token reaches it. The device asked
+    checks this device's grants, as for any request.
   - Asking writes the request and starts a sync toward the device asked at once, not on the timer; the device asked
     runs it when it arrives, and at start for any still waiting, then syncs the answer back at once.
   - The device asked checks, when it is about to act: that the asker is in its device list and the seal opens as its,

@@ -441,6 +441,55 @@ describe("run_server", { timeout: 30_000 }, () => {
   });
 });
 
+describe("the services' ask_device on the server", { timeout: 30_000 }, () => {
+  it("hands it to the services alone: a token, the API and MCP cannot reach it and write no request", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-ask-"));
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups") }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    let context: HostContext | null = null;
+    running = await run_server(sample_app, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
+      services: (given) => {
+        context = given;
+        return { stop: () => undefined };
+      },
+    });
+    const accounts_file = new DatabaseSync(join(folder, "data", "accounts.db"));
+    const store = new AccountStore({ database: accounts_file, app_name: "X-Sample" });
+    const { token } = store.create_token({ name: "script", read_only: false });
+    const headers = { authorization: `Bearer ${token}` };
+    const requests = () => (context!.database().prepare("SELECT count(*) AS n FROM command_requests").get() as { n: number }).n;
+
+    // The services have it, and it runs the sync peer's own checks.
+    expect(context!.ask_device).toEqual(expect.any(Function));
+    await expect(context!.ask_device!("NOTADEVICE", "ping")).rejects.toThrow("is not one of this device's devices");
+    // A token is refused the page's call, and no path of its own serves the services' one.
+    expect((await running.server.inject({ method: "POST", url: "/api/sync/ask_device", payload: ["NOTADEVICE", "ping"], headers })).statusCode).toBe(403);
+    for (const url of ["/api/call/ask_device", "/api/host/ask_device", "/api/services/ask_device"]) {
+      expect((await running.server.inject({ method: "POST", url, payload: ["NOTADEVICE", "ping"], headers })).statusCode).toBeGreaterThanOrEqual(400);
+    }
+    const document = (await running.server.inject({ method: "GET", url: "/api/openapi.json", headers })).json() as { paths: Record<string, unknown> };
+    expect(Object.keys(document.paths).filter((path) => path.includes("ask_device"))).toEqual([]);
+    const mcp_headers = { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" };
+    const mcp_call = async (method: string, params: unknown) => {
+      const reply = await running!.server.inject({ method: "POST", url: "/api/mcp", headers: mcp_headers, payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+      return JSON.parse(/^data: (.+)$/m.exec(reply.body)?.[1] ?? reply.body) as { result?: Record<string, unknown>; error?: unknown };
+    };
+    await mcp_call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } });
+    const listed = await mcp_call("tools/list", {});
+    expect((listed.result!.tools as { name: string }[]).map((tool) => tool.name)).not.toContain("ask_device");
+    const called = await mcp_call("tools/call", { name: "ask_device", arguments: { device: "NOTADEVICE", command: "ping" } });
+    expect(called.error ?? called.result?.isError).toBeTruthy();
+    expect(requests()).toBe(0);
+    accounts_file.close();
+  });
+});
+
 describe("run_server's sign-in from its config", { timeout: 30_000 }, () => {
   it("signs the owner in with a bare hash, and believes a trusted proxy's header only when it names the owner the config names", async () => {
     const folder = mkdtempSync(join(tmpdir(), "x-libs-app-signin-"));
