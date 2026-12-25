@@ -52,6 +52,7 @@ describe("x-app-new", () => {
     expect(files["nix/flake.nix"]).toContain("android_emulator_shell nixpkgs system app");
     expect(manifest.scripts["build:android"]).toContain("x-app-android");
     expect(files[".gitignore"]).toContain("android/");
+    expect(files["README.md"]).toContain("obtainium://add/https://github.com/x-tech-laboratories/X-Media-Notes\"");
   });
 
   it("leaves out what a web-only app has no use for", () => {
@@ -62,6 +63,7 @@ describe("x-app-new", () => {
     expect(files[".github/workflows/ci.yml"]).toContain("targets: ./nix#default\n");
     expect(files[".github/workflows/ci.yml"]).not.toContain("app-android");
     expect(files[".github/workflows/ci.yml"]).not.toContain("app-release");
+    expect(files["README.md"]).not.toContain("obtainium");
     expect(JSON.parse(files["package.json"]!).devDependencies).not.toHaveProperty("electron");
   });
 

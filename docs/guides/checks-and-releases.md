@@ -139,7 +139,8 @@ that brings new rules in, by changing the lint config or the X-App version, may 
 - `app-nix`, the `nix` job: `nix build` of the flake outputs in `targets`, so a bump that breaks what is deployed fails.
 - `app-android` and `app-linux`, on a push to `main` once `ci` passes: the APK, and the AppImage and Flatpak bundle.
 - `app-release`: publishes the push as the latest GitHub release, `v<version>.<run>`, with those packages and notes
-  made from the Conventional Commits since the previous release. A push that changes only `docs/`, `tests/`,
+  made from the Conventional Commits since the previous release. A release with an APK ends its notes with a link that
+  adds the app to Obtainium, as the README `x-app-new` writes does. A push that changes only `docs/`, `tests/`,
   `.github/` or Markdown files since the latest release ships nothing new: these three build and publish nothing, so
   no device downloads the same app again.
 - `app-dependabot-auto-merge`: turns on auto-merge for X-App and Halon at any version and for other packages' patch

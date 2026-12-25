@@ -1,5 +1,5 @@
 name: X-app release
-description: Publishes a push to main that changes what the app ships (anything outside docs/, tests/, .github/ and Markdown files since the latest release) as the latest GitHub release, named v<version>.<run> so each one reads as newer to Obtainium, with every package the run's app-android and app-linux jobs kept (the APK, the AppImage and the Flatpak bundle), and notes made from the Conventional Commit subjects since the previous release.
+description: Publishes a push to main that changes what the app ships (anything outside docs/, tests/, .github/ and Markdown files since the latest release) as the latest GitHub release, named v<version>.<run> so each one reads as newer to Obtainium, with every package the run's app-android and app-linux jobs kept (the APK, the AppImage and the Flatpak bundle), and notes made from the Conventional Commit subjects since the previous release, ending in a link that adds the app to Obtainium when there is an APK.
 
 inputs:
   github-token:
@@ -45,5 +45,8 @@ runs:
         previous="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
         git rev-parse -q --verify "$previous^{commit}" >/dev/null 2>&1 || previous=""
         "$GITHUB_ACTION_PATH/release_notes.sh" "$previous" "$GITHUB_SHA" > notes.md
+        if compgen -G "packages/*.apk" > /dev/null; then
+          { echo; "$GITHUB_ACTION_PATH/obtainium_notes.sh" "$GITHUB_REPOSITORY"; } >> notes.md
+        fi
         gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
           --title "$name $version (build $GITHUB_RUN_NUMBER)" --notes-file notes.md

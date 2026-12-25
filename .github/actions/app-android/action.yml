@@ -81,4 +81,5 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
       run: |
         gh release create "$GITHUB_REF_NAME" "$APK" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-          --title "$(jq -r .appName capacitor.config.json) ${GITHUB_REF_NAME#v}" --generate-notes
+          --title "$(jq -r .appName capacitor.config.json) ${GITHUB_REF_NAME#v}" --generate-notes \
+          --notes "$("$GITHUB_ACTION_PATH/../app-release/obtainium_notes.sh" "$GITHUB_REPOSITORY")"
