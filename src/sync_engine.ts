@@ -30,6 +30,8 @@ export interface SyncedTable {
   row_scope?: { column: string; scopes: Readonly<Record<string, string>> };
   // The column holding the id of the device a row is about: for that device the row is also in its domain's scope own.
   device_column?: string;
+  // Rows only the device its device column names may write: a change from any other peer is refused, whatever it holds.
+  device_writes_only?: boolean;
   // A versions table: each row takes its item's access, read from the snapshot JSON column, else from the item's row.
   access_of_item?: { table: string; item_column: string; snapshot_column: string };
   // Columns holding a secret, by the Secrets scope each is in: never sent as a cell, only sealed to a peer allowed it.
@@ -258,6 +260,8 @@ export function create_sync_engine(options: SyncEngineOptions) {
     rows_never_change: table.rows_never_change ?? false,
   }));
   const tables_by_name = new Map(tables.map((table) => [table.name, table]));
+  const unnamed_writer = tables.find((table) => table.device_writes_only && !table.device_column);
+  if (unnamed_writer) throw new Error(`The synced table ${unnamed_writer.name} is written only by its device but names no device_column.`);
   type Table = (typeof tables)[number];
   interface KnownColumns {
     columns: string[];
@@ -568,8 +572,8 @@ export function create_sync_engine(options: SyncEngineOptions) {
       // A secret row never goes in ordinary sync, so it is never withdrawn: only its sealed sends stop.
       if (table.secret_keys && Object.hasOwn(table.secret_keys, key)) continue;
       const row = read_row(database, table, key);
-      // A row since removed goes as a removal, as before.
-      if (!row) forget.run(device, table.name, key);
+      // A row since removed goes as a removal, as before; a row this device never sends is never withdrawn by it either.
+      if (!row || !sends_row(database, table, key, row)) forget.run(device, table.name, key);
       else if (!may_send(database, table, key, row, may, memo)) {
         forget.run(device, table.name, key);
         withdraw.run(device, table.name, key);
@@ -647,7 +651,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
         const held = read_row(database, table, key);
         if (!held) continue;
         const writes = (of: Table, of_key: string, values: Record<string, unknown>) => !from.check || from.check.may_write({ table: of.name, key: of_key, ...access_in(database, of, values) });
-        const may_write = writes(table, key, held) && parents_of(database, table, key).every((parent) => { const row = read_row(database, parent.table, parent.key); return !row || writes(parent.table, parent.key, row); });
+        const may_write = written_by(table, held, from.sender) && writes(table, key, held) && parents_of(database, table, key).every((parent) => { const row = read_row(database, parent.table, parent.key); return !row || writes(parent.table, parent.key, row); });
         // Unsent is a cell past what the sender was sent that wins over the sender's own, so one it holds or refused already does not count.
         const theirs = new Map((cells ?? []).map((cell) => [cell.column, cell]));
         const unsent = (local_cells.all(table.name, key, from.sent_up_to) as { column: string; ts: number; site: string }[]).some((cell) => {
@@ -804,9 +808,20 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return visible;
   }
 
+  // Whether this device sends a row of a table only its device writes: one naming this device, or a removal made here; any row of another table.
+  function sends_row(database: SqlDatabase, table: Table, key: string, row: Record<string, unknown> | undefined): boolean {
+    if (!table.device_writes_only) return true;
+    const { device, site } = read_state(database);
+    if (!device) return true;
+    if (row) return about_in(table, row).about === device;
+    const removal = database.prepare("SELECT site FROM sync_cells WHERE table_name = ? AND row_key = ? AND column_name = ?").get(table.name, key, exists_column) as { site: string } | undefined;
+    return removal?.site === site;
+  }
+
   // Values are read as they are now; a row since removed sends only that it is gone; given a peer's view, only rows it may see; secrets apart.
   function cells_to_changes(database: SqlDatabase, all_cells: CellRow[], may?: MaySee | null, secrets = false): SyncChange[] {
     const cells = may ? visible_cells(database, all_cells, may) : all_cells;
+    const sent_rows = new Map<string, boolean>();
     const rows = new Map<string, Record<string, unknown> | undefined>();
     const changes: SyncChange[] = [];
 
@@ -816,6 +831,9 @@ export function create_sync_engine(options: SyncEngineOptions) {
       const row_id = `${cell.table_name}\u0000${cell.row_key}`;
       if (!rows.has(row_id)) rows.set(row_id, read_row(database, table, cell.row_key));
       const row = rows.get(row_id);
+      // A row only another device writes travels only from that device, so it is never passed on.
+      if (!sent_rows.has(row_id)) sent_rows.set(row_id, sends_row(database, table, cell.row_key, row));
+      if (!sent_rows.get(row_id)) continue;
 
       const base = { table: cell.table_name, key: cell.row_key, column: cell.column_name, ts: cell.ts, site: cell.site };
       const map_cell = split_map_cell(table, cell.column_name);
@@ -1106,6 +1124,28 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return parent_keys(database, table, after).every((parent) => !refused.has(`${parent.table}\u0000${parent.key}`) || read_row(database, tables_by_name.get(parent.table)!, parent.key) !== undefined);
   }
 
+  // Whether a row of a table written only by its device names the sender; true for every other table.
+  function written_by(table: Table, values: Record<string, unknown> | undefined, sender: string): boolean {
+    if (!table.device_writes_only) return true;
+    const about = about_in(table, values).about;
+    return about !== undefined && about === sender;
+  }
+
+  // Whether the sender may make these changes to a row only its device writes: the row as held here and as it would be after must both name the sender.
+  function device_may_apply(database: SqlDatabase, table: Table, key: string, changes: SyncChange[], sender: string): boolean {
+    if (!table.device_writes_only) return true;
+    const held = read_row(database, table, key);
+    const current = new Map((database.prepare("SELECT column_name, ts, site FROM sync_cells WHERE table_name = ? AND row_key = ?").all(table.name, key) as CellRow[]).map((cell) => [cell.column_name, cell]));
+    const newer = changes.filter((change) => is_newer(change, current.get(change.column)));
+    if (newer.length === 0) return true;
+    if (held && !written_by(table, held, sender)) return false;
+    // Removing a row not held here could hide its device's later write, and nothing says whose it was.
+    if (newer.some((change) => change.column === exists_column && change.value === 0)) return held !== undefined;
+    const after: Record<string, unknown> = { ...held };
+    for (const change of changes.filter((each) => each.column !== exists_column && (!held || newer.includes(each)))) after[change.column] = change.value;
+    return written_by(table, after, sender);
+  }
+
   function record_refusal(database: SqlDatabase, sender: string, table: string, key: string): void {
     database.exec("UPDATE sync_state SET refused_count = refused_count + 1");
     database.prepare("INSERT INTO sync_refused (at, sender, table_name, row_key) VALUES (?, ?, ?, ?)").run(new Date().toISOString(), sender, table, key);
@@ -1132,6 +1172,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
   }
 
   function apply_each_row(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck, vet?: RowVet, sender?: string): number {
+    const from = check?.sender ?? sender;
     const rows = new Map<string, { table: Table; key: string; changes: SyncChange[] }>();
     for (const change of changes) {
       const table = tables_by_name.get(change.table);
@@ -1150,9 +1191,10 @@ export function create_sync_engine(options: SyncEngineOptions) {
     for (const row of ordered_rows) {
       // A secret never comes as an ordinary cell, whoever sends it; a device older than secrets sends it so and is refused.
       const holds_secret = row.changes.some((change) => secret_scope(row.table, row.key, change.column) !== null);
-      if (holds_secret || (check && !may_apply(database, row.table, row.key, row.changes, check, refused)) || (vet && !vet_takes(database, row.table, row.key, row.changes, vet))) {
+      const device_refuses = from !== undefined && !device_may_apply(database, row.table, row.key, row.changes, from);
+      if (holds_secret || device_refuses || (check && !may_apply(database, row.table, row.key, row.changes, check, refused)) || (vet && !vet_takes(database, row.table, row.key, row.changes, vet))) {
         refused.add(`${row.table.name}\u0000${row.key}`);
-        record_refusal(database, check?.sender ?? sender ?? "", row.table.name, row.key);
+        record_refusal(database, from ?? "", row.table.name, row.key);
         continue;
       }
       applied += apply_row_changes(database, row.table, known_columns.get(row.table)!, row.key, row.changes);
@@ -1177,7 +1219,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
         const scopes = row.changes.map((change) => secret_scope(row.table, row.key, change.column));
         // A secret about the sender is judged as this device holds its row, so a peer cannot point one at itself to set it.
         const about = about_in(row.table, read_row(database, row.table, row.key)).about;
-        if (!scopes.every((scope) => scope !== null && may_set(scope, about))) {
+        if (!scopes.every((scope) => scope !== null && may_set(scope, about)) || (row.table.device_writes_only && about !== sender)) {
           record_refusal(database, sender, row.table.name, row.key);
           continue;
         }
@@ -1207,8 +1249,9 @@ export function create_sync_engine(options: SyncEngineOptions) {
   }
 
   // Applies changes from another device as one transaction, given its sender only the rows it may write and the vetted rows their vet takes; returns how many were newer.
-  function apply_changes(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck | null, vet?: (RowVet & { sender: string }) | null): number {
-    return in_sync_transaction(database, () => apply_each_row(database, changes, check ?? undefined, vet ?? undefined, vet?.sender));
+  // The sender, from the check, the vet or given alone, is held to the tables written only by their device; with none known they are not checked.
+  function apply_changes(database: SqlDatabase, changes: SyncChange[], check?: ApplyCheck | null, vet?: (RowVet & { sender: string }) | null, sender?: string): number {
+    return in_sync_transaction(database, () => apply_each_row(database, changes, check ?? undefined, vet ?? undefined, sender ?? vet?.sender));
   }
 
   // Makes this copy win over a peer's, as after a restore: every value here is stamped newer than any either copy holds, and each row or
@@ -1217,15 +1260,22 @@ export function create_sync_engine(options: SyncEngineOptions) {
     database.exec("BEGIN");
     try {
       const add_cell = database.prepare("INSERT OR IGNORE INTO sync_cells (table_name, row_key, column_name, ts, site, seq) VALUES (?, ?, ?, ?, '', 0)");
+      const { device } = read_state(database);
       for (const change of theirs) {
         const table = tables_by_name.get(change.table);
+        // A row only its device writes is never removed from the peer by a claim; its own device keeps it current.
+        if (table?.device_writes_only && device) continue;
         const is_unstamped = table?.rows_never_change && change.column !== exists_column;
         if (table && !table.local_keys.includes(change.key) && !is_unstamped && secret_scope(table, change.key, change.column) === null) add_cell.run(change.table, change.key, change.column, change.ts);
       }
       const newest_here = (database.prepare("SELECT coalesce(max(ts), 0) AS ts FROM sync_cells").get() as { ts: number }).ts;
       const newest = Math.max(Date.now(), newest_here + 1, ...theirs.map((change) => change.ts + 1));
       database.exec("UPDATE sync_state SET last_seq = last_seq + 1");
-      database.prepare("UPDATE sync_cells SET ts = ?, site = (SELECT site FROM sync_state), seq = (SELECT last_seq FROM sync_state)").run(newest);
+      const others = tables.filter((table) => table.device_writes_only && device).map((table) => [table.name, table.device_column!] as const);
+      // Only this device's own rows of such a table are claimed; the rest keep their versions, so their devices' next writes still win here.
+      const unclaimed = others.map(([name, column]) => `(table_name = '${name}' AND row_key NOT IN (SELECT ${key_sql(tables_by_name.get(name)!, "row")} FROM "${name}" AS row WHERE row."${column}" IS ?))`);
+      const keep_others = unclaimed.length === 0 ? "" : ` WHERE NOT (${unclaimed.join(" OR ")})`;
+      database.prepare(`UPDATE sync_cells SET ts = ?, site = (SELECT site FROM sync_state), seq = (SELECT last_seq FROM sync_state)${keep_others}`).run(newest, ...others.map(() => device));
       database.exec("COMMIT");
     } catch (error) {
       database.exec("ROLLBACK");

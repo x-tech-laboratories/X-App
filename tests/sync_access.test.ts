@@ -32,11 +32,11 @@ const list_history = create_history<List>({
   apply: (database, id, list) => void database.prepare("INSERT INTO lists (id, name, kind) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind").run(id, list.name, list.kind),
 });
 
-// Lists whose kind "private" puts them in the sensitive scope messages, cards that point at their list, and tokens each about one device.
+// Lists whose kind "private" puts them in the sensitive scope messages, cards that point at their list, tokens each about one device, and statuses only their device writes.
 const boards = define_feature({
   id: "boards",
-  migrations: ["CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT ''); CREATE TABLE cards (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, text TEXT NOT NULL); CREATE TABLE pictures (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, file TEXT NOT NULL); CREATE TABLE tokens (id TEXT PRIMARY KEY, device TEXT NOT NULL, note TEXT NOT NULL)"],
-  tables: [{ name: "lists", key_columns: ["id"], row_scope: { column: "kind", scopes: { private: "messages" } } }, { name: "cards", key_columns: ["id"] }, { name: "pictures", key_columns: ["id"] }, { name: "tokens", key_columns: ["id"], device_column: "device" }],
+  migrations: ["CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT ''); CREATE TABLE cards (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, text TEXT NOT NULL); CREATE TABLE pictures (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists (id) ON DELETE CASCADE, file TEXT NOT NULL); CREATE TABLE tokens (id TEXT PRIMARY KEY, device TEXT NOT NULL, note TEXT NOT NULL); CREATE TABLE statuses (id TEXT PRIMARY KEY, device TEXT NOT NULL, battery INTEGER NOT NULL)"],
+  tables: [{ name: "lists", key_columns: ["id"], row_scope: { column: "kind", scopes: { private: "messages" } } }, { name: "cards", key_columns: ["id"] }, { name: "pictures", key_columns: ["id"] }, { name: "tokens", key_columns: ["id"], device_column: "device" }, { name: "statuses", key_columns: ["id"], device_column: "device", device_writes_only: true }],
   methods: {},
   api: {},
   histories: [list_history],
@@ -650,6 +650,45 @@ describe("the rows about a device, in its scope own", () => {
     expect(desktop.filters.every((filter) => filter === null)).toBe(true);
     expect(ids(phone.database, "tokens")).toEqual(["t1", "t2", "t3"]);
     expect(ids(phone.database, "lists")).toEqual(["l1", "l2"]);
+  });
+});
+
+describe("the rows only their own device writes", () => {
+  const id = (each: Device) => each.peer.get_status().device;
+  const statuses = (each: Device) => rows(each.database, "statuses").map((row) => [row.id, row.device, row.battery]);
+
+  // The desktop is paired with the phone and the laptop, which never reach each other, and every device trusts every other with everything.
+  async function given() {
+    const network = new Network();
+    const desktop = device(network, "Desktop");
+    const phone = device(network, "Phone");
+    const laptop = device(network, "Laptop");
+    await paired(desktop, phone);
+    await paired(desktop, laptop);
+    for (const [receiver, sender] of [[desktop, phone], [desktop, laptop], [phone, desktop], [laptop, desktop]] as const) trusts(receiver, sender);
+    return { desktop, phone, laptop };
+  }
+
+  it("takes a device's own row, and a row another device wrote about it never leaves that device", async () => {
+    const { desktop, phone, laptop } = await given();
+    phone.database.exec(`INSERT INTO statuses VALUES ('s-phone', '${id(phone)}', 90)`);
+    laptop.database.exec(`INSERT INTO statuses VALUES ('s-forged', '${id(phone)}', 1)`);
+    await phone.peer.sync_now();
+    await laptop.peer.sync_now();
+
+    expect(statuses(desktop)).toEqual([["s-phone", id(phone), 90]]);
+    expect(app.sync_engine.read_refusals(desktop.database).latest.filter((each) => each.table === "statuses")).toEqual([]);
+  });
+
+  it("does not pass on a device's row, so it reaches only the devices it syncs with and no refusal is recorded", async () => {
+    const { desktop, phone, laptop } = await given();
+    phone.database.exec(`INSERT INTO statuses VALUES ('s-phone', '${id(phone)}', 90)`);
+    await phone.peer.sync_now();
+    await laptop.peer.sync_now();
+
+    expect(statuses(desktop)).toEqual([["s-phone", id(phone), 90]]);
+    expect(statuses(laptop)).toEqual([]);
+    expect(app.sync_engine.read_refusals(laptop.database).latest.filter((each) => each.table === "statuses")).toEqual([]);
   });
 });
 

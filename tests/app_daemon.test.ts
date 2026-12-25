@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { this_device } from "../src/permission_store.ts";
 import { start_daemon, type Daemon, type DaemonOptions } from "../src/app/daemon.ts";
 import type { HostContext } from "../src/app/services.ts";
 import { call_daemon, DAEMON_RUNNER_VARIABLE, follow_daemon_events, is_answering } from "../src/local_daemon.ts";
@@ -79,10 +80,12 @@ describe("app daemon", { timeout: 30_000 }, () => {
   it("runs the app's services on the open database, around a restore, and stops them before the database closes", async () => {
     const seen: string[] = [];
     let context: HostContext | null = null;
+    let ids: { given?: string | undefined; stored: string } = { stored: "" };
     const daemon = await start({
       declared_file: join(folder, "declared.json"),
       services: (given) => {
         context = given;
+        ids = { given: given.device_id?.(), stored: this_device(given.database()) };
         seen.push(`start ${given.kind}`);
         given.side_database("index").exec("CREATE TABLE IF NOT EXISTS words (word TEXT)");
         return {
@@ -99,6 +102,9 @@ describe("app daemon", { timeout: 30_000 }, () => {
 
     await daemon.shut_down();
 
+    // This device's sync id, as the permission lists name it.
+    expect(ids.given).toBe(ids.stored);
+    expect(ids.given).not.toBe("");
     expect(context).toMatchObject({ kind: "desktop", profile: folder, plugins_folder: join(folder, "plugins"), declared_file: join(folder, "declared.json"), config: {}, config_file: null });
     // The desktop reads no config, so it declares no tokens, and reading them again leaves none.
     context!.reread_declared_tokens({ tokens: [{ name: "ignored" }] });

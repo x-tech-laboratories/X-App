@@ -20,6 +20,7 @@ import { backup_method_names } from "../backups.ts";
 import { calls_under, default_token_need, register_accounts, type ProxySignIn, type TokenNeed } from "../server/account_sign_in.ts";
 import { create_token_access } from "../server/token_access.ts";
 import type { Grant } from "../permissions.ts";
+import { this_device } from "../permission_store.ts";
 import { read_declared_tokens, type DeclaredToken } from "../server/declared_tokens.ts";
 import { OidcClient, oidc_from_environment } from "../server/oidc.ts";
 import { caller_of, use_caller_scope } from "../caller.ts";
@@ -737,6 +738,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
         database: opened.database,
         profile: dirname(database_path),
         device_name: `${app.name} server on ${hostname()}`,
+        device_id: () => sync?.device ?? this_device(opened.database()),
         config: config as unknown as Record<string, unknown>,
         config_file: resolve(server_config.values.config!),
         declared_tokens: () => declared_tokens,

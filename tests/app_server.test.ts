@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { this_device } from "../src/permission_store.ts";
 import { define_app, define_feature, type App } from "../src/app/define.ts";
 import { build_server, call_args, notify_through, plain_http_warning, read_https_files, run_server, watch_outside_changes, type RunningServer } from "../src/app/server.ts";
 import { fetch_own_daemon, self_signed_certificate } from "../src/test_helpers.ts";
@@ -413,6 +414,7 @@ describe("run_server", { timeout: 30_000 }, () => {
     writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     let context: HostContext | null = null;
+    let ids: { given?: string | undefined; stored: string } = { stored: "" };
     const stopped = vi.fn();
 
     running = await run_server(sample_app, {
@@ -421,6 +423,7 @@ describe("run_server", { timeout: 30_000 }, () => {
       env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file, X_SAMPLE_DECLARED_FILE: "" },
       services: (given) => {
         context = given;
+        ids = { given: given.device_id?.(), stored: this_device(given.database()) };
         given.side_database("index");
         return { stop: () => void stopped(given.database().prepare("SELECT 1 AS open").get()) };
       },
@@ -430,6 +433,9 @@ describe("run_server", { timeout: 30_000 }, () => {
 
     expect(context).toMatchObject({ kind: "server", plugins_folder: join(folder, "plugins"), declared_file: "", config: { extra: "kept" } });
     expect(context!.device_name).toMatch(/^X-Sample server on /);
+    // This device's sync id, as the permission lists name it.
+    expect(ids.given).toBe(ids.stored);
+    expect(ids.given).not.toBe("");
     expect(stopped).toHaveBeenCalledWith({ open: 1 });
     expect(existsSync(join(folder, "data", "sample-index.db"))).toBe(true);
   });

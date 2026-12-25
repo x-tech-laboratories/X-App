@@ -18,13 +18,13 @@ import { sample_app_options } from "./app/sample_app.ts";
 // ── The app ──────────────────────────────────────────────────────────────────
 
 // Each run of count, with what it was given and who asked.
-const counted: { device: string; args: unknown; from: string }[] = [];
+const counted: { device: string; args: unknown; from: string; from_name: string | undefined }[] = [];
 
 const app = define_app({
   ...sample_app_options,
   permission_scopes: { commands: { power: { sensitive: true, label: "Suspend and shut down", wait: "10m" } } },
   commands: {
-    count: { handler: (args, context) => (counted.push({ device: context.device_name, args, from: context.from }), { got: args }) },
+    count: { handler: (args, context) => (counted.push({ device: context.device_name, args, from: context.from, from_name: context.from_name }), { got: args }) },
     power: { scope: "power", handler: () => "suspended" },
     broken: { handler: () => { throw new Error("The disk is full."); } },
   },
@@ -154,6 +154,8 @@ describe("asking another device", () => {
     expect(desktop.peer.get_request(asked.id)).toMatchObject({ state: "done" });
     expect(desktop.peer.get_request(asked.id)).not.toHaveProperty("result");
     expect(counted.filter((run) => run.device === "Laptop" && run.from === phone.id)).toHaveLength(1);
+    // The handler is told the asker's name from the laptop's own list of devices.
+    expect(counted.find((run) => run.device === "Laptop" && run.from === phone.id)?.from_name).toBe("Phone");
   });
 
   it("refuses a View only asker, and one with No access, running nothing", async () => {

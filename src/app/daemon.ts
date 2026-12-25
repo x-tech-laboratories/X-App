@@ -320,6 +320,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       database: opened.database,
       profile,
       device_name: `${app.name} on ${hostname()}`,
+      device_id: () => sync.device,
       config: {},
       config_file: null,
       declared_tokens: () => [],
