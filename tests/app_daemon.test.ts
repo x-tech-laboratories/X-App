@@ -99,6 +99,9 @@ describe("app daemon", { timeout: 30_000 }, () => {
     await call_daemon(socket_path, "/api/backups/create_backup", []);
     const backup = ((await call_daemon(socket_path, "/api/backups/list_backups", [])) as { name: string }[]).find((each) => !each.name.endsWith("-auto.db"));
     await call_daemon(socket_path, "/api/backups/restore_backup", [backup!.name]);
+    // Sync is on, so the services may ask another device; the sync peer's own checks still apply.
+    expect(context!.ask_device).toEqual(expect.any(Function));
+    await expect(context!.ask_device!("NOTADEVICE", "ping")).rejects.toThrow("is not one of this device's devices");
 
     await daemon.shut_down();
 

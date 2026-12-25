@@ -12,7 +12,8 @@ import type { FastifyInstance } from "fastify";
 import type { Need } from "../server/account_sign_in.ts";
 import type { DeclaredToken } from "../server/declared_tokens.ts";
 import type { SyncFileStore } from "../sync_files.ts";
-import type { DataChange } from "../sync_protocol.ts";
+import type { DataChange, RequestState, RequestView } from "../sync_protocol.ts";
+import { ask_and_follow, type RequestClient } from "../web/requests.ts";
 import type { App } from "./define.ts";
 import type { AppNotice } from "./protocol.ts";
 
@@ -63,6 +64,40 @@ export interface HostContext {
   notify: (notice: AppNotice) => void;
   // Takes back the notice with the key given, such as a call that stopped ringing, wherever it shows.
   withdraw: (key: string) => void;
+  // Asks another device to run a command as the page's ask_device does; resolves with the result, absent without sync.
+  ask_device?: AskDevice;
+}
+
+export type AskDevice = (device: string, command: string, args?: unknown, options?: AskDeviceOptions) => Promise<unknown>;
+
+export interface AskDeviceOptions {
+  // A shorter wait than the command's scope gives, such as "10s".
+  wait?: string;
+  // Stops waiting for the answer; the request itself stays until it runs out.
+  signal?: AbortSignal;
+}
+
+// A request that ended without a result: refused, failed or ran out, with the asked device's reason.
+export class DeviceRequestError extends Error {
+  readonly state: Exclude<RequestState, "done" | "waiting">;
+  readonly request: RequestView;
+  constructor(request: RequestView & { state: Exclude<RequestState, "done" | "waiting"> }) {
+    super(request.reason || (request.state === "ran_out" ? "No answer came before the request ran out." : `The request ended ${request.state}.`));
+    this.name = "DeviceRequestError";
+    this.state = request.state;
+    this.request = request;
+  }
+}
+
+// The services' ask_device on a host's sync peer: the same request the page writes, followed here until it ends.
+export function services_ask_device(peer: RequestClient): AskDevice {
+  return async (device, command, args, options = {}) => {
+    const { view } = await ask_and_follow(peer, device, command, args, options);
+    if (!view) throw new Error(options.signal?.aborted ? "Stopped waiting for the answer." : "The request is no longer kept on this device.");
+    if (view.state === "done") return view.result;
+    if (view.state === "waiting") throw new Error("The request is still waiting.");
+    throw new DeviceRequestError({ ...view, state: view.state });
+  };
 }
 
 // What answers one of the app's host tables: its calls, and the same calls as a caller elsewhere reaches them, such as
