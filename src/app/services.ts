@@ -27,6 +27,8 @@ export interface HostContext {
   profile: string;
   // This host in words, such as "X-Notes server on hearth".
   device_name: string;
+  // This device's sync id, as other devices and the permission lists name it; empty until sync has given it one.
+  device_id?: () => string;
   // The server's config file as it was read, for the app's own keys; empty on the desktop.
   config: Readonly<Record<string, unknown>>;
   // The server's config file, for an app that reads its own keys again when the file changes; null on the desktop.

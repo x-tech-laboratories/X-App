@@ -42,6 +42,8 @@ tables: [{ name: "notes", key_columns: ["id"] }],
 | `local_keys` | Rows kept only on this device, by key, such as a setting for this device alone. |
 | `map_columns` | JSON object columns whose keys sync one by one, so two devices adding different keys keep both. |
 | `rows_never_change` | Rows written once, such as saved versions: one version for the whole row instead of one per column. |
+| `device_column` | The column naming the device a row is about, which has the row through its domain's scope `own` ([Permissions](../permissions.md)). |
+| `device_writes_only` | With `device_column`: only the device a row names may write it, whatever another device holds. |
 
 An entity's `synced_table` and Drizzle's `synced_tables(tables, options)` give these entries from the table's key.
 A row two devices may make at once needs an id both work out alike; see [Entities and tables](./entities.md).
@@ -78,6 +80,9 @@ define_app({
   commands: { lock: { scope: "lock", handler: async (_args, { from }) => lock_screen(from) } },
 });
 ```
+
+A handler is told `from`, the asking device's id, and `from_name`, its name in this device's own list of devices
+(undefined when the list has none), never a name the asker sent; and `device` and `device_name` for this device.
 
 The page asks through the device's calls, which no token reaches: `ask_device(device, command, args, wait)` sends the request at once and
 gives its state, and `get_request(id)` gives it again (waiting, done, refused, failed or ran out, with the result on

@@ -56,6 +56,8 @@ none; X-Tasks starts its reminders and Pomodoro notices this way, on the desktop
 - `back_up()`: a backup of the main database made now, such as before the services change much of it.
 - `notify(notice)` and `withdraw(key)`: tell the user; see [notifications](./notifications.md).
 - `files`: the app's synced files, or null; `plugins_folder`: where plugins are unpacked, or null.
+- `device_id()`: this device's sync id, as other devices and the permission lists name it; empty while sync has not
+  given it one, as on a server that does not sync.
 - `profile`, `device_name`, `declared_file`, `icon_path` and `window_in_front()` describe the host. On the server,
   `config` and `config_file` give the app's own keys in the server's config, and `declared_tokens()` the tokens it
   declares.

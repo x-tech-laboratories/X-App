@@ -559,7 +559,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const kept = is_withdrawn_list(result.withdrawn_kept) ? result.withdrawn_kept : [];
       engine.withdrawals_delivered(opened, peer.device, without(withdrawn, kept));
       link.withdrawn_taken = [];
-      applied += engine.apply_changes(opened, result.changes, writing_check(peer.device), arrival_vet(peer.device));
+      applied += engine.apply_changes(opened, result.changes, writing_check(peer.device), arrival_vet(peer.device), peer.device);
       applied += take_secrets(peer.device, peer.public_key, result.secrets);
       // Rows the device no longer shows this one go here without a trace, judged against what this device sent it by now.
       if (is_withdrawn_list(result.withdrawn) && result.withdrawn.length > 0) {
@@ -758,7 +758,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
             list: has_permission_tables(opened) ? read_permission_list(opened) : [],
             scopes: engine.permission_scopes ?? base_permission_scopes,
             scope_of: options.commands!.scope_of,
-            run: (command, args, from) => Promise.resolve(run(command, args, { from, device: me, device_name: device_name() })),
+            run: (command, args, from) => {
+              const from_name = roster.find((peer) => peer.device === from)?.name || undefined;
+              return Promise.resolve(run(command, args, { from, ...(from_name === undefined ? {} : { from_name }), device: me, device_name: device_name() }));
+            },
           });
           options.on_remote_change?.();
           sync_toward(row.from_device);
@@ -1586,7 +1589,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       const problem = schema_problem(mine, args.schema, find_peer(from.device)?.name ?? "that device", options.require_peer_schema === true);
       if (problem) throw new CallRefused(problem);
       if (args.replaces) await storage.back_up_before_replace();
-      const applied = engine.apply_changes(opened, args.changes, writing_check(from.device), arrival_vet(from.device)) + take_secrets(from.device, from.key, args.secrets);
+      const applied = engine.apply_changes(opened, args.changes, writing_check(from.device), arrival_vet(from.device), from.device) + take_secrets(from.device, from.key, args.secrets);
       const state = engine.read_state(opened);
       // Counted as sent only from the caller's cursor, since this answer may be lost on the way back.
       if (is_withdrawn_list(args.withdrawn_taken)) engine.withdrawals_delivered(opened, from.device, args.withdrawn_taken);

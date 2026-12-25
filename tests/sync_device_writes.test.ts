@@ -1,0 +1,170 @@
+// A synced table whose rows only the device each is about may write, whoever else sends them and whatever it holds.
+
+import { DatabaseSync } from "node:sqlite";
+
+import { describe, expect, it } from "vitest";
+
+import { migrate, type SqlDatabase } from "../src/sql.ts";
+import { create_sync_engine, type ApplyCheck } from "../src/sync_engine.ts";
+
+const engine = create_sync_engine({
+  tables: [
+    { name: "statuses", key_columns: ["id"], device_column: "device", device_writes_only: true, secret_columns: { sealed: "deploy" } },
+    { name: "notes", key_columns: ["id"], device_column: "device" },
+  ],
+});
+
+// Two devices by the ids their peers know them by.
+const a = "device-a";
+const b = "device-b";
+
+function open_device(): SqlDatabase {
+  const database = new DatabaseSync(":memory:");
+  migrate(database, [
+    `CREATE TABLE statuses (id TEXT PRIMARY KEY, device TEXT, battery INTEGER, sealed TEXT);
+     CREATE TABLE notes (id TEXT PRIMARY KEY, device TEXT, text TEXT)`,
+  ]);
+  engine.install(database);
+  return database;
+}
+
+// Sends what the receiver has not had from this copy, as from the device given, under a check if one is given.
+function send(from: SqlDatabase, to: SqlDatabase, sender: string, check?: ApplyCheck | null): number {
+  const receiver = engine.read_state(to).site;
+  const known = engine.read_peer(from, receiver);
+  const outgoing = engine.collect_changes_since(from, known.sent_seq, receiver);
+  engine.write_peer(from, receiver, { site: receiver, sent_seq: outgoing.up_to_seq });
+  return engine.apply_changes(to, outgoing.changes, check, null, sender);
+}
+
+const statuses = (database: SqlDatabase) => database.prepare("SELECT id, device, battery FROM statuses ORDER BY id").all().map((row) => ({ ...(row as object) }));
+const refused = (database: SqlDatabase) => engine.read_refusals(database).latest.map((each) => [each.sender, each.table, each.key]);
+// A check that lets the sender write everything, as Data at Use in every scope does.
+const allows_all = (sender: string): ApplyCheck => ({ sender, may_write: () => true });
+
+describe("a table written only by the device each row is about", () => {
+  it("takes a device's own row from it and refuses a row about it from any other device, Full access included", () => {
+    const here = open_device();
+    const device_a = open_device();
+    const device_b = open_device();
+    device_a.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-a', '${a}', 80)`);
+    device_b.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-forged', '${a}', 1), ('s-b', '${b}', 50)`);
+
+    send(device_a, here, a);
+    send(device_b, here, b);
+    expect(statuses(here)).toEqual([{ id: "s-a", device: a, battery: 80 }, { id: "s-b", device: b, battery: 50 }]);
+    expect(refused(here)).toEqual([[b, "statuses", "s-forged"]]);
+
+    device_b.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-a', '${a}', 5)`);
+    send(device_b, here, b, allows_all(b));
+    expect(statuses(here)).toContainEqual({ id: "s-a", device: a, battery: 80 });
+    expect(refused(here)[0]).toEqual([b, "statuses", "s-a"]);
+  });
+
+  it("leaves a table without the option to the sender's grants", () => {
+    const here = open_device();
+    const device_b = open_device();
+    device_b.exec(`INSERT INTO notes VALUES ('n1', '${a}', 'about a')`);
+    send(device_b, here, b);
+    expect(here.prepare("SELECT id FROM notes").all().map((row) => ({ ...(row as object) }))).toEqual([{ id: "n1" }]);
+    expect(engine.read_refusals(here).count).toBe(0);
+  });
+
+  it("refuses a device's row relayed by another device, and takes it from the device itself", () => {
+    const device_a = open_device();
+    const device_b = open_device();
+    const device_c = open_device();
+    device_a.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-a', '${a}', 70)`);
+
+    send(device_a, device_b, a);
+    expect(statuses(device_b)).toEqual([{ id: "s-a", device: a, battery: 70 }]);
+    send(device_b, device_c, b);
+    expect(statuses(device_c)).toEqual([]);
+    expect(refused(device_c)).toEqual([[b, "statuses", "s-a"]]);
+
+    send(device_a, device_c, a);
+    expect(statuses(device_c)).toEqual([{ id: "s-a", device: a, battery: 70 }]);
+  });
+
+  it("refuses a deletion from another device, a deletion of a row not held, and takes one from the row's device", () => {
+    const here = open_device();
+    const device_a = open_device();
+    const device_b = open_device();
+    device_a.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-a', '${a}', 60)`);
+    send(device_a, here, a);
+    send(device_a, device_b, a);
+
+    device_b.exec("DELETE FROM statuses WHERE id = 's-a'");
+    send(device_b, here, b, allows_all(b));
+    expect(statuses(here)).toEqual([{ id: "s-a", device: a, battery: 60 }]);
+    expect(refused(here)).toEqual([[b, "statuses", "s-a"]]);
+
+    const fresh = open_device();
+    send(device_b, fresh, b);
+    expect(refused(fresh)).toEqual([[b, "statuses", "s-a"]]);
+
+    device_a.exec("DELETE FROM statuses WHERE id = 's-a'");
+    send(device_a, here, a);
+    expect(statuses(here)).toEqual([]);
+  });
+
+  it("refuses a write that moves a row to another device, from either device", () => {
+    const here = open_device();
+    const device_a = open_device();
+    const device_b = open_device();
+    device_a.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-a', '${a}', 40)`);
+    send(device_a, here, a);
+    send(device_a, device_b, a);
+
+    device_a.exec(`UPDATE statuses SET device = '${b}' WHERE id = 's-a'`);
+    send(device_a, here, a);
+    expect(statuses(here)).toEqual([{ id: "s-a", device: a, battery: 40 }]);
+
+    device_b.exec(`UPDATE statuses SET device = '${b}', battery = 1 WHERE id = 's-a'`);
+    send(device_b, here, b);
+    expect(statuses(here)).toEqual([{ id: "s-a", device: a, battery: 40 }]);
+    expect(refused(here)).toEqual([[b, "statuses", "s-a"], [a, "statuses", "s-a"]]);
+  });
+
+  it("removes a withdrawn row only when its own device withdraws it", () => {
+    const here = open_device();
+    const device_a = open_device();
+    device_a.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-a', '${a}', 30)`);
+    send(device_a, here, a);
+
+    const from_b = engine.apply_withdrawals(here, [{ table: "statuses", key: "s-a" }], { sender: b, sent_up_to: Number.MAX_SAFE_INTEGER, check: null });
+    expect(from_b).toEqual({ removed: 0, refused: 1, kept: [] });
+    expect(statuses(here)).toHaveLength(1);
+    expect(refused(here)).toEqual([[b, "statuses", "s-a"]]);
+
+    const from_a = engine.apply_withdrawals(here, [{ table: "statuses", key: "s-a" }], { sender: a, sent_up_to: Number.MAX_SAFE_INTEGER, check: null });
+    expect(from_a).toEqual({ removed: 1, refused: 0, kept: [] });
+    expect(statuses(here)).toEqual([]);
+  });
+
+  it("sets a sealed secret of a row only from the row's device", () => {
+    const here = open_device();
+    const device_a = open_device();
+    device_a.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-a', '${a}', 20)`);
+    send(device_a, here, a);
+    const secret = (sender: string, value: string) => engine.apply_secrets(here, [{ table: "statuses", key: "s-a", column: "sealed", value, ts: Date.now() + 1000, site: sender }], () => true, sender);
+
+    expect(secret(b, "from b")).toBe(0);
+    expect(refused(here)).toEqual([[b, "statuses", "s-a"]]);
+    expect(secret(a, "from a")).toBe(1);
+    expect(here.prepare("SELECT sealed FROM statuses").get()).toEqual({ sealed: "from a" });
+  });
+
+  it("checks nothing when no sender is known, as for a copy applied here", () => {
+    const here = open_device();
+    const device_b = open_device();
+    device_b.exec(`INSERT INTO statuses (id, device, battery) VALUES ('s-a', '${a}', 10)`);
+    const outgoing = engine.collect_changes_since(device_b, 0, engine.read_state(here).site);
+    engine.apply_changes(here, outgoing.changes);
+    expect(statuses(here)).toHaveLength(1);
+  });
+
+  it("refuses at start a table written only by its device that names no device column", () => {
+    expect(() => create_sync_engine({ tables: [{ name: "statuses", key_columns: ["id"], device_writes_only: true }] })).toThrow("names no device_column");
+  });
+});

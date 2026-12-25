@@ -86,6 +86,13 @@ An app names the parts of a domain that should be granted apart from the rest, a
   given Data `own` at View is sent its own rows, and at Use writes them, even without the table's own scope. A row
   naming another device gets nothing from `own`. Execute only relies on it: such a device is sent and writes only the
   rows about itself.
+- A table of a device's state, such as its battery, also sets `device_writes_only`. A change to such a row, a
+  deletion and a withdrawal included, is then taken only from the device the row names, before and after the change,
+  whatever the sender is granted, Full access included; any other is refused and recorded like other refusals. A sealed
+  secret of such a row is set only by that device too. What is sent is unchanged. Sync cannot tell which device first
+  wrote a change another device passes on, so such a row reaches a device only from its own device directly: a copy
+  passed on by a third device is refused there, and recorded, and a removal of a row the receiver does not hold is
+  refused too, since nothing says whose it was.
 - An app keeps this list short. A scope exists because someone would plausibly grant it apart from the rest.
 - A Data scope covers a whole table, or some of its rows. For rows, the table names a column whose value picks the
   scope, such as `private` on a task. The check reads that row and no other, so the app sets the column on child rows
@@ -481,16 +488,20 @@ define_app({
 // A table of rows each about one device names the column holding its id, so that device has them through own.
 { name: "device_status", key_columns: ["id"], device_column: "device" }
 
+// Rows that only the device each names may write, whatever another device is granted.
+{ name: "device_status", key_columns: ["id"], device_column: "device", device_writes_only: true }
+
 // A column holding a secret names its Secrets scope; it syncs only sealed. A secret setting does the same.
 { name: "hosts", key_columns: ["id"], secret_columns: { deploy_key: "deploy" } }
 settings: { "hosts.token": { secret: true, secret_scope: "deploy" } }
 ```
 
 A table or command with no scope is in its domain's ordinary part. A handler runs on the daemon or server of the device
-asked, never in a page, told the device that asked, this device's id and name, the database and the services.
+asked, never in a page, told the device that asked (`from`) and its name as this device's own list of devices has it
+(`from_name`, undefined when it has none), this device's id and name, the database and the services.
 define_app refuses at start a table, command or secret naming a scope no one declared, a command name a grant could not carry,
 and a command offered twice, and a device column in a domain with no `own` (Data has one; Devices does not); opening the store
-refuses a device column its table lacks. define_entity takes `device_column` as one of its fields, and the Drizzle
+refuses a device column its table lacks, and the sync engine a table with `device_writes_only` and no device column. define_entity takes `device_column` as one of its fields, and the Drizzle
 helper `synced_tables` takes `device_columns` by table name.
 
 X-App's own command is `ping`, in the ordinary Commands scope `ping` ("Check that it answers"): the device answers

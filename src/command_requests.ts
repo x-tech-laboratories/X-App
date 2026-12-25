@@ -72,6 +72,8 @@ export interface CommandSpec<Context = CommandContext> {
 // What a handler is told: the device that asked, and this one.
 export interface CommandContext {
   from: string;
+  // The asking device's name in this device's own list of devices; undefined when it has none.
+  from_name?: string;
   device: string;
   device_name: string;
 }
