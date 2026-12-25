@@ -669,7 +669,7 @@ describe("the rows only their own device writes", () => {
     return { desktop, phone, laptop };
   }
 
-  it("takes a device's own row and refuses one about it from a device with Full access", async () => {
+  it("takes a device's own row, and a row another device wrote about it never leaves that device", async () => {
     const { desktop, phone, laptop } = await given();
     phone.database.exec(`INSERT INTO statuses VALUES ('s-phone', '${id(phone)}', 90)`);
     laptop.database.exec(`INSERT INTO statuses VALUES ('s-forged', '${id(phone)}', 1)`);
@@ -677,10 +677,10 @@ describe("the rows only their own device writes", () => {
     await laptop.peer.sync_now();
 
     expect(statuses(desktop)).toEqual([["s-phone", id(phone), 90]]);
-    expect(app.sync_engine.read_refusals(desktop.database).latest).toContainEqual(expect.objectContaining({ sender: id(laptop), table: "statuses", key: "s-forged" }));
+    expect(app.sync_engine.read_refusals(desktop.database).latest.filter((each) => each.table === "statuses")).toEqual([]);
   });
 
-  it("does not take a device's row passed on by another device, so it reaches only the devices it syncs with", async () => {
+  it("does not pass on a device's row, so it reaches only the devices it syncs with and no refusal is recorded", async () => {
     const { desktop, phone, laptop } = await given();
     phone.database.exec(`INSERT INTO statuses VALUES ('s-phone', '${id(phone)}', 90)`);
     await phone.peer.sync_now();
@@ -688,7 +688,7 @@ describe("the rows only their own device writes", () => {
 
     expect(statuses(desktop)).toEqual([["s-phone", id(phone), 90]]);
     expect(statuses(laptop)).toEqual([]);
-    expect(app.sync_engine.read_refusals(laptop.database).latest).toContainEqual(expect.objectContaining({ sender: id(desktop), table: "statuses", key: "s-phone" }));
+    expect(app.sync_engine.read_refusals(laptop.database).latest.filter((each) => each.table === "statuses")).toEqual([]);
   });
 });
 

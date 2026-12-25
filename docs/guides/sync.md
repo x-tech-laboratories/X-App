@@ -43,7 +43,7 @@ tables: [{ name: "notes", key_columns: ["id"] }],
 | `map_columns` | JSON object columns whose keys sync one by one, so two devices adding different keys keep both. |
 | `rows_never_change` | Rows written once, such as saved versions: one version for the whole row instead of one per column. |
 | `device_column` | The column naming the device a row is about, which has the row through its domain's scope `own` ([Permissions](../permissions.md)). |
-| `device_writes_only` | With `device_column`: only the device a row names may write it, whatever another device holds. |
+| `device_writes_only` | With `device_column`: only the device a row names may write it, whatever another device holds, and a row travels only from that device, never passed on. |
 
 An entity's `synced_table` and Drizzle's `synced_tables(tables, options)` give these entries from the table's key.
 A row two devices may make at once needs an id both work out alike; see [Entities and tables](./entities.md).

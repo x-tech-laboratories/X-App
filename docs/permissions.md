@@ -89,10 +89,12 @@ An app names the parts of a domain that should be granted apart from the rest, a
 - A table of a device's state, such as its battery, also sets `device_writes_only`. A change to such a row, a
   deletion and a withdrawal included, is then taken only from the device the row names, before and after the change,
   whatever the sender is granted, Full access included; any other is refused and recorded like other refusals. A sealed
-  secret of such a row is set only by that device too. What is sent is unchanged. Sync cannot tell which device first
-  wrote a change another device passes on, so such a row reaches a device only from its own device directly: a copy
-  passed on by a third device is refused there, and recorded, and a removal of a row the receiver does not hold is
-  refused too, since nothing says whose it was.
+  secret of such a row is set only by that device too. Sync cannot tell which device first wrote a change another
+  device passes on, so such a row travels only from its own device, directly, on both ends: a device sends only the
+  rows naming itself and the removals it made, never passes on or withdraws another device's row, and refuses, and
+  records, a copy a third device sends anyway, and a removal of a row it does not hold, since nothing says whose it
+  was. A restore claims only the restoring device's own rows of such a table: it removes none from its peers and
+  leaves the others' versions as they were, and their own devices keep them current.
 - An app keeps this list short. A scope exists because someone would plausibly grant it apart from the rest.
 - A Data scope covers a whole table, or some of its rows. For rows, the table names a column whose value picks the
   scope, such as `private` on a task. The check reads that row and no other, so the app sets the column on child rows
