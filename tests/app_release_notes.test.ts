@@ -58,4 +58,11 @@ describe("an app's release notes", () => {
     const { folder, first } = repository_with(["chore: start", "docs: words", "ci: a job"]);
     expect(notes(folder, first)).toBe("No user-facing changes.\n");
   });
+
+  it("links an Android app to Obtainium through the redirect page", () => {
+    const obtainium = fileURLToPath(new URL("../.github/actions/app-release/obtainium_notes.sh", import.meta.url));
+    const text = execFileSync("bash", [obtainium, "example/app"], { encoding: "utf8" });
+    expect(text).toMatch(/^## Android\n/);
+    expect(text).toContain("[Add it to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/example/app)");
+  });
 });

@@ -619,7 +619,7 @@ into X-App. Its own code is its features (\`src/shared/<feature>/\`) and pages (
 `;
   return {
     "README.md": `# ${names.name}
-
+${options.android ? `\n<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/x-tech-laboratories/${names.name}"><img alt="Get it on Obtainium" src="https://x-tech-laboratories.github.io/obtainium.png" height="48"></a>\n` : ""}
 ${names.name}: what it keeps, in one sentence. It runs in a browser against its own server${options.desktop ? ", as a desktop app" : ""}${options.android ? ", and on Android" : ""}, all syncing
 through the server, on the [X-App](https://github.com/x-tech-laboratories/X-App) base app.
 
