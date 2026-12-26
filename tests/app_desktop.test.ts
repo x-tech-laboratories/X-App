@@ -10,6 +10,7 @@ import { start_daemon } from "../src/app/daemon.ts";
 import { run_desktop, type DesktopOptions, type ElectronLike, type TrayTools } from "../src/app/desktop.ts";
 import { daemon_socket_path } from "../src/local_daemon.ts";
 import { run_preload } from "../src/app/preload.ts";
+import { widgets_argument, type WidgetPortLike, type WidgetsOffered, type WidgetsWanted } from "../src/app/widget_windows.ts";
 import { route_of_link } from "../src/app/links.ts";
 import { define_app } from "../src/app/define.ts";
 import { sample_app, sample_app_options, sample_app_with_mcp, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
@@ -50,6 +51,10 @@ class FakeWindow {
   on = vi.fn();
   once = vi.fn();
   show = vi.fn();
+  hide = vi.fn();
+  close = vi.fn();
+  setSize = vi.fn();
+  setWpeNodeShell = vi.fn();
   removeMenu = vi.fn();
   maximize = vi.fn();
   isMaximized = () => false;
@@ -157,6 +162,17 @@ function run(fake: Fake, daemon: ReturnType<typeof fake_daemon>, options: Partia
 
 // A call from the app's own page.
 const from_page = () => ({ senderFrame: { url: pathToFileURL(join(main_dir, "../renderer/index.html")).href } });
+
+// A desktop that runs the app's main process in a worker, as X-DE does: what the app told it, and a way to answer.
+function fake_widget_port() {
+  const offered: WidgetsOffered[] = [];
+  let listener: (message: unknown) => void = () => undefined;
+  const port: WidgetPortLike = { postMessage: (message) => void offered.push(message), on: (_event, heard) => void (listener = heard) };
+  return { port, offered, send: (message: WidgetsWanted) => listener(message) };
+}
+
+const widget_app = define_app({ ...sample_app_options, widgets: [{ id: "today", name: "Today", sizes: ["fill"], places: ["sidebar"] }] });
+const today_window = (shell: Record<string, unknown> | null) => ({ id: "today-1", widget: "today", place: "sidebar" as const, size: "fill" as const, width: 300, height: 400, shell });
 
 async function until(check: () => boolean): Promise<void> {
   for (let tries = 0; tries < 100 && !check(); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -745,5 +761,77 @@ describe("app desktop window with host tables", { timeout: 30_000 }, () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(withdrawn[0]).toBe("job-1");
+  });
+});
+
+// ============================================================================
+// Widgets
+// ============================================================================
+
+describe("app widgets on a desktop", () => {
+  function run_widgets(argv: string[]) {
+    const fake = fake_electron();
+    const daemon = fake_daemon();
+    const desktop = fake_widget_port();
+    run_desktop(widget_app, fake.electron, { main_dir, argv, env: {}, cwd: profile, start_daemon: daemon.start_daemon, call_daemon: daemon.call_daemon, set_autostart: daemon.set_autostart, widget_port: desktop.port });
+    return { fake, daemon, desktop };
+  }
+
+  it("offers its widgets, and started for them alone opens only the windows the desktop asks for", async () => {
+    const { daemon, desktop } = run_widgets([widgets_argument]);
+    await until(() => daemon.set_autostart.mock.calls.length > 0);
+
+    expect(desktop.offered).toEqual([{ app_name: "X-Sample", widgets_offered: widget_app.widgets }]);
+    expect(FakeWindow.made).toHaveLength(0);
+
+    desktop.send({ widget_windows: [today_window({ role: "layer" })] });
+
+    expect(FakeWindow.made[0]!.options).toMatchObject({ width: 300, height: 400, resizable: false, wpeNode: { shell: { role: "layer" } } });
+    expect(FakeWindow.made[0]!.loadFile).toHaveBeenCalledWith(expect.any(String), { hash: "/widget/today?place=sidebar&size=fill" });
+  });
+
+  it("moves, hides, shows and closes a widget's window as the desktop says", async () => {
+    const { desktop } = run_widgets([widgets_argument]);
+    await until(() => desktop.offered.length > 0);
+
+    desktop.send({ widget_windows: [today_window(null)] });
+    expect(FakeWindow.made).toHaveLength(0);
+
+    desktop.send({ widget_windows: [today_window({ place: 1 })] });
+    const window = FakeWindow.made[0]!;
+    const page_ready = window.once.mock.calls.find(([event]) => event === "ready-to-show")![1] as () => void;
+    desktop.send({ widget_windows: [today_window(null)] });
+    page_ready();
+    expect(window.hide).toHaveBeenCalledOnce();
+    expect(window.show).not.toHaveBeenCalled();
+
+    desktop.send({ widget_windows: [{ ...today_window({ place: 2 }), height: 500 }] });
+    expect(window.setSize).toHaveBeenCalledWith(300, 500);
+    expect(window.setWpeNodeShell).toHaveBeenLastCalledWith({ place: 2 });
+    expect(window.show).toHaveBeenCalledOnce();
+
+    desktop.send({ widget_windows: [] });
+    expect(window.close).toHaveBeenCalledOnce();
+    expect(FakeWindow.made).toHaveLength(1);
+  });
+
+  it("opens its main window beside a widget's when the desktop asks for the app", async () => {
+    const { desktop } = run_widgets([widgets_argument]);
+    await until(() => desktop.offered.length > 0);
+    desktop.send({ widget_windows: [today_window({ role: "layer" })] });
+
+    desktop.send({ open_app: true });
+
+    expect(FakeWindow.made).toHaveLength(2);
+    expect(FakeWindow.made[1]!.options).toMatchObject({ width: 1100, height: 760 });
+  });
+
+  it("opens its main window as ever where no desktop asks for widgets", async () => {
+    const fake = fake_electron();
+    const daemon = fake_daemon();
+    run_desktop(widget_app, fake.electron, { main_dir, argv: [widgets_argument], env: {}, cwd: profile, start_daemon: daemon.start_daemon, call_daemon: daemon.call_daemon, set_autostart: daemon.set_autostart, widget_port: null });
+    await until(() => FakeWindow.made.length > 0);
+
+    expect(FakeWindow.made).toHaveLength(1);
   });
 });

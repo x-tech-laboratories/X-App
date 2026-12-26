@@ -124,6 +124,9 @@ render_app({ app, pages, widget_views: { pad: text_widget({ name: "pad", label: 
 - It is the page `#/widget/<id>?place=<place>&size=<size>`, with no sidebar or header, so any program that can show a web
   page can show it, once signed in. `widget_route` from `app/widgets` makes the route.
 
+On X-DE the desktop app opens each widget in a window of its own, laid over its slot in the sidebar; `run_desktop` does
+this by itself ([the desktop](./the-desktop.md#widgets-on-x-de)).
+
 A widget has no settings of its own yet.
 
 ## Around the pages: `use_chrome`
