@@ -4,8 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { PageHeading } from "../../web/react/layout.tsx";
-import { SaveStatus, use_autosave } from "../../web/react/autosave.tsx";
-import { RichText } from "../../web/react/rich_text.tsx";
+import { AutosaveText } from "../../web/react/autosave.tsx";
 import { Loaded } from "../../web/react/states.tsx";
 import { HistoryButton } from "./item_history.tsx";
 import { calls, use_data } from "./page.ts";
@@ -26,27 +25,24 @@ type RecordCalls = Record<string, (...args: unknown[]) => Promise<unknown>>;
 
 const record_calls = (): RecordCalls => calls() as unknown as RecordCalls;
 
-function TextEditor({ stored, name, label, field, placeholder }: TextPageOptions & { stored: string }) {
-  const { text, state, change, flush } = use_autosave(stored, (next) => record_calls()[`update_${name}`]!({ [field]: next }));
-  return (
-    <>
-      <PageHeading
-        title={label}
-        actions={
-          <div className="inline-row">
-            <SaveStatus state={state} on_retry={() => void flush()} />
-            <HistoryButton kind={name} item_id={name} name={label} />
-          </div>
-        }
-      />
-      <RichText label={label} value={text} on_change={change} on_blur={() => void flush()} autofocus class_name="fills" {...(placeholder ? { placeholder } : {})} />
-    </>
+function TextView({ name, label, field, placeholder }: TextPageOptions) {
+  const stored = use_data(async () => String(((await record_calls()[`get_${name}`]!()) as Record<string, unknown>)[field] ?? ""), [name, field]);
+  const head = (status: React.ReactNode) => (
+    <PageHeading
+      title={label}
+      actions={
+        <div className="inline-row">
+          {status}
+          <HistoryButton kind={name} item_id={name} name={label} />
+        </div>
+      }
+    />
   );
-}
-
-function TextView(options: TextPageOptions) {
-  const stored = use_data(async () => String(((await record_calls()[`get_${options.name}`]!()) as Record<string, unknown>)[options.field] ?? ""), [options.name, options.field]);
-  return <Loaded resource={stored}>{(text) => <TextEditor {...options} stored={text} />}</Loaded>;
+  return (
+    <Loaded resource={stored}>
+      {(text) => <AutosaveText value={text} save={(next) => record_calls()[`update_${name}`]!({ [field]: next })} head={head} label={label} autofocus class_name="fills" {...(placeholder ? { placeholder } : {})} />}
+    </Loaded>
+  );
 }
 
 // Its item link's id, such as x-pad://pad/pad, opens the same view.

@@ -8,9 +8,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AccountsClient } from "../accounts.ts";
+import { create_autosaver, on_page_leave } from "../autosave.ts";
 import { describe_call_error } from "../errors.ts";
 import { checked_pref, type Validator } from "../prefs.ts";
-import { LoginNeeded } from "../states.ts";
+import { LoginNeeded, pass_login_needed } from "../states.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -35,9 +36,7 @@ export interface AccountPrefOptions {
   on_save_error?: (message: string) => void;
 }
 
-// ── Settings ─────────────────────────────────────────────────────────────────
-
-export const default_save_delay_in_milliseconds = 600;
+export { default_save_delay_in_milliseconds } from "../autosave.ts";
 
 // ── Hook ─────────────────────────────────────────────────────────────────────
 
@@ -53,57 +52,29 @@ export function use_account_pref<Value>(
 ): [Value, (next: Value) => void, AccountPrefState] {
   const [value, set_value] = useState(initial);
   const [state, set_state] = useState<AccountPrefState>({ status: "loading", error: null, saving: false, save_error: null });
-  const pending = useRef<PendingChange | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const writing = useRef(false);
   const changed_here = useRef(false);
   const mounted = useRef(true);
   const latest = useRef({ initial, validate, options });
   latest.current = { initial, validate, options };
 
-  const report = (message: string): void => {
-    if (mounted.current) set_state((current) => ({ ...current, save_error: message }));
-    latest.current.options.on_save_error?.(message);
-  };
-
-  // Sends one change, telling whoever listens when it fails.
-  const send = async (change: PendingChange, keepalive: boolean): Promise<void> => {
-    try {
-      await change.client.set_pref(change.key, change.value, { keepalive });
-      if (mounted.current) set_state((current) => ({ ...current, save_error: null }));
-    } catch (error) {
-      report(describe_call_error(error));
-      if (error instanceof LoginNeeded) throw error;
-    }
-  };
-
-  // Sends the waiting change, one write at a time so the last value is the one kept.
-  const save = async (): Promise<void> => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-    if (writing.current) return;
-    writing.current = true;
-    try {
-      while (pending.current !== null) {
-        const change = pending.current;
-        pending.current = null;
-        await send(change, false);
-      }
-    } finally {
-      writing.current = false;
-      if (mounted.current) set_state((current) => ({ ...current, saving: pending.current !== null }));
-    }
-  };
-
-  // Sends the waiting change at once as one that outlives the page, without waiting for a write already going.
-  const save_now = (): void => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-    const change = pending.current;
-    if (change === null) return;
-    pending.current = null;
-    void send(change, true);
-  };
+  const [saver] = useState(() =>
+    create_autosaver<PendingChange>({
+      save: async (change, leaving) => {
+        await change.client.set_pref(change.key, change.value, { keepalive: leaving });
+        if (mounted.current) set_state((current) => ({ ...current, save_error: null }));
+      },
+      delay_in_milliseconds: () => latest.current.options.save_delay_in_milliseconds,
+      on_state: (next) => {
+        if (mounted.current) set_state((current) => ({ ...current, saving: next === "saving" }));
+      },
+      on_error: (error) => {
+        const message = describe_call_error(error);
+        if (mounted.current) set_state((current) => ({ ...current, save_error: message }));
+        latest.current.options.on_save_error?.(message);
+        pass_login_needed(error);
+      },
+    }),
+  );
 
   useEffect(() => {
     let current = true;
@@ -122,31 +93,23 @@ export function use_account_pref<Value>(
     });
     return () => {
       current = false;
-      save_now();
+      saver.leave();
     };
-  }, [client, key]);
+  }, [client, key, saver]);
 
   useEffect(() => {
     mounted.current = true;
-    const on_visibility = (): void => {
-      if (document.visibilityState === "hidden") save_now();
-    };
-    window.addEventListener("pagehide", save_now);
-    document.addEventListener("visibilitychange", on_visibility);
+    const stop = on_page_leave(saver.leave);
     return () => {
       mounted.current = false;
-      window.removeEventListener("pagehide", save_now);
-      document.removeEventListener("visibilitychange", on_visibility);
+      stop();
     };
-  }, []);
+  }, [saver]);
 
   const change = (next: Value): void => {
     changed_here.current = true;
     set_value(next);
-    pending.current = { client, key, value: next };
-    set_state((current) => ({ ...current, saving: true }));
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void save(), latest.current.options.save_delay_in_milliseconds ?? default_save_delay_in_milliseconds);
+    saver.change({ client, key, value: next });
   };
 
   return [value, change, state];

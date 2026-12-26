@@ -99,8 +99,8 @@ import { text_page } from "@x-tech-laboratories/x-app/app/web/text_page";
 export const pages: AppPage[] = [text_page({ name: "pad", label: "Pad", field: "text", placeholder: "Write anything" })];
 ```
 
-Any page that fills the window sets `contained: true`. A page with a self-saving field of its own uses `use_autosave` and
-`SaveStatus` from `web/react/autosave`.
+Any page that fills the window sets `contained: true`. A self-saving Markdown field elsewhere, such as an
+item's notes, is `AutosaveText` from `web/react/autosave`.
 
 ## Around the pages: `use_chrome`
 

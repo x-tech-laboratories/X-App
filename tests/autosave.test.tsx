@@ -4,7 +4,8 @@ import "../src/web/react/test_stubs.ts";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SaveStatus, save_after_ms, use_autosave } from "../src/web/react/autosave.tsx";
+import { default_save_delay_in_milliseconds } from "../src/web/autosave.ts";
+import { SaveStatus, use_autosave } from "../src/web/react/autosave.tsx";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
@@ -12,7 +13,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const pause = () => act(async () => void (await vi.advanceTimersByTimeAsync(save_after_ms)));
+const pause = () => act(async () => void (await vi.advanceTimersByTimeAsync(default_save_delay_in_milliseconds)));
 
 function start(save: (text: string) => Promise<unknown>) {
   return renderHook(({ stored }: { stored: string }) => use_autosave(stored, save), { initialProps: { stored: "old" } });
