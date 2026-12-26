@@ -5,7 +5,8 @@ set -uo pipefail
 
 if [ "${GITHUB_EVENT_NAME:-}" != push ] || [ "${GITHUB_REF_TYPE:-}" = tag ]; then echo true; exit 0; fi
 previous="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null)"
-if [ -z "$previous" ]; then echo true; exit 0; fi
+# A new repository's latest release can be its Nix cache, which is no release of the app.
+case "$previous" in v[0-9]*) ;; *) echo true; exit 0 ;; esac
 # The compare API lists at most 300 files; a list that long is taken as shipping.
 files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_SHA" --jq '[.files[].filename] | if length >= 300 then error("too many") else .[] end' 2>/dev/null)" \
   || { echo true; exit 0; }

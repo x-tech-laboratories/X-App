@@ -48,6 +48,7 @@ describe("whether a push ships", () => {
 
   it("ships when there is no release yet, the lookup fails, or the event is not a push to a branch", () => {
     expect(ships({ files: ["docs/a.md"], release: "" })).toBe("true");
+    expect(ships({ files: ["docs/a.md"], release: "nix-cache" })).toBe("true");
     expect(ships({ files: Array.from({ length: 300 }, (_, index) => `docs/${index}.md`) })).toBe("true");
     expect(ships({ files: ["docs/a.md"], event: "workflow_dispatch" })).toBe("true");
     expect(ships({ files: ["docs/a.md"], ref_type: "tag" })).toBe("true");
