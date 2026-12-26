@@ -37,8 +37,7 @@ export interface HistoryOptions<Snapshot> {
   created_at?: (snapshot: Snapshot) => string;
   // The item a snapshot sits under, so items deleted together with it come back with it.
   parent_of?: (snapshot: Snapshot) => string | null;
-  // Folds a run of small additions, such as text that saves itself while it is typed, into one version in this many
-  // milliseconds: a version that only adds to the one before takes its place. One that takes anything away never does.
+  // A version that only adds to the one before, made within this many milliseconds, takes its place (text being typed).
   fold_within_ms?: number;
   // This device's id, so versions say whether they were made here; the sync engine's site unless set.
   site?: (database: SqlDatabase) => string;

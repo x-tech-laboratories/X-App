@@ -11,8 +11,7 @@ import { RichText } from "./rich_text.tsx";
 
 // ── Saving ───────────────────────────────────────────────────────────────────
 
-// stored is the text as last loaded. While there is unsaved typing it is ignored, so a change from another device never
-// replaces what is being written.
+// stored, the text as last loaded, is ignored while typing is unsaved, so another device's change never replaces it.
 export function use_autosave(stored: string, save: (text: string) => Promise<unknown>) {
   const [text, set_text] = useState(stored);
   const [state, set_state] = useState<SaveState>("saved");
@@ -41,12 +40,22 @@ export function use_autosave(stored: string, save: (text: string) => Promise<unk
 
 // ── Status ───────────────────────────────────────────────────────────────────
 
-export function SaveStatus({ state, on_retry }: { state: SaveState; on_retry: () => void }) {
-  if (state !== "failed") return <span className="muted small" role="status">{state === "saving" ? "Saving…" : "Saved"}</span>;
+export interface SaveStatusLabels {
+  saving: string;
+  saved: string;
+  failed: string;
+  retry: string;
+}
+
+const english_labels: SaveStatusLabels = { saving: "Saving…", saved: "Saved", failed: "Not saved", retry: "Try again" };
+
+export function SaveStatus({ state, on_retry, labels }: { state: SaveState; on_retry: () => void; labels?: Partial<SaveStatusLabels> }) {
+  const words = { ...english_labels, ...labels };
+  if (state !== "failed") return <span className="muted small" role="status">{state === "saving" ? words.saving : words.saved}</span>;
   return (
     <span className="inline-row" role="alert">
-      Not saved
-      <button type="button" onClick={on_retry}>Try again</button>
+      {words.failed}
+      <button type="button" onClick={on_retry}>{words.retry}</button>
     </span>
   );
 }
