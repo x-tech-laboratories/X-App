@@ -76,6 +76,8 @@ export interface ItemKind {
   summary: (snapshot: Snapshot) => string;
   // The history's tables' name; "<kind>_history" unless set, giving <kind>_history_versions.
   history_name?: string;
+  // Folds a run of additions, such as text saved as it is typed, into one version in this many milliseconds.
+  fold_within_ms?: number;
 }
 
 // One version of one item, as the page and other programs read it.
@@ -115,6 +117,7 @@ export function item_history_feature(kinds: readonly ItemKind[], options: ItemHi
         name: item.history_name ?? `${item.kind}_history`,
         item_table: item.item_table,
         ...(item.item_key ? { item_key: item.item_key } : {}),
+        ...(item.fold_within_ms ? { fold_within_ms: item.fold_within_ms } : {}),
         watches: item.watches,
         read: (database, item_id) => read_snapshot(database, item.levels, item_id),
         apply: (database, item_id, snapshot) => apply_snapshot(database, item.levels, item_id, snapshot),

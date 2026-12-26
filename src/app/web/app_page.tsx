@@ -205,7 +205,7 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
       {...(chrome.sidebar ? { sidebar: chrome.sidebar } : {})}
       {...(chrome.tools ? { tools: chrome.tools } : {})}
       {...(chrome.side_pane ? { side_pane: chrome.side_pane } : {})}
-      {...(chrome.contained ? { contained: true } : {})}
+      {...((chrome.contained ?? shown?.contained) ? { contained: true } : {})}
       {...(chrome.main_class ? { main_class: chrome.main_class } : {})}
       theme={theme}
       sidebar_width={chrome.sidebar_width ?? { ...default_sidebar_width, storage_key: `${app.id}-sidebar-width` }}

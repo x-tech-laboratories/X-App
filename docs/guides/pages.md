@@ -87,6 +87,21 @@ Each `AppPage` takes, beside `id`, `label` and `view`:
 On the list itself, `render_app` takes `default_page`, `default_page_setting` (a setting naming the first page, picked
 by the user), `general_settings`, `settings_categories` and `brand_icon`.
 
+## A page that is one text
+
+`text_page` gives the page of a record kept by `single_entity_feature`
+([Entities](./entities.md#the-one-record)): its Markdown field as rich text filling the window, saved as it is typed, with
+whether it is saved and its history beside the title.
+
+```tsx
+import { text_page } from "@x-tech-laboratories/x-app/app/web/text_page";
+
+export const pages: AppPage[] = [text_page({ name: "pad", label: "Pad", field: "text", placeholder: "Write anything" })];
+```
+
+Any page that fills the window sets `contained: true`. A self-saving Markdown field elsewhere, such as an
+item's notes, is `AutosaveText` from `web/react/autosave`.
+
 ## Around the pages: `use_chrome`
 
 An app that needs more than rows of pages gives `use_chrome`, a hook called with the route's parts. It returns
@@ -158,6 +173,8 @@ The Application Standard's rules on the frame, styling and common features are o
 
 ## Modules
 
+- `app/web/text_page`
+- `web/react/autosave`
 - `app/web/app_page`: `render_app`, `AppPage`, `AppPages`, `AppChrome`, `PageDashboardsHere`, `default_sidebar_width`
 - `app/web/settings_page`: where `AppPage` and the Settings page are defined
 - `app/web/page`: `page_hooks`, `page`, `calls`, `use_data`, `use_settings`, `host_table`, `data_watch`

@@ -108,6 +108,27 @@ X-App freezes that SQL so a new X-App never changes an app's schema.
 - `aliases`: older names of the calls kept working, such as `{ delete_note: "remove" }`.
 - `plural_label`: the plural on screen where the usual English endings get it wrong.
 
+### The one record
+
+An app or a feature that keeps a single record, such as a scratchpad, describes it with `single_entity_feature` and gets
+the whole feature: the table, `get_<name>()`, `update_<name>(changes)`, the history calls and the item calls.
+
+```ts
+export const pad_feature = single_entity_feature({
+  name: "pad",
+  label: "Pad",
+  table: "pads",
+  fields: { text: { type: "markdown", hint: "What is written on the pad, as Markdown." } },
+  text_field: "text",
+  migrations: ["CREATE TABLE pads (id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '')"],
+  link_scheme: "x-pad",
+});
+```
+
+Its row has the record's name as its id on every device. The first change makes it, so a new device's empty record never
+syncs over a filled one; until then `get_` gives each field's default, and no field can be `required`. Its page is
+`text_page` from `app/web/text_page` ([Pages](./pages.md#a-page-that-is-one-text)).
+
 ### Adding a field
 
 `entity_migration(before, after)` writes the step that adds new fields, as `ALTER TABLE ... ADD COLUMN`. It is run at
@@ -158,6 +179,7 @@ The Application Standard's rules on entities and the tables they own are on
 - `sql`
 - `entity`
 - `entity_drizzle`
+- `app/single_entity`
 - `drizzle`
 - `drizzle_migrations`
 - `derived_ids`

@@ -75,7 +75,7 @@ function ItemHistoryDialog({ kind, item_id, name, on_close }: { kind: string; it
     },
   ];
   return (
-    <Dialog title={`History of ${name}`} on_close={on_close}>
+    <Dialog title={`History of ${name}`} on_close={on_close} wide>
       <Loaded resource={versions}>
         {(list) => (list.length === 0 ? <Empty title="No history yet." /> : <DataTable caption={`History of ${name}`} columns={columns} rows={list} row_key={(change) => change.id} />)}
       </Loaded>

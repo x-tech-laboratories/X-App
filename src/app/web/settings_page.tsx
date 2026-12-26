@@ -64,6 +64,8 @@ export interface AppPage {
   // The window's title for the route's parts after its id, such as "Job 12", before " · <app>"; the label as the
   // sidebar names the place unless it gives one.
   title?: (parts: string[]) => string | null;
+  // A window where only the page scrolls, for a page that fills it; use_chrome's own word wins.
+  contained?: boolean;
   // Dashboards each person arranges on the page's main route, from the data and cards it offers, above or below its own view, or in its place.
   dashboard?: PageDashboard;
 }
