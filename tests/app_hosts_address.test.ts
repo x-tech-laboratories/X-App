@@ -49,6 +49,21 @@ describe("a daemon at an address", () => {
     expect(on_refused).toHaveBeenCalledOnce();
   });
 
+  it("reads the events with the WebView's own fetch where Capacitor's stands in its place", async () => {
+    const own = vi.fn(async () => stream_reply(["event: changed\ndata: 1\n\n"]));
+    const swapped = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
+    vi.stubGlobal("CapacitorWebFetch", own);
+    try {
+      const events = token_event_source("http://127.0.0.1:4100/api/events", address.token);
+      const heard = await new Promise((done) => events.addEventListener("changed", (event) => done((event as MessageEvent).data)));
+      expect(heard).toBe("1");
+      expect(swapped).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      swapped.mockRestore();
+    }
+  });
+
   it("posts calls to the daemon with the token and refuses as signed out on a 401", async () => {
     const sent: { url: string; authorization: string | null }[] = [];
     const real_fetch = globalThis.fetch;

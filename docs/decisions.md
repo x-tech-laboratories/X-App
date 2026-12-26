@@ -714,12 +714,16 @@ descriptor from JavaScript, again: libjuice's thread still polls it. Reusing lib
 leaked registry keeps the old listener's callback, so a new one cannot register. Patching node-datachannel in
 `node_modules`. Where `/proc` is missing nothing is detected and a start waits as before.
 
-## A widget is declared from an entity, and Android draws rows the page hands it
+## A widget is declared from an entity, and Android draws rows the app hands it
 
 Decided 2026-12-26 (the user's choice). A widget names the entity it shows (`shows` in `define_app`'s `widgets`), and
 X-App draws it everywhere from the entity's fields through the same `entity_columns` its lists use: a page as a table or
-a self-saving text, Android's home screen as rows. The page works the rows out (`app/web/home_screen`) and Android keeps
-the last ones (`HomeWidget`), so the Java side knows nothing of entities, filters or Markdown.
+a self-saving text, Android's home screen as rows. The app works the rows out (`app/home_widgets`), in its page or in
+its own daemon on the phone, and Android keeps the last ones (`HomeWidget`), so the Java side knows nothing of entities,
+filters or Markdown.
+
+A tick changed on the home screen is kept by Android and saved by whichever of the two keeps the data. Everything else
+opens the app.
 
 **Why.** Android draws a home-screen widget in the launcher, with the app closed, from a few native views only, so a
 React view cannot be shown there and the data must already be on the Android side. Entities, their default views, the
@@ -727,5 +731,7 @@ filter tree and item links already said everything a widget needs.
 
 **Ruled out.** A widget vocabulary of its own (text, list, count) beside the entity schema: a second way to say the same
 thing. A picture of the page as the widget: no scrolling, no taps on a row, blurred when resized. Reading the app's
-database from Java: a phone that keeps its own copy keeps it inside the page's storage. Ticking a thing off from the
-home screen, for now: with the app closed nothing can run the app's calls unless its daemon is on the phone.
+database from Java: a phone that keeps its own copy keeps it inside the page's storage. A page loaded unseen to save a
+tick while the app is closed: two pages at once would each save the whole database over the other's, and an app that
+wants this runs its daemon. Writing text over the home screen in a sheet: since Android lets no widget hold a text
+field, something must open for it anyway, and the app does as well.

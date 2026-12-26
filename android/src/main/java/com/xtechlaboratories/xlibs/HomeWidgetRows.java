@@ -77,10 +77,10 @@ public class HomeWidgetRows extends RemoteViewsService {
             views.setContentDescription(R.id.x_app_widget_row_done, context.getString(done ? R.string.x_app_widget_done : R.string.x_app_widget_not_done));
             int indent = Math.round(row.optInt("depth") * INDENT_DP * context.getResources().getDisplayMetrics().density);
             views.setViewPadding(R.id.x_app_widget_row, indent, 0, 0, 0);
-            String opens = row.optString("link", link);
-            Intent fill_in = new Intent();
-            if (!opens.isEmpty()) fill_in.setData(Uri.parse(opens));
-            views.setOnClickFillInIntent(R.id.x_app_widget_row, fill_in);
+            Intent open = new Intent().putExtra(HomeWidgetTap.LINK, row.optString("link", link));
+            views.setOnClickFillInIntent(R.id.x_app_widget_row, open);
+            Intent change = new Intent().putExtra(HomeWidgetTap.WIDGET, id).putExtra(HomeWidgetTap.TICK, row.optString("tick")).putExtra(HomeWidgetTap.DONE, !done);
+            views.setOnClickFillInIntent(R.id.x_app_widget_row_done, row.has("tick") ? change : open);
             return views;
         }
 

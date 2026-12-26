@@ -1,10 +1,11 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { is_phone_node, phone_daemon_paths, phone_notices, start_token_front, type TokenFront } from "../src/app/phone_daemon_run.ts";
+import { is_phone_node, phone_daemon_paths, phone_notices, start_phone_widgets, start_token_front, type TokenFront } from "../src/app/phone_daemon_run.ts";
+import { single_entity_feature } from "../src/app/single_entity.ts";
 import type { PhoneBridge } from "../src/phone_bridge.ts";
 
 const token = "a".repeat(64);
@@ -95,5 +96,59 @@ describe("phone notices", () => {
       ["notice.show", { key: "ring", title: "Ringing", body: "From the laptop", url: "", urgency: "normal" }],
       ["notice.cancel", { key: "ring" }],
     ]);
+  });
+});
+
+// ============================================================================
+// Home-screen widgets
+// ============================================================================
+
+describe("the phone daemon's home-screen widgets", () => {
+  const pad = single_entity_feature({ name: "pad", label: "Pad", table: "pads", fields: { text: { type: "markdown", hint: "" } }, text_field: "text", migrations: ["CREATE TABLE pads (id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '')"], link_scheme: "x-sample" });
+
+  it("save a tick with no page open, and follow a change another device made", async () => {
+    let text = "- [ ] Milk";
+    const streams: ServerResponse[] = [];
+    folder = mkdtempSync(join(tmpdir(), "phone-daemon-run-"));
+    const socket_path = join(folder, "daemon.sock");
+    daemon = createServer((request, response) => {
+      if (request.url === "/api/events") {
+        streams.push(response.writeHead(200, { "content-type": "text/event-stream" }));
+        return void response.write("event: hello\ndata: one\n\n");
+      }
+      let body = "";
+      request.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      request.on("end", () => {
+        if (request.url === "/api/call/update_pad") text = (JSON.parse(body) as [{ text: string }])[0].text;
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "pad", text }));
+      });
+    });
+    await new Promise<void>((done) => daemon!.listen(socket_path, done));
+
+    const edits: object[] = [];
+    const shown: { widgets: Record<string, { rows: object[] }>; saved: number }[] = [];
+    let edited = (_data: unknown): void => {};
+    const bridge = {
+      call: async <T>(name: string, args?: Record<string, unknown>) => {
+        if (name === "home_widgets.edits") return { edits: [...edits] } as T;
+        shown.push(args as never);
+        edits.length = 0;
+        return true as T;
+      },
+      on: (_event: string, listener: typeof edited) => ((edited = listener), () => undefined),
+    };
+    const stop = await start_phone_widgets({ id: "x-sample", widgets: [{ id: "pad", name: "Pad", sizes: ["fill"], places: ["home_screen"], shows: { entity: pad.entity } }] }, bridge, socket_path);
+    await vi.waitFor(() => expect(shown.at(-1)?.widgets.pad!.rows).toEqual([{ html: "Milk", done: false, tick: "0:Milk" }]));
+
+    edits.push({ id: 7, widget: "pad", tick: "0:Milk", done: true });
+    edited(null);
+    await vi.waitFor(() => expect(shown.at(-1)?.saved).toBe(7));
+    expect(text).toBe("- [x] Milk");
+
+    text = "From the laptop";
+    for (const stream of streams) stream.write("event: changed\ndata: \n\n");
+    await vi.waitFor(() => expect(shown.at(-1)?.widgets.pad!.rows).toEqual([{ html: "From the laptop" }]), { timeout: 3000 });
+    stop();
+    for (const stream of streams) stream.end();
   });
 });

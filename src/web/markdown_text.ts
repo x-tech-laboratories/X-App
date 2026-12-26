@@ -11,3 +11,34 @@ export function as_code_block(text: string, language = ""): string {
   const fence = code_fence(text);
   return `${fence}${language}\n${text}\n${fence}`;
 }
+
+// ── Tasks ────────────────────────────────────────────────────────────────────
+
+const task_line = /^((?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)+\[)([ xX])(\][ \t]+(.*))$/;
+
+// The text's task lines, such as "- [ ] Milk", in order, leaving out those inside fenced code: where each box's mark is and what follows it.
+export function task_marks(text: string): { at: number; label: string }[] {
+  const marks: { at: number; label: string }[] = [];
+  let fence: string | null = null;
+  let start = 0;
+  for (const line of text.split("\n")) {
+    const run = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence !== null) {
+      if (run && run[0] === fence[0] && run.length >= fence.length && line.trim() === run) fence = null;
+    } else if (run) fence = run;
+    else {
+      const task = task_line.exec(line);
+      if (task) marks.push({ at: start + task[1]!.length, label: task[4]!.trimEnd() });
+    }
+    start += line.length + 1;
+  }
+  return marks;
+}
+
+// The text with one task ticked or not: the one at its place, or, once the text changed, the only one of its label; null when it is gone.
+export function set_task(text: string, place: number, label: string, done: boolean): string | null {
+  const marks = task_marks(text);
+  const alike = marks.filter((mark) => mark.label === label);
+  const mark = marks[place]?.label === label ? marks[place] : alike.length === 1 ? alike[0] : undefined;
+  return mark ? `${text.slice(0, mark.at)}${done ? "x" : " "}${text.slice(mark.at + 1)}` : null;
+}
