@@ -23,6 +23,7 @@ if (bridge) {
     multicast: await settle(bridge.call("wifi.multicast_lock", { held: true })),
     handlers: await settle(bridge.call("bridge.handlers")),
     missing: await settle(bridge.call("no.such.handler")),
+    notice: await settle(bridge.call("notice.show", { key: "bridge-check", title: "Bridge check", body: "A notice from the daemon", url: "", urgency: "normal" })),
     event: (await settle(bridge.call("bridge.emit", { event: "test.ping", data: { n: 1 } })), await Promise.race([heard, new Promise((done) => setTimeout(() => done("not heard in 5 s"), 5000))])),
   };
   writeFileSync(join(start_options(process.argv, process.env).data_dir, "bridge-check.json"), JSON.stringify(result));

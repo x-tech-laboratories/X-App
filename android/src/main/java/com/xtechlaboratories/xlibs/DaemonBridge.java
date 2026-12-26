@@ -164,6 +164,7 @@ public final class DaemonBridge {
             .put("package", context.getPackageName()));
         // Android drops multicast to save power unless an app holds this lock; sync's mDNS needs it.
         handle("wifi.multicast_lock", (context, args) -> set_multicast(args.optBoolean("held", true)));
+        PhoneNotices.register(this);
     }
 
     private synchronized boolean set_multicast(boolean held) {
