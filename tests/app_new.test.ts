@@ -22,7 +22,7 @@ describe("x-app-new", () => {
 
   it("lays the app out as the standard asks, on X-App's base, presets, Nix lib and actions", () => {
     const files = new_app_files(options);
-    const manifest = JSON.parse(files["package.json"]!) as { name: string; license: string; dependencies: Record<string, string>; scripts: Record<string, string> };
+    const manifest = JSON.parse(files["package.json"]!) as { name: string; license: string; dependencies: Record<string, string>; scripts: Record<string, string>; overrides: Record<string, unknown> };
 
     expect(Object.keys(files)).toEqual(expect.arrayContaining(["src/app.ts", "src/server/main.ts", "src/daemon/main.ts", "src/main/index.ts", "src/preload/index.ts", "src/web/main.tsx", "tests/app.test.ts", "config/tsconfig.base.json", "config/vite.config.ts", "config/vitest.config.ts", "nix/flake.nix", "nix/shell.nix", ".github/workflows/ci.yml", "LICENSE"]));
     expect(manifest).toMatchObject({ name: "x-media-notes", license: "GPL-3.0-or-later" });
@@ -53,6 +53,7 @@ describe("x-app-new", () => {
     expect(files["config/electron-builder.mjs"]).toContain("electron_builder_config({ id: \"x-media-notes\", name: \"X-Media-Notes\", app_id: \"com.xtechlaboratories.xmedianotes\"");
     expect(files["nix/flake.nix"]).toContain("android_emulator_shell nixpkgs system app");
     expect(manifest.scripts["build:android"]).toContain("x-app-android");
+    expect(manifest.overrides).toMatchObject({ tar: expect.any(String) });
     expect(files[".gitignore"]).toContain("android/");
     expect(files["README.md"]).toContain("obtainium://add/https://github.com/x-tech-laboratories/X-Media-Notes\"");
   });
@@ -67,6 +68,7 @@ describe("x-app-new", () => {
     expect(files[".github/workflows/ci.yml"]).not.toContain("app-release");
     expect(files["README.md"]).not.toContain("obtainium");
     expect(JSON.parse(files["package.json"]!).devDependencies).not.toHaveProperty("electron");
+    expect(JSON.parse(files["package.json"]!)).not.toHaveProperty("overrides");
   });
 
   it("writes the app into a new folder and never over one that holds an app", () => {

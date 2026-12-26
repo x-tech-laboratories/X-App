@@ -69,6 +69,17 @@ function versions(names: readonly string[]): Record<string, string> {
 
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
+// electron-builder asks for old versions with published security problems, which the checks refuse to ship.
+const packager_overrides = {
+  "@electron/asar": "^4.3.4",
+  tar: "^8.1.9",
+  "semver@7": "^7.8.6",
+  "minimatch@9": "^11.0.13",
+  "minimatch@10": "^11.0.13",
+  temp: { rimraf: "^6.1.4" },
+  plist: "^5.0.1",
+};
+
 function package_json(names: Names, options: NewAppOptions): string {
   const prefix = names.env_prefix;
   const scripts: Record<string, string> = {
@@ -130,6 +141,7 @@ function package_json(names: Names, options: NewAppOptions): string {
     scripts,
     dependencies: { ...versions(dependencies), "@x-tech-laboratories/x-app": `^${manifest.version}` },
     devDependencies: versions(dev_dependencies),
+    ...(options.desktop ? { overrides: packager_overrides } : {}),
   });
 }
 
