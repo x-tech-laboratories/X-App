@@ -5,6 +5,7 @@ package com.xtechlaboratories.xlibs;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.text.Html;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -60,11 +61,17 @@ public class HomeWidgetRows extends RemoteViewsService {
             // The rows may have changed since the launcher counted them.
             JSONObject row = rows.optJSONObject(position);
             if (row == null) return views;
-            views.setTextViewText(R.id.x_app_widget_row_text, Html.fromHtml(row.optString("html"), Html.FROM_HTML_MODE_COMPACT));
+            boolean done = row.optBoolean("done");
+            String html = row.optString("html");
+            // A thing done is struck through and quieter, as it is in the app's own text.
+            views.setTextViewText(R.id.x_app_widget_row_text, Html.fromHtml(done ? "<s>" + html + "</s>" : html, Html.FROM_HTML_MODE_COMPACT));
+            int color = done ? R.color.x_app_widget_quiet : R.color.x_app_widget_text;
+            // By its name the color follows the phone's theme by itself, which older versions cannot take.
+            if (Build.VERSION.SDK_INT >= 31) views.setColor(R.id.x_app_widget_row_text, "setTextColor", color);
+            else views.setTextColor(R.id.x_app_widget_row_text, context.getColor(color));
             String detail = row.optString("detail");
             views.setTextViewText(R.id.x_app_widget_row_detail, detail);
             views.setViewVisibility(R.id.x_app_widget_row_detail, detail.isEmpty() ? View.GONE : View.VISIBLE);
-            boolean done = row.optBoolean("done");
             views.setViewVisibility(R.id.x_app_widget_row_done, row.has("done") ? View.VISIBLE : View.GONE);
             views.setImageViewResource(R.id.x_app_widget_row_done, done ? R.drawable.x_app_widget_done : R.drawable.x_app_widget_not_done);
             views.setContentDescription(R.id.x_app_widget_row_done, context.getString(done ? R.string.x_app_widget_done : R.string.x_app_widget_not_done));
