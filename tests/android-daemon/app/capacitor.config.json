@@ -10,6 +10,9 @@
       "enabled": true,
       "handlers": [
         "com.xtechlaboratories.xappdaemontest.TestHandlers"
+      ],
+      "permissions": [
+        "android.permission.ACCESS_NETWORK_STATE"
       ]
     }
   }
