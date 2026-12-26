@@ -3,7 +3,8 @@
 // keeps Capacitor's generated project by hand. It adds the project from Capacitor's template when the app has none,
 // applies X-App's release settings (the version CI gives each build, and signing when the release key is present),
 // lets the main activity open the app's links (such as a computer's code for a phone), adds the app's own daemon on the
-// phone for an app that turns XLibsPhoneDaemon on in capacitor.config.json (phone_daemon), draws the launcher icons from `resources/icon.svg`, and syncs the built page and plugins into it. Run it after the
+// phone for an app that turns XLibsPhoneDaemon on in capacitor.config.json (phone_daemon), declares the widgets define_app
+// names for the home screen, draws the launcher icons from `resources/icon.svg`, and syncs the built page and plugins into it. Run it after the
 // Android page is built, since Capacitor copies that page in.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
@@ -289,6 +290,85 @@ export function apply_phone_daemon(app_folder: string, entry_file = default_daem
   return manifest || gradle || entry || java;
 }
 
+// ── Home-screen widgets ──────────────────────────────────────────────────────
+
+// What Android's project needs of a widget define_app names (WidgetSpec in app/widgets, which this build does not reach).
+export interface HomeWidgetSpec {
+  id: string;
+  name: string;
+  sizes: readonly string[];
+  places: readonly string[];
+}
+
+const widget_package = "com.xtechlaboratories.xlibs.widgets";
+
+// The launcher's cells a widget first takes, which the user may resize.
+export const widget_cells: Readonly<Record<string, { width: number; height: number }>> = {
+  small: { width: 3, height: 1 },
+  medium: { width: 3, height: 2 },
+  tall: { width: 3, height: 4 },
+  fill: { width: 4, height: 5 },
+};
+
+// Android's rule for the room so many cells take on a phone, in dp, which versions before 12 read in place of cells.
+const cells_dp = (cells: number): number => 70 * cells - 30;
+
+const escape_xml = (text: string): string => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+
+// Android tells widgets apart by their class, so each has one that only names its id.
+const widget_class = (id: string): string => `Widget_${id}`;
+
+function write_changed(file: string, text: string): boolean {
+  if (existsSync(file) && readFileSync(file, "utf8") === text) return false;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return true;
+}
+
+// Declares each widget the app offers on the home screen, drawn by HomeWidget, and takes out those it dropped; says whether anything changed.
+export function apply_home_widgets(app_folder: string, offered: readonly HomeWidgetSpec[]): boolean {
+  const widgets = offered.filter((widget) => widget.places.includes("home_screen"));
+  const main = join(app_folder, "android", "app", "src", "main");
+  const manifest_file = join(main, "AndroidManifest.xml");
+  const receivers = widgets.map(({ id, name }) => `        <receiver android:name="${widget_package}.${widget_class(id)}" android:exported="false" android:label="${escape_xml(name)}">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/x_app_widget_${id}" />
+        </receiver>
+`).join("");
+  const rows = `        <service android:name="com.xtechlaboratories.xlibs.HomeWidgetRows" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />\n`;
+  const manifest = set_block(readFileSync(manifest_file, "utf8"), "home-widgets", /^[ \t]*<\/application>/m, "        ", widgets.length > 0 ? `${receivers}${rows}` : "");
+  let changed = write_changed(manifest_file, manifest);
+  for (const { id, sizes } of widgets) {
+    const { width, height } = widget_cells[sizes[0]!];
+    const info = `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/x_app_widget"
+    android:minWidth="${cells_dp(width)}dp"
+    android:minHeight="${cells_dp(height)}dp"
+    android:minResizeWidth="${cells_dp(2)}dp"
+    android:minResizeHeight="${cells_dp(1)}dp"
+    android:targetCellWidth="${width}"
+    android:targetCellHeight="${height}"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen" />
+`;
+    const java = `package ${widget_package};\n\npublic final class ${widget_class(id)} extends com.xtechlaboratories.xlibs.HomeWidget {\n    public ${widget_class(id)}() {\n        super("${id}");\n    }\n}\n`;
+    changed = write_changed(join(main, "res", "xml", `x_app_widget_${id}.xml`), info) || changed;
+    changed = write_changed(join(main, "java", ...widget_package.split("."), `${widget_class(id)}.java`), java) || changed;
+  }
+  return changed;
+}
+
+// The widgets the app's own src/app.ts names, read by running it with the app's Vite; none for an app without that file.
+export async function widgets_of_app(app_folder: string): Promise<readonly HomeWidgetSpec[]> {
+  if (!existsSync(join(app_folder, "src", "app.ts"))) return [];
+  const { runnerImport } = await import("vite");
+  const { module } = await runnerImport<{ app?: { widgets?: readonly HomeWidgetSpec[] } }>("./src/app.ts", { root: app_folder, configFile: false, logLevel: "warn" });
+  return module.app?.widgets ?? [];
+}
+
 // ── Command ──────────────────────────────────────────────────────────────────
 
 // Runs one Capacitor command in the app's folder, failing loudly; tests swap it for a recorder.
@@ -300,7 +380,7 @@ const run_capacitor: RunCapacitor = (app_folder, args) => {
 };
 
 // Brings the app's Android project up to date and returns what it did, one line each.
-export function prepare_android(app_folder: string, run: RunCapacitor = run_capacitor, daemon_entry = default_daemon_entry): string[] {
+export function prepare_android(app_folder: string, run: RunCapacitor = run_capacitor, daemon_entry = default_daemon_entry, widgets: readonly HomeWidgetSpec[] = []): string[] {
   if (!existsSync(join(app_folder, "capacitor.config.json"))) throw new Error(`no Android app: ${join(app_folder, "capacitor.config.json")} is missing`);
   const done: string[] = [];
   if (!existsSync(join(app_folder, "android"))) {
@@ -311,6 +391,7 @@ export function prepare_android(app_folder: string, run: RunCapacitor = run_capa
   if (apply_network_security(app_folder)) done.push("Allowed plain http only to the phone itself");
   if (apply_link_scheme(app_folder)) done.push("Let the app open its links");
   if (apply_phone_daemon(app_folder, daemon_entry)) done.push("Added the app's daemon on the phone");
+  if (apply_home_widgets(app_folder, widgets)) done.push("Declared the app's home-screen widgets");
   done.push(`Drew ${write_app_icons(app_folder).length} icons`);
   run(app_folder, ["sync", "android"]);
   done.push("Synced the page and plugins into the Android project");
@@ -327,7 +408,7 @@ export async function daemon_entry_of(app_folder: string, bundle = bundle_app_da
 if (import.meta.main) {
   try {
     const app_folder = resolve(process.argv[2] ?? ".");
-    for (const line of prepare_android(app_folder, run_capacitor, await daemon_entry_of(app_folder))) console.info(line);
+    for (const line of prepare_android(app_folder, run_capacitor, await daemon_entry_of(app_folder), await widgets_of_app(app_folder))) console.info(line);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

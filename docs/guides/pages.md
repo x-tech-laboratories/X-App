@@ -102,23 +102,35 @@ export const pages: AppPage[] = [text_page({ name: "pad", label: "Pad", field: "
 Any page that fills the window sets `contained: true`. A self-saving Markdown field elsewhere, such as an
 item's notes, is `AutosaveText` from `web/react/autosave`.
 
-## Widgets for sidebars, lock screens and Glass
+## Widgets for sidebars, home screens and Glass
 
 An app can offer small live views of its own things, which X-DE places in its desktop's sidebar, on a phone's lock screen
-or as a card on Glass. The app names them in `define_app` and draws them in `render_app`:
+or as a card on Glass, and Android on its home screen. A widget names the [entity](./entities.md) it shows, and X-App
+draws it in every place, so the app writes no view:
 
 ```ts
 define_app({
-  widgets: [{ id: "pad", name: "Pad", sizes: ["fill", "tall"], places: ["sidebar", "glass"] }],
+  widgets: [
+    { id: "pad", name: "Pad", sizes: ["fill", "tall"], places: ["sidebar", "glass", "home_screen"], shows: { entity: pad_feature.entity, empty: "Write anything" } },
+    { id: "to_do", name: "To do", sizes: ["medium"], places: ["sidebar", "home_screen"], shows: { entity: chore_entity, filter: leaf("done", "is", 0), sort: [{ field: "day" }], limit: 10 } },
+  ],
 });
 ```
 
+`shows` takes `entity`, what `define_entity` gives or the `entity` of a `single_entity_feature`, and for an entity of
+many records `fields` (the ones shown, in order), `filter` and `sort` from `filter`, and `limit`. `empty` is what the
+widget says with nothing to show. The entity's field types decide the look, through the same `entity_columns` its lists
+use: on a page the records are a table whose rows open their form, and the one record is its text saving itself.
+
+A widget that shows no entity is drawn by the app, as is one the app draws its own way; Android's home screen cannot
+show such a view:
+
 ```tsx
-render_app({ app, pages, widget_views: { pad: text_widget({ name: "pad", label: "Pad", field: "text" }) } });
+render_app({ app, pages, widget_views: { clock: () => <Clock /> } });
 ```
 
 - `sizes`: `small` (a line or two), `medium`, `tall`, and `fill`, which takes what the widgets around it leave; the usual
-  one first. `places`: `sidebar`, `lock_screen` and `glass`.
+  one first. `places`: `sidebar`, `lock_screen`, `glass` and `home_screen`.
 - `lock_screen: "safe"` says it shows nothing private. Without it a widget cannot name the lock screen.
 - The view is told its `place` and `size`, and reads its data through the app's usual calls.
 - It is the page `#/widget/<id>?place=<place>&size=<size>`, with no sidebar or header, so any program that can show a web
@@ -126,6 +138,8 @@ render_app({ app, pages, widget_views: { pad: text_widget({ name: "pad", label: 
 
 On X-DE the desktop app opens each widget in a window of its own, laid over its slot in the sidebar; `run_desktop` does
 this by itself ([the desktop](./the-desktop.md#widgets-on-x-de)).
+
+On an Android home screen Android draws the widget: see [the phone](./the-phone.md#widgets-on-the-home-screen).
 
 A widget has no settings of its own yet.
 
@@ -201,7 +215,7 @@ The Application Standard's rules on the frame, styling and common features are o
 ## Modules
 
 - `app/web/text_page`
-- `app/widgets`
+- `app/widgets`, `app/entity_widgets`
 - `web/react/autosave`
 - `app/web/app_page`: `render_app`, `AppPage`, `AppPages`, `AppChrome`, `PageDashboardsHere`, `default_sidebar_width`
 - `app/web/settings_page`: where `AppPage` and the Settings page are defined

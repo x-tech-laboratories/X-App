@@ -9,7 +9,7 @@ import { at_bottom } from "./following.tsx";
 
 const LINK_SCHEMES = ["http://", "https://"];
 
-const escape_html = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+export const escape_html = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 const renderer = {
   // Raw HTML in the text shows as written.

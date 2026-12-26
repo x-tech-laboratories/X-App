@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Halon's light colours for home-screen widgets; tests/app_android_widgets.test.ts holds them to its tokens. -->
+<resources>
+    <color name="x_app_widget_surface">#ffffff</color>
+    <color name="x_app_widget_heading">#0f172a</color>
+    <color name="x_app_widget_text">#1a1a2e</color>
+    <color name="x_app_widget_quiet">#64748b</color>
+    <color name="x_app_widget_control">#8792a3</color>
+    <color name="x_app_widget_accent">#2563eb</color>
+</resources>

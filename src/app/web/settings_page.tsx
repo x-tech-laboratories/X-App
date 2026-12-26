@@ -100,7 +100,7 @@ export interface AppChrome {
 export interface AppPages {
   app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme" | "features" | "history_days" | "permission_scopes" | "widgets">>;
   pages: readonly AppPage[];
-  // What draws each widget define_app's widgets names, by its id.
+  // What draws each widget define_app's widgets names, by its id; X-App draws one that shows an entity and has no view here.
   widget_views?: Readonly<Record<string, (placement: WidgetPlacement) => React.ReactNode>>;
   // The app's plugins: given, a Plugins page joins the sidebar after the app's own pages, drawn by X-App from the host.
   // oxlint-disable-next-line no-explicit-any -- each app types its host by its own plugin API.

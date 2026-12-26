@@ -26,7 +26,7 @@ export interface WidgetWindowSpec {
 export interface WidgetsOffered {
   // The app's own name, such as "X-Pad", for the desktop's list of widgets to add.
   app_name: string;
-  widgets_offered: readonly WidgetSpec[];
+  widgets_offered: readonly Omit<WidgetSpec, "shows">[];
 }
 
 // From the desktop: every widget window it wants now, or the app's main window, for an app already running without one.

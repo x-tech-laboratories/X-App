@@ -11,6 +11,7 @@ import type { ColumnSpec, FieldSpec, FormSpec } from "./spec_form.tsx";
 export interface EntityField {
   type: "text" | "markdown" | "number" | "integer" | "money" | "boolean" | "date" | "link" | "choice" | "json";
   writable?: boolean;
+  title?: boolean;
   options?: readonly string[];
 }
 

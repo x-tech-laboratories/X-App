@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="x_app_widget_unopened">Open the app once to show this here.</string>
+    <string name="x_app_widget_done">Done</string>
+    <string name="x_app_widget_not_done">Not done</string>
+</resources>

@@ -127,7 +127,8 @@ export const pad_feature = single_entity_feature({
 
 Its row has the record's name as its id on every device. The first change makes it, so a new device's empty record never
 syncs over a filled one; until then `get_` gives each field's default, and no field can be `required`. Its page is
-`text_page` from `app/web/text_page` ([Pages](./pages.md#a-page-that-is-one-text)).
+`text_page` from `app/web/text_page` ([Pages](./pages.md#a-page-that-is-one-text)), and its `entity` is what a
+[widget](./pages.md#widgets-for-sidebars-home-screens-and-glass) shows.
 
 ### Adding a field
 
