@@ -4,13 +4,14 @@ import { act, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sample_app } from "./app/sample_app.ts";
+import type * as PhoneDaemonModule from "../src/phone_daemon.ts";
 import { render_app, type AppPages } from "../src/app/web/app_page.tsx";
 import { daemon_failed_text } from "../src/app/web/phone_runtime_screen.tsx";
 import { start_failed_text } from "../src/app/web/start_failed_screen.tsx";
 
 // The phone's plugin with a usable runtime and a daemon that never listens.
 vi.mock("../src/phone_daemon.ts", async (original) => {
-  const { check_phone_daemon, ...rest } = await original<typeof import("../src/phone_daemon.ts")>();
+  const { check_phone_daemon, ...rest } = await original<typeof PhoneDaemonModule>();
   const phone_daemon_plugin = {
     runtime_state: async () => ({ state: "ok", detail: "", version_code: 14, min_version_code: 14, node_version: "v24", declared: true }),
     start: async () => undefined,
