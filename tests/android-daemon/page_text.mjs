@@ -47,8 +47,8 @@ await new Promise((done) => setTimeout(done, 1500));
 // The button's text travels as an argument, never as part of the code the page runs.
 if (click) {
   const page_document = await send("Runtime.evaluate", { expression: "document" });
-  const functionDeclaration = 'function (text) { [...this.querySelectorAll("button")].find((each) => each.textContent === text)?.click(); }';
-  await send("Runtime.callFunctionOn", { objectId: page_document.result.result.objectId, functionDeclaration, arguments: [{ value: click }] });
+  const click_function = 'function (text) { [...this.querySelectorAll("button")].find((each) => each.textContent === text)?.click(); }';
+  await send("Runtime.callFunctionOn", { objectId: page_document.result.result.objectId, functionDeclaration: click_function, arguments: [{ value: click }] });
 }
 
 // The page's address, how much #app holds and its text, read in the page itself.
