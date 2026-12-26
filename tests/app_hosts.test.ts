@@ -42,7 +42,7 @@ class FakeEventSource {
   static CLOSED = 2;
   static made: FakeEventSource[] = [];
   readyState = 1;
-  listeners = new Map<string, (event: { data: string }) => void>();
+  listeners = new Map<string, (event: { data?: string }) => void>();
   url: string;
 
   constructor(url: string) {
@@ -50,7 +50,7 @@ class FakeEventSource {
     FakeEventSource.made.push(this);
   }
 
-  addEventListener(name: string, listener: (event: { data: string }) => void): void {
+  addEventListener(name: string, listener: (event: { data?: string }) => void): void {
     this.listeners.set(name, listener);
   }
 
@@ -208,6 +208,19 @@ describe("web host", () => {
 
     expect(listener.mock.calls).toEqual([[{ text: "Hello" }], [{ text: "Again" }]]);
     vi.useRealTimers();
+  });
+
+  it("takes the stream's own open event, which has no data, for none of the app's", () => {
+    FakeEventSource.made = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const listener = vi.fn();
+
+    web_api(sample_app).on_event!("open", listener);
+    const events = FakeEventSource.made[0]!;
+    events.listeners.get("open")!({});
+    events.emit("open", JSON.stringify("/note/1"));
+
+    expect(listener.mock.calls).toEqual([["/note/1"]]);
   });
 
   it("follows the server's event stream again once the browser gave it up", async () => {

@@ -80,7 +80,9 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
   let current: EventSource | null = null;
   const listen = (events: EventSource, event: string): void =>
     events.addEventListener(event, (message) => {
-      const text = (message as MessageEvent<string>).data;
+      const text = (message as MessageEvent<string | undefined>).data;
+      // EventSource has events of its own by the names open and error, which carry no data and are not the app's.
+      if (text === undefined) return;
       const data: unknown = text === "" ? null : JSON.parse(text);
       for (const listener of named.get(event) ?? []) listener(data);
     });
