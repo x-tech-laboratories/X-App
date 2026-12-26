@@ -88,13 +88,26 @@ function page_storage(): Storage | undefined {
 }
 
 // Each call runs straight on the database in this page; answers are promises, as they are on the other hosts.
-function as_client<Methods extends { [Name in keyof Methods]: (...args: never[]) => unknown }>(methods: Methods): Client<Methods> {
+export function as_client<Methods extends { [Name in keyof Methods]: (...args: never[]) => unknown }>(methods: Methods): Client<Methods> {
   const entries = Object.entries(methods as Record<string, (...args: never[]) => unknown>).map(([name, method]) => [name, async (...args: never[]) => method(...args)]);
   return Object.fromEntries(entries) as Client<Methods>;
 }
 
+// The database is held in memory by the one page that has it open and saved whole, so a second page, such as the home
+// screen's sheet, waits here until the first is gone; with only_now it is told false instead of waiting.
+export function hold_page_lock(app_id: string, only_now = false): Promise<boolean> {
+  return new Promise((answer, fail) => {
+    void navigator.locks.request(`${app_id}-database`, { ifAvailable: only_now }, (lock) => {
+      answer(lock !== null);
+      // Held until the page closes.
+      return lock === null ? undefined : new Promise(() => {});
+    }).catch(fail);
+  });
+}
+
 export async function android_api(app: App, options: PhoneOptions = {}): Promise<PageApi> {
   const lifecycle = options.lifecycle ?? CapacitorApp;
+  if (!options.files) await hold_page_lock(app.id);
   const files = options.files ?? indexed_db_files(app.id);
   const database = await open_wasm_database({ files, file_name: app.database_file });
 

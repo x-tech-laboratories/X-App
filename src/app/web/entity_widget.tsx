@@ -26,8 +26,9 @@ function RecordsWidget({ widget, entity }: { widget: EntityWidget; entity: Liste
   );
 }
 
-export function EntityWidgetView({ widget }: { widget: EntityWidget }) {
+// On a phone the widget's page opens to be written in, so its text takes the focus.
+export function EntityWidgetView({ widget, autofocus = false }: { widget: EntityWidget; autofocus?: boolean }) {
   const { entity, empty } = widget;
   if (!is_single(entity)) return <RecordsWidget widget={widget} entity={entity} />;
-  return text_widget({ name: entity.name, label: entity.label, field: entity.text_field, ...(empty ? { placeholder: empty } : {}) })();
+  return text_widget({ name: entity.name, label: entity.label, field: entity.text_field, ...(empty ? { placeholder: empty } : {}) }, autofocus)();
 }

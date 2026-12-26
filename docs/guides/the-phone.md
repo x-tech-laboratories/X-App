@@ -198,10 +198,19 @@ Android keeps the last ones:
 
 - A record is a row of its title, a tick for its first yes-or-no field and its other shown fields under it.
 - The one record's Markdown is a row for each heading, paragraph and list item, a task's box as its tick.
-- A tap on a row opens its item in the app, on the item's link; the ticks only show.
+- A tap on a tick changes it in place, with the app closed too. Android keeps the change until a page has saved it: the
+  app's own page when one is open, or else that page loaded unseen for a moment (`HomeEdits`). Where a daemon or server
+  keeps the data, the change is saved once the app next opens.
+- A tap on a record opens it in the app, on the item's link.
+- A tap anywhere else opens the widget's own page in a sheet over the home screen (`HomeSheet`), where the one record's
+  text is written in and saves itself. A tap outside it or Back puts it away. The widget's name opens the app.
 
 A change made on another device reaches the widget once the app has opened and synced. Until the app first opens, the
-widget asks for that.
+widget asks for that. A change made on the widget is saved on the phone at once, and reaches other devices when the
+sheet or the app is next open.
+
+The phone's copy of the data is held by one page at a time (`hold_page_lock`), so the app's window closes as the sheet
+opens, and each waits for the other to have saved.
 
 ## Choices
 

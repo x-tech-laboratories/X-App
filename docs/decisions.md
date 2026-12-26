@@ -727,5 +727,9 @@ filter tree and item links already said everything a widget needs.
 
 **Ruled out.** A widget vocabulary of its own (text, list, count) beside the entity schema: a second way to say the same
 thing. A picture of the page as the widget: no scrolling, no taps on a row, blurred when resized. Reading the app's
-database from Java: a phone that keeps its own copy keeps it inside the page's storage. Ticking a thing off from the
-home screen, for now: with the app closed nothing can run the app's calls unless its daemon is on the phone.
+database from Java: a phone that keeps its own copy keeps it inside the page's storage.
+
+**Editing from the home screen.** A tick is kept by Android and saved by the app's own code, in an open page or one
+loaded unseen, so Java writes no data. Text is written in the widget's own page, shown in a sheet, since Android lets no
+home-screen widget hold a text field. The database is in the memory of the page that has it open and saved whole, so
+two pages at once would undo each other's changes; a browser lock lets one page hold it at a time.

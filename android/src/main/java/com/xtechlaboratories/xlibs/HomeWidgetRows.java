@@ -16,6 +16,9 @@ import org.json.JSONObject;
 
 public class HomeWidgetRows extends RemoteViewsService {
 
+    // Whether a row's link opens in the app rather than the widget's sheet.
+    static final String IN_APP = "in_app";
+
     @Override
     public RemoteViewsFactory onGetViewFactory(Intent intent) {
         Uri data = intent.getData();
@@ -29,7 +32,7 @@ public class HomeWidgetRows extends RemoteViewsService {
         private final Context context;
         private final String id;
         private JSONArray rows = new JSONArray();
-        private String link = "";
+        private String sheet = "";
 
         Rows(Context context, String id) {
             this.context = context;
@@ -44,7 +47,7 @@ public class HomeWidgetRows extends RemoteViewsService {
             JSONObject shown = HomeWidget.read(context, id);
             JSONArray kept = shown == null ? null : shown.optJSONArray("rows");
             rows = kept == null ? new JSONArray() : kept;
-            link = shown == null ? "" : shown.optString("link");
+            sheet = shown == null ? "" : shown.optString("sheet");
         }
 
         @Override
@@ -77,10 +80,14 @@ public class HomeWidgetRows extends RemoteViewsService {
             views.setContentDescription(R.id.x_app_widget_row_done, context.getString(done ? R.string.x_app_widget_done : R.string.x_app_widget_not_done));
             int indent = Math.round(row.optInt("depth") * INDENT_DP * context.getResources().getDisplayMetrics().density);
             views.setViewPadding(R.id.x_app_widget_row, indent, 0, 0, 0);
-            String opens = row.optString("link", link);
-            Intent fill_in = new Intent();
-            if (!opens.isEmpty()) fill_in.setData(Uri.parse(opens));
-            views.setOnClickFillInIntent(R.id.x_app_widget_row, fill_in);
+            // An item opens in the app, any other row in the widget's sheet.
+            boolean in_app = row.has("link");
+            Intent open = new Intent().putExtra(IN_APP, in_app);
+            String opens = in_app ? row.optString("link") : sheet;
+            if (!opens.isEmpty()) open.setData(Uri.parse(opens));
+            views.setOnClickFillInIntent(R.id.x_app_widget_row, open);
+            Intent change = row.has("tick") ? new Intent().putExtra(HomeWidgetTap.WIDGET, id).putExtra(HomeWidgetTap.TICK, row.optString("tick")).putExtra(HomeWidgetTap.DONE, !done) : open;
+            views.setOnClickFillInIntent(R.id.x_app_widget_row_done, change);
             return views;
         }
 

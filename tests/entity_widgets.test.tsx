@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { entity_widget_problem, read_widget_records, type EntityWidget } from "../src/app/entity_widgets.ts";
 import { single_entity_feature } from "../src/app/single_entity.ts";
 import { EntityWidgetView } from "../src/app/web/entity_widget.tsx";
-import { home_widget, markdown_rows, start_home_screen, type HomeWidgetsPlugin } from "../src/app/web/home_screen.ts";
+import { home_widget, markdown_rows, save_home_edit, start_home_screen, type HomeEdit, type HomeWidgetsPlugin } from "../src/app/web/home_screen.ts";
 import { data_watch, set_page_api } from "../src/app/web/page.ts";
 import type { PageApi } from "../src/app/protocol.ts";
 import type { WidgetSpec } from "../src/app/widgets.ts";
@@ -47,7 +47,7 @@ const chores = [
 const to_do: EntityWidget = { entity: chore, filter: leaf("done", "is", 0), sort: [{ field: "day" }], limit: 5 };
 
 function sample_page(text = "Milk") {
-  const calls = { list_chores: vi.fn(async () => chores), update_chore: vi.fn(async () => undefined), get_pad: vi.fn(async () => ({ id: "pad", text })), update_pad: vi.fn(async () => undefined) };
+  const calls = { list_chores: vi.fn(async () => chores), update_chore: vi.fn(async (_id: string, _changes: object) => undefined), get_pad: vi.fn(async () => ({ id: "pad", text })), update_pad: vi.fn(async (_changes: { text: string }) => undefined) };
   set_page_api({ host: "android", calls: calls as unknown as PageApi["calls"], device: null, backups: null, on_change: () => () => undefined });
   return calls;
 }
@@ -109,8 +109,8 @@ describe("Markdown as home-screen rows", () => {
     expect(markdown_rows("# Shop\n\nGet **milk**\n\n- [x] Bread\n- [ ] Eggs\n  - six\n\n2. b\n3. c")).toEqual([
       { html: "<b>Shop</b>" },
       { html: "Get <strong>milk</strong>" },
-      { html: "Bread", done: true },
-      { html: "Eggs", done: false },
+      { html: "Bread", done: true, tick: "0:Bread" },
+      { html: "Eggs", done: false, tick: "1:Eggs" },
       { html: "• six", depth: 1 },
       { html: "2. b" },
       { html: "3. c" },
@@ -124,29 +124,73 @@ describe("Markdown as home-screen rows", () => {
   });
 });
 
+// The Android side: the edits it keeps, and how it tells the page of one.
+function fake_plugin(edits: HomeEdit[] = []) {
+  let edited = (): void => {};
+  const plugin = {
+    set: vi.fn<HomeWidgetsPlugin["set"]>(async () => undefined),
+    get_edits: vi.fn(async () => ({ edits: [...edits] })),
+    forget_edits: vi.fn(async ({ up_to }: { up_to: number }) => void edits.splice(0, edits.filter((edit) => edit.id <= up_to).length)),
+    addListener: (_event: "edited", listener: () => void) => void (edited = listener),
+  };
+  return { plugin, edit: (edit: HomeEdit) => (edits.push(edit), edited()) };
+}
+
+describe("a tick changed on the home screen", () => {
+  it("changes the record's field, and nothing once the record is gone", async () => {
+    const calls = sample_page();
+    await save_home_edit(spec(to_do), calls, { id: 1, widget: "one", tick: "c1", done: true });
+    await save_home_edit(spec(to_do), calls, { id: 2, widget: "one", tick: "gone", done: true });
+    expect(calls.update_chore.mock.calls).toEqual([["c1", { done: true }]]);
+  });
+
+  it("changes the text's own task, found again by its words after the text changed", async () => {
+    const calls = sample_page("Hello\n- [ ] Eggs\n- [ ] Milk: 2");
+    await save_home_edit(spec({ entity: pad.entity }), calls, { id: 1, widget: "one", tick: "0:Milk: 2", done: true });
+    await save_home_edit(spec({ entity: pad.entity }), calls, { id: 2, widget: "one", tick: "0:Bread", done: true });
+    expect(calls.update_pad.mock.calls).toEqual([[{ text: "Hello\n- [ ] Eggs\n- [x] Milk: 2" }]]);
+  });
+
+  it("is saved when the page opens and while it is open, and forgotten only then", async () => {
+    const calls = sample_page("- [ ] Milk");
+    const { plugin, edit } = fake_plugin([{ id: 4, widget: "one", tick: "0:Milk", done: true }]);
+    await start_home_screen({ id: "x-sample", widgets: [spec({ entity: pad.entity })] }, { lifecycle: { addListener: () => undefined }, plugin });
+    await vi.waitFor(() => expect(plugin.forget_edits).toHaveBeenCalledWith({ up_to: 4 }));
+    expect(calls.update_pad.mock.calls).toEqual([[{ text: "- [x] Milk" }]]);
+
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    calls.update_pad.mockRejectedValueOnce(new Error("no daemon"));
+    edit({ id: 5, widget: "one", tick: "0:Milk", done: true });
+    await vi.waitFor(() => expect(calls.update_pad).toHaveBeenCalledTimes(2));
+    expect(plugin.forget_edits).toHaveBeenCalledTimes(1);
+    data_watch.bump();
+    await vi.waitFor(() => expect(plugin.forget_edits).toHaveBeenCalledWith({ up_to: 5 }), { timeout: 3000 });
+  });
+});
+
 describe("a widget on the home screen", () => {
   it("shows records as a title, a tick and the other fields, each opening its item", async () => {
     const calls = sample_page();
     const shown = await home_widget(spec({ ...to_do, limit: 2 }), calls, "x-sample");
-    expect(shown).toMatchObject({ name: "One", link: "", empty: "No chores yet" });
-    expect(shown.rows[1]).toEqual({ html: "Dust &amp; sweep", done: false, detail: expect.stringMatching(/2026.* · Living room$/), link: "x-sample://chore/c1" });
+    expect(shown).toMatchObject({ name: "One", link: "", sheet: "x-sample://widget/one", empty: "No chores yet" });
+    expect(shown.rows[1]).toEqual({ html: "Dust &amp; sweep", done: false, tick: "c1", detail: expect.stringMatching(/2026.* · Living room$/), link: "x-sample://chore/c1" });
   });
 
   it("shows the one record's text, opening it", async () => {
     const calls = sample_page("- [ ] Milk");
-    expect(await home_widget(spec({ entity: pad.entity, empty: "Write anything" }), calls, "x-sample")).toEqual({ name: "One", empty: "Write anything", link: "x-sample://pad/pad", rows: [{ html: "Milk", done: false }] });
+    expect(await home_widget(spec({ entity: pad.entity, empty: "Write anything" }), calls, "x-sample")).toEqual({ name: "One", empty: "Write anything", link: "x-sample://pad/pad", sheet: "x-sample://widget/one", rows: [{ html: "Milk", done: false, tick: "0:Milk" }] });
   });
 
   it("is handed over at the start and after a change that alters it, and a failure is tried again on the next", async () => {
     const calls = sample_page("One");
-    const plugin = { set: vi.fn<HomeWidgetsPlugin["set"]>(async () => undefined) };
+    const { plugin } = fake_plugin();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await start_home_screen({ id: "x-sample", widgets: [spec({ entity: pad.entity })] }, { lifecycle: { addListener: () => undefined }, plugin });
     await vi.waitFor(() => expect(plugin.set).toHaveBeenCalledTimes(1));
 
     data_watch.bump();
     data_watch.bump();
-    await vi.waitFor(() => expect(calls.get_pad).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await vi.waitFor(() => expect(plugin.get_edits).toHaveBeenCalledTimes(2), { timeout: 3000 });
     expect(plugin.set).toHaveBeenCalledTimes(1);
 
     plugin.set.mockRejectedValueOnce(new Error("gone"));

@@ -337,8 +337,12 @@ export function apply_home_widgets(app_folder: string, offered: readonly HomeWid
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/x_app_widget_${id}" />
         </receiver>
 `).join("");
-  const rows = `        <service android:name="com.xtechlaboratories.xlibs.HomeWidgetRows" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />\n`;
-  const manifest = set_block(readFileSync(manifest_file, "utf8"), "home-widgets", /^[ \t]*<\/application>/m, "        ", widgets.length > 0 ? `${receivers}${rows}` : "");
+  const shared = `        <service android:name="com.xtechlaboratories.xlibs.HomeWidgetRows" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <receiver android:name="com.xtechlaboratories.xlibs.HomeEdits" android:exported="false" />
+        <activity android:name="com.xtechlaboratories.xlibs.HomeWidgetTap" android:exported="false" android:theme="@android:style/Theme.NoDisplay" android:taskAffinity="" android:excludeFromRecents="true" />
+        <activity android:name="com.xtechlaboratories.xlibs.HomeSheet" android:exported="false" android:theme="@style/XAppHomeSheet" android:taskAffinity="" android:excludeFromRecents="true" android:launchMode="singleInstance" android:windowSoftInputMode="stateVisible|adjustResize" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density" />
+`;
+  const manifest = set_block(readFileSync(manifest_file, "utf8"), "home-widgets", /^[ \t]*<\/application>/m, "        ", widgets.length > 0 ? `${receivers}${shared}` : "");
   let changed = write_changed(manifest_file, manifest);
   for (const { id, sizes } of widgets) {
     const { width, height } = widget_cells[sizes[0]!];

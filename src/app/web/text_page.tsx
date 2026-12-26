@@ -66,7 +66,7 @@ export function text_page(options: TextPageOptions): AppPage {
   return { id: options.name, label: options.label, view: () => <TextView {...options} />, view_key: () => "", contained: true };
 }
 
-// The same text as a widget, for render_app's widget_views; it takes no focus, since it opens beside other things.
-export function text_widget(options: TextPageOptions): () => React.ReactNode {
-  return () => <RecordText {...options} />;
+// The same text as a widget, for render_app's widget_views; it takes no focus unless told, since it opens beside other things.
+export function text_widget(options: TextPageOptions, autofocus = false): () => React.ReactNode {
+  return () => <RecordText {...options} autofocus={autofocus} />;
 }

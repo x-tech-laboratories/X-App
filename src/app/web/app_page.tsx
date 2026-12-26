@@ -31,6 +31,7 @@ import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { DaemonStatus, PageApi } from "../protocol.ts";
 import type { PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
 import { EntityWidgetView } from "./entity_widget.tsx";
+import type { HomeHost } from "./home_screen.ts";
 import { add_folder_plugins } from "./folder_plugins.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { apply_density, read_density } from "./density.tsx";
@@ -167,7 +168,7 @@ function WidgetFrame({ pages, placed }: { pages: AppPages; placed: WidgetPlaceme
   }, []);
   return (
     <>
-      <main className={`widget widget-${size} widget-${place}`} style={widget_box} aria-label={widget.name}>{pages.widget_views?.[widget.id]?.({ place, size }) ?? (widget.shows && <EntityWidgetView widget={widget.shows} />)}</main>
+      <main className={`widget widget-${size} widget-${place}`} style={widget_box} aria-label={widget.name}>{pages.widget_views?.[widget.id]?.({ place, size }) ?? (widget.shows && <EntityWidgetView widget={widget.shows} autofocus={page().host === "android"} />)}</main>
       <Toasts />
       <Dialogs />
       <ContextMenus />
@@ -430,6 +431,9 @@ async function phone_outside(app: App): Promise<Pick<PageApi, "outside_fetch">> 
 
 // Starts the page on whichever host it runs: the desktop app, the phone app or a browser.
 export async function render_app(pages: AppPages & { app: App }, root: HTMLElement = document.getElementById("app")!): Promise<void> {
+  // Loaded by Android only to save what was ticked on the home screen, so nothing is drawn.
+  const host = (globalThis as { XLibsHomeHost?: HomeHost }).XLibsHomeHost;
+  if (host) return (await import("./home_screen.ts")).answer_home_host(pages.app, host);
   // The rows' height this device keeps, set before anything draws.
   apply_density(read_density(pages.app.id));
   // An app whose daemon runs on the phone needs the Node runtime before anything else, then starts the daemon.
