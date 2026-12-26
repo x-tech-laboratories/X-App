@@ -276,7 +276,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   desktop_settings?: Readonly<Record<string, DesktopSettingSpec>>;
   // The scheme of the app's links, such as "x-notes" for x-notes://note/<id>, which open the desktop app on that page.
   link_scheme?: string;
-  // The widgets it offers a desktop's sidebar, a phone's lock screen and Glass; render_app's widget_views draw them.
+  // The widgets it offers a desktop's sidebar, a phone's lock and home screens and Glass; X-App draws one that shows an entity, render_app's widget_views the others.
   widgets?: readonly WidgetSpec[];
   // The desktop app's own MCP endpoint on 127.0.0.1 for AI clients on the same computer, off until turned on in
   // Settings, on its own default port so several apps can run at once.

@@ -473,7 +473,7 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
 }
 
 // A cell's value as text for a row edited in a dialog.
-function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent: unknown): string {
+export function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent?: unknown): string {
   if (column.kind === "computed") return column.text(row);
   const value = get(row, column.key);
   if (column.kind === "choice" && column.tree) return resolve(column.tree, row, parent).find((item) => item.id === value)?.name ?? column.placeholder ?? "";

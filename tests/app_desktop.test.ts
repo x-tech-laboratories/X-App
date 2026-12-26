@@ -12,6 +12,7 @@ import { daemon_socket_path } from "../src/local_daemon.ts";
 import { run_preload } from "../src/app/preload.ts";
 import { widgets_argument, type WidgetPortLike, type WidgetsOffered, type WidgetsWanted } from "../src/app/widget_windows.ts";
 import { route_of_link } from "../src/app/links.ts";
+import { define_entity } from "../src/entity.ts";
 import { define_app } from "../src/app/define.ts";
 import { sample_app, sample_app_options, sample_app_with_mcp, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
 import { call_daemon } from "../src/local_daemon.ts";
@@ -171,7 +172,9 @@ function fake_widget_port() {
   return { port, offered, send: (message: WidgetsWanted) => listener(message) };
 }
 
-const widget_app = define_app({ ...sample_app_options, widgets: [{ id: "today", name: "Today", sizes: ["fill"], places: ["sidebar"] }] });
+const today_widget = { id: "today", name: "Today", sizes: ["fill"], places: ["sidebar"] } as const;
+const today_entity = define_entity({ name: "task", plural: "tasks", label: "Task", table: "tasks", fields: { title: { type: "text", title: true, hint: "" } }, add_with: ["title"], order: "title" });
+const widget_app = define_app({ ...sample_app_options, widgets: [{ ...today_widget, shows: { entity: today_entity } }] });
 const today_window = (shell: Record<string, unknown> | null) => ({ id: "today-1", widget: "today", place: "sidebar" as const, size: "fill" as const, width: 300, height: 400, shell });
 
 async function until(check: () => boolean): Promise<void> {
@@ -781,7 +784,7 @@ describe("app widgets on a desktop", () => {
     const { daemon, desktop } = run_widgets([widgets_argument]);
     await until(() => daemon.set_autostart.mock.calls.length > 0);
 
-    expect(desktop.offered).toEqual([{ app_name: "X-Sample", widgets_offered: widget_app.widgets }]);
+    expect(desktop.offered).toEqual([{ app_name: "X-Sample", widgets_offered: [today_widget] }]);
     expect(FakeWindow.made).toHaveLength(0);
 
     desktop.send({ widget_windows: [today_window({ role: "layer" })] });

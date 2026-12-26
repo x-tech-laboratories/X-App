@@ -407,7 +407,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     });
     // Listening alone keeps no app running.
     widget_port.unref?.();
-    widget_port.postMessage({ app_name: app.name, widgets_offered: offered_widgets });
+    // Without what each shows, whose functions no message carries.
+    widget_port.postMessage({ app_name: app.name, widgets_offered: offered_widgets.map(({ shows: _shows, ...offered }) => offered) });
   }
 
   // The page an argument such as x-notes://note/<id> opens, if the app has links.

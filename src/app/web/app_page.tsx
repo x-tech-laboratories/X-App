@@ -30,6 +30,7 @@ import { widget_of_route, type WidgetPlacement, type WidgetSpec } from "../widge
 import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { DaemonStatus, PageApi } from "../protocol.ts";
 import type { PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
+import { EntityWidgetView } from "./entity_widget.tsx";
 import { add_folder_plugins } from "./folder_plugins.ts";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { apply_density, read_density } from "./density.tsx";
@@ -166,7 +167,7 @@ function WidgetFrame({ pages, placed }: { pages: AppPages; placed: WidgetPlaceme
   }, []);
   return (
     <>
-      <main className={`widget widget-${size} widget-${place}`} style={widget_box} aria-label={widget.name}>{pages.widget_views?.[widget.id]?.({ place, size })}</main>
+      <main className={`widget widget-${size} widget-${place}`} style={widget_box} aria-label={widget.name}>{pages.widget_views?.[widget.id]?.({ place, size }) ?? (widget.shows && <EntityWidgetView widget={widget.shows} />)}</main>
       <Toasts />
       <Dialogs />
       <ContextMenus />
@@ -455,5 +456,9 @@ export async function render_app(pages: AppPages & { app: App }, root: HTMLEleme
   api.on_event?.("open", (route) => {
     if (typeof route === "string" && route.startsWith("#/")) location.hash = route;
   });
+  if (is_android()) {
+    const [{ start_home_screen }, { App: CapacitorApp }] = await Promise.all([import("./home_screen.ts"), import("@capacitor/app")]);
+    await start_home_screen(pages.app, { lifecycle: CapacitorApp });
+  }
   createRoot(root).render(<AppView pages={pages} />);
 }
