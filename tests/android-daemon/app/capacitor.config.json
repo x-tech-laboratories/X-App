@@ -2,8 +2,10 @@
   "appId": "com.xtechlaboratories.xappdaemontest",
   "appName": "X-App daemon test",
   "webDir": "www",
+  "loggingBehavior": "production",
   "android": {
-    "allowMixedContent": true
+    "allowMixedContent": true,
+    "webContentsDebuggingEnabled": true
   },
   "plugins": {
     "XLibsPhoneDaemon": {

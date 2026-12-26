@@ -4,9 +4,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { NodeRuntimeState, PhoneDaemonPlugin, RuntimeInstallEvent } from "../src/phone_daemon.ts";
-import { prepare_phone_daemon, RuntimeScreen, runtime_text } from "../src/app/web/phone_runtime_screen.tsx";
+import { daemon_failed_text, prepare_phone_daemon, RuntimeScreen, runtime_text, start_phone_daemon_answered } from "../src/app/web/phone_runtime_screen.tsx";
+import { start_failed_text } from "../src/app/web/start_failed_screen.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const missing: NodeRuntimeState = { state: "not_installed", detail: "", version_code: -1, min_version_code: 14, node_version: null, declared: true };
 const usable: NodeRuntimeState = { ...missing, state: "ok", version_code: 14, node_version: "v24.22.1" };
@@ -103,5 +107,65 @@ describe("prepare_phone_daemon", () => {
     const check = await prepare_phone_daemon({ name: "X-Control", root: document.createElement("div"), foreground, plugin });
     expect(check.answered).toBe(false);
     expect(plugin.start).not.toHaveBeenCalled();
+  });
+});
+
+describe("start_phone_daemon_answered", () => {
+  const handshake = { port: 4000, token: "t", pid: 1, started_at: 0, runtime_version_code: 14, node_version: "v24" };
+  const healthy = (async () => new Response(JSON.stringify({ ok: true }))) as typeof fetch;
+
+  function start(fakes: ReturnType<typeof fake>) {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const done = vi.fn();
+    const started = start_phone_daemon_answered({ name: "X-Control", root, foreground: fakes.foreground, plugin: fakes.plugin, fetch: healthy }).then(done);
+    return { root, done, started };
+  }
+
+  it("shows the reason and the end of the daemon's log, and starts it again on Try again until it answers", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fakes = fake(usable);
+    fakes.plugin.get_state = async () => ({ running: false, start_at_boot: true, last_exit: { code: 1, at: 0, log: "Error: no such table" } });
+    const { root, done, started } = start(fakes);
+    expect(await screen.findByText(daemon_failed_text.title("X-Control"))).toBeTruthy();
+    expect(screen.getByText("not listening")).toBeTruthy();
+    expect(await screen.findByText("Error: no such table")).toBeTruthy();
+
+    fakes.plugin.get_daemon = async () => Promise.reject(new Error("still not listening"));
+    fireEvent.click(screen.getByRole("button", { name: start_failed_text.try_again }));
+    expect(await screen.findByText("still not listening")).toBeTruthy();
+    expect(done).not.toHaveBeenCalled();
+
+    fakes.plugin.get_daemon = async () => handshake;
+    fireEvent.click(await screen.findByRole("button", { name: start_failed_text.try_again }));
+    await act(async () => started);
+    expect(fakes.plugin.start).toHaveBeenCalledTimes(3);
+    expect(done).toHaveBeenCalledWith({ answered: true, port: 4000, health: { ok: true } });
+    expect(root.textContent).toBe("");
+    root.remove();
+  });
+
+  it("draws nothing for a daemon that answers", async () => {
+    const fakes = fake(usable);
+    fakes.plugin.get_daemon = async () => handshake;
+    const { root, done, started } = start(fakes);
+    await started;
+    expect(done).toHaveBeenCalledOnce();
+    expect(root.textContent).toBe("");
+    root.remove();
+  });
+
+  it("says why when the manifest does not declare the daemon, or the plugin itself fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const undeclared = start(fake({ ...usable, declared: false }));
+    expect(await screen.findByText(/declares no daemon service/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button"));
+    expect(await screen.findByRole("button", { name: start_failed_text.try_again })).toBeTruthy();
+    undeclared.root.remove();
+    const fakes = fake(usable);
+    fakes.plugin.runtime_state = async () => Promise.reject(new Error("not implemented"));
+    const broken = start(fakes);
+    expect(await screen.findByText("not implemented")).toBeTruthy();
+    broken.root.remove();
   });
 });

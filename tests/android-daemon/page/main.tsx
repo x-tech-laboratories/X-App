@@ -1,8 +1,11 @@
-// The emulator test's page: what render_app does first on a phone running the app's own daemon (prepare_phone_daemon),
-// with each step logged as "XAPP_TEST <step> <json>", which Capacitor passes to logcat for run.sh to read.
+// The emulator test's page: what render_app does first on a phone running the app's own daemon
+// (start_phone_daemon_answered), with each step logged as "XAPP_TEST <step> <json>", which Capacitor passes to logcat
+// for run.sh to read, then the app itself, drawn by render_app, whose text run.sh reads through DevTools.
 import { App } from "@capacitor/app";
 
-import { prepare_phone_daemon } from "../../../src/app/web/phone_runtime_screen.tsx";
+import { render_app } from "../../../src/app/web/app_page.tsx";
+import { use_data } from "../../../src/app/web/page.ts";
+import { start_phone_daemon_answered } from "../../../src/app/web/phone_runtime_screen.tsx";
 import { web_api } from "../../../src/app/web/hosts.ts";
 import { phone_daemon_plugin } from "../../../src/phone_daemon.ts";
 import { test_app } from "../app/src/test_app.ts";
@@ -10,12 +13,18 @@ import { test_app } from "../app/src/test_app.ts";
 const log = (step: string, value: unknown): void => console.warn(`XAPP_TEST ${step} ${JSON.stringify(value)}`);
 const root = document.getElementById("app")!;
 
+// The app's one page: its notes, read from the daemon.
+function NotesPage() {
+  const notes = use_data((api) => (api as unknown as { list_notes: () => Promise<{ title: string }[]> }).list_notes());
+  return <ul>{notes.data?.map((note, at) => <li key={at}>{`Note: ${note.title}`}</li>)}</ul>;
+}
+
 async function run(): Promise<void> {
   const state = await phone_daemon_plugin.runtime_state();
   log("runtime", state);
   // The runtime screen, as the user sees it, once it has drawn.
   if (state.state !== "ok") setTimeout(() => log("screen", { heading: root.querySelector("h2")?.textContent ?? null, buttons: [...root.querySelectorAll("button")].map((button) => button.textContent) }), 1000);
-  const check = await prepare_phone_daemon({ name: "X-App daemon test", root, foreground: App, wait_ms: 120_000 });
+  const check = await start_phone_daemon_answered({ name: "X-App daemon test", root, foreground: App, wait_ms: 120_000 });
   log("check", check);
   if (!check.answered) return;
   // Straight from the WebView, as the page's own calls will go: without the token it is refused.
@@ -35,6 +44,7 @@ async function run(): Promise<void> {
   log("calls", { titles: (await calls.list_notes()).map((note) => note.title) });
   log("event", await Promise.race([heard.then((change) => ({ heard: true, change })), new Promise((done) => setTimeout(() => done({ heard: false, waited_s: 15 }), 15_000))]));
   log("done", { pid: handshake.pid });
+  await render_app({ app: test_app, pages: [{ id: "notes", label: "Notes", view: () => <NotesPage /> }] }, root);
 }
 
 run().catch((error: unknown) => log("error", error instanceof Error ? error.message : String(error)));

@@ -21,7 +21,6 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.content.res.AssetManager;
@@ -36,11 +35,16 @@ import android.util.Log;
 
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
@@ -104,25 +108,62 @@ public class DaemonService extends Service {
         return new File(run_folder(context), "node.log");
     }
 
-    // The daemon's port and token while it runs: daemon.json when the process that wrote it is still this app's daemon.
-    static JSONObject read_handshake(Context context) {
+    // The daemon's port and token when the daemon that wrote daemon.json answers /health with its token, or null and why in problem. A file left by a daemon that died finds nothing on its port, and another program there lacks the token; /proc cannot tell, as a release build cannot see its own :daemon process there.
+    static JSONObject read_handshake(Context context, StringBuilder problem) {
+        File file = handshake_file(context);
+        if (!file.exists()) return no_handshake(problem, "the daemon has not written daemon.json yet");
+        JSONObject handshake;
+        int port;
+        String token;
         try {
-            File file = handshake_file(context);
-            if (!file.exists()) return null;
-            JSONObject handshake = new JSONObject(read_text(file));
-            int pid = handshake.getInt("pid");
-            String command = read_text(new File("/proc/" + pid + "/cmdline")).replace("\0", "").trim();
-            return command.equals(context.getPackageName() + ":daemon") ? handshake : null;
+            handshake = new JSONObject(read_text(file));
+            port = handshake.getInt("port");
+            token = handshake.getString("token");
         } catch (Exception error) {
-            return null;
+            return no_handshake(problem, "daemon.json could not be read: " + error);
+        }
+        try {
+            int status = health_status(port, token);
+            if (status == 200) return handshake;
+            return no_handshake(problem, "127.0.0.1:" + port + " answered /health with " + status);
+        } catch (Exception error) {
+            return no_handshake(problem, "nothing answered /health on 127.0.0.1:" + port + " (" + error + ")");
+        }
+    }
+
+    private static JSONObject no_handshake(StringBuilder problem, String why) {
+        problem.setLength(0);
+        problem.append(why);
+        return null;
+    }
+
+    // The status /health answers with the token, over a plain socket so no cleartext policy stands in the way.
+    static int health_status(int port, String token) throws IOException {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), port), 1000);
+            socket.setSoTimeout(3000);
+            OutputStream out = socket.getOutputStream();
+            String request = "GET /health HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nAuthorization: Bearer " + token + "\r\nConnection: close\r\n\r\n";
+            out.write(request.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            String line = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)).readLine();
+            String[] parts = line == null ? new String[0] : line.split(" ");
+            if (parts.length < 2 || !parts[0].startsWith("HTTP/")) throw new IOException("not an http answer: " + line);
+            try {
+                return Integer.parseInt(parts[1]);
+            } catch (NumberFormatException error) {
+                throw new IOException("not an http status: " + line);
+            }
         }
     }
 
     static JSONObject read_last_exit(Context context) {
+        File file = exit_file(context);
+        if (!file.exists()) return null;
         try {
-            File file = exit_file(context);
-            return file.exists() ? new JSONObject(read_text(file)) : null;
+            return new JSONObject(read_text(file));
         } catch (Exception error) {
+            Log.w(TAG, "last_exit.json could not be read", error);
             return null;
         }
     }
@@ -215,7 +256,6 @@ public class DaemonService extends Service {
             code = start_node(libnode, args, log_file(this).getAbsolutePath());
             Log.i(TAG, "Node ended with " + code);
             if (code != 0) for (String line : tail(log_file(this), 4000).split("\n")) Log.w(TAG, "node: " + line);
-            code = try_second_start(libnode, args, code);
         } catch (Throwable failure) {
             code = -1;
             error = failure.toString();
@@ -256,18 +296,6 @@ public class DaemonService extends Service {
         }, "x-app-node-handshake");
         watcher.setDaemon(true);
         watcher.start();
-    }
-
-    // Whether Node can start a second time in one process, asked only by a test of a debuggable build, which leaves a file named try_second_start in the run folder. What happens is logged; a crash ends the process.
-    private int try_second_start(String libnode, String[] args, int first) {
-        File probe = new File(run_folder(this), "try_second_start");
-        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
-        if (!debuggable || !probe.exists()) return first;
-        probe.delete();
-        Log.i(TAG, "second start: calling node::Start again in process " + Process.myPid());
-        int again = start_node(libnode, args, log_file(this).getAbsolutePath());
-        Log.i(TAG, "second start: node::Start returned " + again);
-        return again;
     }
 
     private void record_exit(int code, String error) {

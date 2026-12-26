@@ -3,13 +3,17 @@
 #
 # Usage: tests/android-daemon/run.sh <app.apk> <runtime.apk> <results>
 #
+# The app is a release build: shrunk, not debuggable, signed with a throwaway key, as an app is published.
+#
 # 1. Without the X-Tech Node runtime: the page reports not_installed and shows the Install screen.
 # 2. With the released runtime: the page starts the test app's own daemon (bundled by x-app-android), gets its port and
-#    token, reads /health, a request without the token is refused, and the page's calls and event stream reach it
-#    through web_api; the daemon runs in the :daemon process.
+#    token, reads /health, a request without the token is refused, the page's calls and event stream reach it through
+#    web_api, and render_app draws the app; the daemon runs in the :daemon process and has the app's own Java handler.
 # 3. The daemon keeps answering after the app's own process ends.
-# 4. After the daemon is told to stop: Node's start returns, and whether it can start twice in one process (recorded,
-#    never failed).
+# 4. Opened again after the daemon was killed, with its daemon.json left behind: a new daemon answers and the app draws.
+# 5. Told to stop, Node's start returns and the :daemon process ends.
+# 6. A daemon that cannot start: the page says so with the reason and Try again, which works once the cause is gone.
+# Every step also fails on an uncaught error in the page's console or a crash of the app.
 set -uo pipefail
 
 APK=$1
@@ -17,12 +21,17 @@ RUNTIME_APK=$2
 RES=$3
 APP=com.xtechlaboratories.xappdaemontest
 RUNTIME=com.xtechlaboratories.noderuntime
+HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "${RES}"
 SUMMARY="${RES}/summary.md"
 FAILED=0
 
 sh_() { adb shell "$@" | tr -d '\r'; }
 
+adb wait-for-device
+# Root reads the app's own files, since a release build allows no run-as; Google APIs images allow it.
+adb root > /dev/null 2>&1
+sleep 3
 adb wait-for-device
 {
   echo "## API $(sh_ getprop ro.build.version.sdk) ($(sh_ getprop ro.build.version.release)), ABIs \`$(sh_ getprop ro.product.cpu.abilist)\`"
@@ -66,6 +75,41 @@ open_app() {
   adb shell am start -W -n "${APP}/.MainActivity" > /dev/null
 }
 
+# record_none <check> <text>: fails when there is any text.
+record_none() {
+  printf '| %s | none | %s |\n' "$1" "$(printf '%s' "$2" | tr '|\n' '/ ' | cut -c1-500)" >> "${SUMMARY}"
+  echo "== $1: ${2:-none}"
+  if [ -n "$2" ]; then FAILED=1; fi
+}
+
+# A file in the app's data folder.
+app_file() { sh_ cat "/data/data/${APP}/files/$1" 2> /dev/null; }
+
+# The page's address, text and console through the WebView's DevTools socket, as JSON; empty while there is none.
+page_text() {
+  local pid
+  pid=$(sh_ pidof "${APP}" | awk '{print $1}')
+  [ -n "${pid}" ] || return 0
+  adb forward tcp:19222 "localabstract:webview_devtools_remote_${pid}" > /dev/null
+  timeout 20 node "${HERE}/page_text.mjs" "$@" 19222 2> /dev/null || true
+}
+
+# check_page <step> <check> <text> <seconds>: the page shows the text in time, with no uncaught error and no crash.
+check_page() {
+  local seen="" until=$((SECONDS + $4))
+  while [ "${SECONDS}" -lt "${until}" ]; do
+    seen=$(page_text)
+    if printf '%s' "${seen}" | grep -qF -- "$3"; then break; fi
+    sleep 2
+  done
+  printf '%s\n' "${seen}" > "${RES}/$1-page.json"
+  adb exec-out screencap -p > "${RES}/$1.png"
+  save_log "$1"
+  record "$2" "$3" "${seen:-no page}" must
+  record_none "$1: uncaught errors in the page" "$(printf '%s' "${seen}" | grep -oE '"Uncaught: [^"]*' | head -n 3; grep -F 'Capacitor/Console' "${RES}/$1.log" | grep -F 'Uncaught' | head -n 3)"
+  record_none "$1: the app crashed" "$(grep -A1 'FATAL EXCEPTION' "${RES}/$1.log" | grep -F "Process: ${APP}" | head -n 2)"
+}
+
 save_log() { adb logcat -d > "${RES}/$1.log" 2>&1; }
 
 case ",$(sh_ getprop ro.product.cpu.abilist)," in
@@ -79,6 +123,7 @@ esac
 adb uninstall "${RUNTIME}" > /dev/null 2>&1 || true
 adb uninstall "${APP}" > /dev/null 2>&1 || true
 adb install -r "${APK}" | tail -n1
+record_none "the app is debuggable" "$(sh_ dumpsys package "${APP}" | grep -E 'flags=\[.* DEBUGGABLE ' | head -n1)"
 # The service's notification on Android 13 and later, granted ahead so the start does not wait for the dialog.
 adb shell pm grant "${APP}" android.permission.POST_NOTIFICATIONS 2> /dev/null || true
 
@@ -89,7 +134,7 @@ state=$(page_line runtime 60 || echo "no line")
 record "runtime state without the runtime" '"state":"not_installed"' "${state}" must
 screen=$(page_line screen 30 || echo "no line")
 record "runtime screen" '{"heading":"Install the X-Tech Node runtime","buttons":["Install"]}' "${screen}" must
-save_log 1-not-installed
+check_page 1-not-installed "the Install screen is what the page shows" "Install the X-Tech Node runtime" 30
 
 # ── 2. Released runtime ──────────────────────────────────────────────────────
 
@@ -107,7 +152,7 @@ record "another window heard the change on its event stream" '"heard":true' "$(p
 main_pid=$(sh_ pidof "${APP}")
 daemon_pid=$(sh_ pidof "${APP}:daemon")
 record "daemon runs in its own process" "${APP}:daemon" "$( [ -n "${daemon_pid}" ] && [ "${daemon_pid}" != "${main_pid}" ] && echo "${APP}:daemon pid ${daemon_pid}, app pid ${main_pid}" || echo "app pid '${main_pid}', daemon pid '${daemon_pid}'")" must
-bridge=$(sh_ run-as "${APP}" cat files/x-app-data/bridge-check.json 2> /dev/null || echo "no bridge-check.json")
+bridge=$(app_file x-app-data/bridge-check.json || echo "no bridge-check.json")
 echo "${bridge}" > "${RES}/2-bridge.json"
 record "daemon called Java over the bridge" '"echo":{"word":"hi"}' "${bridge}" must
 record "bridge: device.info" '"package":"'"${APP}"'"' "${bridge}" must
@@ -117,35 +162,59 @@ record "bridge: unknown handler refused" '"missing":{"error":' "${bridge}" must
 record "bridge: event from Java reached the daemon" '"event":{"n":1}' "${bridge}" must
 record "bridge: notice shown" '"notice":true' "${bridge}" must
 record "the notice is in Android's list" "Bridge check" "$(sh_ dumpsys notification --noredact | grep -o 'Bridge check' | head -n1 || echo "not found")" must
-sh_ run-as "${APP}" cat files/x-app-daemon-run/last_exit.json > "${RES}/2-last-exit.json" 2> /dev/null
-sh_ run-as "${APP}" cat files/x-app-daemon-run/node.log > "${RES}/2-node.log" 2> /dev/null
+app_file x-app-daemon-run/last_exit.json > "${RES}/2-last-exit.json" 2> /dev/null
+app_file x-app-daemon-run/node.log > "${RES}/2-node.log" 2> /dev/null
 if [ -s "${RES}/2-node.log" ]; then echo "== Node's output:"; cat "${RES}/2-node.log"; fi
-save_log 2-runtime
+check_page 2-runtime "render_app drew the app with the daemon's notes" "Note: from the page" 60
+record_none "Java handlers the daemon could not load" "$(grep -F 'could not register the handlers of' "${RES}/2-runtime.log" | head -n 3)"
 
 # ── 3. After the app's own process ends ──────────────────────────────────────
 
-handshake=$(sh_ run-as "${APP}" cat files/x-app-daemon-run/daemon.json)
+handshake=$(app_file x-app-daemon-run/daemon.json)
 port=$(printf '%s' "${handshake}" | grep -o '"port":[0-9]*' | cut -d: -f2)
 token=$(printf '%s' "${handshake}" | grep -o '"token":"[0-9a-f]*"' | cut -d'"' -f4)
 adb forward tcp:18765 "tcp:${port}" > /dev/null
 health() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$@" http://127.0.0.1:18765/health; }
 record "health from the computer with the token" "200" "$(health -H "Authorization: Bearer ${token}")" must
 record "health from the computer without the token" "401" "$(health)" must
-if [ -n "${main_pid}" ]; then sh_ run-as "${APP}" kill "${main_pid}"; fi
+if [ -n "${main_pid}" ]; then sh_ kill "${main_pid}"; fi
 sleep 5
 record "daemon after the app's process ended" "200" "$(health -H "Authorization: Bearer ${token}") (daemon pid now $(sh_ pidof "${APP}:daemon"))" must
 save_log 3-app-closed
 
-# ── 4. A second start in one process ─────────────────────────────────────────
+# ── 4. A daemon.json left by a daemon that was killed ────────────────────────
 
-adb logcat -c
-first_pid=$(sh_ pidof "${APP}:daemon")
-sh_ run-as "${APP}" touch files/x-app-daemon-run/try_second_start
+adb shell am force-stop "${APP}"
+sleep 2
+left=$(app_file x-app-daemon-run/daemon.json)
+record "daemon.json is left behind by the killed daemon" "${handshake}" "${left:-gone}" must
+open_app
+check=$(page_line check 180 || echo "no line")
+record "a new daemon answered, not the one daemon.json named" '"answered":true' "${check}" must
+check_page 4-left-behind "render_app drew the app again" "Note: from the page" 60
+
+# ── 5. Stopping ──────────────────────────────────────────────────────────────
+
+handshake=$(app_file x-app-daemon-run/daemon.json)
+port=$(printf '%s' "${handshake}" | grep -o '"port":[0-9]*' | cut -d: -f2)
+token=$(printf '%s' "${handshake}" | grep -o '"token":"[0-9a-f]*"' | cut -d'"' -f4)
+adb forward tcp:18765 "tcp:${port}" > /dev/null
+stopped_pid=$(sh_ pidof "${APP}:daemon")
 curl -s -m 10 -X POST -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '[]' http://127.0.0.1:18765/api/daemon/stop_daemon > /dev/null
 sleep 20
-save_log 4-second-start
-second=$(grep -E 'XAppDaemon|Fatal signal|Abort message|F DEBUG' "${RES}/4-second-start.log" | grep -E 'second start|node::Start|Fatal signal|Abort message|Check failed' | head -n 8 | sed 's/^.*\(XAppDaemon\|libc\|DEBUG\)/\1/')
-record "Node started a second time in one process (pid ${first_pid})" "recorded" "${second:-no lines}"
-record "daemon process after the second start" "recorded" "pid now '$(sh_ pidof "${APP}:daemon")'"
+record "daemon process after it was told to stop" "ended" "$([ -n "${stopped_pid}" ] && [ "$(sh_ pidof "${APP}:daemon")" != "${stopped_pid}" ] && echo ended || echo "pid ${stopped_pid} still runs")" must
+save_log 5-stopped
+
+# ── 6. A daemon that cannot start ────────────────────────────────────────────
+
+adb shell am force-stop "${APP}"
+# A file where the daemon's data folder belongs, so Node ends at once with an error.
+adb shell "mv /data/data/${APP}/files/x-app-data /data/data/${APP}/files/kept && touch /data/data/${APP}/files/x-app-data"
+open_app
+check_page 6-cannot-start "the page says the daemon did not start" "X-App daemon test's daemon did not start" 200
+record "the page offers Try again" "Try again" "$(cat "${RES}/6-cannot-start-page.json")" must
+adb shell "rm /data/data/${APP}/files/x-app-data && mv /data/data/${APP}/files/kept /data/data/${APP}/files/x-app-data"
+page_text --click "Try again" > /dev/null
+check_page 6-tried-again "Try again started the daemon and drew the app" "Note: from the page" 180
 
 finish

@@ -21,6 +21,8 @@ android {
     compileSdk = rootProject.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 37
     defaultConfig {
         minSdkVersion rootProject.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 26
+        // What a shrunk release build must keep: classes loaded by name and the JNI glue's methods.
+        consumerProguardFiles 'consumer-rules.pro'
     }
     lintOptions {
         abortOnError = false

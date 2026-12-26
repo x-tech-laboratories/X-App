@@ -105,6 +105,12 @@ What X-App then does on the phone:
   over http on `127.0.0.1`, at a port the system picks, with a token made for that start in every request
   (`connect_phone_daemon`, `web_api` in `app/web/hosts`). A daemon that started again has a new token, and the page
   reloads to get it. Settings, About shows how the daemon is.
+- **Says so when the daemon does not start** (`DaemonFailedScreen`): the page waits up to a minute for the daemon to
+  answer `/health` with its token, then shows that the app's daemon did not start, the reason, the end of the daemon's
+  log when it ended, and Try again, which starts it once more. The app opens once the daemon answers.
+
+On every host, a start that fails for any other reason, or an error that stops the page from being drawn, shows a
+screen with the reason and Try again, which loads the page again (`StartFailedScreen`), never an empty page.
 
 Data a page kept before the app opted in is not moved into the daemon. An app with no daemon file of its own gets
 X-App's small test entry (`phone_daemon_entry`), which only answers `GET /health` and `POST /stop`.
@@ -147,7 +153,9 @@ public class BatteryHandlers implements DaemonBridge.Handlers {
 { "plugins": { "XLibsPhoneDaemon": { "enabled": true, "handlers": ["com.example.app.BatteryHandlers"] } } }
 ```
 
-`x-app-android` copies the Java into the Android project. The handlers run in the daemon's process, not the page's.
+`x-app-android` copies the Java into the Android project. A release build's shrinker keeps every class implementing
+`DaemonBridge.Handlers`, which X-App's Android module asks for in its keep rules (`android/consumer-rules.pro`), so an
+app writes none for them. A listed class that cannot be loaded is an error in Android's log naming it. The handlers run in the daemon's process, not the page's.
 X-App's own handlers are `bridge.echo`, `bridge.emit`, `bridge.handlers`, `device.info` and `wifi.multicast_lock`;
 the daemon takes the multicast lock itself at its start, since finding devices on the network needs it.
 
@@ -234,6 +242,7 @@ The Application Standard's rules for the Android app are on its
 - `app/phone_daemon_run`
 - `phone_bridge`
 - `app/web/phone_runtime_screen`
+- `app/web/start_failed_screen`
 - `phone_backups`
 - `phone_certificates`
 - `phone_notices`

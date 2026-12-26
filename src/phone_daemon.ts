@@ -59,7 +59,7 @@ export interface PhoneDaemonPlugin {
   start: (options: { title?: string; text?: string; start_at_boot?: boolean }) => Promise<void>;
   stop: () => Promise<void>;
   get_state: () => Promise<{ running: boolean; start_at_boot: boolean; last_exit?: PhoneDaemonExit }>;
-  // Waits up to wait_ms for the daemon to listen; fails with how it last ended when it does not.
+  // Waits up to wait_ms for the daemon to listen; fails with why not and how it last ended when it does not.
   get_daemon: (options: { wait_ms: number }) => Promise<PhoneDaemonHandshake>;
   addListener: (event: "install", listener: (event: RuntimeInstallEvent) => void) => Promise<PluginListenerHandle>;
 }

@@ -14,6 +14,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Log;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -40,6 +41,7 @@ import java.util.concurrent.Executors;
 )
 public class PhoneDaemonPlugin extends Plugin {
 
+    private static final String TAG = "XAppDaemon";
     private static final String INSTALL_STATUS = "com.xtechlaboratories.xlibs.NODE_RUNTIME_INSTALL_STATUS";
     private final ExecutorService work = Executors.newCachedThreadPool();
     private BroadcastReceiver install_receiver;
@@ -217,17 +219,24 @@ public class PhoneDaemonPlugin extends Plugin {
         call.resolve();
     }
 
+    // Asks the daemon itself, so it runs off the plugin's thread.
     @PluginMethod
     public void get_state(PluginCall call) {
-        JSObject state = new JSObject();
-        state.put("running", DaemonService.read_handshake(getContext()) != null);
-        state.put("start_at_boot", DaemonService.preferences(getContext()).getBoolean(DaemonService.START_AT_BOOT_KEY, true));
-        JSONObject exit = DaemonService.read_last_exit(getContext());
-        if (exit != null) state.put("last_exit", as_js(exit));
-        call.resolve(state);
+        Context context = getContext();
+        work.execute(() -> {
+            StringBuilder problem = new StringBuilder();
+            boolean running = DaemonService.read_handshake(context, problem) != null;
+            if (!running) Log.i(TAG, "the daemon is not answering: " + problem);
+            JSObject state = new JSObject();
+            state.put("running", running);
+            state.put("start_at_boot", DaemonService.preferences(context).getBoolean(DaemonService.START_AT_BOOT_KEY, true));
+            JSONObject exit = DaemonService.read_last_exit(context);
+            if (exit != null) state.put("last_exit", as_js(exit));
+            call.resolve(state);
+        });
     }
 
-    // The daemon's port and token, waiting up to wait_ms for it to listen; fails with how it last ended if it does not.
+    // The daemon's port and token, waiting up to wait_ms for it to listen; fails with why not and how it last ended if it does not.
     @PluginMethod
     public void get_daemon(PluginCall call) {
         // Any number: getLong gives its default for a value JSON read as an Integer.
@@ -236,21 +245,31 @@ public class PhoneDaemonPlugin extends Plugin {
         Context context = getContext();
         work.execute(() -> {
             long until = System.currentTimeMillis() + wait_ms;
+            StringBuilder problem = new StringBuilder();
+            String told = "";
             while (true) {
-                JSONObject handshake = DaemonService.read_handshake(context);
+                JSONObject handshake = DaemonService.read_handshake(context, problem);
                 if (handshake != null) {
                     call.resolve(as_js(handshake));
                     return;
+                }
+                // Each new reason once, not every round.
+                if (!told.equals(problem.toString())) {
+                    told = problem.toString();
+                    Log.i(TAG, "waiting for the daemon: " + told);
                 }
                 if (System.currentTimeMillis() >= until) break;
                 try {
                     Thread.sleep(100);
                 } catch (InterruptedException stop) {
+                    Log.w(TAG, "stopped waiting for the daemon");
                     break;
                 }
             }
             JSONObject exit = DaemonService.read_last_exit(context);
-            call.reject(exit == null ? "the daemon is not listening" : "the daemon is not listening; it last ended with " + exit.optInt("code") + (exit.has("error") ? ": " + exit.optString("error") : ""));
+            String reason = "the daemon is not listening: " + told + (exit == null ? "" : "; it last ended with code " + exit.optInt("code") + (exit.has("error") ? ": " + exit.optString("error") : ""));
+            Log.w(TAG, reason);
+            call.reject(reason);
         });
     }
 
