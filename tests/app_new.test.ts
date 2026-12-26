@@ -47,6 +47,8 @@ describe("x-app-new", () => {
     expect(files[".github/workflows/ci.yml"]).toContain("release: push");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-linux@main");
     expect(files[".github/workflows/ci.yml"]).toContain("needs: [android, linux]");
+    const jobs = files[".github/workflows/ci.yml"]!;
+    expect(jobs.match(/permissions:/g)).toHaveLength(jobs.match(/runs-on:/g)!.length);
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-release@main");
     expect(files["config/electron-builder.mjs"]).toContain("electron_builder_config({ id: \"x-media-notes\", name: \"X-Media-Notes\", app_id: \"com.xtechlaboratories.xmedianotes\"");
     expect(files["nix/flake.nix"]).toContain("android_emulator_shell nixpkgs system app");
