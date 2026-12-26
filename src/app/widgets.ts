@@ -52,8 +52,7 @@ export function widget_route(widget: WidgetSpec, place: WidgetPlace, size: Widge
   return `#/${widget_section}/${widget.id}?${new URLSearchParams({ place, size }).toString()}`;
 }
 
-// The widget a route names and where it is drawn, or null for any other route. A place or size the widget does not have
-// falls back to its first.
+// The widget a route names, or null for another route; a place or size it lacks falls back to its first.
 export function widget_of_route(widgets: readonly WidgetSpec[], route: { parts: readonly string[]; query: URLSearchParams }): (WidgetPlacement & { widget: WidgetSpec }) | null {
   const [section, id, ...rest] = route.parts;
   const widget = section === widget_section && rest.length === 0 ? widgets.find((each) => each.id === id) : undefined;
