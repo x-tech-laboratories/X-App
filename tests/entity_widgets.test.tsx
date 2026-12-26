@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import "../src/web/react/test_stubs.ts";
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { entity_widget_problem, read_widget_records, type EntityWidget } from "../src/app/entity_widgets.ts";
+import { single_entity_feature } from "../src/app/single_entity.ts";
+import { EntityWidgetView } from "../src/app/web/entity_widget.tsx";
+import { home_widget, markdown_rows, start_home_screen, type HomeWidgetsPlugin } from "../src/app/web/home_screen.ts";
+import { data_watch, set_page_api } from "../src/app/web/page.ts";
+import type { PageApi } from "../src/app/protocol.ts";
+import type { WidgetSpec } from "../src/app/widgets.ts";
+import { define_entity } from "../src/entity.ts";
+import { leaf } from "../src/filter.ts";
+
+afterEach(cleanup);
+beforeEach(() => void (location.hash = ""));
+
+// ============================================================================
+// Sample
+// ============================================================================
+
+const chore = define_entity({
+  name: "chore",
+  plural: "chores",
+  label: "Chore",
+  table: "chores",
+  fields: {
+    title: { type: "text", title: true, hint: "" },
+    day: { type: "date", nullable: true, hint: "" },
+    room: { type: "choice", options: ["kitchen", "living_room"], hint: "" },
+    done: { type: "boolean", hint: "" },
+    notes: { type: "markdown", hint: "" },
+  },
+  add_with: ["title"],
+  order: "title",
+});
+const pad = single_entity_feature({ name: "pad", label: "Pad", table: "pads", fields: { text: { type: "markdown", hint: "" } }, text_field: "text", migrations: ["CREATE TABLE pads (id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '')"], link_scheme: "x-sample" });
+
+const chores = [
+  { id: "c1", title: "Dust & sweep", day: "2026-12-28", room: "living_room", done: 0, notes: "" },
+  { id: "c2", title: "Mop", day: "2026-12-26", room: "kitchen", done: 1, notes: "" },
+  { id: "c3", title: "Wipe", day: "2026-12-27", room: "kitchen", done: 0, notes: "" },
+];
+
+const to_do: EntityWidget = { entity: chore, filter: leaf("done", "is", 0), sort: [{ field: "day" }], limit: 5 };
+
+function sample_page(text = "Milk") {
+  const calls = { list_chores: vi.fn(async () => chores), update_chore: vi.fn(async () => undefined), get_pad: vi.fn(async () => ({ id: "pad", text })), update_pad: vi.fn(async () => undefined) };
+  set_page_api({ host: "android", calls: calls as unknown as PageApi["calls"], device: null, backups: null, on_change: () => () => undefined });
+  return calls;
+}
+
+const spec = (shows: EntityWidget): WidgetSpec & { shows: EntityWidget } => ({ id: "one", name: "One", sizes: ["medium"], places: ["home_screen"], shows });
+
+// ============================================================================
+// Records
+// ============================================================================
+
+describe("the records a widget shows", () => {
+  it("are read with the entity's list call, filtered, sorted and cut", async () => {
+    const calls = sample_page();
+    expect((await read_widget_records(to_do, calls)).map((record) => record.id)).toEqual(["c3", "c1"]);
+    expect((await read_widget_records({ ...to_do, limit: 1 }, calls)).map((record) => record.id)).toEqual(["c3"]);
+    expect(await read_widget_records({ entity: chore }, calls)).toEqual(chores);
+    expect(await read_widget_records({ entity: pad.entity }, calls)).toEqual([{ id: "pad", text: "Milk" }]);
+  });
+
+  it("must be of fields the entity has, and the one record takes no choice of any", () => {
+    expect(entity_widget_problem(to_do)).toBeNull();
+    expect(entity_widget_problem({ entity: chore, fields: ["due"] })).toContain("the field due");
+    expect(entity_widget_problem({ entity: chore, filter: leaf("due", "is", 0) })).toContain("the field due");
+    expect(entity_widget_problem({ entity: chore, filter: leaf("done", "eq", 0) })).toContain("operator eq");
+    expect(entity_widget_problem({ entity: chore, limit: 0 })).toContain("limit");
+    expect(entity_widget_problem({ entity: pad.entity, limit: 3 })).toContain("the one Pad");
+  });
+});
+
+// ============================================================================
+// On the page
+// ============================================================================
+
+describe("an entity's widget on the page", () => {
+  it("draws the records in its order with the fields it names, a tick saving at once", async () => {
+    const calls = sample_page();
+    render(<EntityWidgetView widget={{ ...to_do, fields: ["done", "title"] }} />);
+
+    const rows = (await screen.findAllByRole("row")).slice(1).map((row) => row.textContent);
+    expect(rows).toEqual([expect.stringContaining("Wipe"), expect.stringContaining("Dust & sweep")]);
+    expect(screen.queryByText("Kitchen")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Wipe done" }));
+    await waitFor(() => expect(calls.update_chore).toHaveBeenCalledWith("c3", { done: true }));
+  });
+
+  it("draws the one record's text, saving itself", async () => {
+    sample_page();
+    render(<EntityWidgetView widget={{ entity: pad.entity }} />);
+    expect((await screen.findByRole("textbox", { name: "Pad" })).textContent).toContain("Milk");
+  });
+});
+
+// ============================================================================
+// On Android's home screen
+// ============================================================================
+
+describe("Markdown as home-screen rows", () => {
+  it("gives a row to each heading, paragraph and list item, a task's box as its tick and nesting as depth", () => {
+    expect(markdown_rows("# Shop\n\nGet **milk**\n\n- [x] Bread\n- [ ] Eggs\n  - six\n\n2. b\n3. c")).toEqual([
+      { html: "<b>Shop</b>" },
+      { html: "Get <strong>milk</strong>" },
+      { html: "Bread", done: true },
+      { html: "Eggs", done: false },
+      { html: "• six", depth: 1 },
+      { html: "2. b" },
+      { html: "3. c" },
+    ]);
+  });
+
+  it("keeps code's lines apart, tables one row a line, and shows raw HTML as written", () => {
+    expect(markdown_rows("```\na\nb\n```")).toEqual([{ html: "<tt>a<br>b</tt>" }]);
+    expect(markdown_rows("|a|b|\n|-|-|\n|1|2|")).toEqual([{ html: "a · b" }, { html: "1 · 2" }]);
+    expect(markdown_rows("a <script>x</script>")[0]!.html).toContain("&lt;script&gt;");
+  });
+});
+
+describe("a widget on the home screen", () => {
+  it("shows records as a title, a tick and the other fields, each opening its item", async () => {
+    const calls = sample_page();
+    const shown = await home_widget(spec({ ...to_do, limit: 2 }), calls, "x-sample");
+    expect(shown).toMatchObject({ name: "One", link: "", empty: "No chores yet" });
+    expect(shown.rows[1]).toEqual({ html: "Dust &amp; sweep", done: false, detail: expect.stringMatching(/2026.* · Living room$/), link: "x-sample://chore/c1" });
+  });
+
+  it("shows the one record's text, opening it", async () => {
+    const calls = sample_page("- [ ] Milk");
+    expect(await home_widget(spec({ entity: pad.entity, empty: "Write anything" }), calls, "x-sample")).toEqual({ name: "One", empty: "Write anything", link: "x-sample://pad/pad", rows: [{ html: "Milk", done: false }] });
+  });
+
+  it("is handed over at the start and after a change that alters it, and a failure is tried again on the next", async () => {
+    const calls = sample_page("One");
+    const plugin = { set: vi.fn<HomeWidgetsPlugin["set"]>(async () => undefined) };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await start_home_screen({ id: "x-sample", widgets: [spec({ entity: pad.entity })] }, { lifecycle: { addListener: () => undefined }, plugin });
+    await vi.waitFor(() => expect(plugin.set).toHaveBeenCalledTimes(1));
+
+    data_watch.bump();
+    data_watch.bump();
+    await vi.waitFor(() => expect(calls.get_pad).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(plugin.set).toHaveBeenCalledTimes(1);
+
+    plugin.set.mockRejectedValueOnce(new Error("gone"));
+    calls.get_pad.mockResolvedValue({ id: "pad", text: "Two" });
+    data_watch.bump();
+    await vi.waitFor(() => expect(plugin.set).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    data_watch.bump();
+    await vi.waitFor(() => expect(plugin.set).toHaveBeenCalledTimes(3), { timeout: 3000 });
+    expect(plugin.set.mock.lastCall![0].widgets.one!.rows).toEqual([{ html: "Two" }]);
+  });
+
+  it("opens the item its tap names, on a cold start and while the app is open, but leaves a page loaded again in place", async () => {
+    let open = (_event: { url: string }): void => {};
+    const lifecycle = { addListener: (event: string, listener: never) => void (event === "appUrlOpen" && (open = listener)), getLaunchUrl: async () => ({ url: "x-sample://pad/pad" }) };
+    await start_home_screen({ id: "x-sample" }, { lifecycle });
+    expect(location.hash).toBe("#/pad/pad");
+    open({ url: "x-sample://chore/c1" });
+    expect(location.hash).toBe("#/chore/c1");
+    open({ url: "x-sample://link?a=1" });
+    open({ url: "other://pad/pad" });
+    expect(location.hash).toBe("#/chore/c1");
+    await start_home_screen({ id: "x-sample" }, { lifecycle });
+    expect(location.hash).toBe("#/chore/c1");
+  });
+});

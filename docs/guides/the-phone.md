@@ -50,6 +50,7 @@ The `android/` folder is not kept in git: `x-app-android` makes it.
 - lets plain http go only to the phone itself, which a computer reaches through `adb reverse` while testing; servers
   need https;
 - lets the app open its own links, in a scheme that is the app's name in lower case, such as `x-notes`;
+- declares the widgets `define_app` in `src/app.ts` offers on the home screen;
 - draws the launcher icons from `resources/icon.svg`;
 - runs `cap sync android`, which copies in the built page and X-App's own Android plugins.
 
@@ -195,6 +196,20 @@ the worker trade JSON messages (`worker_host` on the worker's side). `phone_sock
 sockets, with TLS started on a connected socket and held to the peer's certificate fingerprint, or open to any peer
 while pairing, which the worker must say. The app declares the service, its boot receiver and their
 permissions in its `AndroidManifest.xml`, as the module's opening comment lists; the base app does not start it.
+
+## Widgets on the home screen
+
+A widget with `home_screen` among its places ([Pages](./pages.md#widgets-for-sidebars-home-screens-and-glass)) is one the
+user can put on Android's home screen. Android draws it, in Halon's light or dark colours by the phone's own theme, while
+the app is closed, so the page hands over its rows when it opens and after each change (`app/web/home_screen`), and
+Android keeps the last ones:
+
+- A record is a row of its title, a tick for its first yes-or-no field and its other shown fields under it.
+- The one record's Markdown is a row for each heading, paragraph and list item, a task's box as its tick.
+- A tap on a row opens its item in the app, on the item's link; the ticks only show.
+
+A change made on another device reaches the widget once the app has opened and synced. Until the app first opens, the
+widget asks for that.
 
 ## Choices
 

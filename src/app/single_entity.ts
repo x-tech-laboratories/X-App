@@ -9,6 +9,7 @@ import { column_default, define_entity, type EntityChanges, type EntityField, ty
 import { clip_snippet, history_item_changes, item_calls, type ItemFields, type ItemMethods, type ItemTextMethods } from "../items.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { define_feature, type Feature } from "./define.ts";
+import type { SingleEntity } from "./entity_widgets.ts";
 import { item_history_feature, type ItemHistoryMethods, type Snapshot } from "./item_history.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
@@ -37,6 +38,12 @@ export type SingleEntityMethods<Name extends string, Fields extends Record<strin
 } & ItemHistoryMethods &
   OnDatabase<ItemMethods & ItemTextMethods>;
 
+export type SingleEntityFeature<Name extends string, Fields extends Record<string, EntityField>> = Feature<SingleEntityMethods<Name, Fields>> & {
+  schema_problems: (database: SqlDatabase) => string[];
+  // The record described as data, for a widget that shows it.
+  entity: SingleEntity;
+};
+
 // ── Feature ──────────────────────────────────────────────────────────────────
 
 // Text that saves itself keeps one version in this long while it only grows.
@@ -44,7 +51,7 @@ const fold_within_ms = 5 * 60 * 1000;
 
 export function single_entity_feature<const Name extends string, const Fields extends Record<string, EntityField>, const Text extends keyof Fields & string>(
   options: SingleEntityOptions<Name, Fields, Text>,
-): Feature<SingleEntityMethods<Name, Fields>> & { schema_problems: (database: SqlDatabase) => string[] } {
+): SingleEntityFeature<Name, Fields> {
   const { name, label, table, text_field, link_scheme } = options;
   const fields: Record<string, EntityField> = options.fields;
   const unfilled = Object.keys(fields).filter((key) => fields[key]!.required);
@@ -132,5 +139,6 @@ export function single_entity_feature<const Name extends string, const Fields ex
   return {
     ...define_feature({ id: name, migrations: options.migrations, tables: [entity.synced_table], methods, api: api as ApiSpec<typeof methods>, histories: kept.histories }),
     schema_problems: entity.schema_problems,
-  } as unknown as Feature<SingleEntityMethods<Name, Fields>> & { schema_problems: (database: SqlDatabase) => string[] };
+    entity: { name, label, plural_label: entity.plural_label, fields, keys: entity.keys, label_of: entity.label_of, text_field, call_names: { get: `get_${name}`, update: `update_${name}` } },
+  } as unknown as SingleEntityFeature<Name, Fields>;
 }
