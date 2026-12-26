@@ -93,8 +93,7 @@ export function as_client<Methods extends { [Name in keyof Methods]: (...args: n
   return Object.fromEntries(entries) as Client<Methods>;
 }
 
-// The database is held in memory by the one page that has it open and saved whole, so a second page, such as the home
-// screen's sheet, waits here until the first is gone; with only_now it is told false instead of waiting.
+// The database is held in memory by the one page that has it open and saved whole, so a second page, such as the home screen's sheet, waits here until the first is gone; with only_now it is told false instead of waiting.
 export function hold_page_lock(app_id: string, only_now = false): Promise<boolean> {
   return new Promise((answer, fail) => {
     void navigator.locks.request(`${app_id}-database`, { ifAvailable: only_now }, (lock) => {

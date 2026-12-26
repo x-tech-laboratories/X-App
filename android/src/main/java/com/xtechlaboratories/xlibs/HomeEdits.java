@@ -17,8 +17,7 @@ import androidx.webkit.WebViewAssetLoader;
 
 import com.getcapacitor.CapConfig;
 
-// Has a tick made on the home screen saved: by the app's page when one is open, or else by loading the page unseen, which
-// opens the phone's copy of the data, saves the tick and closes (answer_home_host in app/web/home_screen.ts).
+// Has a tick made on the home screen saved: by the app's page when one is open, or else by loading the page unseen, which opens the phone's copy of the data, saves the tick and closes (answer_home_host in app/web/home_screen.ts).
 public class HomeEdits extends BroadcastReceiver {
 
     // Android gives a broadcast about ten seconds; an edit not saved by then waits for the next try or the app.

@@ -14,8 +14,7 @@ import androidx.activity.OnBackPressedCallback;
 
 import com.getcapacitor.BridgeActivity;
 
-// A home-screen widget's own page, over the home screen, where it is edited: the app's page as the app itself opens it,
-// on the widget's route, in a window that leaves the home screen in sight.
+// A home-screen widget's own page, over the home screen, where it is edited: the app's page as the app itself opens it, on the widget's route, in a window that leaves the home screen in sight.
 public class HomeSheet extends BridgeActivity {
 
     private static final double HEIGHT = 0.6;

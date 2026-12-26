@@ -11,8 +11,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONException;
 
-// The page's side of HomeWidget (app/web/home_screen.ts): keeps what the app's home-screen widgets show, draws them again,
-// and hands over the edits made on them.
+// The page's side of HomeWidget (app/web/home_screen.ts): keeps what the app's home-screen widgets show, draws them again, and hands over the edits made on them.
 @CapacitorPlugin(name = "XLibsHomeWidgets")
 public class HomeWidgetsPlugin extends Plugin {
 

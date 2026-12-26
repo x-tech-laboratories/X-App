@@ -4,8 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 
-// A tap on a home-screen widget's row, which shows nothing itself: a tick is kept and saved in place, an item opens in
-// the app, and anything else opens the widget's page in a sheet. A list's rows share one intent, so all come through here.
+// A tap on a home-screen widget's row, which shows nothing itself: a tick is kept and saved in place, an item opens in the app, and anything else opens the widget's page in a sheet. A list's rows share one intent, so all come through here.
 public class HomeWidgetTap extends Activity {
 
     static final String WIDGET = "widget";

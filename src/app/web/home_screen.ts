@@ -220,9 +220,7 @@ export interface HomeHost {
   finished: () => void;
 }
 
-// Saves the edits made on the home screen into the phone's own copy, with no page of the app open. An open page, which
-// holds the copy, saves them itself; so does the next one to open where a daemon or server keeps the data, or where the
-// copy waits for an upgrade, which is backed up first.
+// Saves the edits made on the home screen into the phone's own copy, with no page of the app open. An open page, which holds the copy, saves them itself; so does the next one to open where a daemon or server keeps the data, or where the copy waits for an upgrade, which is backed up first.
 export async function answer_home_host(app: App, host: HomeHost, files = indexed_db_files(app.id)): Promise<void> {
   try {
     if (app.phone === "portal" || app.phone === "daemon" || !(await hold_page_lock(app.id, true))) return;
