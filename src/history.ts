@@ -37,6 +37,9 @@ export interface HistoryOptions<Snapshot> {
   created_at?: (snapshot: Snapshot) => string;
   // The item a snapshot sits under, so items deleted together with it come back with it.
   parent_of?: (snapshot: Snapshot) => string | null;
+  // Folds a run of small additions, such as text that saves itself while it is typed, into one version in this many
+  // milliseconds: a version that only adds to the one before takes its place. One that takes anything away never does.
+  fold_within_ms?: number;
   // This device's id, so versions say whether they were made here; the sync engine's site unless set.
   site?: (database: SqlDatabase) => string;
 }
@@ -77,6 +80,20 @@ function sync_site(database: SqlDatabase): string {
   } catch {
     return "";
   }
+}
+
+// Whether the second value holds everything the first does, text with more typed anywhere in one place included.
+export function only_adds(before: unknown, after: unknown): boolean {
+  if (typeof before === "string" && typeof after === "string") {
+    if (after.length < before.length) return false;
+    let start = 0;
+    while (start < before.length && before[start] === after[start]) start += 1;
+    return after.endsWith(before.slice(start));
+  }
+  if (before && after && typeof before === "object" && typeof after === "object" && Array.isArray(before) === Array.isArray(after)) {
+    return Object.entries(before).every(([key, value]) => only_adds(value, (after as Record<string, unknown>)[key]));
+  }
+  return before === after;
 }
 
 export type History<Snapshot> = ReturnType<typeof create_history<Snapshot>>;
@@ -169,6 +186,15 @@ export function create_history<Snapshot>(options: HistoryOptions<Snapshot>) {
     return row ? { kind: row.kind, snapshot: JSON.parse(row.snapshot) as Snapshot } : null;
   }
 
+  // Drops this device's newest version of an item when the one about to be saved only adds to it, soon after the one before it.
+  function fold_newest(database: SqlDatabase, item_id: string, current: Snapshot, site: string): void {
+    if (!options.fold_within_ms) return;
+    const [newest, before] = database.prepare(`SELECT uid, kind, site, changed_at, snapshot FROM ${versions} WHERE ${item_column} = ? ${newest_first} LIMIT 2`).all(item_id) as Pick<VersionRow, "uid" | "kind" | "site" | "changed_at" | "snapshot">[];
+    if (!newest || !before || newest.kind !== "edited" || newest.site !== site) return;
+    if (Date.now() - Date.parse(before.changed_at) >= options.fold_within_ms || !only_adds(JSON.parse(newest.snapshot), current)) return;
+    database.prepare(`DELETE FROM ${versions} WHERE uid = ?`).run(newest.uid);
+  }
+
   // Saves a version of each item touched since the last call, skipping any that ended up as they were; call it after
   // each write. A restore passes the version each item came back from.
   function record(database: SqlDatabase, restored_from = new Map<string, string>()): void {
@@ -189,6 +215,7 @@ export function create_history<Snapshot>(options: HistoryOptions<Snapshot>) {
       } else if (!before) {
         insert(database, uid, item_id, changed_at, "created", site, null, current);
       } else if (was_deleted || restored_uid !== null || !is_same(before.snapshot, current)) {
+        if (!was_deleted && restored_uid === null) fold_newest(database, item_id, current, site);
         insert(database, uid, item_id, changed_at, was_deleted || restored_uid !== null ? "restored" : "edited", site, restored_uid, current);
       }
     }

@@ -6,7 +6,7 @@
 import type { $Type } from "drizzle-orm";
 import { integer, real, sqliteTable, text, type AnySQLiteColumn, type SQLiteColumnBuilder, type SQLiteTableExtraConfigValue } from "drizzle-orm/sqlite-core";
 
-import { column_sql, type EntityField } from "./entity.ts";
+import { column_default, type EntityField } from "./entity.ts";
 
 // ── Columns ──────────────────────────────────────────────────────────────────
 
@@ -42,15 +42,6 @@ type ColumnOf<Field extends EntityField> = Field extends { type: "choice"; optio
 
 export type EntityColumns<Fields extends Record<string, EntityField>> = { id: ReturnType<typeof id_column> } & { [Key in keyof Fields]: ColumnOf<Fields[Key]> };
 
-// The default the column carries, the same one column_sql writes.
-function default_of(field: EntityField): string | number {
-  const sql = column_sql(field);
-  const match = / DEFAULT (.+)$/.exec(sql);
-  if (!match) return "";
-  const value = match[1]!;
-  return value.startsWith("'") ? value.slice(1, -1).replaceAll("''", "'") : Number(value);
-}
-
 function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
   const name = field.column ?? key;
   if (field.required) {
@@ -61,16 +52,16 @@ function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
   switch (field.type) {
     case "number":
     case "money":
-      return real_with_default(name, default_of(field) as number);
+      return real_with_default(name, column_default(field) as number);
     case "integer":
     case "boolean":
-      return integer_with_default(name, default_of(field) as number);
+      return integer_with_default(name, column_default(field) as number);
     case "date":
     case "link":
-      if (field.default !== undefined) return text_with_default(name, default_of(field) as string);
+      if (field.default !== undefined) return text_with_default(name, column_default(field) as string);
       return field.nullable ? text_nullable(name) : text_required(name);
     default:
-      return text_with_default(name, default_of(field) as string);
+      return text_with_default(name, column_default(field) as string);
   }
 }
 

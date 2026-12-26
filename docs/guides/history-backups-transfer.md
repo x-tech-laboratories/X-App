@@ -82,6 +82,10 @@ default keeps everything. `render_app`'s `history_hint` words the section's hint
 kept as a version you can compare and restore." The section shows only in an app whose features keep a history, and
 not where the app draws its own section with the id `history`.
 
+Text that saves itself while it is typed would keep a version of every pause. `fold_within_ms`, on `create_history` or
+an item kind, folds versions that each only add to the one before into one in that long; one that takes anything away is
+always kept.
+
 ## Backups
 
 Every app backs up its database with nothing declared. The names come from `backup_prefix`, such as

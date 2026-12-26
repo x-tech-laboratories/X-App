@@ -71,6 +71,15 @@ export function column_sql(field: EntityField): string {
   }
 }
 
+// The default the column carries, the same one column_sql writes.
+export function column_default(field: EntityField): string | number {
+  const sql = column_sql(field);
+  const match = / DEFAULT (.+)$/.exec(sql);
+  if (!match) return "";
+  const value = match[1]!;
+  return value.startsWith("'") ? value.slice(1, -1).replaceAll("''", "'") : Number(value);
+}
+
 // A field's value as stored, or undefined when the value is not one the field takes, so the change is left out.
 function accepted(database: SqlDatabase, field: EntityField, value: unknown): SqlValue | undefined {
   switch (field.type) {
