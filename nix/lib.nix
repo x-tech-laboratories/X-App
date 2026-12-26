@@ -74,6 +74,8 @@ let
 
   # The default build-tools and SDKs of Capacitor 9 (Android Gradle plugin 9, SDK 37.0) and of Capacitor 8 (SDK 36).
   build_tools = "36.0.0";
+  # The NDK and CMake X-App's Node glue is built with, for an app whose daemon runs on the phone (xAppPhoneDaemon).
+  ndk_version = "28.2.13676358";
   android_sdk_options = {
     platformVersions = [
       "36"
@@ -83,6 +85,9 @@ let
       "35.0.0"
       build_tools
     ];
+    includeNDK = true;
+    ndkVersions = [ ndk_version ];
+    cmakeVersions = [ "3.22.1" ];
   };
 
   # A shell with Node, a JDK and an Android SDK with these options, and the tools given.
@@ -106,7 +111,7 @@ let
         export ANDROID_SDK_ROOT="$ANDROID_HOME"
         export JAVA_HOME="${android_pkgs.jdk21.home}"
         # Gradle fetches its own aapt2, which cannot run on NixOS, so it is pointed at the SDK's.
-        export GRADLE_OPTS="-Dorg.gradle.project.android.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/${build_tools}/aapt2"
+        export GRADLE_OPTS="-Dorg.gradle.project.android.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/${build_tools}/aapt2 -Dorg.gradle.project.xAppNdkVersion=${ndk_version}"
       '';
     };
 in
