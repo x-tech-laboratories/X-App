@@ -15,11 +15,11 @@ test("one task is ticked or not, leaving the rest of the text as it was", () => 
   // Two are alike and neither is at its place, so there is no telling which was meant.
   expect(set_task(text, 2, "a", true)).toBeNull();
   expect(set_task(text, 0, "gone", true)).toBeNull();
+});
 
-  it("reads a long line of markers at once, and lines ended as on Windows", () => {
-    const started = Date.now();
-    expect(task_marks(`*${"\t\t*".repeat(5000)}`)).toEqual([]);
-    expect(Date.now() - started).toBeLessThan(1000);
-    expect(task_marks("- [ ]  Milk \r\n1. - [x] Eggs\r\n").map((mark) => mark.label)).toEqual(["Milk", "Eggs"]);
-  });
+test("reads a long line of markers at once, and lines ended as on Windows", () => {
+  const started = Date.now();
+  expect(task_marks(`*${"\t\t*".repeat(5000)}`)).toEqual([]);
+  expect(Date.now() - started).toBeLessThan(1000);
+  expect(task_marks("- [ ]  Milk \r\n1. - [x] Eggs\r\n").map((mark) => mark.label)).toEqual(["Milk", "Eggs"]);
 });
