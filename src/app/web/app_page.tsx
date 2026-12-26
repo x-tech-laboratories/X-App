@@ -20,9 +20,13 @@ import { PageHeading } from "../../web/react/layout.tsx";
 import { Shell, use_route, type ShellSection, type ShellView } from "../../web/react/shell.tsx";
 import { DeviceLinkPrompt, keep_link_code } from "../../web/react/link_device.tsx";
 import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
+import { Dialogs } from "../../web/react/dialog.tsx";
+import { ContextMenus } from "../../web/react/menus.tsx";
+import { Toasts } from "../../web/react/toasts.tsx";
 import { SyncButton } from "../../web/react/sync_settings.tsx";
 import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
 import type { App } from "../define.ts";
+import { widget_of_route, type WidgetPlacement, type WidgetSpec } from "../widgets.ts";
 import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { DaemonStatus, PageApi } from "../protocol.ts";
 import type { PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
@@ -145,9 +149,36 @@ export function with_dashboards(shown: AppPage, rest: string[], app_id: string, 
   return <>{dashboards}{shown.view(rest)}</>;
 }
 
+// A widget has its whole window, with only a narrow margin, since whatever places it draws the frame around it.
+const widget_box = { height: "100dvh", padding: "var(--space-4)" };
+
+// One widget by itself, at the height its place gives it, with the dialogs and toasts its view may open.
+function WidgetFrame({ pages, placed }: { pages: AppPages; placed: WidgetPlacement & { widget: WidgetSpec } }) {
+  const { widget, place, size } = placed;
+  use_theme(pages.app);
+  useEffect(() => {
+    document.title = `${widget.name} · ${pages.app.name}`;
+  }, [widget.name, pages.app.name]);
+  // The widget is the whole of its window, which stays still while a view that fills it scrolls.
+  useEffect(() => {
+    document.body.classList.add("contained");
+    return () => document.body.classList.remove("contained");
+  }, []);
+  return (
+    <>
+      <main className={`widget widget-${size} widget-${place}`} style={widget_box} aria-label={widget.name}>{pages.widget_views?.[widget.id]?.({ place, size })}</main>
+      <Toasts />
+      <Dialogs />
+      <ContextMenus />
+    </>
+  );
+}
+
 function Pages({ pages, account }: { pages: AppPages; account: Account | null }) {
   const default_page = use_default_page(pages);
   const route = use_route();
+  const placed = widget_of_route(pages.app.widgets ?? [], route);
+  if (placed) return <WidgetFrame pages={pages} placed={placed} />;
   // An empty route waits for the page the setting names, rather than showing another first.
   if (default_page === null && route.parts.length === 0) return null;
   return <RoutedPages pages={pages} account={account} default_page={default_page ?? pages.default_page ?? pages.pages[0]?.id ?? "settings"} />;

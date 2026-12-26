@@ -3,6 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import type { WidgetPlacement } from "../widgets.ts";
 import type { PluginsPageProps } from "../../web/react/plugins.tsx";
 import type { PageDashboard } from "./page_dashboards.tsx";
 import { useEffect, useState } from "react";
@@ -97,8 +98,10 @@ export interface AppChrome {
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.
 export interface AppPages {
-  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme" | "features" | "history_days" | "permission_scopes">>;
+  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "synced_theme" | "phone" | "desktop" | "link_scheme" | "features" | "history_days" | "permission_scopes" | "widgets">>;
   pages: readonly AppPage[];
+  // What draws each widget define_app's widgets names, by its id.
+  widget_views?: Readonly<Record<string, (placement: WidgetPlacement) => React.ReactNode>>;
   // The app's plugins: given, a Plugins page joins the sidebar after the app's own pages, drawn by X-App from the host.
   // oxlint-disable-next-line no-explicit-any -- each app types its host by its own plugin API.
   plugins?: PluginsPageProps<any>;

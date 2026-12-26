@@ -38,6 +38,7 @@ import { permission_scopes_of, permissions_feature, type PermissionMethods } fro
 import type { Grant, PermissionScopes } from "../permissions.ts";
 import { command_migrations, command_owner, command_tables, type CommandContext, type CommandSpec } from "../command_requests.ts";
 import type { HostServices } from "./services.ts";
+import { check_widgets, type WidgetSpec } from "./widgets.ts";
 import { page_build_stamp, unknown_stamp, type About, type BuildStamp } from "./about.ts";
 import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
 
@@ -275,6 +276,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   desktop_settings?: Readonly<Record<string, DesktopSettingSpec>>;
   // The scheme of the app's links, such as "x-notes" for x-notes://note/<id>, which open the desktop app on that page.
   link_scheme?: string;
+  // The widgets it offers a desktop's sidebar, a phone's lock screen and Glass; render_app's widget_views draw them.
+  widgets?: readonly WidgetSpec[];
   // The desktop app's own MCP endpoint on 127.0.0.1 for AI clients on the same computer, off until turned on in
   // Settings, on its own default port so several apps can run at once.
   local_mcp?: { default_port: number };
@@ -542,6 +545,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   };
 
   const features: readonly Feature[] = [settings_feature, transfer_feature, permission_feature, command_feature, about_feature, ...(options.features as readonly Feature[])];
+  check_widgets(options.name, options.widgets ?? []);
   const commands = checked_commands(options.name, [...features.map((feature) => feature.commands ?? {}), options.commands ?? {}], permission_scopes);
 
   // What sync needs to answer requests: each command's scope, and its handler run with the host's database and services.

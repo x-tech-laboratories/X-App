@@ -63,6 +63,19 @@ describe("app page", () => {
     await waitFor(() => expect(document.title).toBe("Notes · X-Sample"));
   });
 
+  it("draws a widget by itself, told where and how tall it is", async () => {
+    device_page();
+    window.location.hash = "#/widget/latest?place=glass&size=fill";
+    const app = { ...sample_app, widgets: [{ id: "latest", name: "Latest note", sizes: ["small", "fill"], places: ["sidebar", "glass"] }] } as const;
+
+    render(<AppView pages={{ ...pages, app, widget_views: { latest: ({ place, size }) => <p>{`Latest on ${place}, ${size}`}</p> } }} />);
+
+    expect(await screen.findByText("Latest on glass, fill")).toBeTruthy();
+    expect(screen.getByRole("main", { name: "Latest note" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Trash" })).toBeNull();
+    window.location.hash = "";
+  });
+
   it("keeps the pages' rows above a sidebar of the app's own, such as a tree", async () => {
     device_page();
 
