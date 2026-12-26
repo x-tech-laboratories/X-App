@@ -108,7 +108,8 @@ test("a daemon met for the first time asks to trust it by its fingerprint, in li
   const dialog = (await screen.findByText("Trust this daemon?")).closest("dialog")!;
   within(dialog).getByText("00:01:02:03:04:05:06:07");
   within(dialog).getByText(/Issued to X-Tasks on home, by itself/);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Trust this daemon" }));
+  // The dialog opens a moment after its text is there, and its button counts as shown only then.
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Trust this daemon" }));
   expect(await asked).toBe(true);
   expect(certificates.trust_certificate).toHaveBeenCalledWith("https://home.example.org:7760", fingerprint);
 });
