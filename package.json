@@ -254,7 +254,7 @@
     "@libp2p/tcp": "11.0.35",
     "@libp2p/upnp-nat": "4.0.35",
     "@libp2p/utils": "7.4.7",
-    "@libp2p/webrtc": "7.0.4",
+    "@libp2p/webrtc": "8.0.2",
     "@libp2p/yamux": "8.0.13",
     "@multiformats/multiaddr": "13.0.3",
     "@tanstack/react-table": "^9.3.1",
