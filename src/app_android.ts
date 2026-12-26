@@ -325,8 +325,7 @@ function write_changed(file: string, text: string): boolean {
   return true;
 }
 
-// Declares each widget the app offers on the home screen, drawn by X-App's HomeWidget, and takes out those it dropped;
-// says whether anything changed.
+// Declares each widget the app offers on the home screen, drawn by HomeWidget, and takes out those it dropped; says whether anything changed.
 export function apply_home_widgets(app_folder: string, offered: readonly HomeWidgetSpec[]): boolean {
   const widgets = offered.filter((widget) => widget.places.includes("home_screen"));
   const main = join(app_folder, "android", "app", "src", "main");
@@ -362,8 +361,7 @@ export function apply_home_widgets(app_folder: string, offered: readonly HomeWid
   return changed;
 }
 
-// The widgets the app's own src/app.ts names, read by running it with the app's Vite, as the page's build does; none
-// for an app without that file.
+// The widgets the app's own src/app.ts names, read by running it with the app's Vite; none for an app without that file.
 export async function widgets_of_app(app_folder: string): Promise<readonly HomeWidgetSpec[]> {
   if (!existsSync(join(app_folder, "src", "app.ts"))) return [];
   const { runnerImport } = await import("vite");

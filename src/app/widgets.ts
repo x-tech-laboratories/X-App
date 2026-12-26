@@ -27,8 +27,7 @@ export interface WidgetSpec {
   places: readonly WidgetPlace[];
   // Given only when it shows nothing private, so it may appear before the phone is unlocked; lock_screen needs it.
   lock_screen?: "safe";
-  // The entity whose records it shows, which X-App then draws in every place; without it render_app's widget_views do,
-  // and it cannot be on a phone's home screen.
+  // The entity whose records it shows, drawn by X-App in every place, as home_screen needs; render_app's widget_views draw one without.
   shows?: EntityWidget;
 }
 

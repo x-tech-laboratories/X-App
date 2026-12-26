@@ -1,8 +1,6 @@
 package com.xtechlaboratories.xlibs;
 
-// One of the app's widgets on the home screen, drawn from the rows the page last handed over (HomeWidgetsPlugin), so it
-// shows them while the app is closed. x-app-android writes a class for each widget that names its id, since Android
-// tells widgets apart by their class.
+// One of the app's widgets on the home screen, drawn from the rows the page last handed over (HomeWidgetsPlugin), so it shows them while the app is closed.
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -19,6 +17,7 @@ import android.widget.RemoteViews;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+// x-app-android writes a class for each widget that names its id, since Android tells widgets apart by their class.
 public abstract class HomeWidget extends AppWidgetProvider {
 
     private static final String PREFERENCES = "x-app-home-widgets";
