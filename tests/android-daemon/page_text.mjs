@@ -44,7 +44,12 @@ await send("Log.enable");
 // The kept messages arrive right after enabling.
 await new Promise((done) => setTimeout(done, 1500));
 
-if (click) await send("Runtime.evaluate", { expression: `[...document.querySelectorAll("button")].find((each) => each.textContent === ${JSON.stringify(click)})?.click()` });
+// The button's text travels as an argument, never as part of the code the page runs.
+if (click) {
+  const page_document = await send("Runtime.evaluate", { expression: "document" });
+  const functionDeclaration = 'function (text) { [...this.querySelectorAll("button")].find((each) => each.textContent === text)?.click(); }';
+  await send("Runtime.callFunctionOn", { objectId: page_document.result.result.objectId, functionDeclaration, arguments: [{ value: click }] });
+}
 
 // The page's address, how much #app holds and its text, read in the page itself.
 const expression = `JSON.stringify({

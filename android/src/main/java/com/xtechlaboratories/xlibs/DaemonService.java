@@ -150,7 +150,10 @@ public class DaemonService extends Service {
             String request = "GET /health HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nAuthorization: Bearer " + token + "\r\nConnection: close\r\n\r\n";
             out.write(request.getBytes(StandardCharsets.US_ASCII));
             out.flush();
-            String line = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)).readLine();
+            String line;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII))) {
+                line = reader.readLine();
+            }
             String[] parts = line == null ? new String[0] : line.split(" ");
             if (parts.length < 2 || !parts[0].startsWith("HTTP/")) throw new IOException("not an http answer: " + line);
             try {
