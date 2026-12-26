@@ -24,6 +24,8 @@ export interface WidgetWindowSpec {
 
 // From the app, once it is ready for windows.
 export interface WidgetsOffered {
+  // The app's own name, such as "X-Pad", for the desktop's list of widgets to add.
+  app_name: string;
   widgets_offered: readonly WidgetSpec[];
 }
 

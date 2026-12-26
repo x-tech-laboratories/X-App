@@ -781,7 +781,7 @@ describe("app widgets on a desktop", () => {
     const { daemon, desktop } = run_widgets([widgets_argument]);
     await until(() => daemon.set_autostart.mock.calls.length > 0);
 
-    expect(desktop.offered).toEqual([{ widgets_offered: widget_app.widgets }]);
+    expect(desktop.offered).toEqual([{ app_name: "X-Sample", widgets_offered: widget_app.widgets }]);
     expect(FakeWindow.made).toHaveLength(0);
 
     desktop.send({ widget_windows: [today_window({ role: "layer" })] });
