@@ -18,6 +18,7 @@
     "dist",
     "config",
     "android/build.gradle",
+    "android/consumer-rules.pro",
     "android/src/main/"
   ],
   "bin": {

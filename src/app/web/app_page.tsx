@@ -8,7 +8,6 @@ import { plugin_installs_table_name, plugins_changed_event, type PluginInstallMe
 import "@x-tech-laboratories/halon/halon-tokens.css";
 import "@x-tech-laboratories/halon/halon.css";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
 import { AccountView } from "../../web/react/accounts.tsx";
@@ -32,6 +31,7 @@ import type { DaemonStatus, PageApi } from "../protocol.ts";
 import type { PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
 import { EntityWidgetView } from "./entity_widget.tsx";
 import { add_folder_plugins } from "./folder_plugins.ts";
+import { draw_app, show_start_failure } from "./start_failed_screen.tsx";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { apply_density, read_density } from "./density.tsx";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_data, use_settings } from "./page.ts";
@@ -414,11 +414,10 @@ async function host_api(app: App, pages: AppPages): Promise<PageApi> {
   return web_api(app);
 }
 
+// Waits on the runtime screen, then on the daemon's failure screen until the daemon answers.
 async function start_phone_daemon(app: App, root: HTMLElement): Promise<PhoneDaemonCheck> {
-  const [{ prepare_phone_daemon }, { App: CapacitorApp }] = await Promise.all([import("./phone_runtime_screen.tsx"), import("@capacitor/app")]);
-  const check = await prepare_phone_daemon({ name: app.name, root, foreground: CapacitorApp });
-  if (!check.answered) console.error(`${app.name}'s daemon did not answer: ${check.error}`);
-  return check;
+  const [{ start_phone_daemon_answered }, { App: CapacitorApp }] = await Promise.all([import("./phone_runtime_screen.tsx"), import("@capacitor/app")]);
+  return start_phone_daemon_answered({ name: app.name, root, foreground: CapacitorApp });
 }
 
 // A phone reaches the app's outside sites with Android's own HTTP, whether it keeps its own copy or works elsewhere.
@@ -428,8 +427,16 @@ async function phone_outside(app: App): Promise<Pick<PageApi, "outside_fetch">> 
   return { outside_fetch: phone_outside_fetch(CapacitorHttp as unknown as NativeHttp, app.outside) };
 }
 
-// Starts the page on whichever host it runs: the desktop app, the phone app or a browser.
+// Starts the page on whichever host it runs: the desktop app, the phone app or a browser. A start that fails draws StartFailedScreen, never an empty page.
 export async function render_app(pages: AppPages & { app: App }, root: HTMLElement = document.getElementById("app")!): Promise<void> {
+  try {
+    await start_app(pages, root);
+  } catch (error) {
+    show_start_failure(root, pages.app.name, error);
+  }
+}
+
+async function start_app(pages: AppPages & { app: App }, root: HTMLElement): Promise<void> {
   // The rows' height this device keeps, set before anything draws.
   apply_density(read_density(pages.app.id));
   // An app whose daemon runs on the phone needs the Node runtime before anything else, then starts the daemon.
@@ -460,5 +467,5 @@ export async function render_app(pages: AppPages & { app: App }, root: HTMLEleme
     const [{ start_home_screen }, { App: CapacitorApp }] = await Promise.all([import("./home_screen.ts"), import("@capacitor/app")]);
     await start_home_screen(pages.app, { lifecycle: CapacitorApp });
   }
-  createRoot(root).render(<AppView pages={pages} />);
+  draw_app(root, pages.app.name, <AppView pages={pages} />);
 }
