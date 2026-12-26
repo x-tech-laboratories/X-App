@@ -14,7 +14,7 @@ export function as_code_block(text: string, language = ""): string {
 
 // ── Tasks ────────────────────────────────────────────────────────────────────
 
-const task_line = /^((?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)+\[)([ xX])(\][ \t]+(.*))$/;
+const task_line = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+\[)[ xX]\][ \t](.*)/;
 
 // The text's task lines, such as "- [ ] Milk", in order, leaving out those inside fenced code: where each box's mark is and what follows it.
 export function task_marks(text: string): { at: number; label: string }[] {
@@ -28,7 +28,7 @@ export function task_marks(text: string): { at: number; label: string }[] {
     } else if (run) fence = run;
     else {
       const task = task_line.exec(line);
-      if (task) marks.push({ at: start + task[1]!.length, label: task[4]!.trimEnd() });
+      if (task) marks.push({ at: start + task[1]!.length, label: task[2]!.trim() });
     }
     start += line.length + 1;
   }
