@@ -26,7 +26,7 @@ function fake(state: NodeRuntimeState, install: Awaited<ReturnType<PhoneDaemonPl
   };
   let resume: (() => void) | null = null;
   const foreground = { addListener: (_event: "resume", given: () => void) => void (resume = given) };
-  return { plugin, foreground, set: (next: NodeRuntimeState) => void (now = next), resume: () => resume?.(), event: (event: RuntimeInstallEvent) => listener?.(event) };
+  return { plugin, foreground, set: (next: NodeRuntimeState) => void (now = next), resume: () => resume?.(), listens: () => resume !== null, event: (event: RuntimeInstallEvent) => listener?.(event) };
 }
 
 describe("the runtime screen", () => {
@@ -89,6 +89,8 @@ describe("prepare_phone_daemon", () => {
     document.body.append(root);
     const prepared = prepare_phone_daemon({ name: "X-Control", root, foreground: fakes.foreground, plugin: fakes.plugin });
     await screen.findByText(runtime_text.install_title);
+    // The screen is drawn a moment before it listens, and a resume in between would be lost.
+    await vi.waitFor(() => expect(fakes.listens()).toBe(true));
     expect(fakes.plugin.start).not.toHaveBeenCalled();
     fakes.set(usable);
     await act(async () => fakes.resume());
