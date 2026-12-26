@@ -115,6 +115,8 @@ record "bridge: the app's own handler" '"greeting":"hello daemon"' "${bridge}" m
 record "bridge: multicast lock held" '"multicast":true' "${bridge}" must
 record "bridge: unknown handler refused" '"missing":{"error":' "${bridge}" must
 record "bridge: event from Java reached the daemon" '"event":{"n":1}' "${bridge}" must
+record "bridge: notice shown" '"notice":true' "${bridge}" must
+record "the notice is in Android's list" "Bridge check" "$(sh_ dumpsys notification --noredact | grep -o 'Bridge check' | head -n1 || echo "not found")" must
 sh_ run-as "${APP}" cat files/x-app-daemon-run/last_exit.json > "${RES}/2-last-exit.json" 2> /dev/null
 sh_ run-as "${APP}" cat files/x-app-daemon-run/node.log > "${RES}/2-node.log" 2> /dev/null
 if [ -s "${RES}/2-node.log" ]; then echo "== Node's output:"; cat "${RES}/2-node.log"; fi

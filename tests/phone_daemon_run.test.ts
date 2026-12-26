@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { is_phone_node, phone_daemon_paths, start_token_front, type TokenFront } from "../src/app/phone_daemon_run.ts";
+import { is_phone_node, phone_daemon_paths, phone_notices, start_token_front, type TokenFront } from "../src/app/phone_daemon_run.ts";
+import type { PhoneBridge } from "../src/phone_bridge.ts";
 
 const token = "a".repeat(64);
 let folder: string | undefined;
@@ -79,5 +80,20 @@ describe("phone daemon front", () => {
     folder = mkdtempSync(join(tmpdir(), "phone-daemon-run-"));
     front = await start_token_front({ token, socket_path: join(folder!, "none.sock") });
     expect((await fetch(`http://127.0.0.1:${front.port}/api/call/list`, { method: "POST", headers: { authorization: `Bearer ${token}` } })).status).toBe(502);
+  });
+});
+
+describe("phone notices", () => {
+  it("shows and withdraws the daemon's notices through the bridge", async () => {
+    const calls: [string, unknown][] = [];
+    const bridge: PhoneBridge = { call: async <T>(name: string, args?: Record<string, unknown>) => (calls.push([name, args]), true as T), on: () => () => {}, close: () => {} };
+    const notices = phone_notices(bridge, "x-control");
+    notices.show_notice({ kind: "ring", title: "Ringing", body: "From the laptop", key: "ring", url: "" });
+    notices.withdraw_notice("ring");
+    await new Promise((done) => setImmediate(done));
+    expect(calls).toEqual([
+      ["notice.show", { key: "ring", title: "Ringing", body: "From the laptop", url: "", urgency: "normal" }],
+      ["notice.cancel", { key: "ring" }],
+    ]);
   });
 });

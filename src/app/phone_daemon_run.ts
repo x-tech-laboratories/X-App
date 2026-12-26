@@ -11,10 +11,11 @@ import { createServer, request, type IncomingMessage, type Server, type ServerRe
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
-import { open_phone_bridge } from "../phone_bridge.ts";
+import { open_phone_bridge, type PhoneBridge } from "../phone_bridge.ts";
 import { has_token, start_options, write_port_file } from "../phone_daemon_start.ts";
 import type { PhoneDaemonHealth } from "../phone_daemon_protocol.ts";
 import type { App } from "./define.ts";
+import type { AppNotice } from "./protocol.ts";
 import type { AppRoutes, StartServices } from "./services.ts";
 
 // ── Where it runs ────────────────────────────────────────────────────────────
@@ -87,9 +88,18 @@ interface PhoneStartOptions {
   argv: readonly string[];
   env: NodeJS.ProcessEnv;
   // daemon.ts's start_daemon, handed in so this file and that one do not import each other.
-  start: (app: App, options: { database_path: string; socket_path: string; on_stopped: () => void; keep_running: boolean; services?: StartServices; routes?: AppRoutes }) => Promise<{ shut_down: () => Promise<void> } | null>;
+  start: (app: App, options: { database_path: string; socket_path: string; on_stopped: () => void; keep_running: boolean; services?: StartServices; routes?: AppRoutes; show_notice?: (notice: AppNotice) => void; withdraw_notice?: (key: string) => void }) => Promise<{ shut_down: () => Promise<void> } | null>;
   services?: StartServices;
   routes?: AppRoutes;
+}
+
+// The daemon's notices as Android notifications, through the bridge's notice.show and notice.cancel.
+export function phone_notices(bridge: PhoneBridge, app_id: string): { show_notice: (notice: AppNotice) => void; withdraw_notice: (key: string) => void } {
+  const failed = (error: unknown): void => console.error(`${app_id} notifications: ${error instanceof Error ? error.message : String(error)}`);
+  return {
+    show_notice: (notice) => void bridge.call("notice.show", { key: notice.key, title: notice.title, body: notice.body, url: notice.url, urgency: notice.urgency ?? "normal" }).catch(failed),
+    withdraw_notice: (key) => void bridge.call("notice.cancel", { key }).catch(failed),
+  };
 }
 
 // The daemon on its socket, then the front; when it stops, the front closes so Node's start returns, or an exit ends it.
@@ -106,7 +116,7 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
       void front?.close();
       setTimeout(() => process.exit(0), 5000).unref();
     };
-    const daemon = await options.start(app, { ...paths, keep_running: true, on_stopped, ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
+    const daemon = await options.start(app, { ...paths, keep_running: true, on_stopped, ...(bridge ? phone_notices(bridge, app.id) : {}), ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
     if (!daemon) {
       console.error(`${app.id} daemon: another daemon already answers on ${paths.socket_path}`);
       process.exit(1);
