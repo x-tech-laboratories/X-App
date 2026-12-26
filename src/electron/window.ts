@@ -27,6 +27,9 @@ export interface BrowserWindowOptionsLike {
   show: boolean;
   backgroundColor: string;
   titleBarStyle?: "default" | "hidden" | "hiddenInset";
+  resizable?: boolean;
+  // WPE-Node's own: the desktop surface the window becomes.
+  wpeNode?: { shell: Record<string, unknown> };
   webPreferences: { preload?: string; sandbox: boolean; contextIsolation: boolean; nodeIntegration: boolean; backgroundThrottling: boolean };
 }
 
@@ -48,7 +51,7 @@ export interface BrowserWindowLike {
   getNormalBounds(): Rectangle;
   setBackgroundColor(color: string): void;
   loadURL(url: string): Promise<void>;
-  loadFile(path: string): Promise<void>;
+  loadFile(path: string, options?: { hash: string }): Promise<void>;
 }
 
 export interface NativeThemeLike {
@@ -80,6 +83,8 @@ export interface WindowOptions {
   dev_url?: string;
   // The built page, such as join(__dirname, "../renderer/index.html").
   file: string;
+  // The page's hash route, such as "#/widget/today", when it opens on another than its first.
+  route?: string;
   default_size: Size;
   min_size?: Size;
   // A JSON file that keeps the window's size, place and whether it was maximised.
@@ -99,6 +104,10 @@ export interface WindowOptions {
   title_bar_style?: "default" | "hidden" | "hiddenInset";
   // Keeps Electron's default File/Edit/View menu bar, which the window drops otherwise since the page has its own controls.
   menu_bar?: boolean;
+  // The desktop surface the window becomes, such as a slot of a sidebar, which gives it no frame and a fixed size.
+  desktop_surface?: Record<string, unknown>;
+  // Whether the window still shows once its page is ready; it does unless this says otherwise.
+  show_when_ready?: () => boolean;
   // Runs before every write of the state file, such as the app's write guard; a throw skips that save.
   before_write?: (path: string) => void;
   save_delay_ms?: number;
@@ -225,12 +234,14 @@ export function create_window<Window extends BrowserWindowLike>(
     show: false,
     backgroundColor: background_color(),
     ...(options.title_bar_style ? { titleBarStyle: options.title_bar_style } : {}),
+    ...(options.desktop_surface ? { resizable: false, wpeNode: { shell: options.desktop_surface } } : {}),
     webPreferences: { preload: options.preload, sandbox: options.sandbox ?? false, contextIsolation: true, nodeIntegration: false, backgroundThrottling: options.background_throttling ?? true },
   });
 
   if (!options.menu_bar) window.removeMenu();
 
   window.once("ready-to-show", () => {
+    if (options.show_when_ready && !options.show_when_ready()) return;
     if (saved?.is_maximized) window.maximize();
     window.show();
   });
@@ -253,7 +264,8 @@ export function create_window<Window extends BrowserWindowLike>(
 
   if (options.state_file) remember_state(window, options.state_file, options.save_delay_ms ?? DEFAULT_SAVE_DELAY_MS, options.before_write);
 
-  if (options.dev_url) void window.loadURL(options.dev_url);
+  if (options.dev_url) void window.loadURL(options.route ? new URL(options.route, options.dev_url).href : options.dev_url);
+  else if (options.route) void window.loadFile(options.file, { hash: options.route.replace(/^#/, "") });
   else void window.loadFile(options.file);
 
   return window;

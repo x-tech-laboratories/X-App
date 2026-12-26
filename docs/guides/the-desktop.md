@@ -78,6 +78,17 @@ refetches (`electron/events`).
 
 Quit completely stops the daemon too.
 
+### Widgets on X-DE
+
+X-DE runs an app's main process in a worker of its own, so the two can talk over that worker's port
+(`app/widget_windows`); on any other desktop there is no port and nothing here happens. Once the app is ready it names
+the widgets it offers (`define_app({ widgets })`). X-DE answers with the widget windows it wants, each with its size and
+its place in the sidebar, and `run_desktop` opens, moves, hides and closes them to match. The place is X-DE's own words
+for a desktop surface, which the app hands to its window unread.
+
+X-DE starts an app that is not running with `--widgets`, which opens no main window. Launching the app after that opens
+it beside its widgets. A widget in front does not count as the app in front, so its notifications still show.
+
 **Notices.** The daemon shows the app's notices through `notify-send`, each kind behind its own switch,
 `notify_<kind>` in `desktop_settings`, on unless declared otherwise.
 
@@ -171,6 +182,7 @@ The Application Standard's rules for the daemon and the desktop app are on its
 - `connections`
 - `certificates`
 - `web_ui_certificate`
+- `app/widget_windows`
 - `electron/window`
 - `electron/tray`
 - `electron/bridge`

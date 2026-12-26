@@ -8,6 +8,7 @@ import { existsSync, readFileSync, unwatchFile, watchFile } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
+import { parentPort } from "node:worker_threads";
 
 import { Notifier } from "../agent/desktop_notify.ts";
 import { launch_command, set_autostart, type AutostartOptions } from "../autostart.ts";
@@ -23,7 +24,7 @@ import { bring_to_front, first_argument, hold_single_instance, type AppLike, typ
 import type { Implementation, IpcMainEventLike, IpcMainLike } from "../electron/bridge.ts";
 import type { WindowLike } from "../electron/events.ts";
 import { app_rows, create_app_tray, tray_groups, type AppTray, type TrayElectronLike, type TrayLike, type TrayRow } from "../electron/tray.ts";
-import { create_window, is_app_page, type BrowserWindowLike, type BrowserWindowOptionsLike, type NativeThemeLike, type ScreenLike, type ShellLike } from "../electron/window.ts";
+import { create_window, is_app_page, type BrowserWindowOptionsLike, type NativeThemeLike, type ScreenLike, type ShellLike } from "../electron/window.ts";
 import { call_daemon, daemon_log_path, daemon_socket_path, is_answering, start_daemon } from "../local_daemon.ts";
 import { peer_listening_method_names, sync_device_method_names } from "../sync_protocol.ts";
 import type { App } from "./define.ts";
@@ -36,11 +37,12 @@ import { no_server_text, server_headers, server_url } from "./server_fetch.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import { put_file } from "../sync_files.ts";
 import { read_plugin_file } from "../plugin_folder.ts";
+import { create_widget_windows, widgets_argument, type WidgetPortLike, type WidgetsWanted, type WidgetWindowLike } from "./widget_windows.ts";
 import { file_scheme_of, host_ability_method_names, notice_event, read_desktop_settings, notice_is_on, notice_withdrawn_event, type AppNotice, type DaemonStatus, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
 
 // ── Electron's shapes ────────────────────────────────────────────────────────
 
-type DesktopWindow = BrowserWindowLike &
+type DesktopWindow = WidgetWindowLike &
   FocusableWindowLike &
   WindowLike & { webContents: { reload(): void; once(event: "did-finish-load", listener: () => void): unknown }; isFocused(): boolean; isVisible(): boolean };
 
@@ -132,6 +134,8 @@ export interface DesktopOptions {
   // Shows a notice on this computer's screen, and takes one back by its key; notify-send unless a test hands in its own.
   show_notice?: (notice: AppNotice) => void;
   withdraw_notice?: (key: string) => void;
+  // The port to a desktop that runs this process in a worker of its own, such as X-DE; the worker's own unless a test hands in its own.
+  widget_port?: WidgetPortLike | null;
 }
 
 // ── Desktop ──────────────────────────────────────────────────────────────────
@@ -211,6 +215,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   const connections = create_connections({ storage: connection_file_storage(join(profile, "connections.json")), offers_local: !portal, device_name: `${app.name} on ${hostname()}` });
   const link = create_daemon_link({ connections, socket_path, local_ready: () => daemon_ready });
   const windows = (): DesktopWindow[] => BrowserWindow.getAllWindows();
+  // The app's own windows, without its widgets'.
+  const main_windows = (): DesktopWindow[] => windows().filter((window) => !widget_windows.has(window));
 
   // A daemon elsewhere tells of its notices as events; this computer shows them by its own switches, as its own
   // daemon shows its own.
@@ -344,23 +350,27 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   // The daemon's services keep quiet, such as about notifications, while a window is in front.
   function tell_in_front(): void {
     if (portal) return;
-    const in_front = windows().some((each) => each.isFocused() && each.isVisible());
+    const in_front = main_windows().some((each) => each.isFocused() && each.isVisible());
     void call("daemon/set_window_in_front", [in_front]).catch(() => undefined);
   }
+
+  const shared_window = {
+    ...page,
+    title: app.name,
+    icon: icon_path,
+    // electron-vite emits an ESM preload as .mjs; loading .js here silently yields no bridge.
+    preload: join(options.main_dir, "../preload/index.mjs"),
+    native_theme: electron.nativeTheme,
+    shell: electron.shell,
+    ...(options.external_schemes ? { external_schemes: options.external_schemes } : {}),
+  };
 
   function open_window(): DesktopWindow {
     const size = options.default_size ?? { width: 1100, height: 760 };
     const window = create_window(BrowserWindow, {
-      ...page,
-      title: app.name,
-      icon: icon_path,
-      // electron-vite emits an ESM preload as .mjs; loading .js here silently yields no bridge.
-      preload: join(options.main_dir, "../preload/index.mjs"),
+      ...shared_window,
       default_size: typeof size === "function" ? size(electron.screen.getPrimaryDisplay().workAreaSize) : size,
       min_size: options.min_size ?? { width: 360, height: 480 },
-      native_theme: electron.nativeTheme,
-      shell: electron.shell,
-      ...(options.external_schemes ? { external_schemes: options.external_schemes } : {}),
       screen: electron.screen,
       state_file: join(profile, "window.json"),
     });
@@ -370,13 +380,34 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
 
   // Brings the window forward, making one if it was closed, and hands it the route once its page listens.
   function show_window(route?: string | null): void {
-    const existing = windows()[0];
+    const existing = main_windows()[0];
     const window = existing ?? open_window();
     bring_to_front(window);
     if (!route) return;
     const open = () => app.bridges.events.emit([window], "app_event", { event: "open", data: route });
     if (existing) open();
     else window.webContents.once("did-finish-load", open);
+  }
+
+  // ── Widgets ──────────────────────────────────────────────────────────
+
+  const widget_port = options.widget_port === undefined ? parentPort : options.widget_port;
+  const offered_widgets = app.widgets ?? [];
+  const only_widgets = argv.includes(widgets_argument) && widget_port !== null && offered_widgets.length > 0;
+  const widget_windows = create_widget_windows<DesktopWindow>(offered_widgets, ({ route, width, height, shell, is_shown }) =>
+    create_window(BrowserWindow, { ...shared_window, route, default_size: { width, height }, desktop_surface: shell, show_when_ready: is_shown }));
+
+  // Tells the desktop which widgets the app offers, then opens the windows it asks for.
+  function offer_widgets(): void {
+    if (!widget_port || offered_widgets.length === 0) return;
+    widget_port.on("message", (message) => {
+      const wanted = message as WidgetsWanted | null;
+      if (wanted?.open_app) show_window();
+      if (wanted?.widget_windows) widget_windows.arrange(wanted.widget_windows);
+    });
+    // Listening alone keeps no app running.
+    widget_port.unref?.();
+    widget_port.postMessage({ widgets_offered: offered_widgets });
   }
 
   // The page an argument such as x-notes://note/<id> opens, if the app has links.
@@ -546,8 +577,9 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       daemon_ready.catch(() => undefined);
       if (synced_files && electron.protocol) electron.protocol.handle(file_scheme_of(app.id), file_answer);
       register_bridges();
+      offer_widgets();
       // `--hidden`, as a login entry may pass it, starts in the tray, unless there is no tray to open the window from.
-      if (!argv.includes("--hidden")) show_window(route_in(argv));
+      if (!argv.includes("--hidden") && !only_widgets) show_window(route_in(argv));
       try {
         await daemon_ready;
       } catch (error) {
