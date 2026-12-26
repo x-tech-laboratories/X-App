@@ -26,6 +26,7 @@ test("each home-screen widget gets its receiver, class and size once, and leaves
   expect(manifest()).toContain('<receiver android:name="com.xtechlaboratories.xlibs.widgets.Widget_pad" android:exported="false" android:label="Pad &amp; &quot;more&quot;">');
   expect(manifest()).toContain('android:resource="@xml/x_app_widget_pad"');
   expect(manifest()).toContain("android.permission.BIND_REMOTEVIEWS");
+  expect(manifest()).toContain("com.xtechlaboratories.xlibs.HomeWidgetTap");
   expect(manifest()).not.toContain("Widget_side");
   expect(readFileSync(join(main, "java", "com", "xtechlaboratories", "xlibs", "widgets", "Widget_pad.java"), "utf8")).toContain('super("pad")');
   expect(readFileSync(join(main, "res", "xml", "x_app_widget_pad.xml"), "utf8")).toContain('android:targetCellHeight="4"');

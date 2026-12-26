@@ -11,10 +11,12 @@ import { createServer, request, type IncomingMessage, type Server, type ServerRe
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
+import { call_daemon, follow_daemon_events } from "../local_daemon.ts";
 import { open_phone_bridge, type PhoneBridge } from "../phone_bridge.ts";
 import { has_token, start_options, write_port_file } from "../phone_daemon_start.ts";
 import type { PhoneDaemonHealth } from "../phone_daemon_protocol.ts";
 import type { App } from "./define.ts";
+import type { HomeWidgetsApp } from "./home_widgets.ts";
 import type { AppNotice } from "./protocol.ts";
 import type { AppRoutes, StartServices } from "./services.ts";
 
@@ -102,6 +104,25 @@ export function phone_notices(bridge: PhoneBridge, app_id: string): { show_notic
   };
 }
 
+// Keeps the home screen's widgets current from the running daemon, whose events tell of changes made on the page and on other devices, and saves the ticks changed there; returns how to stop.
+export async function start_phone_widgets(app: HomeWidgetsApp, bridge: Pick<PhoneBridge, "call" | "on">, socket_path: string): Promise<() => void> {
+  // Loaded only here, since a computer's daemon draws no widgets.
+  const { keep_home_widgets } = await import("./home_widgets.ts");
+  const api = new Proxy({}, { get: (_target, method: string) => (...args: unknown[]) => call_daemon(socket_path, `/api/call/${method}`, args) });
+  const keeper = keep_home_widgets(app, () => api, { set: (shown) => bridge.call("home_widgets.set", shown), get_edits: () => bridge.call("home_widgets.edits") });
+  if (!keeper) return () => undefined;
+  const send_now = (): void => {
+    keeper.change(null);
+    void keeper.flush();
+  };
+  const stop_hearing = bridge.on("home_widgets.edited", send_now);
+  const stop_following = follow_daemon_events(socket_path, "/api/events", (event) => event === "changed" && keeper.change(null), { on_connect: send_now });
+  return () => {
+    stop_hearing();
+    stop_following();
+  };
+}
+
 // The daemon on its socket, then the front; when it stops, the front closes so Node's start returns, or an exit ends it.
 export async function run_phone_daemon(options: PhoneStartOptions): Promise<void> {
   const { app } = options;
@@ -112,7 +133,9 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
     const bridge = given.bridge_fd === undefined ? null : open_phone_bridge(given.bridge_fd);
     await bridge?.call("wifi.multicast_lock", { held: true }).catch((error: unknown) => console.error(`${app.id} daemon: no multicast lock: ${error instanceof Error ? error.message : String(error)}`));
     let front: TokenFront | null = null;
+    let stop_widgets = (): void => undefined;
     const on_stopped = (): void => {
+      stop_widgets();
       void front?.close();
       setTimeout(() => process.exit(0), 5000).unref();
     };
@@ -125,6 +148,7 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
     const health = (): PhoneDaemonHealth => ({ app_id: given.app_id, pid: process.pid, versions: { ...process.versions }, sqlite: { version: process.versions.sqlite ?? "", file: paths.database_path }, uptime_ms: Date.now() - started });
     front = await start_token_front({ token: given.token, socket_path: paths.socket_path, health, ...(given.port_file ? { port_file: given.port_file } : {}) });
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void daemon.shut_down());
+    if (bridge) stop_widgets = await start_phone_widgets(app, bridge, paths.socket_path);
   } catch (error) {
     console.error(error instanceof Error ? (error.stack ?? error.message) : error);
     process.exit(1);

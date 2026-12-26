@@ -108,6 +108,9 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
   };
 }
 
+// The WebView's own fetch: with CapacitorHttp on, Capacitor's in its place reads an answer whole before giving any of it, so an event stream never says a thing.
+const browser_fetch: typeof fetch = (input, init) => ((globalThis as { CapacitorWebFetch?: typeof fetch }).CapacitorWebFetch ?? fetch)(input, init);
+
 // A daemon at an address of its own with a token in every request, such as the phone's on 127.0.0.1.
 export interface DaemonAddress {
   // http://127.0.0.1:<port>, without a trailing slash.
@@ -212,7 +215,7 @@ async function blob_url(send: typeof fetch, path: string): Promise<string> {
 }
 
 // The event stream read with fetch, as EventSource sends no header; as much of an EventSource as follow_changes uses.
-export function token_event_source(url: string, token: string, send: typeof fetch = (input, init) => fetch(input, init), on_refused?: () => void): EventSource {
+export function token_event_source(url: string, token: string, send: typeof fetch = browser_fetch, on_refused?: () => void): EventSource {
   const target = new EventTarget() as EventTarget & { readyState: number; close: () => void };
   const stop = new AbortController();
   target.readyState = 0;

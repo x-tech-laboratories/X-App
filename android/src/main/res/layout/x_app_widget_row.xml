@@ -8,10 +8,15 @@
 
     <ImageView
         android:id="@+id/x_app_widget_row_done"
-        android:layout_width="16dp"
-        android:layout_height="16dp"
-        android:layout_marginTop="2dp"
-        android:layout_marginEnd="8dp"
+        android:layout_width="32dp"
+        android:layout_height="28dp"
+        android:layout_marginStart="-8dp"
+        android:layout_marginTop="-4dp"
+        android:layout_marginBottom="-4dp"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
         android:src="@drawable/x_app_widget_not_done"
         android:visibility="gone" />
 

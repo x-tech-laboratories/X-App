@@ -18,6 +18,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -64,6 +65,16 @@ public class DaemonService extends Service {
 
     static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
+    }
+
+    // Whether the app runs its daemon on the phone.
+    static boolean declared(Context context) {
+        try {
+            context.getPackageManager().getServiceInfo(new ComponentName(context, DaemonService.class), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException missing) {
+            return false;
+        }
     }
 
     static void start(Context context) {
@@ -154,6 +165,9 @@ public class DaemonService extends Service {
             // Node's main thread, with room for V8's stack.
             node = new Thread(null, this::run_node, "x-app-node", 16L * 1024 * 1024);
             node.start();
+        } else if (DaemonBridge.current() != null) {
+            // Started again while it runs, as a tick changed on the home screen does; a daemon just starting asks by itself.
+            DaemonBridge.current().emit("home_widgets.edited", null);
         }
         // Android starts the service again after it is killed, with the settings kept.
         return START_STICKY;
@@ -342,7 +356,7 @@ public class DaemonService extends Service {
         return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
 
-    private static void write_text_atomically(File file, String text) throws IOException {
+    static void write_text_atomically(File file, String text) throws IOException {
         File part = new File(file.getPath() + ".part");
         try (OutputStream out = new FileOutputStream(part)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));

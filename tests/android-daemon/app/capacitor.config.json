@@ -6,6 +6,9 @@
     "allowMixedContent": true
   },
   "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
     "XLibsPhoneDaemon": {
       "enabled": true,
       "handlers": [

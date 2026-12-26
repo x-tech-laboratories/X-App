@@ -1,6 +1,6 @@
 package com.xtechlaboratories.xlibs;
 
-// One of the app's widgets on the home screen, drawn from the rows the page last handed over (HomeWidgetsPlugin), so it shows them while the app is closed.
+// One of the app's widgets on the home screen, drawn from the rows the app last handed over (app/home_widgets.ts), so it shows them while the app is closed.
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -8,20 +8,22 @@ import android.appwidget.AppWidgetProvider;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.util.Log;
 import android.view.View;
 import android.widget.RemoteViews;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.IOException;
+import java.util.Arrays;
+
 // x-app-android writes a class for each widget that names its id, since Android tells widgets apart by their class.
 public abstract class HomeWidget extends AppWidgetProvider {
-
-    private static final String PREFERENCES = "x-app-home-widgets";
-    private static final String WIDGETS_KEY = "widgets";
 
     private final String id;
 
@@ -33,21 +35,90 @@ public abstract class HomeWidget extends AppWidgetProvider {
     // What they show
     // ========================================================================
 
-    static void keep(Context context, String widgets) {
-        preferences(context).edit().putString(WIDGETS_KEY, widgets).apply();
+    // Kept in files, since the app's daemon writes them from a process of its own: the widgets as last handed over, and a file for each tick changed and not saved yet.
+    private static File folder(Context context) {
+        return new File(context.getFilesDir(), "x-app-home-widgets");
     }
 
-    // The widget as the page last handed it over, or null before the app first opened.
+    private static File widgets_file(Context context) {
+        return new File(folder(context), "widgets.json");
+    }
+
+    private static File edits_folder(Context context) {
+        return new File(folder(context), "edits");
+    }
+
+    // The widgets as they stand with every edit up to the one named saved, which are forgotten; then draws them.
+    static void set(Context context, JSONObject widgets, long saved) throws IOException {
+        folder(context).mkdirs();
+        DaemonService.write_text_atomically(widgets_file(context), widgets.toString());
+        for (long edit : edit_ids(context)) if (edit <= saved) new File(edits_folder(context), String.valueOf(edit)).delete();
+        draw_all(context);
+    }
+
+    // The widget as it was last handed over with the ticks changed since, or null before the app first opened.
     static JSONObject read(Context context, String id) {
         try {
-            return new JSONObject(preferences(context).getString(WIDGETS_KEY, "{}")).optJSONObject(id);
-        } catch (JSONException error) {
+            JSONObject widget = new JSONObject(DaemonService.read_text(widgets_file(context))).optJSONObject(id);
+            JSONArray rows = widget == null ? null : widget.optJSONArray("rows");
+            JSONArray edits = edits(context);
+            for (int at = 0; rows != null && at < edits.length(); at++) {
+                JSONObject edit = edits.getJSONObject(at);
+                for (int row = 0; id.equals(edit.getString("widget")) && row < rows.length(); row++) {
+                    if (edit.getString("tick").equals(rows.getJSONObject(row).optString("tick"))) rows.getJSONObject(row).put("done", edit.getBoolean("done"));
+                }
+            }
+            return widget;
+        } catch (IOException | JSONException missing) {
             return null;
         }
     }
 
-    private static SharedPreferences preferences(Context context) {
-        return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+    // ========================================================================
+    // Edits
+    // ========================================================================
+
+    private static long[] edit_ids(Context context) {
+        String[] names = edits_folder(context).list((folder, name) -> name.matches("\\d+"));
+        return names == null ? new long[0] : Arrays.stream(names).mapToLong(Long::parseLong).sorted().toArray();
+    }
+
+    // The ticks changed and not saved yet, oldest first, as HomeEdit in app/home_widgets.ts.
+    static JSONArray edits(Context context) {
+        JSONArray edits = new JSONArray();
+        for (long id : edit_ids(context)) {
+            try {
+                edits.put(new JSONObject(DaemonService.read_text(new File(edits_folder(context), String.valueOf(id)))).put("id", id));
+            } catch (IOException | JSONException saved_meanwhile) {
+                // Forgotten since its name was read.
+            }
+        }
+        return edits;
+    }
+
+    // Keeps a changed tick, shows it at once, and tells whoever keeps the app's data: its daemon, or its page when one is open.
+    static void edit(Context context, String widget, String tick, boolean done) {
+        edits_folder(context).mkdirs();
+        long[] waiting = edit_ids(context);
+        long id = Math.max(System.currentTimeMillis(), waiting.length == 0 ? 0 : waiting[waiting.length - 1] + 1);
+        try {
+            DaemonService.write_text_atomically(new File(edits_folder(context), String.valueOf(id)), new JSONObject().put("widget", widget).put("tick", tick).put("done", done).toString());
+        } catch (IOException | JSONException error) {
+            Log.w("XAppHomeWidget", "a tick could not be kept", error);
+            return;
+        }
+        draw_all(context);
+        if (DaemonService.declared(context)) DaemonService.start(context);
+        else HomeWidgetsPlugin.tell_page();
+    }
+
+    // What the app's daemon reaches over its bridge.
+    static void register(DaemonBridge bridge) {
+        bridge.handle("home_widgets.set", (context, args) -> {
+            set(context, args.getJSONObject("widgets"), args.optLong("saved"));
+            return true;
+        });
+        bridge.handle("home_widgets.edits", (context, args) -> new JSONObject().put("edits", edits(context)));
     }
 
     // ========================================================================
@@ -83,18 +154,19 @@ public abstract class HomeWidget extends AppWidgetProvider {
         Intent rows = new Intent(context, HomeWidgetRows.class).setData(Uri.fromParts("x-app-widget", id, String.valueOf(widget)));
         views.setRemoteAdapter(R.id.x_app_widget_rows, rows);
         views.setEmptyView(R.id.x_app_widget_rows, R.id.x_app_widget_empty);
-        Intent open = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        Intent open = open_intent(context, shown == null ? "" : shown.optString("link"));
         if (open == null) return views;
-        String link = shown == null ? "" : shown.optString("link");
-        views.setOnClickPendingIntent(R.id.x_app_widget, PendingIntent.getActivity(context, widget, link.isEmpty() ? open : link_intent(open).setData(Uri.parse(link)), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-        // Each row fills in its own link, so this one stays changeable; it names the app's own activity, as Android asks of such.
+        views.setOnClickPendingIntent(R.id.x_app_widget, PendingIntent.getActivity(context, widget, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        // Each row fills in what its tap does, so this one stays changeable; it names the class, as Android asks of such.
         int changeable = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
-        views.setPendingIntentTemplate(R.id.x_app_widget_rows, PendingIntent.getActivity(context, -1 - widget, link_intent(open), changeable | PendingIntent.FLAG_UPDATE_CURRENT));
+        views.setPendingIntentTemplate(R.id.x_app_widget_rows, PendingIntent.getActivity(context, -1 - widget, new Intent(context, HomeWidgetTap.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), changeable | PendingIntent.FLAG_UPDATE_CURRENT));
         return views;
     }
 
-    // An intent that opens a link in the app's own activity.
-    private static Intent link_intent(Intent open) {
-        return new Intent(Intent.ACTION_VIEW).setComponent(open.getComponent()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    // Opens the app on a link, or as its icon does without one; null for an app with no window.
+    static Intent open_intent(Context context, String link) {
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        if (launch == null || link.isEmpty()) return launch;
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(link)).setComponent(launch.getComponent()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 }

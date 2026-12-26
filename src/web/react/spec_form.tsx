@@ -6,9 +6,10 @@
 
 import { Fragment, Suspense, lazy, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import { get, resolve, shown_text } from "../shown_text.ts";
 import type { TreeItem } from "../tree.ts";
 import { TagPicker } from "./chip_field.tsx";
-import { format_day, is_day } from "../../dates.ts";
+import { is_day } from "../../dates.ts";
 import { CommitInput, is_segmented, NumberField, Segmented, Select, Switch, TreeSelect } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { DialogButtons, FormButtons } from "./forms.tsx";
@@ -24,6 +25,8 @@ import { use_escape_back } from "./view_controls.tsx";
 
 // Tiptap loads only once a form shows formatted notes, so forms without them stay small.
 const RichText = lazy(async () => ({ default: (await import("./rich_text.tsx")).RichText }));
+
+export { shown_text };
 
 // ── Specs ────────────────────────────────────────────────────────────────────
 
@@ -225,16 +228,6 @@ export interface FormSpec<R> {
   sections: FormSection<R>[];
   // A small line under the sections, such as where looked-up data comes from; {link} in the text is the link.
   footnote?: { text: string; link?: { label: string; href: string } };
-}
-
-// ── Values ───────────────────────────────────────────────────────────────────
-
-function resolve<R, Value>(value: FromRecord<R, Value>, record: R, parent?: unknown): Value {
-  return typeof value === "function" ? (value as (record: R, parent?: unknown) => Value)(record, parent) : value;
-}
-
-function get(record: unknown, key: string): unknown {
-  return (record as Record<string, unknown>)[key];
 }
 
 // ── Controls ─────────────────────────────────────────────────────────────────
@@ -470,27 +463,6 @@ function TableRow<R, Row>({ field, record, change, id }: { field: TableField<R, 
   );
   if (!field.label) return <div className="setting-row list" id={id}>{table}</div>;
   return <FormRow label={field.label} id={id} hint={field.hint} wide>{table}</FormRow>;
-}
-
-// A cell's value as text for a row edited in a dialog.
-export function shown_text<Row>(column: ColumnSpec<Row>, row: Row, parent?: unknown): string {
-  if (column.kind === "computed") return column.text(row);
-  const value = get(row, column.key);
-  if (column.kind === "choice" && column.tree) return resolve(column.tree, row, parent).find((item) => item.id === value)?.name ?? column.placeholder ?? "";
-  if (column.kind === "choice") {
-    const groups = column.groups ? resolve(column.groups, row, parent) : [];
-    const options = [...resolve(column.options, row, parent), ...groups.flatMap((group) => group.options)];
-    return options.find(([option]) => option === value)?.[1] ?? String(value ?? "");
-  }
-  if (column.kind === "switch") return value ? "Yes" : "No";
-  if (column.kind === "date") return format_day(String(value ?? ""));
-  if (column.kind === "number" && column.format) return column.format(Number(value ?? 0));
-  if (column.kind === "number") {
-    const shown = column.to_shown ? column.to_shown(Number(value ?? 0), row) : Number(value ?? 0);
-    const unit = column.unit && resolve(column.unit, row, parent);
-    return unit ? `${shown} ${unit}` : String(shown);
-  }
-  return String(value ?? "");
 }
 
 // ── Live tables ──────────────────────────────────────────────────────────────
