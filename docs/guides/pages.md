@@ -102,6 +102,30 @@ export const pages: AppPage[] = [text_page({ name: "pad", label: "Pad", field: "
 Any page that fills the window sets `contained: true`. A self-saving Markdown field elsewhere, such as an
 item's notes, is `AutosaveText` from `web/react/autosave`.
 
+## Widgets for sidebars, lock screens and Glass
+
+An app can offer small live views of its own things, which X-DE places in its desktop's sidebar, on a phone's lock screen
+or as a card on Glass. The app names them in `define_app` and draws them in `render_app`:
+
+```ts
+define_app({
+  widgets: [{ id: "pad", name: "Pad", sizes: ["fill", "tall"], places: ["sidebar", "glass"] }],
+});
+```
+
+```tsx
+render_app({ app, pages, widget_views: { pad: text_widget({ name: "pad", label: "Pad", field: "text" }) } });
+```
+
+- `sizes`: `small` (a line or two), `medium`, `tall`, and `fill`, which takes what the widgets around it leave; the usual
+  one first. `places`: `sidebar`, `lock_screen` and `glass`.
+- `lock_screen: "safe"` says it shows nothing private. Without it a widget cannot name the lock screen.
+- The view is told its `place` and `size`, and reads its data through the app's usual calls.
+- It is the page `#/widget/<id>?place=<place>&size=<size>`, with no sidebar or header, so any program that can show a web
+  page can show it, once signed in. `widget_route` from `app/widgets` makes the route.
+
+A widget has no settings of its own yet.
+
 ## Around the pages: `use_chrome`
 
 An app that needs more than rows of pages gives `use_chrome`, a hook called with the route's parts. It returns
@@ -174,6 +198,7 @@ The Application Standard's rules on the frame, styling and common features are o
 ## Modules
 
 - `app/web/text_page`
+- `app/widgets`
 - `web/react/autosave`
 - `app/web/app_page`: `render_app`, `AppPage`, `AppPages`, `AppChrome`, `PageDashboardsHere`, `default_sidebar_width`
 - `app/web/settings_page`: where `AppPage` and the Settings page are defined
