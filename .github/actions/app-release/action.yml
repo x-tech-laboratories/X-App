@@ -43,6 +43,8 @@ runs:
           exit 1
         fi
         previous="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+        # A new repository's latest release can be its Nix cache, which is no release of the app.
+        case "$previous" in v[0-9]*) ;; *) previous="" ;; esac
         git rev-parse -q --verify "$previous^{commit}" >/dev/null 2>&1 || previous=""
         "$GITHUB_ACTION_PATH/release_notes.sh" "$previous" "$GITHUB_SHA" > notes.md
         if compgen -G "packages/*.apk" > /dev/null; then

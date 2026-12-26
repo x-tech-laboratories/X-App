@@ -469,6 +469,8 @@ const android_job = `
     needs: ci
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: x-tech-laboratories/X-App/.github/actions/app-android@main
         with:
@@ -484,6 +486,8 @@ const linux_job = `
     needs: ci
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: x-tech-laboratories/X-App/.github/actions/app-linux@main
 `;
@@ -527,6 +531,8 @@ jobs:
   # Builds the deployed package${options.desktop ? " and the desktop app" : ""}, so a dependency bump that breaks either fails here.
   nix:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: x-tech-laboratories/X-App/.github/actions/app-nix@main
         with:
