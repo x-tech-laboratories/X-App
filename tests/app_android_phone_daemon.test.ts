@@ -116,3 +116,25 @@ test("x-app-android names the app's bridge handlers in the manifest and copies i
   expect(readFileSync(join(app, "android", "app", "src", "main", "java", "com", "example", "app", "Handlers.java"), "utf8")).toBe("package com.example.app;\n");
   expect(apply_phone_daemon(app, entry)).toBe(false);
 });
+
+test("x-app-android adds the app's own permissions, components and resources, and takes out what the config drops", () => {
+  const service = '<service android:name=".Listener" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">\n    <intent-filter>\n        <action android:name="android.service.notification.NotificationListenerService" />\n    </intent-filter>\n</service>';
+  const { app, entry } = android_app({ enabled: true, permissions: ["android.permission.ACCESS_NETWORK_STATE", "android.permission.WAKE_LOCK"], components: [service] });
+  mkdirSync(join(app, "src", "res", "xml"), { recursive: true });
+  writeFileSync(join(app, "src", "res", "xml", "device_admin.xml"), "<device-admin />\n");
+  expect(apply_phone_daemon(app, entry)).toBe(true);
+  const manifest = manifest_of(app);
+  expect(manifest).toContain('    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />');
+  expect(manifest.split('android:name="android.permission.WAKE_LOCK"').length).toBe(2);
+  expect(manifest).toContain('        <service android:name=".Listener"');
+  expect(manifest).toContain('                <action android:name="android.service.notification.NotificationListenerService" />');
+  expect(manifest.indexOf("x-app:app-components")).toBeLessThan(manifest.indexOf("</application>"));
+  expect(manifest.indexOf("x-app:app-permissions")).toBeLessThan(manifest.indexOf("<application"));
+  expect(readFileSync(join(app, "android", "app", "src", "main", "res", "xml", "device_admin.xml"), "utf8")).toBe("<device-admin />\n");
+  expect(apply_phone_daemon(app, entry)).toBe(false);
+  writeFileSync(join(app, "capacitor.config.json"), JSON.stringify({ appId: "com.xtechlaboratories.xcontrol", appName: "X-Control", plugins: { XLibsPhoneDaemon: { enabled: true } } }));
+  expect(apply_phone_daemon(app, entry)).toBe(true);
+  expect(manifest_of(app)).not.toContain("ACCESS_NETWORK_STATE");
+  expect(manifest_of(app)).not.toContain(".Listener");
+  expect(manifest_of(app)).not.toContain("x-app:app-");
+});

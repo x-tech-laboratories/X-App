@@ -111,6 +111,10 @@ export interface PhoneDaemonConfig {
   entry?: string;
   // The app's own Java handlers for the daemon's bridge: classes implementing DaemonBridge.Handlers, by full name.
   handlers?: string[];
+  // Android permissions the app's own code needs beyond the daemon's, by full name (android.permission.READ_SMS).
+  permissions?: string[];
+  // The app's own manifest components, each one element as it goes in <application> (a <service>, <receiver> or <activity>).
+  components?: string[];
 }
 
 export function phone_daemon_config(app_folder: string): PhoneDaemonConfig | null {
@@ -157,6 +161,24 @@ function phone_daemon_components(manifest: string): string {
 ${boot}`;
 }
 
+// Puts content between this block's markers before the anchor, replacing what the markers held, so a later run takes out what the config dropped.
+function set_block(manifest: string, id: string, anchor: RegExp, indent: string, content: string): string {
+  const open = `<!-- x-app:${id} -->`;
+  const close = `<!-- /x-app:${id} -->`;
+  const kept = new RegExp(`^[ \\t]*${open}\\n[\\s\\S]*?^[ \\t]*${close}\\n`, "m");
+  const cleared = manifest.replace(kept, "");
+  if (!content) return cleared;
+  return cleared.replace(anchor, (found) => `${indent}${open}\n${content}${indent}${close}\n${found}`);
+}
+
+// The app's own permissions and components from its config, in marked blocks that each run writes afresh.
+function apply_app_manifest_parts(manifest: string, config: PhoneDaemonConfig): string {
+  const permissions = (config.permissions ?? []).filter((name) => !phone_daemon_permissions.includes(name)).map((name) => `    <uses-permission android:name="${name}" />\n`).join("");
+  const components = (config.components ?? []).map((element) => `${element.trim().split("\n").map((line) => (line.trim() === "" ? "" : `        ${line}`)).join("\n")}\n`).join("");
+  const with_permissions = set_block(manifest, "app-permissions", /^[ \t]*<application\b/m, "    ", permissions);
+  return set_block(with_permissions, "app-components", /^[ \t]*<\/application>/m, "        ", components);
+}
+
 // Adds the daemon's permissions, the runtime package to the packages the app sees, its service and boot receiver, and the oldest runtime the app works with, each once; says whether it changed the manifest.
 export function apply_phone_daemon_manifest(app_folder: string, config: PhoneDaemonConfig): boolean {
   const manifest_file = join(app_folder, "android", "app", "src", "main", "AndroidManifest.xml");
@@ -175,6 +197,7 @@ export function apply_phone_daemon_manifest(app_folder: string, config: PhoneDae
   }
   manifest = set_meta(manifest, min_runtime_meta, config.minRuntimeVersion ? String(config.minRuntimeVersion) : null);
   manifest = set_meta(manifest, bridge_handlers_meta, config.handlers?.length ? config.handlers.join(",") : null);
+  manifest = apply_app_manifest_parts(manifest, config);
   if (manifest === before) return false;
   writeFileSync(manifest_file, manifest);
   return true;
@@ -189,15 +212,19 @@ export function apply_phone_daemon_gradle(app_folder: string): boolean {
   return true;
 }
 
-// Copies the app's own Java (bridge handlers) from src/java into the Android project; says whether any file changed.
+// Copies the app's own Java (bridge handlers) from src/java, and its Android resources (such as res/xml) from src/res, into the Android project; says whether any file changed.
 export function apply_phone_daemon_java(app_folder: string): boolean {
-  const source = join(app_folder, "src", "java");
+  const java = copy_tree(join(app_folder, "src", "java"), join(app_folder, "android", "app", "src", "main", "java"), (name) => name.endsWith(".java"));
+  const res = copy_tree(join(app_folder, "src", "res"), join(app_folder, "android", "app", "src", "main", "res"), () => true);
+  return java || res;
+}
+
+function copy_tree(source: string, target: string, wanted: (name: string) => boolean): boolean {
   if (!existsSync(source)) return false;
-  const target = join(app_folder, "android", "app", "src", "main", "java");
   let changed = false;
   for (const name of readdirSync(source, { recursive: true, encoding: "utf8" })) {
     const from = join(source, name);
-    if (!statSync(from).isFile() || !name.endsWith(".java")) continue;
+    if (!statSync(from).isFile() || !wanted(name)) continue;
     const to = join(target, name);
     const text = readFileSync(from, "utf8");
     if (existsSync(to) && readFileSync(to, "utf8") === text) continue;
