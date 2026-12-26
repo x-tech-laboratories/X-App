@@ -29,7 +29,7 @@ export const runtime_text = {
 export const daemon_failed_text = {
   title: (name: string) => `${name}'s daemon did not start`,
   running: "Android reports the daemon running.",
-  log: "The end of its log when it last ended:",
+  log: "The end of its log:",
   runtime_unusable: (state: string, detail: string) => `The X-Tech Node runtime cannot be used (${state})${detail ? `: ${detail}` : ""}. Open the app again to install it.`,
 };
 
@@ -142,8 +142,8 @@ export function DaemonFailedScreen({ name, error: first, plugin, retry, on_ready
     set_asked((count) => count + 1);
   };
 
-  // The reason already names how the daemon last ended; its log's last lines say why.
-  const log = state?.running ? "" : (state?.last_exit?.log ?? "").trim().split("\n").slice(-12).join("\n");
+  // The daemon's own last lines say why it ended.
+  const log = state?.running ? "" : (state?.log ?? state?.last_exit?.log ?? "").trim().split("\n").slice(-12).join("\n");
   const details = (
     <>
       {state?.running && <p className="setting-hint" style={{ margin: 0 }}>{daemon_failed_text.running}</p>}

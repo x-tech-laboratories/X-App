@@ -29,7 +29,7 @@ export interface StartFailedScreenProps {
 export function StartFailedScreen({ title, reason, details, busy = false, on_try_again }: StartFailedScreenProps) {
   return (
     <div className="no-daemon" role="alert" style={{ maxWidth: "34rem", margin: "48px auto", padding: "0 var(--space-5)", display: "grid", gap: "var(--space-3)" }}>
-      <h2 style={{ margin: 0, fontSize: "1.3rem", color: "var(--text-heading)" }}>{title}</h2>
+      <h2 style={{ margin: 0, fontSize: "1.3rem", lineHeight: 1.3, color: "var(--text-heading)" }}>{title}</h2>
       <p className="tone-bad small" style={{ margin: 0, overflowWrap: "anywhere" }}>{reason}</p>
       {details}
       <div className="inline-row" style={{ marginTop: "var(--space-4)" }}>

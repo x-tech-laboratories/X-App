@@ -107,7 +107,7 @@ What X-App then does on the phone:
   reloads to get it. Settings, About shows how the daemon is.
 - **Says so when the daemon does not start** (`DaemonFailedScreen`): the page waits up to a minute for the daemon to
   answer `/health` with its token, then shows that the app's daemon did not start, the reason, the end of the daemon's
-  log when it ended, and Try again, which starts it once more. The app opens once the daemon answers.
+  log, and Try again, which starts it once more. The app opens once the daemon answers.
 
 On every host, a start that fails for any other reason, or an error that stops the page from being drawn, shows a
 screen with the reason and Try again, which loads the page again (`StartFailedScreen`), never an empty page.

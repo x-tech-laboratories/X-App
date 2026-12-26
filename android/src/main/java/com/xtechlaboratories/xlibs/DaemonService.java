@@ -42,6 +42,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -126,6 +127,9 @@ public class DaemonService extends Service {
             int status = health_status(port, token);
             if (status == 200) return handshake;
             return no_handshake(problem, "127.0.0.1:" + port + " answered /health with " + status);
+        } catch (ConnectException refused) {
+            // Its own message names a new source port every time.
+            return no_handshake(problem, "nothing listens on 127.0.0.1:" + port + ", which daemon.json names");
         } catch (Exception error) {
             return no_handshake(problem, "nothing answered /health on 127.0.0.1:" + port + " (" + error + ")");
         }
@@ -155,6 +159,11 @@ public class DaemonService extends Service {
                 throw new IOException("not an http status: " + line);
             }
         }
+    }
+
+    // The end of what the daemon wrote since its last start, which holds its error when it ended its whole process.
+    static String read_log(Context context) {
+        return tail(log_file(context), 4000);
     }
 
     static JSONObject read_last_exit(Context context) {
@@ -226,6 +235,8 @@ public class DaemonService extends Service {
         File run = run_folder(this);
         run.mkdirs();
         handshake_file(this).delete();
+        // Only an end since this start counts: a daemon that ends its whole process writes none.
+        exit_file(this).delete();
         File port_file = new File(run, "port.json");
         port_file.delete();
         int code;

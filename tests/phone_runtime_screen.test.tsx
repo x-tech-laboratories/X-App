@@ -125,7 +125,7 @@ describe("start_phone_daemon_answered", () => {
   it("shows the reason and the end of the daemon's log, and starts it again on Try again until it answers", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const fakes = fake(usable);
-    fakes.plugin.get_state = async () => ({ running: false, start_at_boot: true, last_exit: { code: 1, at: 0, log: "Error: no such table" } });
+    fakes.plugin.get_state = async () => ({ running: false, start_at_boot: true, last_exit: { code: 1, at: 0, log: "an older line" }, log: "Error: no such table" });
     const { root, done, started } = start(fakes);
     expect(await screen.findByText(daemon_failed_text.title("X-Control"))).toBeTruthy();
     expect(screen.getByText("not listening")).toBeTruthy();

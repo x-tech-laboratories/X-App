@@ -55,6 +55,13 @@ finish() {
   exit "${FAILED}"
 }
 
+# The emulator now and then ends the app's process when a Google service it uses restarts; it is opened again.
+reopen_if_gone() {
+  if [ -n "$(sh_ pidof "${APP}")" ]; then return 0; fi
+  echo "== the app's process is gone; opening it again"
+  adb shell am start -n "${APP}/.MainActivity" > /dev/null
+}
+
 # The page's line for one step, waiting up to <seconds> for it: "XAPP_TEST <step> <json>" from Capacitor's console.
 page_line() {
   local step=$1 seconds=$2 line
@@ -64,6 +71,7 @@ page_line() {
       printf '%s' "${line#XAPP_TEST "${step}" }"
       return 0
     fi
+    reopen_if_gone >&2
     sleep 1
   done
   return 1
@@ -98,6 +106,7 @@ page_text() {
 check_page() {
   local seen="" until=$((SECONDS + $4))
   while [ "${SECONDS}" -lt "${until}" ]; do
+    reopen_if_gone
     seen=$(page_text)
     if printf '%s' "${seen}" | grep -qF -- "$3"; then break; fi
     sleep 2
@@ -212,6 +221,7 @@ adb shell am force-stop "${APP}"
 adb shell "mv /data/data/${APP}/files/x-app-data /data/data/${APP}/files/kept && touch /data/data/${APP}/files/x-app-data"
 open_app
 check_page 6-cannot-start "the page says the daemon did not start" "X-App daemon test's daemon did not start" 200
+record "the page shows the daemon's own error" "/files/x-app-data" "$(cat "${RES}/6-cannot-start-page.json")" must
 record "the page offers Try again" "Try again" "$(cat "${RES}/6-cannot-start-page.json")" must
 adb shell "rm /data/data/${APP}/files/x-app-data && mv /data/data/${APP}/files/kept /data/data/${APP}/files/x-app-data"
 page_text --click "Try again" > /dev/null

@@ -230,6 +230,7 @@ public class PhoneDaemonPlugin extends Plugin {
             JSObject state = new JSObject();
             state.put("running", running);
             state.put("start_at_boot", DaemonService.preferences(context).getBoolean(DaemonService.START_AT_BOOT_KEY, true));
+            state.put("log", DaemonService.read_log(context));
             JSONObject exit = DaemonService.read_last_exit(context);
             if (exit != null) state.put("last_exit", as_js(exit));
             call.resolve(state);
