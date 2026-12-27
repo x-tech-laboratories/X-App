@@ -1,6 +1,6 @@
 ---
 title: The server
-description: How one line starts an app's web server, and what that server does with its config, its owner's sign-in and its tokens.
+description: What an app's web server does with its config, its owner's sign-in and its tokens.
 sidebar:
   order: 20
 ---
@@ -8,12 +8,16 @@ sidebar:
 # The server
 
 The server is the app's headless host: it serves the page to browsers, answers every call the page makes, offers the
-same calls to other programs over OpenAPI and MCP, keeps the backups and is one more sync device. An app starts it with
-one line. Everything else comes from the app's definition and a config file.
+same calls to other programs over OpenAPI and MCP, keeps the backups and is one more sync device.
+Everything else comes from the app's definition and a config file.
 
 ## What the app writes
 
-`x-app-new` writes the whole server entry point:
+A [one-object app](./manifest.md) writes nothing here: X-App makes the server from the object, with the functions under
+[`daemon` and `server`](./schema.md#the-daemon-and-the-server) as its services and routes. The server is built into
+`out/server/server.js`, and `npm run hash-password` sets the owner's password.
+
+An app still on the older `define_app` writes the server's entry point:
 
 ```ts
 // src/server/main.ts

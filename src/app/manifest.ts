@@ -7,7 +7,7 @@
 
 import type { ReactNode } from "react";
 
-import type { EntityChanges, EntityField, EntityRecord } from "../entity.ts";
+import type { EntityCall, EntityChanges, EntityField, EntityRecord } from "../entity.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { SettingsMethods } from "../settings.ts";
 import type { SqlDatabase } from "../sql.ts";
@@ -18,7 +18,7 @@ import type { DesktopOptions } from "./desktop.ts";
 import type { EntityWidget } from "./entity_widgets.ts";
 import type { AppNotice } from "./protocol.ts";
 import type { AppRoutes, HostContext, ServedTable } from "./services.ts";
-import type { AppPages } from "./web/settings_page.tsx";
+import type { AppPage, AppPages } from "./web/settings_page.tsx";
 import type { WidgetSpec } from "./widgets.ts";
 
 // ── Records ──────────────────────────────────────────────────────────────────
@@ -47,6 +47,14 @@ export interface RecordSpec {
   add_with?: readonly string[];
   // How list_ orders them, as SQL; by id unless set.
   order?: string;
+  // The cascading link field naming the record it is part of, whose history keeps it, such as "workout_id" on a set.
+  part_of?: string;
+  // The calls the page and other programs may make, all unless set, such as ["list", "remove"] where a command adds them.
+  calls?: readonly EntityCall[];
+  // Older names of its calls, kept for programs that use them, such as { delete_task: "remove" }.
+  aliases?: Readonly<Record<string, EntityCall>>;
+  // Its history's name in the database, where an older version chose another than "<record>_history".
+  history_name?: string;
 }
 
 export type Records = Readonly<Record<string, RecordSpec>>;
@@ -74,12 +82,14 @@ interface ListedTools<Spec extends RecordSpec> {
 // A record's calls by the record, such as records.task.update(id, { done: true }).
 export type RecordTools<Kept extends Records> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : ListedTools<Kept[Name]> };
 
+// The calls a record offers outside the app's own commands, which may make every one.
+type OfferedOf<Spec extends RecordSpec> = Spec["calls"] extends readonly (infer Call extends EntityCall)[] ? Call : EntityCall;
+export type OfferedTools<Kept extends Records> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : Pick<ListedTools<Kept[Name]>, OfferedOf<Kept[Name]>> };
+
 // The same calls by the names every program knows them by, such as update_task.
 type NamedCalls<Name extends string, Spec extends RecordSpec> = Spec["single"] extends true
   ? { [Key in `get_${Name}`]: SingleTools<Spec>["get"] } & { [Key in `update_${Name}`]: SingleTools<Spec>["update"] }
-  : { [Key in `list_${PluralOf<Name, Spec>}`]: ListedTools<Spec>["list"] } & { [Key in `get_${Name}`]: ListedTools<Spec>["get"] } & { [Key in `add_${Name}`]: ListedTools<Spec>["add"] } & {
-      [Key in `update_${Name}`]: ListedTools<Spec>["update"];
-    } & { [Key in `remove_${Name}`]: ListedTools<Spec>["remove"] };
+  : { [Call in OfferedOf<Spec> as Call extends "list" ? `list_${PluralOf<Name, Spec>}` : `${Call}_${Name}`]: ListedTools<Spec>[Call] };
 
 type UnionToIntersection<Union> = (Union extends unknown ? (value: Union) => void : never) extends (value: infer All) => void ? All : never;
 type Bound<Methods> = { [Key in keyof Methods]: Methods[Key] extends (database: SqlDatabase, ...args: infer Args) => infer Result ? (...args: Args) => Result : never };
@@ -145,7 +155,7 @@ export interface DaemonTools<Kept extends Records, AppCalls> {
   // Which host runs it: "desktop" for a computer's or a phone's own daemon, "server" for the web server.
   host: HostContext["kind"];
   commands: AppCalls;
-  records: RecordTools<Kept>;
+  records: OfferedTools<Kept>;
   notify: (notice: AppNotice) => void;
   withdraw: (key: string) => void;
   // The rest of what the host gives, such as its folder, config, synced files and other devices.
@@ -183,7 +193,7 @@ export interface HostPart<Kept extends Records, Tools> {
 
 export interface PageTools<Kept extends Records, AppCalls> {
   commands: Asked<AppCalls>;
-  records: Asked<RecordTools<Kept>>;
+  records: Asked<OfferedTools<Kept>>;
   // Opens a page by its route, such as "task/12".
   open: (route: string) => void;
 }
@@ -196,11 +206,20 @@ export interface PageSpec<Shows extends string> {
   icon?: IconGlyph;
   // Whether the sidebar lists it, as it does unless false.
   in_sidebar?: boolean;
+  // The page whose sidebar row it lights up, for one the sidebar does not list, such as one task's.
+  active_as?: string;
+  // A window where only the page scrolls, for a page that fills it, such as a calendar.
+  contained?: boolean;
 }
+
+// What a page says with functions: its rows in the sidebar, its window's title, its settings and its dashboards.
+export type PageParts = Pick<AppPage, "use_badge" | "use_items" | "children" | "title" | "view_key" | "settings" | "dashboard">;
 
 export interface WebPart<Views extends string, Tools> extends Partial<Omit<AppPages, "app" | "pages" | "phone_services" | "phone_notifications">> {
   // The app's own components, for what no record's page shows; each is given the route's parts after its page.
   views?: Readonly<Record<Views, (tools: Tools, parts: readonly string[]) => ReactNode>>;
+  // More of a page by its id in pages, such as { inbox: { use_badge: use_unread } }.
+  page_parts?: Readonly<Record<string, PageParts>>;
   // By keys, such as "mod+n"; quiet while text is typed or a dialog is open unless it says otherwise.
   shortcuts?: Readonly<Record<string, ((tools: Tools) => unknown) | (Omit<Shortcut, "keys" | "run"> & { run: (tools: Tools) => unknown })>>;
 }

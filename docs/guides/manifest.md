@@ -8,6 +8,7 @@ sidebar:
 An app is one object. `src/app.ts` says who the app is, what it keeps, what it can do and what it shows, and holds its
 own functions under where they run and what runs them. X-App makes everything else from it: the tables and their
 calls, history, sync, the pages, the API and MCP, and the programs that run it on a server, a computer and a phone.
+Every key it takes is in [the app's schema](./schema.md).
 
 ## A whole app
 
@@ -47,14 +48,9 @@ The app has no entry points and no build configs. The other names it is known by
 Each key of `records` is one kind of record, named as its calls name it. `task` gives `list_tasks`, `get_task`,
 `add_task`, `update_task` and `remove_task`, the table `tasks`, a history and the item calls other programs read.
 
-| Part | What it says |
-| --- | --- |
-| `label`, `plural_label` | Its name on screen. |
-| `fields` | Its fields, as an [entity's](./entities.md#an-entity), each with an optional `placeholder`. |
-| `add_with` | The fields `add_` takes, in order; every `required` field is among them. |
-| `body` | The text field that is its content, for search and snippets. |
-| `single` | The app keeps only one, there from the start. It has `get_` and `update_` alone and needs a `body`. |
-| `plural`, `table`, `order` | Its plural in calls, its table, and how `list_` orders it. |
+Each says its `label`, its `fields` and, for most, which of them `add_` takes, `add_with`. A record can also be the only
+one of its kind (`single`), or part of another whose history then keeps it (`part_of`). [The app's
+schema](./schema.md#records) lists every key, field type and default.
 
 `npm run db:generate` writes a migration into `migrations/` after a change to the fields. The build reads that folder,
 so nothing imports it.
@@ -105,8 +101,8 @@ web: {
 
 - **`daemon`** runs wherever the app's daemon does: on a computer, on a phone and in the web server. `host` says which.
 - **`server`** takes the same parts and runs in the web server alone, beside `daemon`'s.
-- **`web`** is the page: `views` for what no record's page shows, `shortcuts`, and the rest of what `render_app` takes,
-  such as `use_chrome`, `general_settings` and `default_page`.
+- **`web`** is the page: `views` for what no record's page shows, `page_parts` for what a page says with a function, such
+  as its badge, `shortcuts`, and the rest of what `render_app` takes, such as `use_chrome` and `default_page`.
 - **`desktop`** is the window and tray: `default_size`, `min_size`, `tray` and `external_schemes`.
 - **`dev.seed`** fills a development database, `npm run seed -- <file>`.
 
@@ -123,14 +119,15 @@ they answer with a promise. The daemon's also get `notify`, `withdraw` and `cont
 ## Pages and widgets
 
 `pages` lists the sidebar in order. `shows` names a record, `"history"` or one of `web.views`. A record's page is its
-table with its form, or for a `single` one its text, saving itself. A [widget](./widgets.md) shows a record the same
+table with its form, where a link is picked from the records it points at, or for a `single` one its text, saving
+itself. A [widget](./widgets.md) shows a record the same
 way, with `fields`, `filter`, `sort` and `limit`.
 
 ## One file or many
 
 An app can be one file. Each host's build takes only its own parts of the object, then the imports and the top-level
 code only the other parts used, so a daemon's Node code can sit beside the page's React. An app that writes JSX in it
-names the file `src/app.tsx`. A build that finds a Node module in a part the page runs says so.
+names the file `src/app.tsx`, in its conformance test too. A build that finds a Node module in a part the page runs says so.
 
 Two rules let the build see the parts:
 
@@ -185,6 +182,8 @@ are, then turning them into `records` and `commands` one at a time. The other op
 - A feature kept in `features` keeps its own migrations and its own count of them.
 - `records` count their migrations under `migrations_owner`, so an app whose records were one feature gives that
   feature's id.
+- A record keeps the names it has on people's devices with `table`, `column`, `aliases` and `history_name`; see
+  [Moving an older app](./schema.md#moving-an-older-app).
 
 ## Modules
 

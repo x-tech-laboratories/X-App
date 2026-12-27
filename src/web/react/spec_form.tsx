@@ -4,7 +4,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { Fragment, Suspense, lazy, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, Suspense, lazy, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import { get, resolve, shown_text } from "../shown_text.ts";
 import type { TreeItem } from "../tree.ts";
@@ -680,6 +680,9 @@ export function SpecRecords<Row extends object>({
   const latest = useRef({ row_label, row_actions, on_save });
   latest.current = { row_label, row_actions, on_save };
   const inline = edit_mode === "inline" || Boolean(editor);
+  // With nothing to open a row in, or no way to save one, the table only shows.
+  const can_open = Boolean(form || dialog || editor);
+  const can_save_cells = Boolean(on_save);
   const close = () => set_editing(null);
   const drawn = useMemo(
     () =>
@@ -689,7 +692,7 @@ export function SpecRecords<Row extends object>({
         // A switch saves the moment it is ticked, the one field changed, without opening the form. An empty value shows
         // a dash, so it reads as empty rather than missing; its text stays empty for search, tiles and phone cards.
         const cell =
-          column.kind === "switch"
+          column.kind === "switch" && can_save_cells
             ? (row: Row) => control(column as Control<Row>, row, (patch) => void latest.current.on_save?.({ ...row, ...patch }, patch, false), undefined, undefined, { name: `${latest.current.row_label(row)} ${column.label.toLowerCase()}` })
             : column.kind === "computed" && column.cell
               ? column.cell
@@ -709,16 +712,16 @@ export function SpecRecords<Row extends object>({
           },
         };
       }),
-    [columns],
+    [columns, can_save_cells],
   );
   const buttons = useMemo(
     () => (row: Row) => (
       <>
-        <RowActionButton icon={EditIcon} label={`Edit ${latest.current.row_label(row)}`} title="Edit" on_click={() => set_editing({ row, adding: false })} />
+        {can_open && <RowActionButton icon={EditIcon} label={`Edit ${latest.current.row_label(row)}`} title="Edit" on_click={() => set_editing({ row, adding: false })} />}
         {latest.current.row_actions?.(row)}
       </>
     ),
-    [],
+    [can_open],
   );
 
   async function save(saved: Row): Promise<void> {
@@ -735,9 +738,9 @@ export function SpecRecords<Row extends object>({
         {...rest}
         columns={drawn}
         row_label={(row) => latest.current.row_label(row)}
-        row_actions={buttons}
-        actions_width={actions_width ?? actions_width_for(1 + (row_actions ? 1 : 0) + (rest.on_remove ? 1 : 0))}
-        on_row_click={(row, event) => !(event.target as Element).closest("button, a, input, select") && set_editing({ row, adding: false })}
+        {...(can_open || row_actions ? { row_actions: buttons } : {})}
+        actions_width={actions_width ?? actions_width_for(Number(can_open) + (row_actions ? 1 : 0) + (rest.on_remove ? 1 : 0))}
+        {...(can_open ? { on_row_click: (row: Row, event: MouseEvent<HTMLTableRowElement>) => !(event.target as Element).closest("button, a, input, select") && set_editing({ row, adding: false }) } : {})}
         on_add={dialog || editor ? () => set_editing({ row: null, adding: true }) : new_row && (() => set_editing({ row: new_row(), adding: true }))}
         add_label={add_label}
       />

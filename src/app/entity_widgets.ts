@@ -14,6 +14,7 @@ export type EntityShape = Pick<Entity, "fields" | "label_of" | "label" | "plural
 // What a widget reads of the entity define_entity gives.
 export interface ListedEntity extends EntityShape {
   name: string;
+  table: string;
   call_names: { list: string; get: string; update: string };
   // oxlint-disable-next-line typescript/no-explicit-any -- each entity's own record
   title_of: (record: any) => string;

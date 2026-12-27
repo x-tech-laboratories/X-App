@@ -19,9 +19,13 @@ import { build_app, call_tools } from "./manifest_app.ts";
 // Pages and widgets that show what the app has not, which build_app and the page would refuse once they run.
 function page_findings(manifest: Manifest): ConformanceFinding[] {
   const shown = new Set(["history", ...Object.keys(manifest.records ?? {}), ...Object.keys(manifest.web?.views ?? {})]);
-  return Object.entries(manifest.pages)
-    .filter(([, page]) => !shown.has(page.shows))
-    .map(([id, page]) => ({ rule: "shared/define-app", message: `the page ${id} shows ${page.shows}, which is none of the app's records or views` }));
+  const unlisted = (shows: string | undefined): boolean => manifest.records?.[shows ?? ""]?.calls?.includes("list") === false && !Object.hasOwn(manifest.web?.views ?? {}, shows ?? "");
+  const pages = Object.entries(manifest.pages);
+  return [
+    ...pages.filter(([, page]) => !shown.has(page.shows)).map(([id, page]) => `the page ${id} shows ${page.shows}, which is none of the app's records or views`),
+    ...pages.filter(([, page]) => page.active_as !== undefined && !Object.hasOwn(manifest.pages, page.active_as)).map(([id, page]) => `the page ${id} is active_as ${page.active_as}, which is none of the app's pages`),
+    ...[...pages, ...Object.entries(manifest.widgets ?? {})].filter(([, { shows }]) => unlisted(shows)).map(([id, { shows }]) => `${id} shows ${shows}, whose calls leave out list`),
+  ].map((message) => ({ rule: "shared/define-app", message }));
 }
 
 export async function manifest_findings(manifest: Manifest, app_folder = process.cwd()): Promise<ConformanceFinding[]> {

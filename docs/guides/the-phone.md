@@ -15,7 +15,12 @@ daemon on the phone as on a computer, and its page is then only the interface: s
 
 ## What the app writes
 
-`x-app-new` with Android writes two files and one script:
+A [one-object app](./manifest.md) writes nothing here: `x-app build android` makes the page, the daemon and the Android
+project from the object, and the app always runs [its own daemon](#the-apps-own-daemon). What it says of Android is
+under [`android`](./schema.md#the-desktop-android-and-packages); options this page puts in `capacitor.config.json` under
+`XLibsPhoneDaemon` go there.
+
+An app still on the older `define_app` writes two files and one script:
 
 ```ts
 // config/vite.android.config.ts

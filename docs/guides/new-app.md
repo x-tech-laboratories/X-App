@@ -42,7 +42,8 @@ config.example.json, package.json, tsconfig.json
 README.md, AGENTS.md, CLAUDE.md (a link to AGENTS.md), LICENSE, .oxlintrc.json, .gitignore
 ```
 
-The app's own code is `src/app.ts`; [An app as one object](./manifest.md) says what goes in it. The example keeps notes,
+The app's own code is `src/app.ts`; [An app as one object](./manifest.md) says what goes in it, and
+[the app's schema](./schema.md) lists every key. The example keeps notes,
 each a title and a text. The rest is written once and changes only when X-App's presets do.
 
 The other guides grow this example app. Where one shows a file of an entry point or a feature, that is an app still on

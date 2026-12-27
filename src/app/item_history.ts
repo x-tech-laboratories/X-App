@@ -76,6 +76,10 @@ export interface ItemKind {
   summary: (snapshot: Snapshot) => string;
   // The history's tables' name; "<kind>_history" unless set, giving <kind>_history_versions.
   history_name?: string;
+  // The item it was under, such as a line's parent line; an item deleted along with it comes back with it.
+  parent_of?: (snapshot: Snapshot) => string | null;
+  // A version an older release kept in another shape, as the item's rows by table.
+  read_older?: (snapshot: Snapshot) => Snapshot;
   // Folds a run of additions, such as text saved as it is typed, into one version in this many milliseconds.
   fold_within_ms?: number;
 }
@@ -108,6 +112,8 @@ export interface ItemHistoryOptions {
 
 // ── Feature ──────────────────────────────────────────────────────────────────
 
+const as_kept = (item: ItemKind, snapshot: Snapshot): Snapshot => item.read_older?.(snapshot) ?? snapshot;
+
 // The feature keeping a history of each kind of item, with its calls described for the API and MCP.
 export function item_history_feature(kinds: readonly ItemKind[], options: ItemHistoryOptions = {}): Feature<ItemHistoryMethods> & { histories: readonly History<Snapshot>[] } {
   const histories = new Map<string, History<Snapshot>>(
@@ -118,9 +124,10 @@ export function item_history_feature(kinds: readonly ItemKind[], options: ItemHi
         item_table: item.item_table,
         ...(item.item_key ? { item_key: item.item_key } : {}),
         ...(item.fold_within_ms ? { fold_within_ms: item.fold_within_ms } : {}),
+        ...(item.parent_of ? { parent_of: (snapshot: Snapshot) => item.parent_of!(as_kept(item, snapshot)) } : {}),
         watches: item.watches,
         read: (database, item_id) => read_snapshot(database, item.levels, item_id),
-        apply: (database, item_id, snapshot) => apply_snapshot(database, item.levels, item_id, snapshot),
+        apply: (database, item_id, snapshot) => apply_snapshot(database, item.levels, item_id, as_kept(item, snapshot)),
       }),
     ]),
   );
@@ -137,8 +144,8 @@ export function item_history_feature(kinds: readonly ItemKind[], options: ItemHi
     kind: item.kind,
     kind_label: item.label,
     item_id: version.item_id,
-    item_name: item.name_of(version.snapshot),
-    summary: item.summary(version.snapshot),
+    item_name: item.name_of(as_kept(item, version.snapshot)),
+    summary: item.summary(as_kept(item, version.snapshot)),
     changed_at: version.changed_at,
     change: version.kind,
     origin: version.origin,

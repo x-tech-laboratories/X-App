@@ -5,12 +5,13 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { ApiSpec } from "../api_spec.ts";
-import { column_default, define_entity, type EntityField } from "../entity.ts";
+import { column_default, define_entity, type EntityCall, type EntityField } from "../entity.ts";
+import type { HistoryWatch } from "../history.ts";
 import { clip_snippet, history_item_changes, item_calls, type ItemFields } from "../items.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { define_feature, type Feature, type StoreMethod } from "./define.ts";
 import type { ListedEntity, SingleEntity } from "./entity_widgets.ts";
-import { item_history_feature, type Snapshot } from "./item_history.ts";
+import { item_history_feature, type ItemLevel, type Snapshot } from "./item_history.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -28,6 +29,12 @@ export interface KeptRecord {
   body?: string;
   add_with?: readonly string[];
   order?: string;
+  // The link field naming the record whose history keeps it, such as a set's workout.
+  part_of?: string;
+  // The calls offered beyond the app's own commands, all unless set, and older names of them.
+  calls?: readonly EntityCall[];
+  aliases?: Readonly<Record<string, EntityCall>>;
+  history_name?: string;
 }
 
 export interface RecordsFeatureOptions {
@@ -42,6 +49,8 @@ export interface RecordsFeature extends Feature {
   entities: Readonly<Record<string, ListedEntity | SingleEntity>>;
   // What differs between the live tables and the records.
   schema_problems: (database: SqlDatabase) => string[];
+  // Every call of every record, those it offers to nobody else included, for the app's own commands.
+  own_calls: Readonly<Record<string, StoreMethod>>;
 }
 
 type Row = Record<string, unknown> & { id: string };
@@ -51,6 +60,7 @@ interface Part {
   tables: Feature["tables"];
   methods: Record<string, StoreMethod>;
   api: Record<string, ApiSpec<Record<string, StoreMethod>>[string]>;
+  own_calls: Record<string, StoreMethod>;
   shape: ListedEntity | SingleEntity;
   schema_problems: (database: SqlDatabase) => string[];
   // The rows kept, and a row's title and body from its fields.
@@ -68,12 +78,16 @@ const before_history = new Date(0).toISOString();
 
 function many_part(record: KeptRecord): Part {
   const { name, plural, label, table, fields } = record;
-  const entity = define_entity({ name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? "id", ...(record.plural_label ? { plural_label: record.plural_label } : {}) });
+  const described = { name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? "id", ...(record.plural_label ? { plural_label: record.plural_label } : {}) };
+  const entity = define_entity(described);
+  // The same record with only what it offers, so a command may take the name of a call left out.
+  const offered = record.calls || record.aliases ? define_entity({ ...described, ...(record.calls ? { calls: record.calls } : {}), ...(record.aliases ? { aliases: record.aliases } : {}) }) : entity;
   return {
     record,
     tables: [entity.synced_table],
-    methods: entity.methods as unknown as Record<string, StoreMethod>,
-    api: entity.api as Part["api"],
+    methods: offered.methods as unknown as Record<string, StoreMethod>,
+    api: offered.api as Part["api"],
+    own_calls: entity.methods as unknown as Record<string, StoreMethod>,
     shape: entity as unknown as ListedEntity,
     schema_problems: entity.schema_problems,
     rows: (database) => entity.methods[`list_${plural}`]!(database as never) as unknown as Row[],
@@ -101,10 +115,12 @@ function single_part(record: KeptRecord): Part {
     });
 
   const lower = label.toLowerCase();
+  const methods = { [`get_${name}`]: get, [`update_${name}`]: update };
   return {
     record,
     tables: [entity.synced_table],
-    methods: { [`get_${name}`]: get, [`update_${name}`]: update },
+    methods,
+    own_calls: methods,
     api: {
       [`get_${name}`]: { description: `Gives the ${lower}; its fields are empty until it is first changed.`, params: [] },
       [`update_${name}`]: {
@@ -119,26 +135,83 @@ function single_part(record: KeptRecord): Part {
   };
 }
 
+// ── Records that are part of another ─────────────────────────────────────────
+
+const column_of = ({ fields }: KeptRecord, key: string): string => fields[key]!.column ?? key;
+
+// The record each part belongs to, by the part's name.
+function owners_of(records: readonly KeptRecord[]): Map<string, KeptRecord> {
+  const owners = new Map<string, KeptRecord>();
+  for (const record of records) {
+    if (record.part_of === undefined) continue;
+    const field = Object.hasOwn(record.fields, record.part_of) ? record.fields[record.part_of]! : undefined;
+    const owner = records.find((each) => each.table === field?.to);
+    if (record.single || field?.type !== "link" || field.on_delete !== "cascade" || !owner) throw new Error(`${record.name} is part_of ${record.part_of}, which must be its link to another record's table with on_delete: "cascade".`);
+    owners.set(record.name, owner);
+  }
+  for (const record of records) {
+    const above = new Set<string>();
+    for (let at: KeptRecord | undefined = record; at; at = owners.get(at.name)) {
+      if (above.has(at.name)) throw new Error(`${record.name} is part of itself.`);
+      above.add(at.name);
+    }
+  }
+  return owners;
+}
+
+// The rows one record's history keeps, its parts' below it, and the tables whose writes change it.
+function kept_with(root: KeptRecord, records: readonly KeptRecord[], owners: ReadonlyMap<string, KeptRecord>): { levels: ItemLevel[]; watches: HistoryWatch[] } {
+  const levels: ItemLevel[] = [{ table: root.table, column: "id" }];
+  const watches: HistoryWatch[] = [{ table: root.table, item_columns: ["id"] }];
+  const add_parts = (owner: KeptRecord, level: number, root_id: (owner_id: string) => string): void => {
+    for (const part of records.filter((each) => owners.get(each.name) === owner)) {
+      const column = column_of(part, part.part_of!);
+      levels.push({ table: part.table, column, from: { level, column: "id" } });
+      watches.push(owner === root ? { table: part.table, item_columns: [column] } : { table: part.table, item_lookup: (row) => root_id(`${row}.${column}`) });
+      add_parts(part, levels.length - 1, (part_id) => `SELECT (${root_id(`${part.table}.${column}`)}) FROM ${part.table} WHERE id = ${part_id}`);
+    }
+  };
+  add_parts(root, 0, (owner_id) => owner_id);
+  return { levels, watches };
+}
+
 // ── The feature ──────────────────────────────────────────────────────────────
 
 export function records_feature(records: readonly KeptRecord[], options: RecordsFeatureOptions): RecordsFeature {
   const parts = records.map((record) => (record.single ? single_part(record) : many_part(record)));
+  const owners = owners_of(records);
+  // A part of another record is in that one's history, and is no item of its own.
+  const items_kept = parts.filter(({ record }) => !owners.has(record.name));
 
   // ── History ──
 
   // A version's row by the record's fields, from the columns it was kept in.
-  const row_of = ({ record }: Part, snapshot: Snapshot): Row => {
-    const kept = snapshot[record.table]?.[0] ?? {};
+  const row_of = (part: Part, snapshot: Snapshot): Row => {
+    const { record } = part;
+    const kept = read_older(part, snapshot)[record.table]?.[0] ?? {};
     return { id: String(kept.id ?? ""), ...Object.fromEntries(Object.entries(record.fields).map(([key, field]) => [key, kept[field.column ?? key]])) };
   };
+  // An older entity kept a version as its fields alone, not as rows by table.
+  const read_older = ({ record }: Part, snapshot: Snapshot): Snapshot => {
+    if (Object.hasOwn(snapshot, record.table)) return snapshot;
+    const flat = snapshot as unknown as Record<string, unknown>;
+    return { [record.table]: [Object.fromEntries(Object.entries(flat).map(([key, value]) => [Object.hasOwn(record.fields, key) ? column_of(record, key) : key, value]))] };
+  };
   const body_of = ({ record }: Part, row: Row): string => (record.body ? String(row[record.body] ?? "") : "");
+  // A record under another of its own kind comes back with the one it was deleted with.
+  const parent_of = (part: Part): { parent_of?: (snapshot: Snapshot) => string | null } => {
+    const link = Object.keys(part.record.fields).find((key) => part.record.fields[key]!.on_delete === "cascade" && part.record.fields[key]!.to === part.record.table);
+    return link === undefined ? {} : { parent_of: (snapshot) => (row_of(part, snapshot)[link] as string | null | undefined) ?? null };
+  };
   const kept = item_history_feature(
-    parts.map((part) => ({
+    items_kept.map((part) => ({
       kind: part.record.name,
       label: part.record.label,
       item_table: part.record.table,
-      levels: [{ table: part.record.table, column: "id" }],
-      watches: [{ table: part.record.table, item_columns: ["id"] }],
+      ...kept_with(part.record, records, owners),
+      ...(part.record.history_name ? { history_name: part.record.history_name } : {}),
+      ...parent_of(part),
+      read_older: (snapshot) => read_older(part, snapshot),
       name_of: (snapshot) => part.title_of(row_of(part, snapshot)),
       summary: (snapshot) => clip_snippet(body_of(part, row_of(part, snapshot)), 60) || (part.record.body ? "Empty" : ""),
       fold_within_ms,
@@ -150,7 +223,7 @@ export function records_feature(records: readonly KeptRecord[], options: Records
   type Found = ItemFields & { text: string; format: "markdown" | "plain" };
   const fields_of = (part: Part, row: Row) => ({ title: part.title_of(row), snippet: body_of(part, row) });
   function items(database: SqlDatabase, wanted: (item: { id: string; title: string; text: string }) => boolean): Found[] {
-    return parts.flatMap((part, index) =>
+    return items_kept.flatMap((part, index) =>
       part.rows(database).flatMap((row): Found[] => {
         const text = body_of(part, row);
         const shown = fields_of(part, row);
@@ -164,13 +237,13 @@ export function records_feature(records: readonly KeptRecord[], options: Records
   const source = (database: () => SqlDatabase) =>
     item_calls(
       {
-        kinds: parts.map(({ record }) => ({ kind: record.name, label: record.label, has_text: record.body !== undefined })),
+        kinds: items_kept.map(({ record }) => ({ kind: record.name, label: record.label, has_text: record.body !== undefined })),
         search: (query) => {
           const words = query.toLowerCase().split(/\s+/);
           return items(database(), (item) => words.every((word) => `${item.title}\n${item.text}`.toLowerCase().includes(word)));
         },
         get: (ids) => items(database(), (item) => ids.includes(item.id)),
-        changes: (since, limit) => history_item_changes(parts.map((part, index) => ({ kind: part.record.name, history: kept.histories[index]!, item: (snapshot: Snapshot) => fields_of(part, row_of(part, snapshot)) })), database)(since, limit),
+        changes: (since, limit) => history_item_changes(items_kept.map((part, index) => ({ kind: part.record.name, history: kept.histories[index]!, item: (snapshot: Snapshot) => fields_of(part, row_of(part, snapshot)) })), database)(since, limit),
         text: (ids) => items(database(), (item) => ids.includes(item.id)).map(({ id, text, changed_at, format }) => ({ id, text, changed_at, format })),
       },
       { scheme: options.link_scheme },
@@ -190,6 +263,7 @@ export function records_feature(records: readonly KeptRecord[], options: Records
       histories: kept.histories,
     }),
     schema_problems: (database) => parts.flatMap((part) => part.schema_problems(database)),
+    own_calls: Object.assign({}, ...parts.map((part) => part.own_calls)) as Record<string, StoreMethod>,
     entities: Object.fromEntries(parts.map((part) => [part.record.name, part.shape])),
   };
 }

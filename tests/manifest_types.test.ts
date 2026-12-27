@@ -83,6 +83,26 @@ describe("the manifest's types", () => {
     expect(Object.keys(app.pages)).toEqual(["deck"]);
   });
 
+  it("types a record's calls by the ones it offers, each of them the app's own command's", () => {
+    const photo = { photo: { label: "Photo", add_with: ["day"], calls: ["list", "remove"], fields: { day: { type: "text", required: true, hint: "Its day." } } } } as const;
+    define_app({
+      ...identity,
+      records: photo,
+      commands: (command) => ({ add_photo: command({ does: "Adds a photo.", takes: { day: "text" }, run: ({ records: kept }, { day }) => kept.photo.add(day) }) }),
+      pages: { photos: { label: "Photos", shows: "photo", active_as: "photos" } },
+      web: { page_parts: { photos: { title: ([id]) => id ?? null } } },
+      dev: {
+        seed: ({ commands }) => {
+          const id: string = commands.add_photo({ day: "2026-12-27" });
+          commands.remove_photo(id);
+          // @ts-expect-error -- a call the record leaves out
+          commands.update_photo?.(id, {});
+        },
+      },
+    });
+    expect(photo.photo.calls).toHaveLength(2);
+  });
+
   it("types a view by the commands with no part before it", () => {
     define_app({ ...identity, records, commands: (command) => ({ count_all: command({ does: "Counts.", run: () => 1 }) }), pages: { deck: { label: "Deck", shows: "deck" } }, web: { views: { deck: ({ commands }, parts) => String(commands.count_all().then((count) => count + parts.length)) } } });
   });
