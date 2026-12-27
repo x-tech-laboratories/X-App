@@ -14,7 +14,8 @@ import { widgets_argument, type WidgetPortLike, type WidgetsOffered, type Widget
 import { route_of_link } from "../src/app/links.ts";
 import { define_entity } from "../src/entity.ts";
 import { define_app } from "../src/app/define.ts";
-import { sample_app, sample_app_options, sample_app_with_mcp, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
+import { sample_app, sample_app_options, sample_app_with_count, sample_app_with_mcp, sample_app_with_tables, sample_table_services } from "./app/sample_app.ts";
+import { connection_file_storage } from "../src/connection_file_storage.ts";
 import { call_daemon } from "../src/local_daemon.ts";
 import { free_port } from "../src/test_helpers.ts";
 
@@ -400,6 +401,50 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(FakeTray.made[0]!.tooltip).toBe("X-Sample · 1 note");
     expect(FakeTray.made[0]!.menu.map((row) => row.label)).toEqual(["1 note", undefined, "Show X-Sample", "Quit", "Quit completely"]);
     expect(fake.quit).not.toHaveBeenCalled();
+  });
+
+  it("puts the app's count on its icon, again after a write, and takes it off with its switch", async () => {
+    const database_path = join(profile, "dev-data", "sample.db");
+    const daemon = await start_daemon(sample_app_with_count, { database_path, socket_path: daemon_socket_path({ app: "x-sample", data_file: database_path }), on_stopped: () => undefined, default_peer_port: 0 });
+    quitters.push(() => void daemon?.shut_down());
+    const fake = fake_electron();
+    const shown: number[] = [];
+    fake.electron.app.setBadgeCount = (count) => shown.push(count) > 0;
+    const settings: Record<string, boolean> = { show_tray_icon: false, keep_running_in_background: true, start_at_login: true, show_icon_count: true };
+    run_desktop(sample_app_with_count, fake.electron, { main_dir, argv: [], cwd: profile, ...fake_daemon(settings), env: { X_SAMPLE_USER_DATA: "dev-data" } });
+    await until(() => shown.length > 0);
+    await fake.handlers.get("x_sample:add_note")!(from_page(), "One to count");
+    await until(() => shown.at(-1) === 1);
+    expect(shown).toEqual([0, 1]);
+
+    settings.show_icon_count = false;
+    await fake.handlers.get("x_sample_desktop:set_desktop_setting")!(from_page(), "show_icon_count", false);
+    await until(() => shown.length > 2);
+    expect(shown).toEqual([0, 1, 0]);
+  });
+
+  it("takes the count off once another server is chosen, though that one does not answer", async () => {
+    const own_profile = join(profile, "dev-data");
+    const database_path = join(own_profile, "sample.db");
+    const daemon = await start_daemon(sample_app_with_count, { database_path, socket_path: daemon_socket_path({ app: "x-sample", data_file: database_path }), on_stopped: () => undefined, default_peer_port: 0 });
+    quitters.push(() => void daemon?.shut_down());
+    const unanswering = { id: "away", name: "Away", address: `http://127.0.0.1:${await free_port()}`, user: "", token: "sample" };
+    connection_file_storage(join(own_profile, "connections.json")).write({ current: "local", remotes: [unanswering] });
+    const fake = fake_electron();
+    const shown: number[] = [];
+    fake.electron.app.setBadgeCount = (count) => shown.push(count) > 0;
+    run_desktop(sample_app_with_count, fake.electron, { main_dir, argv: [], cwd: profile, ...fake_daemon({ show_tray_icon: false, keep_running_in_background: true, start_at_login: true, show_icon_count: true }), env: { X_SAMPLE_USER_DATA: "dev-data" } });
+    await until(() => shown.length > 0);
+    await fake.handlers.get("x_sample:add_note")!(from_page(), "One to count");
+    await until(() => shown.at(-1) === 1);
+
+    await fake.handlers.get("x_sample_connections:choose_connection")!(from_page(), "away");
+    await until(() => shown.at(-1) === 0);
+    expect(shown).toEqual([0, 1, 0]);
+
+    await fake.handlers.get("x_sample_connections:choose_connection")!(from_page(), "local");
+    await until(() => shown.at(-1) === 1);
+    expect(shown).toEqual([0, 1, 0, 1]);
   });
 
   it("tells every window of a write a tray row makes, but not of a read", async () => {

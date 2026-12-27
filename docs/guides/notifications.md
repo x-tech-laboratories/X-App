@@ -118,6 +118,27 @@ of the next 14 days again, so a moved or finished item never rings; X-App calls 
 change from another device and each return to the app. `ask_permission` asks once, and `show` puts a notice up at once
 without an alarm. `exact: false` lets the notices set ahead ring inexactly, without Android's exact-alarm leave.
 
+## A count on the app's icon
+
+`icon_count` in `define_app` names the call that answers how many items matter now, such as how many are due or unread.
+It is one of the app's own that only reads, needs no argument and answers a number; 0 shows no count. `define_app` refuses
+a call that writes or needs an argument:
+
+```ts
+icon_count: "get_due_count",
+```
+
+X-App asks for it as the app starts, after each change and every minute (`app/icon_count`). An answer that is no number
+shows no count and is logged once. An app with nothing due or unread leaves it out.
+
+- **Desktop**: the count goes on the app's icon through the runtime's `setBadgeCount`, while the app runs, in docks and
+  taskbars that draw one. "Show a count on the app's icon" under Settings, Desktop app, turns it off on that computer.
+  Choosing another server under Connections takes the count off until that server answers.
+- **Web page**: an app installed from its page shows it on its icon, where the browser can, while someone is signed in. An
+  ordinary browser tab asks for no count.
+- **Android** lets no app set a number. Its launchers mark an icon by the notices the app shows, so there the app's
+  notices do it.
+
 ## Desktop notices directly
 
 `agent/desktop_notify`'s `Notifier` is what the daemon shows notices with, and an app's agent can use it on its own:
@@ -131,4 +152,5 @@ cannot show one. Every notification has a Dismiss button; a `timeout` is enforce
 - `server/notify/channels`, `server/notify/settings`, `server/notify/ntfy`, `server/notify/webhook`,
   `server/notify/mail`, `server/notify/apprise`, `server/notify/http`
 - `agent/desktop_notify`, `agent/scheduled_notices`
+- `app/icon_count` (`icon_count`)
 - `phone_notices`, `app/web/android`

@@ -61,6 +61,21 @@ export const notes_feature = define_feature({
   after_write: () => void notes_hooks.writes++,
 });
 
+// How many notes there are, for the count on the app's icon.
+export const note_count_feature = define_feature({
+  id: "note_count",
+  migrations: [],
+  tables: [],
+  methods: {
+    get_note_count: (database: SqlDatabase): number => (database.prepare("SELECT count(*) AS notes FROM notes").get() as { notes: number }).notes,
+    get_note_count_with: (database: SqlDatabase, text: string): number => (database.prepare("SELECT count(*) AS notes FROM notes WHERE title LIKE ?").get(`%${text}%`) as { notes: number }).notes,
+  },
+  api: {
+    get_note_count: { description: "How many notes there are.", params: [] },
+    get_note_count_with: { description: "How many notes have the text in their title.", params: [{ name: "text", schema: { type: "string" } }] },
+  },
+});
+
 // ============================================================================
 // App
 // ============================================================================
@@ -84,6 +99,9 @@ export const sample_app_options = {
 } as const;
 
 export const sample_app = define_app(sample_app_options);
+
+// The same app with a count on its icon.
+export const sample_app_with_count = define_app({ ...sample_app_options, features: [notes_feature, note_count_feature], icon_count: "get_note_count" });
 
 // The same app serving its own MCP endpoint from the desktop daemon.
 export const sample_app_with_mcp = define_app({ ...sample_app_options, local_mcp: { default_port: 7792 } });

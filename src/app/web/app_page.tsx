@@ -32,6 +32,7 @@ import type { DaemonStatus, PageApi } from "../protocol.ts";
 import type { PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
 import { EntityWidgetView } from "./entity_widget.tsx";
 import { AddLinkPrompt } from "./add_links.tsx";
+import { PageIconCount, SignedOutIcon } from "./icon_count.tsx";
 import { default_plugin_host, start_page_plugins } from "./folder_plugins.ts";
 import { draw_app, show_start_failure } from "./start_failed_screen.tsx";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
@@ -188,6 +189,7 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   // An empty route waits for the page the setting names, rather than showing another first.
   if (default_page === null && route.parts.length === 0) return null;
   return <>
+    {pages.app.icon_count !== undefined && page().host === "web" && <PageIconCount call={pages.app.icon_count} />}
     {pages.link_adds && <AddLinkPrompt adds={pages.link_adds} />}
     <RoutedPages pages={pages} account={account} default_page={default_page ?? pages.default_page ?? pages.pages[0]?.id ?? "settings"} />
   </>;
@@ -300,7 +302,10 @@ function SignedInBrowserApp({ pages }: { pages: AppPages }) {
   }, [signed_in_as, reach_read, pages.plugins]);
   if (account.state === "checking") return null;
   if (signed_in_as !== null && reach_read !== signed_in_as && page().reread_abilities) return null;
-  if (account.state === "signed_out") return <SignInForm client={accounts} title={pages.app.name} icon={pages.brand_icon ?? "icon.svg"} on_signed_in={refresh} />;
+  if (account.state === "signed_out") return <>
+    {pages.app.icon_count !== undefined && <SignedOutIcon />}
+    <SignInForm client={accounts} title={pages.app.name} icon={pages.brand_icon ?? "icon.svg"} on_signed_in={refresh} />
+  </>;
   return <>
     <DeviceLinkPrompt />
     <Pages pages={pages} account={{ me: account.me, refresh, sign_out }} />
