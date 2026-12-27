@@ -132,8 +132,9 @@ X-App asks for it as the app starts, after each change and every minute (`app/ic
 shows no count and is logged once. An app with nothing due or unread leaves it out.
 
 - **Desktop**: the count goes on the app's icon through the runtime's `setBadgeCount`, while the app runs, in docks and
-  taskbars that draw one. "Show a count on the app's icon" under Settings, Desktop app, turns it off on that computer.
-  Choosing another server under Connections takes the count off until that server answers.
+  taskbars that draw one. They find the icon by the app's desktop file, which in a Flatpak is named by the Flatpak's id.
+  "Show a count on the app's icon" under Settings, Desktop app, turns it off on that computer. Choosing another server
+  under Connections takes the count off until that server answers.
 - **Web page**: an app installed from its page shows it on its icon, where the browser can, while someone is signed in. An
   ordinary browser tab asks for no count.
 - **Android** lets no app set a number. Its launchers mark an icon by the notices the app shows, so there the app's
