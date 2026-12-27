@@ -1,8 +1,9 @@
 // The x-app command run as an app runs it, on a stand-in for the installed package: `test` with the conformance checks it
-// adds, the coverage floor it holds and raises, and an app's own config; `dev server`'s config; and the desktop build's icon.
+// adds, the coverage floor it holds and raises, and an app's own config; `dev server`'s config; the desktop build's icon;
+// which of React's builds the page carries; and the NODE_ENV the scripts it starts run with.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -62,19 +63,22 @@ const command = join(process.cwd(), "src/app/cli.ts");
 // electron-vite asks for the Electron installed, which X-App has none of.
 const environment = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:VITEST|TEST|NODE_ENV|NODE_V8_COVERAGE)/.test(name))), ELECTRON_MAJOR_VER: "45" };
 
-function x_app(...args: string[]) {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [command, ...args], { cwd: folder, env: environment, encoding: "utf8" });
+function x_app_with(env: Record<string, string>, ...args: string[]) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [command, ...args], { cwd: folder, env: { ...environment, ...env }, encoding: "utf8" });
   return { status, output: stdout + stderr };
 }
+
+const x_app = (...args: string[]) => x_app_with({}, ...args);
 
 // An app with the tools it installs, and a package in X-App's place whose modules do only what a test looks at.
 function install(): void {
   const modules: Record<string, string> = {
     "index.js": "export const define_app = (manifest) => manifest;",
     "app/manifest_checks.js": 'import { existsSync } from "node:fs";\nexport const manifest_findings = async (app) => (existsSync("broken") ? [{ rule: "a/rule", message: app.id }] : []);',
-    "app/manifest_app.js": "export const build_app = () => ({});\nexport const host_services = () => ({});\nexport const host_routes = () => ({});",
-    "app/server.js": 'export const run_server = async () => console.log("config:" + process.env.X_ONE_CONFIG + ":");',
+    "app/manifest_app.js": "export const build_app = () => ({});\nexport const host_services = () => ({});\nexport const host_routes = () => ({});\nexport const call_tools = () => ({});",
+    "app/server.js": 'export const run_server = async () => console.log("config:" + process.env.X_ONE_CONFIG + ": node_env:" + process.env.NODE_ENV + ":");',
     "app/daemon.js": "export const run_daemon = async () => {};",
+    "app/seed.js": 'export const run_seed = () => console.log("node_env:" + process.env.NODE_ENV + ":");',
     "app/desktop.js": "export const run_desktop = () => {};",
     "app/preload.js": "export const run_preload = () => {};",
     "app/web/app_page.js": "export const render_app = () => {};",
@@ -126,32 +130,47 @@ describe("x-app test", () => {
 describe("x-app dev server", () => {
   beforeEach(install);
 
-  const name_in = (output: string): string | undefined => /config:(.*?):/.exec(output)?.[1];
+  const start_in = (output: string) => /config:(?<config>.*?): node_env:(?<node_env>.*?):/.exec(output)?.groups as { config: string; node_env: string } | undefined;
 
-  // The config file's name the server was started with.
-  const config_used = (env: Record<string, string> = {}) =>
-    new Promise<string>((found, failed) => {
+  // The config file's name and the NODE_ENV the server was started with.
+  const started_with = (env: Record<string, string> = {}) =>
+    new Promise<{ config: string; node_env: string }>((found, failed) => {
       const child = spawn(process.execPath, [command, "dev", "server"], { cwd: folder, env: { ...environment, ...env } });
       let output = "";
       const heard = (text: Buffer) => {
         output += String(text);
-        if (name_in(output) !== undefined) child.kill("SIGTERM");
+        if (start_in(output)) child.kill("SIGTERM");
       };
       child.stdout.on("data", heard);
       child.stderr.on("data", heard);
       child.once("exit", () => {
-        const name = name_in(output);
-        if (name === undefined) failed(new Error(output));
-        else found(name);
+        const start = start_in(output);
+        if (start) found(start);
+        else failed(new Error(output));
       });
     });
 
   it("starts on the config from the manifest, then the app's own file, then the one the variable names", async () => {
-    expect(await config_used()).toBe("out/dev/server_config.json");
+    expect((await started_with()).config).toBe("out/dev/server_config.json");
     expect(JSON.parse(read("out/dev/server_config.json"))).toMatchObject({ database: "dev-data/server/one.db" });
     write("config.example.json", "{}");
-    expect(await config_used()).toBe("config.example.json");
-    expect(await config_used({ X_ONE_CONFIG: "mine.json" })).toBe("mine.json");
+    expect((await started_with()).config).toBe("config.example.json");
+    expect((await started_with({ X_ONE_CONFIG: "mine.json" })).config).toBe("mine.json");
+  }, 60_000);
+
+  it("runs the server with the NODE_ENV it was given, not the one its build used", async () => {
+    expect((await started_with()).node_env).toBe("undefined");
+    expect((await started_with({ NODE_ENV: "development" })).node_env).toBe("development");
+  }, 60_000);
+});
+
+describe("x-app seed", () => {
+  beforeEach(install);
+
+  it("runs the seed with the NODE_ENV it was given, not the one its build used", () => {
+    write("src/app.ts", read("src/app.ts").replace("pages: {}", "pages: {}, dev: { seed: () => {} }"));
+    expect(x_app("seed", "one.db")).toMatchObject({ status: 0, output: expect.stringContaining("node_env:undefined:") });
+    expect(x_app_with({ NODE_ENV: "development" }, "seed", "one.db")).toMatchObject({ status: 0, output: expect.stringContaining("node_env:development:") });
   }, 60_000);
 });
 
@@ -163,5 +182,28 @@ describe("x-app build desktop", () => {
     expect(x_app("facts").status).toBe(0);
     expect(x_app("build", "desktop")).toMatchObject({ status: 0, output: expect.stringContaining("built in") });
     expect(existsSync(join(folder, "out/main/icon.png"))).toBe(true);
+  }, 60_000);
+});
+
+describe("x-app build web", () => {
+  beforeEach(install);
+
+  // Text that only one of React's two builds has.
+  const production_text = "Minified React error";
+  const development_text = "Download the React DevTools";
+
+  const built_page = () => readdirSync(join(folder, "out/web/assets")).filter((file) => file.endsWith(".js")).map((file) => read(`out/web/assets/${file}`)).join("\n");
+
+  it("ships React's production build, unless NODE_ENV asks for the development one", () => {
+    for (const name of ["react", "react-dom", "scheduler"]) symlinkSync(join(process.cwd(), "node_modules", name), join(folder, "node_modules", name));
+    write("node_modules/@x-tech-laboratories/x-app/app/web/app_page.js", 'import { createRoot } from "react-dom/client";\nexport const render_app = () => createRoot(document.body).render("Hello");');
+    expect(x_app("facts").status).toBe(0);
+
+    expect(x_app("build", "web")).toMatchObject({ status: 0 });
+    expect(built_page()).toContain(production_text);
+    expect(built_page()).not.toContain(development_text);
+
+    expect(x_app_with({ NODE_ENV: "development" }, "build", "web")).toMatchObject({ status: 0 });
+    expect(built_page()).toContain(development_text);
   }, 60_000);
 });

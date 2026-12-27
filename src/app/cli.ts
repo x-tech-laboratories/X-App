@@ -15,7 +15,7 @@ import { run_files } from "../app_files.ts";
 import { bundle_app_daemon, prepare_android, run_capacitor } from "../app_android.ts";
 import { manifest_split } from "../config/manifest_split.ts";
 import { android_vite_config, web_vite_config, type PageFolders } from "../config/vite.ts";
-import { are_facts_current, capacitor_config, entries_folder, facts_file, facts_text, public_folder, read_manifest, server_config_text, shared_text_link, widgets_of_manifest, write_entries, write_server_config } from "./build.ts";
+import { are_facts_current, capacitor_config, entries_folder, facts_file, facts_text, public_folder, read_manifest, restoring_node_env, server_config_text, shared_text_link, widgets_of_manifest, write_entries, write_server_config } from "./build.ts";
 import { names_of_manifest, type Manifest } from "./manifest.ts";
 import { run_tests } from "./test_run.ts";
 
@@ -49,6 +49,11 @@ const desktop_config = (app_folder: string) => ({ root: app_folder, configFile: 
 
 const say = (line: string) => void process.stdout.write(`${line}\n`);
 
+async function run_build(config: InlineConfig): Promise<void> {
+  const { build } = await import("vite");
+  await restoring_node_env(() => build(config));
+}
+
 // Runs another program in the app's folder and ends with its failure.
 function run(app_folder: string, command: string, args: readonly string[]): void {
   const { status } = spawnSync(command, args, { cwd: app_folder, stdio: "inherit" });
@@ -68,25 +73,22 @@ function keep(app_folder: string, command: string, args: readonly string[], env:
 type Command = (app_folder: string, manifest: Manifest, rest: readonly string[]) => Promise<void> | void;
 
 async function build_server(app_folder: string): Promise<void> {
-  const { build } = await import("vite");
-  await build(script_config(app_folder, "server", ["server", "hash_password"]));
+  await run_build(script_config(app_folder, "server", ["server", "hash_password"]));
 }
 
 const builds: Readonly<Record<string, Command>> = {
   web: async (app_folder, manifest) => {
-    const { build } = await import("vite");
-    await build(web_config(app_folder, manifest));
+    await run_build(web_config(app_folder, manifest));
   },
   server: build_server,
   desktop: async (app_folder) => {
     const { build } = await import("electron-vite");
-    await build(desktop_config(app_folder));
+    await restoring_node_env(() => build(desktop_config(app_folder)));
   },
   android: async (app_folder, manifest) => {
-    const { build } = await import("vite");
-    await build(with_split(app_folder, android_vite_config(page_folders(app_folder, "android")), true));
+    await run_build(with_split(app_folder, android_vite_config(page_folders(app_folder, "android")), true));
     writeFileSync(join(app_folder, "capacitor.config.json"), `${JSON.stringify(capacitor_config(manifest), null, 2)}\n`);
-    const daemon = await bundle_app_daemon(app_folder, join(app_folder, entries_folder, "daemon.js"), undefined, [manifest_split()]);
+    const daemon = await restoring_node_env(() => bundle_app_daemon(app_folder, join(app_folder, entries_folder, "daemon.js"), undefined, [manifest_split()]));
     for (const line of prepare_android(app_folder, run_capacitor, daemon, widgets_of_manifest(app_folder, manifest), shared_text_link(app_folder, manifest))) say(line);
   },
 };
@@ -99,11 +101,10 @@ const developments: Readonly<Record<string, Command>> = {
     server.printUrls();
   },
   server: async (app_folder, manifest) => {
-    const { build } = await import("vite");
     const prefix = names_of_manifest(manifest).env_prefix;
     await build_server(app_folder);
     const config = script_config(app_folder, "server", ["server", "hash_password"]);
-    await build({ ...config, build: { ...config.build, emptyOutDir: false, watch: {} } });
+    await run_build({ ...config, build: { ...config.build, emptyOutDir: false, watch: {} } });
     keep(app_folder, process.execPath, ["--watch", "out/server/server.js"], { [`${prefix}_CONFIG`]: await write_server_config(app_folder), [`${prefix}_PASSWORD_HASH_FILE`]: "dev-data/password.hash" });
   },
   desktop: async (app_folder, manifest) => {
@@ -129,13 +130,11 @@ const commands: Readonly<Record<string, Command>> = {
     say(`Wrote ${facts_file}`);
   },
   db: async (app_folder) => {
-    const { build } = await import("vite");
-    await build(script_config(app_folder, "schema", ["schema"]));
+    await run_build(script_config(app_folder, "schema", ["schema"]));
     run(app_folder, "npx", ["drizzle-kit", "generate", "--config", `${entries_folder}/drizzle.config.ts`]);
   },
   seed: async (app_folder, _manifest, rest) => {
-    const { build } = await import("vite");
-    await build(script_config(app_folder, "seed", ["seed"]));
+    await run_build(script_config(app_folder, "seed", ["seed"]));
     run(app_folder, process.execPath, ["out/seed/seed.js", ...rest]);
   },
 };
