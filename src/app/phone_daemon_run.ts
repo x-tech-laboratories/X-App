@@ -15,6 +15,7 @@ import { call_daemon, follow_daemon_events } from "../local_daemon.ts";
 import { open_phone_bridge, type PhoneBridge } from "../phone_bridge.ts";
 import { has_token, start_options, write_port_file } from "../phone_daemon_start.ts";
 import type { PhoneDaemonHealth } from "../phone_daemon_protocol.ts";
+import type { DeviceKind } from "../sync_protocol.ts";
 import type { App } from "./define.ts";
 import type { HomeWidgetsApp } from "./home_widgets.ts";
 import type { AppNotice } from "./protocol.ts";
@@ -90,7 +91,7 @@ interface PhoneStartOptions {
   argv: readonly string[];
   env: NodeJS.ProcessEnv;
   // daemon.ts's start_daemon, handed in so this file and that one do not import each other.
-  start: (app: App, options: { database_path: string; socket_path: string; on_stopped: () => void; keep_running: boolean; services?: StartServices; routes?: AppRoutes; show_notice?: (notice: AppNotice) => void; withdraw_notice?: (key: string) => void }) => Promise<{ shut_down: () => Promise<void> } | null>;
+  start: (app: App, options: { database_path: string; socket_path: string; on_stopped: () => void; keep_running: boolean; device_kind: DeviceKind; services?: StartServices; routes?: AppRoutes; show_notice?: (notice: AppNotice) => void; withdraw_notice?: (key: string) => void }) => Promise<{ shut_down: () => Promise<void> } | null>;
   services?: StartServices;
   routes?: AppRoutes;
 }
@@ -139,7 +140,7 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
       void front?.close();
       setTimeout(() => process.exit(0), 5000).unref();
     };
-    const daemon = await options.start(app, { ...paths, keep_running: true, on_stopped, ...(bridge ? phone_notices(bridge, app.id) : {}), ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
+    const daemon = await options.start(app, { ...paths, keep_running: true, device_kind: "phone", on_stopped, ...(bridge ? phone_notices(bridge, app.id) : {}), ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
     if (!daemon) {
       console.error(`${app.id} daemon: another daemon already answers on ${paths.socket_path}`);
       process.exit(1);

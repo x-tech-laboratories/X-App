@@ -79,7 +79,7 @@ function memory_storage(): PeerStorage {
   };
 }
 
-function phone(dialled: string[]) {
+function phone(dialled: string[], extra: { dials_tcp?: boolean } = {}) {
   const engine = create_sync_engine({ tables: [] });
   const database = new DatabaseSync(":memory:");
   engine.install(database);
@@ -89,6 +89,7 @@ function phone(dialled: string[]) {
       dialled.push(address);
       throw new Error("unreachable in this test");
     },
+    ...extra,
   });
 }
 
@@ -101,6 +102,12 @@ describe("a phone given an IP address", () => {
 
     await expect(peer.start_linking("192.168.1.5")).rejects.toThrow("nothing answers");
     expect(dialled).toEqual([webrtc]);
+  });
+
+  it("dials it over TCP where the phone runs the app's own daemon", async () => {
+    const dialled: string[] = [];
+    await expect(phone(dialled, { dials_tcp: true }).start_linking("192.168.1.9")).rejects.toThrow("Nothing answered at 192.168.1.9:23928.");
+    expect(dialled).toEqual(["/ip4/192.168.1.9/tcp/23928"]);
   });
 
   it("says to scan the computer's code when no device found has that IP address", async () => {

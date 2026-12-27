@@ -10,6 +10,7 @@
 #    token, reads /health, a request without the token is refused, the page's calls and event stream reach it through
 #    web_api, and render_app draws the app; the daemon runs in the :daemon process and has the app's own Java handler.
 #    Its sync node listens on the app's port and answers a connection from outside the phone.
+#    It lists itself to other devices as a phone.
 # 3. The daemon keeps answering after the app's own process ends.
 # 4. Opened again after the daemon was killed, with its daemon.json left behind: a new daemon answers and the app draws.
 # 5. Told to stop, Node's start returns and the :daemon process ends.
@@ -230,6 +231,7 @@ record_none "the daemon's log says it does not listen for sync" "$(app_file x-ap
 adb forward tcp:18766 "tcp:${PEER_PORT}" > /dev/null
 greeting=$(timeout 10 bash -c 'exec 3<> /dev/tcp/127.0.0.1/18766 && printf "\x13/multistream/1.0.0\n" >&3 && head -c 20 <&3' | tail -c +2)
 record "the sync node answers a connection from the computer" "/multistream/1.0.0" "${greeting:-no answer}" must
+record "other devices are told it is a phone" '"kind":"phone"' "$(curl -s -m 10 -X POST -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '[]' http://127.0.0.1:18765/api/device/get_sync_status || echo "no answer")" must
 if [ -n "${main_pid}" ]; then sh_ kill "${main_pid}"; fi
 sleep 5
 record "daemon after the app's process ended" "200" "$(health -H "Authorization: Bearer ${token}") (daemon pid now $(sh_ pidof "${APP}:daemon"))" must

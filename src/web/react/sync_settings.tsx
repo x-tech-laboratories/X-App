@@ -205,9 +205,11 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
     : `Link another device to keep your ${data_name} the same on both.`;
   // A phone cannot draw a code a phone could use, as it is reached only through a relay; a computer or server can.
   const phone_code = link_scheme && status.kind !== "phone" ? { scheme: link_scheme, addresses: status.addresses } : null;
+  // A phone's page dials no typed address; a phone running the app's daemon links by address as a computer does.
+  const on_phone_page = status.kind === "phone" && status.addresses.every(is_relayed_address);
   // The whole of linking happens in one dialog, from picking the device to what it may do here.
   const open_link_flow = (start?: { tracked: LinkTracked; known: string[] }) => open_dialog((close) => (
-    <LinkFlowDialog device={device} in_group={has_peers} on_phone={status.kind === "phone"} phone_code={phone_code} certificates={certificates} data_name={data_name} on_close={close} on_status={set_status}
+    <LinkFlowDialog device={device} in_group={has_peers} on_phone={on_phone_page} phone_code={phone_code} certificates={certificates} data_name={data_name} on_close={close} on_status={set_status}
       {...(permissions ? { permissions, on_access_change: keep_entry } : {})} {...(start ? { start } : {})} />
   ));
   const link_a_device = () => open_link_flow();
