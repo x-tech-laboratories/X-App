@@ -1,0 +1,126 @@
+# CodeQL's security and quality queries over the calling repository, in one job. The alerts go to code scanning, and the
+# findings into one issue, "Code analysis findings", edited in place by each run and closed by one that finds nothing. The
+# repositories are public and their alerts are not, so of a security finding the issue names only the rule. Each repository
+# calls this on a schedule from its own workflow, never on a push:
+#
+#   jobs:
+#     analysis:
+#       permissions:
+#         contents: read
+#         actions: read
+#         issues: write
+#         security-events: write
+#       uses: x-tech-laboratories/X-App/.github/workflows/code-analysis.yml@main
+name: Code analysis queries
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Find the languages
+        id: languages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          names=$(gh api "repos/$GITHUB_REPOSITORY/languages" --jq '["actions", (keys[] |
+            if . == "TypeScript" or . == "JavaScript" then "javascript-typescript"
+            elif . == "Java" or . == "Kotlin" then "java-kotlin"
+            elif . == "C" or . == "C++" then "c-cpp" else empty end)] | unique | join(",")')
+          echo "names=$names" | tee -a "$GITHUB_OUTPUT"
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ steps.languages.outputs.names }}
+          build-mode: none
+          queries: security-and-quality
+      - id: analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          upload: never
+          upload-database: false
+      # Each language in the category GitHub's default setup gave it, so its alerts keep their history.
+      - name: Name each language's results
+        env:
+          SARIF: ${{ steps.analyze.outputs.sarif-output }}
+        run: |
+          for file in "$SARIF"/*.sarif; do
+            language=$(basename "$file" .sarif)
+            case "$language" in javascript) language=javascript-typescript ;; java) language=java-kotlin ;; cpp) language=c-cpp ;; esac
+            jq --arg id "/language:$language/" '.runs[].automationDetails.id = $id' "$file" > named.json && mv named.json "$file"
+          done
+      - name: Upload to code scanning
+        id: upload
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.analyze.outputs.sarif-output }}
+      - name: List the findings
+        id: findings
+        env:
+          SARIF: ${{ steps.analyze.outputs.sarif-output }}
+          UPLOAD: ${{ steps.upload.outcome }}
+          ALERTS: ${{ github.server_url }}/${{ github.repository }}/security/code-scanning
+        run: |
+          if [ "$UPLOAD" != success ]; then
+            echo "Code scanning took no upload from this run. GitHub refuses one while the repository's CodeQL default setup is on." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          mkdir -p quality
+          for file in "$SARIF"/*.sarif; do
+            jq '([.runs[].tool | .driver, .extensions[]? | .rules[]? | select(.properties.tags // [] | index("security")) | .id] | unique) as $security
+              | {security: [.runs[].results[].ruleId | select(IN($security[]))], quality: del(.runs[].results[] | select(.ruleId | IN($security[])))}' "$file" > split.json
+            jq '.security' split.json >> security.json
+            jq '.quality' split.json > "quality/$(basename "$file")"
+          done
+          jq -rs --arg alerts "$ALERTS" 'add | group_by(.) | sort_by(-length) | if length == 0 then empty else
+              "## Security\n\nWhere each one is stands in [the alerts](\($alerts)), which only the maintainers see.\n\n| Rule | Findings |\n| --- | --- |",
+              (.[] | "| \(.[0]) | \(length) |"), "" end' security.json > all.md
+          # Ten places a rule, and no name in a message becomes a mention.
+          jq -rs '[.[].runs[].results[] | {rule: .ruleId, at: .locations[0].physicalLocation,
+                text: (.message.text | gsub("\\s+"; " ") | .[:200] | gsub("[|]"; "\\|") | gsub("@"; "@<!-- -->"))}]
+            | if length == 0 then empty else "## Quality\n",
+              (group_by(.rule) | sort_by(-length)[] | "### \(.[0].rule): \(length)\n\n| Where | What |\n| --- | --- |",
+                (.[:10][] | "| \(.at.artifactLocation.uri // "unknown"):\(.at.region.startLine // 1) | \(.text) |"),
+                (if length > 10 then "\nand \(length - 10) more" else empty end), "") end' quality/*.sarif >> all.md
+          # An issue holds 65,536 characters.
+          awk '{ size += length($0) + 1; if (size > 60000) { print "\nThe rest is in the run'"'"'s code-quality artifact."; exit } print }' all.md > findings.md
+          cat findings.md >> "$GITHUB_STEP_SUMMARY"
+          count=$(( $(jq -s 'add | length' security.json) + $(jq -s '[.[].runs[].results[]] | length' quality/*.sarif) ))
+          echo "count=$count" | tee -a "$GITHUB_OUTPUT"
+      - name: Keep the one issue up to date
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COUNT: ${{ steps.findings.outputs.count }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Code analysis findings"
+          open=$(gh issue list --state open --label code-analysis --limit 100 --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ "$COUNT" = 0 ]; then
+            if [ -n "$open" ]; then gh issue close "$open" --comment "The latest run found nothing: $RUN"; fi
+            exit 0
+          fi
+          printf '\nFrom [the latest run](%s), which keeps this list up to date.\n' "$RUN" >> findings.md
+          if [ -n "$open" ]; then
+            gh issue edit "$open" --body-file findings.md
+          else
+            gh label create code-analysis --color ededed --description "Findings of CodeQL's weekly run" 2> /dev/null || true
+            gh issue create --title "$title" --label code-analysis --body-file findings.md
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: code-quality
+          # The quality findings only, as anyone can download it.
+          path: quality
+          retention-days: 30

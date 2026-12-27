@@ -141,6 +141,8 @@ that brings new rules in, by changing the lint config or the X-App version, may 
   and `npm run lint`. Its `extra-checks` input adds checks such as `descriptions`.
 - `app-nix`, the `nix` job: `nix build` of the flake outputs in `targets`, so a bump that breaks what is deployed fails.
   It downloads from WPE-Node's and the app's own binary cache, so `./nix#wpe-node` does not build WebKit.
+  `scripts/fetch_nix_paths.sh` first downloads every path a cache holds, with retries, and fails the job rather than let Nix
+  compile one whose download failed. The Nix cache build does the same.
 - `app-android` and `app-linux`, on a push to `main` that ships something: the APK, and the AppImage and Flatpak bundle.
 - `app-release`: publishes the push as the latest GitHub release, `v<version>.<run>`, with those packages and notes
   made from the Conventional Commits since the previous release. A release with an APK ends its notes with a link that
@@ -163,6 +165,9 @@ The organisation's repositories share a small number of runners, so a job runs o
 | Dependencies, `config/`, `app.json` or `ci.yml` | `ci` and `nix` | `ci` and `nix` | the same as any source |
 | Any source | `ci` | `ci` and `nix` | `android`, `linux`, `release` and the Nix cache |
 
+- CodeQL's security and quality queries run once a week and by hand, through X-App's `code-analysis.yml`, never on a push.
+  The alerts go to code scanning, and each run keeps one issue, "Code analysis findings", up to date and closes it once
+  nothing is left. Of a security finding the issue names only the rule, as the alerts are private and the issue is not.
 - `.github/actions/app-ci/changed.sh` works this out from the change's files. What it cannot work out, such as a manual
   run, is checked in full.
 - The `nix` job waits for `ci`, so a change whose tests fail builds no packages. A change to source alone builds
