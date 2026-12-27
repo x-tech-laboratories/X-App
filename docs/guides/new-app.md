@@ -33,7 +33,8 @@ It then prints the next steps: `git init && npm install`, `nix flake lock ./nix`
 ```
 src/
   app.ts                   define_app: the app's name, ports, files and features
-  shared/notes/store.ts    the example feature: its table, its calls and their api spec
+  shared/notes/schema.ts   the example feature's record, from which X-App makes its table and calls
+  shared/notes/store.ts    the example feature, with the migrations drizzle-kit wrote beside it
   server/main.ts           run_server(app, { web_folder })
   server/hash_password.ts  adds a user's line to the accounts file
   daemon/main.ts           run_daemon(app)                       (desktop)
@@ -54,31 +55,38 @@ README.md, AGENTS.md, CLAUDE.md (a link to AGENTS.md), LICENSE, .oxlintrc.json, 
 The app's own code is `src/app.ts`, its features under `src/shared/` and its pages under `src/web/`. The rest is
 written once and changes only when X-App's presets do.
 
-The example feature is a notes table with three calls. It shows the whole shape of a feature: migrations, the synced
-tables, the calls and their descriptions.
+The example feature is a list of notes. `src/shared/notes/schema.ts` describes a note once, as an
+[entity](./entities.md#an-entity), and X-App makes its table and its calls, `list_notes`, `get_note`, `add_note`,
+`update_note` and `remove_note`, with their descriptions. No SQL is written by hand.
+
+```ts
+export const note_entity = define_entity({
+  name: "note",
+  plural: "notes",
+  label: "Note",
+  table: "notes",
+  fields: { title: { type: "text", required: true, title: true, hint: "The note's title." } },
+  add_with: ["title"],
+  order: "title",
+});
+
+// The table drizzle-kit writes the migrations from; `npm run db:generate` after a change to the fields above.
+export const notes = drizzle_table(note_entity);
+```
+
+`src/shared/notes/store.ts` puts the feature together:
 
 ```ts
 export const notes_feature = define_feature({
   id: "notes",
-  // Each step runs once, in order; a released step is never edited, only followed by a new one.
-  migrations: ["CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL)"],
-  tables: [{ name: "notes", key_columns: ["id"] }],
-  methods: {
-    list_notes: (database: SqlDatabase): Note[] => database.prepare("SELECT id, title FROM notes ORDER BY title").all() as unknown as Note[],
-    add_note: (database: SqlDatabase, title: string): string => {
-      const id = crypto.randomUUID();
-      database.prepare("INSERT INTO notes (id, title) VALUES (?, ?)").run(id, title.trim() || "Note");
-      return id;
-    },
-    remove_note: (database: SqlDatabase, id: string): void => void database.prepare("DELETE FROM notes WHERE id = ?").run(id),
-  },
-  api: {
-    list_notes: { description: "Every note, by title.", params: [] },
-    add_note: { description: "Adds a note and gives its id.", params: [{ name: "title", schema: { type: "string", description: "The note's title." } }] },
-    remove_note: { description: "Removes a note.", params: [{ name: "id", schema: { type: "string", description: "The note's id, as list_notes gives it." } }] },
-  },
+  migrations: migrations.map((migration) => migration.statements),
+  tables: [note_entity.synced_table],
+  methods: note_entity.methods,
+  api: note_entity.api,
 });
 ```
+
+After changing the fields, `npm run db:generate` writes the migration ([Entities](./entities.md#migrations)).
 
 The other guides grow this example app.
 
@@ -98,6 +106,7 @@ The other guides grow this example app.
 | `test`, `coverage` | Vitest with the app's config, without and with coverage |
 | `lint` | oxlint with X-App's preset |
 | `hash-password` | Adds or replaces a user's line in the accounts file, asking at a terminal |
+| `db:generate` | drizzle-kit for each feature with a `drizzle.config.ts`, writing what changed in its tables as a migration |
 | `icons` | `x-app-icons`, which draws the app's icons from `resources/icon.svg` |
 
 The script names are the Application Standard's; see

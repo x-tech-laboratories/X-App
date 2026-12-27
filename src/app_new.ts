@@ -9,6 +9,9 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import type { DrizzleMigration } from "./drizzle.ts";
+import { migrations_module } from "./drizzle_migrations.ts";
+
 // ── Options ──────────────────────────────────────────────────────────────────
 
 export interface NewAppOptions {
@@ -58,6 +61,7 @@ function version_of(name: string): string {
 const own_versions: Record<string, string> = {
   "@capacitor/android": version_of("@capacitor/core"),
   "@capacitor/cli": version_of("@capacitor/core"),
+  "drizzle-kit": "1.0.0-rc.6",
   electron: "^45.5.0",
 };
 
@@ -97,6 +101,7 @@ function package_json(names: Names, options: NewAppOptions): string {
     lint: "oxlint",
     "hash-password": "node src/server/hash_password.ts",
     icons: "x-app-icons",
+    "db:generate": 'for config in src/shared/*/drizzle.config.ts; do drizzle-kit generate --config "$config" && x-app-bundle-migrations "$(dirname "$config")/migrations" || exit 1; done',
   };
   const dependencies = [
     ...(options.android ? ["@capacitor/app", "@capacitor/core"] : []),
@@ -122,6 +127,7 @@ function package_json(names: Names, options: NewAppOptions): string {
     "@types/react-dom",
     "@vitejs/plugin-react",
     "@vitest/coverage-v8",
+    "drizzle-kit",
     ...(options.desktop ? ["electron", "electron-builder", "electron-vite"] : []),
     "jsdom",
     "oxlint",
@@ -177,40 +183,79 @@ export type AppMethods = AppMethodsOf<typeof app>;
 `;
 }
 
-const notes_store_ts = `// Notes, each a title, as the example feature: its table, its calls and what each call does for other programs.
+const notes_schema_ts = `// Notes, each a title, as the example feature: the record described once, from which X-App makes its table and its calls.
+
+// ── Imports ──────────────────────────────────────────────────────────────────
+
+import { define_entity } from "@x-tech-laboratories/x-app/entity";
+import { drizzle_table } from "@x-tech-laboratories/x-app/entity_drizzle";
+
+// ── Notes ────────────────────────────────────────────────────────────────────
+
+export const note_entity = define_entity({
+  name: "note",
+  plural: "notes",
+  label: "Note",
+  table: "notes",
+  fields: { title: { type: "text", required: true, title: true, hint: "The note's title." } },
+  add_with: ["title"],
+  order: "title",
+});
+
+// The table drizzle-kit writes the migrations from; \`npm run db:generate\` after a change to the fields above.
+export const notes = drizzle_table(note_entity);
+`;
+
+const notes_store_ts = `// The notes feature: the entity's table, its migrations and its calls, as the base app runs them.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { define_feature } from "@x-tech-laboratories/x-app/app/define";
-import type { SqlDatabase } from "@x-tech-laboratories/x-app/sql";
+import type { EntityRecord } from "@x-tech-laboratories/x-app/entity";
+
+import { migrations } from "./migrations/index.ts";
+import { note_entity } from "./schema.ts";
 
 // ── Notes ────────────────────────────────────────────────────────────────────
 
-export interface Note {
-  id: string;
-  title: string;
-}
+export type Note = EntityRecord<typeof note_entity.fields>;
 
 export const notes_feature = define_feature({
   id: "notes",
-  // Each step runs once, in order; a released step is never edited, only followed by a new one.
-  migrations: ["CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL)"],
-  tables: [{ name: "notes", key_columns: ["id"] }],
-  methods: {
-    list_notes: (database: SqlDatabase): Note[] => database.prepare("SELECT id, title FROM notes ORDER BY title").all() as unknown as Note[],
-    add_note: (database: SqlDatabase, title: string): string => {
-      const id = crypto.randomUUID();
-      database.prepare("INSERT INTO notes (id, title) VALUES (?, ?)").run(id, title.trim() || "Note");
-      return id;
-    },
-    remove_note: (database: SqlDatabase, id: string): void => void database.prepare("DELETE FROM notes WHERE id = ?").run(id),
-  },
-  api: {
-    list_notes: { description: "Every note, by title.", params: [] },
-    add_note: { description: "Adds a note and gives its id.", params: [{ name: "title", schema: { type: "string", description: "The note's title." } }] },
-    remove_note: { description: "Removes a note.", params: [{ name: "id", schema: { type: "string", description: "The note's id, as list_notes gives it." } }] },
-  },
+  migrations: migrations.map((migration) => migration.statements),
+  tables: [note_entity.synced_table],
+  methods: note_entity.methods,
+  api: note_entity.api,
 });
+`;
+
+// The first migration as drizzle-kit writes it from the entity, so a new app runs before its first db:generate.
+const notes_start: DrizzleMigration = {
+  name: "20260101000000_start",
+  statements: ["CREATE TABLE `notes` (\n\t`id` text PRIMARY KEY,\n\t`title` text NOT NULL\n);"],
+};
+const notes_column = (name: string, required: boolean) => ({ table: "notes", name, type: "text", notNull: required, autoincrement: false, default: null, generated: null, entityType: "columns" });
+const notes_snapshot = {
+  version: "7",
+  dialect: "sqlite",
+  id: "353b540e-cc02-468c-8b27-6f13e0f41369",
+  prevIds: ["00000000-0000-0000-0000-000000000000"],
+  ddl: [
+    { name: "notes", entityType: "tables" },
+    notes_column("id", false),
+    notes_column("title", true),
+    { table: "notes", name: "notes_pk", columns: ["id"], nameExplicit: false, entityType: "pks" },
+  ],
+  renames: [],
+};
+const notes_migration_files: Record<string, string> = {
+  "src/shared/notes/migrations/index.ts": migrations_module([notes_start]),
+  [`src/shared/notes/migrations/${notes_start.name}/migration.sql`]: `${notes_start.statements.join("\n")}\n`,
+  [`src/shared/notes/migrations/${notes_start.name}/snapshot.json`]: json(notes_snapshot),
+};
+
+const notes_drizzle_config_ts = `// Where drizzle-kit reads the notes schema and writes its migrations; \`npm run db:generate\` runs it for every feature.
+export default { dialect: "sqlite", schema: "./src/shared/notes/schema.ts", out: "./src/shared/notes/migrations" };
 `;
 
 function entry_points(names: Names): Record<string, string> {
@@ -727,7 +772,10 @@ export function new_app_files(options: NewAppOptions): Record<string, string> {
   return {
     "package.json": package_json(names, options),
     "src/app.ts": app_ts(names, options),
+    "src/shared/notes/schema.ts": notes_schema_ts,
     "src/shared/notes/store.ts": notes_store_ts,
+    "src/shared/notes/drizzle.config.ts": notes_drizzle_config_ts,
+    ...notes_migration_files,
     ...entry_points(names),
     ...(options.desktop ? desktop_entry_points(names) : {}),
     ...web_files(names),

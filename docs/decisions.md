@@ -412,9 +412,9 @@ own, since each serves only one app.
 
 ## An entity generates its Drizzle table
 
-In an app that already uses Drizzle (X-Fitness, X-Dev, X-Control, X-Media-Tracker, X-Music), the entity owns the schema:
-`drizzle_table(entity)` generates the Drizzle table, and drizzle-kit generating no change proves the two match. The
-user's choice, over keeping hand-written Drizzle tables beside the entity.
+The entity owns the schema in every app: `drizzle_table(entity)` generates the Drizzle table, drizzle-kit writes the
+migrations from it, and drizzle-kit generating no change proves the two match. The user's choice, over keeping
+hand-written Drizzle tables beside the entity. A new app starts this way, with no SQL of its own.
 
 **Why.** One definition per table, so the form, the table and the schema cannot drift apart.
 
