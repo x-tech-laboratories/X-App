@@ -149,7 +149,7 @@ interface SearchButtonProps {
 
 // A button that looks like a search field, with its shortcut beside the label.
 export function SearchButton({ label, on_open, keys = ["mod+k", "/"] }: SearchButtonProps) {
-  use_shortcuts(keys.map((keys_text) => ({ keys: keys_text, run: on_open })));
+  use_shortcuts(keys.map((keys_text) => ({ keys: keys_text, label, run: on_open })));
   const [is_apple, set_is_apple] = useState(false);
   useEffect(() => set_is_apple(is_apple_platform()), []);
   return (

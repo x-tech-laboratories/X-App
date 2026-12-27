@@ -63,6 +63,19 @@ describe("app page", () => {
     await waitFor(() => expect(document.title).toBe("Notes · X-Sample"));
   });
 
+  it("lists the keyboard shortcuts from the sidebar, but not on a phone", async () => {
+    device_page();
+    const { unmount } = render(<AppView pages={pages} />);
+    act(() => (screen.getByRole("button", { name: "Keyboard shortcuts" })).click());
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    unmount();
+
+    set_page_api({ host: "android", calls, device: null, backups: null, on_change: () => () => undefined });
+    render(<AppView pages={pages} />);
+    expect(await screen.findByText("Every note")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Keyboard shortcuts" })).toBeNull();
+  });
+
   it("draws a widget by itself, told where and how tall it is", async () => {
     device_page();
     window.location.hash = "#/widget/latest?place=glass&size=fill";

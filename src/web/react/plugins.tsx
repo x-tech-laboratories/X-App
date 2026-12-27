@@ -64,7 +64,7 @@ export function PluginSlot<Api extends PluginApi, Slot extends SlotsWithProps<Ap
 // Binds every running plugin's command that has keys while the component is shown.
 export function use_plugin_shortcuts<Api extends PluginApi>(host: PluginHost<Api>): void {
   use_plugins(host);
-  use_shortcuts(host.commands().filter((command) => command.keys).map((command) => ({ keys: command.keys!, run: () => void command.run() })));
+  use_shortcuts(host.commands().filter((command) => command.keys).map((command) => ({ keys: command.keys!, label: command.label, group: "Plugins", run: () => void command.run() })));
 }
 
 // The running plugins' commands as menu items, their keys as the hint.

@@ -22,6 +22,7 @@ import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
 import { Dialogs } from "../../web/react/dialog.tsx";
 import { ContextMenus } from "../../web/react/menus.tsx";
 import { Toasts } from "../../web/react/toasts.tsx";
+import { ShortcutsRow, use_shortcuts_window } from "../../web/react/shortcuts_window.tsx";
 import { SyncButton } from "../../web/react/sync_settings.tsx";
 import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
 import type { App } from "../define.ts";
@@ -59,10 +60,13 @@ function AccountPage({ account, scopes, data_name }: { account: Account; scopes:
   return <AccountView client={accounts} on_change={() => void account.refresh()} data_name={data_name} {...(scopes ? { scopes } : {})} />;
 }
 
-// Sync on a device that syncs, above the Shell's own theme, account and Settings rows.
-function SidebarFoot() {
-  const { device } = page();
-  return device ? <SyncButton device={device} subscribe={(listener) => data_watch.subscribe(listener)} on_open_settings={() => (window.location.hash = "/settings")} /> : null;
+// Sync on a device that syncs, then the keyboard shortcuts, above the Shell's own theme, account and Settings rows.
+function SidebarFoot({ on_open_shortcuts }: { on_open_shortcuts: () => void }) {
+  const { device, host } = page();
+  return <>
+    {device && <SyncButton device={device} subscribe={(listener) => data_watch.subscribe(listener)} on_open_settings={() => (window.location.hash = "/settings")} />}
+    {host !== "android" && <ShortcutsRow on_open={on_open_shortcuts} />}
+  </>;
 }
 
 // The sidebar's first width and the range it is dragged within, remembered on this device unless the app holds it.
@@ -205,6 +209,7 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
   const view_key = shown?.view_key ? [section, shown.view_key(rest)].join("/") : route.parts.join("/");
   const chrome = pages.use_chrome?.(route.parts) ?? {};
   const theme = use_theme(app);
+  const shortcuts = use_shortcuts_window();
 
   useEffect(() => {
     document.title = `${label} · ${app.name}`;
@@ -225,8 +230,8 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
   const own_view = shown ? with_dashboards(shown, rest, app.id, account ? accounts : null) : null;
   const view = shown ? own_view : is_account ? <AccountPage account={account} scopes={app.permission_scopes} data_name={app.data_name} /> : <SettingsView pages={pages} />;
   const framed = <Fragment key={view_key}>{view}</Fragment>;
-  if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}</>;
-  return (
+  if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}{shortcuts.window}</>;
+  return <>
     <Shell
       brand={app.name}
       brand_icon={pages.brand_icon ?? "icon.svg"}
@@ -245,12 +250,13 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
       user={account ? "Your account" : undefined}
       user_href={account ? "#/account" : undefined}
       on_logout={account ? () => void account.sign_out() : undefined}
-      sidebar_foot={<SidebarFoot />}
+      sidebar_foot={<SidebarFoot on_open_shortcuts={shortcuts.open} />}
       settings={{ href: "#/settings" }}
     >
       {chrome.around ? chrome.around(framed) : framed}
     </Shell>
-  );
+    {shortcuts.window}
+  </>;
 }
 
 // ── App ──────────────────────────────────────────────────────────────────────

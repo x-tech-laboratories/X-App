@@ -99,7 +99,7 @@ daemon: {
 },
 web: {
   views: { deck: ({ commands }, parts) => <Deck load={commands.get_task_count} /> },
-  shortcuts: { "mod+n": ({ open }) => open("tasks") },
+  shortcuts: { "mod+n": { label: "Show the tasks", run: ({ open }) => open("tasks") } },
 },
 ```
 

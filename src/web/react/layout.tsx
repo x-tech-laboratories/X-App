@@ -300,6 +300,11 @@ export function FormFields({ children }: { children: ReactNode }) {
   return <RowPlacement.Provider value="below">{children}</RowPlacement.Provider>;
 }
 
+// Rows inside are drawn as in settings, each control beside its label, such as a list of short facts in a dialog.
+export function RowsBeside({ children }: { children: ReactNode }) {
+  return <RowPlacement.Provider value="beside">{children}</RowPlacement.Provider>;
+}
+
 // A row's classes: a wide one takes the whole width, and in a form the control goes below its label.
 function row_classes(wide: boolean, placement: "beside" | "below", class_name?: string): string {
   return ["setting-row", wide && "list", !wide && placement === "below" && "label-above", class_name].filter(Boolean).join(" ");
