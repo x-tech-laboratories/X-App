@@ -1,0 +1,341 @@
+// An app as one object: who it is, the records it keeps, its commands, pages and widgets, and its own functions under
+// where they run (the daemon, the server, the page) and what runs them (a schedule, a change, a key). define_app only
+// takes the object, so nothing here runs anything: X-App's build (app_build) writes each host's entry from it and leaves
+// out of each what only another host runs (config/manifest_split), so one file can hold them all.
+
+// ── Imports ──────────────────────────────────────────────────────────────────
+
+import type { ReactNode } from "react";
+
+import type { EntityChanges, EntityField, EntityRecord } from "../entity.ts";
+import type { SecurityHeadersOptions } from "../server/security_headers.ts";
+import type { SettingsMethods } from "../settings.ts";
+import type { SqlDatabase } from "../sql.ts";
+import type { Shortcut } from "../web/react/shortcuts.ts";
+import type { IconGlyph } from "../web/react/icons.tsx";
+import type { AppOptions, Feature } from "./define.ts";
+import type { DesktopOptions } from "./desktop.ts";
+import type { EntityWidget } from "./entity_widgets.ts";
+import type { AppNotice } from "./protocol.ts";
+import type { AppRoutes, HostContext, ServedTable } from "./services.ts";
+import type { AppPages } from "./web/settings_page.tsx";
+import type { WidgetSpec } from "./widgets.ts";
+
+// ── Records ──────────────────────────────────────────────────────────────────
+
+export interface RecordField extends EntityField {
+  // What an empty text shows, such as "Write anything".
+  placeholder?: string;
+}
+
+type RecordFields = Readonly<Record<string, RecordField>>;
+
+// One kind of record; its key in the manifest is its name in calls, such as "task" for list_tasks and add_task.
+export interface RecordSpec {
+  // Its name on screen, such as "Task", and the plural where English's usual endings get it wrong.
+  label: string;
+  plural_label?: string;
+  // Its name in the plural in calls, and its table; the name and an s unless set.
+  plural?: string;
+  table?: string;
+  fields: RecordFields;
+  // The app keeps only one of it, there from the start, such as a scratchpad: it has get_ and update_ alone.
+  single?: boolean;
+  // The text field that is its content, for search, snippets and the text other programs read; a single record needs one.
+  body?: string;
+  // The fields add_ takes, in order; every required field is among them.
+  add_with?: readonly string[];
+  // How list_ orders them, as SQL; by id unless set.
+  order?: string;
+}
+
+export type Records = Readonly<Record<string, RecordSpec>>;
+
+type PluralOf<Name extends string, Spec extends RecordSpec> = Spec["plural"] extends string ? Spec["plural"] : `${Name}s`;
+type RowOf<Spec extends RecordSpec> = EntityRecord<{ -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] }>;
+type ChangesOf<Spec extends RecordSpec> = EntityChanges<{ -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] }>;
+// The values of the fields add_ takes, in their order.
+type ValuesOf<Spec extends RecordSpec, Keys extends readonly string[]> = { -readonly [Index in keyof Keys]: RowOf<Spec>[Keys[Index] & keyof RowOf<Spec>] };
+type AddedOf<Spec extends RecordSpec> = Spec["add_with"] extends infer Keys extends readonly string[] ? ValuesOf<Spec, Keys> : [];
+
+interface SingleTools<Spec extends RecordSpec> {
+  get: () => RowOf<Spec>;
+  update: (changes: ChangesOf<Spec>) => void;
+}
+
+interface ListedTools<Spec extends RecordSpec> {
+  list: (where?: Partial<RowOf<Spec>>) => RowOf<Spec>[];
+  get: (id: string) => RowOf<Spec>;
+  add: (...values: AddedOf<Spec>) => string;
+  update: (id: string, changes: ChangesOf<Spec>) => void;
+  remove: (id: string) => void;
+}
+
+// A record's calls by the record, such as records.task.update(id, { done: true }).
+export type RecordTools<Kept extends Records> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : ListedTools<Kept[Name]> };
+
+// The same calls by the names every program knows them by, such as update_task.
+type NamedCalls<Name extends string, Spec extends RecordSpec> = Spec["single"] extends true
+  ? { [Key in `get_${Name}`]: SingleTools<Spec>["get"] } & { [Key in `update_${Name}`]: SingleTools<Spec>["update"] }
+  : { [Key in `list_${PluralOf<Name, Spec>}`]: ListedTools<Spec>["list"] } & { [Key in `get_${Name}`]: ListedTools<Spec>["get"] } & { [Key in `add_${Name}`]: ListedTools<Spec>["add"] } & {
+      [Key in `update_${Name}`]: ListedTools<Spec>["update"];
+    } & { [Key in `remove_${Name}`]: ListedTools<Spec>["remove"] };
+
+type UnionToIntersection<Union> = (Union extends unknown ? (value: Union) => void : never) extends (value: infer All) => void ? All : never;
+type Bound<Methods> = { [Key in keyof Methods]: Methods[Key] extends (database: SqlDatabase, ...args: infer Args) => infer Result ? (...args: Args) => Result : never };
+
+type RecordCalls<Kept extends Records> = UnionToIntersection<{ [Name in keyof Kept & string]: NamedCalls<Name, Kept[Name]> }[keyof Kept & string]>;
+
+// ── Commands ─────────────────────────────────────────────────────────────────
+
+interface ArgumentKinds {
+  text: string;
+  number: number;
+  integer: number;
+  boolean: boolean;
+  date: string;
+  json: unknown;
+}
+
+export type ArgumentKind = keyof ArgumentKinds;
+
+// What a command takes: a kind, or a kind with what it means, for the programs that read the app's API.
+export type ArgumentSpec = ArgumentKind | { type: ArgumentKind; hint?: string; optional?: boolean };
+
+export type Takes = Readonly<Record<string, ArgumentSpec>>;
+
+type KindOf<Spec extends ArgumentSpec> = Spec extends ArgumentKind ? ArgumentKinds[Spec] : Spec extends { type: infer Kind extends ArgumentKind } ? ArgumentKinds[Kind] : never;
+type OptionalKeys<Taken extends Takes> = { [Key in keyof Taken]: Taken[Key] extends { optional: true } ? Key : never }[keyof Taken];
+
+export type ArgumentsOf<Taken extends Takes> = { [Key in Exclude<keyof Taken, OptionalKeys<Taken>>]: KindOf<Taken[Key]> } & { [Key in OptionalKeys<Taken>]?: KindOf<Taken[Key]> };
+
+// What a command works with: the database and the records in it, on whichever host was asked.
+export interface CommandTools<Kept extends Records> {
+  database: SqlDatabase;
+  records: RecordTools<Kept>;
+}
+
+// A call of the app's own. One whose name starts with list_, get_, search_, lookup_ or export_ only reads.
+export interface CommandSpecOf<Kept extends Records, Taken extends Takes, Result> {
+  // What it does, in words a person or a model reads before using it.
+  does: string;
+  takes?: Taken;
+  // It deletes or overwrites data, so an MCP client asks first.
+  destructive?: boolean;
+  // Only the user may make it, at the app's own page.
+  page_only?: boolean;
+  run: (tools: CommandTools<Kept>, args: ArgumentsOf<Taken>) => Result;
+}
+
+// Handed to commands, so that each command's arguments are typed from what it takes.
+export type MakeCommand<Kept extends Records> = <const Taken extends Takes = Record<never, never>, Result = unknown>(spec: CommandSpecOf<Kept, Taken, Result>) => CommandSpecOf<Kept, Taken, Result>;
+
+type CommandArguments<Taken extends Takes> = keyof Taken extends never ? [] : Record<never, never> extends ArgumentsOf<Taken> ? [args?: ArgumentsOf<Taken>] : [args: ArgumentsOf<Taken>];
+
+type CommandCalls<Commands> = { [Name in keyof Commands]: Commands[Name] extends CommandSpecOf<infer _Kept, infer Taken, infer Result> ? (...args: CommandArguments<Taken>) => Result : never };
+
+// Every call the app answers, as its own functions make them.
+export type Calls<Kept extends Records, Commands> = RecordCalls<Kept> & CommandCalls<Commands> & Bound<SettingsMethods>;
+
+type Asked<Table> = { [Key in keyof Table]: Table[Key] extends (...args: infer Args) => infer Result ? (...args: Args) => Promise<Awaited<Result>> : Table[Key] extends object ? Asked<Table[Key]> : never };
+
+// ── The daemon and the server ────────────────────────────────────────────────
+
+export interface DaemonTools<Kept extends Records, AppCalls> {
+  // Which host runs it: "desktop" for a computer's or a phone's own daemon, "server" for the web server.
+  host: HostContext["kind"];
+  commands: AppCalls;
+  records: RecordTools<Kept>;
+  notify: (notice: AppNotice) => void;
+  withdraw: (key: string) => void;
+  // The rest of what the host gives, such as its folder, config, synced files and other devices.
+  context: HostContext;
+}
+
+export interface ScheduleSpec<Tools> {
+  // How long between runs, such as "15m", the first as the daemon starts; or a cron expression, such as "0 3 * * *".
+  every?: string;
+  cron?: string;
+  run: (tools: Tools) => unknown;
+}
+
+type RecordOf<Event extends string, Kept extends Records> = Event extends `${infer Name}.${string}` ? (Name extends keyof Kept ? Name : never) : never;
+
+// Runs after a record was added or changed, whoever did it and on whichever device, and after one was removed.
+type OnEvents<Kept extends Records, Tools> = {
+  [Event in `${keyof Kept & string}.changed`]?: (tools: Tools, record: RowOf<Kept[RecordOf<Event, Kept>]>) => unknown;
+} & { [Event in `${keyof Kept & string}.removed`]?: (tools: Tools, id: string) => unknown };
+
+export type StopService = () => unknown;
+
+export interface HostPart<Kept extends Records, Tools> {
+  schedules?: Readonly<Record<string, ScheduleSpec<Tools>>>;
+  on?: OnEvents<Kept, Tools>;
+  // oxlint-disable-next-line typescript/no-invalid-void-type -- a service gives back what stops it, or nothing
+  services?: Readonly<Record<string, (tools: Tools) => void | StopService | Promise<void | StopService>>>;
+  // What answers the app's host_tables, by name.
+  tables?: (tools: Tools) => Readonly<Record<string, ServedTable>>;
+  // The app's own routes beside its calls.
+  routes?: AppRoutes;
+}
+
+// ── The page ─────────────────────────────────────────────────────────────────
+
+export interface PageTools<Kept extends Records, AppCalls> {
+  commands: Asked<AppCalls>;
+  records: Asked<RecordTools<Kept>>;
+  // Opens a page by its route, such as "task/12".
+  open: (route: string) => void;
+}
+
+export interface PageSpec<Shows extends string> {
+  label: string;
+  // A record by its name, "history" for the latest changes to every record, or one of web.views.
+  shows: Shows | "history";
+  subtitle?: string;
+  icon?: IconGlyph;
+  // Whether the sidebar lists it, as it does unless false.
+  in_sidebar?: boolean;
+}
+
+export interface WebPart<Views extends string, Tools> extends Partial<Omit<AppPages, "app" | "pages" | "phone_services" | "phone_notifications">> {
+  // The app's own components, for what no record's page shows; each is given the route's parts after its page.
+  views?: Readonly<Record<Views, (tools: Tools, parts: readonly string[]) => ReactNode>>;
+  // By keys, such as "mod+n"; quiet while text is typed or a dialog is open unless it says otherwise.
+  shortcuts?: Readonly<Record<string, ((tools: Tools) => unknown) | (Omit<Shortcut, "keys" | "run"> & { run: (tools: Tools) => unknown })>>;
+}
+
+// ── The app ──────────────────────────────────────────────────────────────────
+
+export interface AppIdentity {
+  // Such as "x-notes", which names its links, files, folder and variables, and "X-Notes".
+  id: string;
+  name: string;
+  // One line on what the app is, for menus and packages.
+  description: string;
+  // One sentence for the server's --help, and what an MCP client is told first.
+  summary: string;
+  instructions: string;
+  // The data in plain words, such as "notes", used in Sync and Backups.
+  data_name: string;
+  // The web server's port, the one other devices sync on (10000 to 32767), and the local MCP endpoint's, for an app with one.
+  ports: { server: number; sync: number; mcp?: number };
+  // A server address shown as an example, such as "https://notes.example.org".
+  server_example: string;
+  // What an app older than the manifest kept under another name; each is worked out from the id otherwise.
+  env_prefix?: string;
+  database_file?: string;
+  backup_prefix?: string;
+  link_scheme?: string;
+  // Whose steps migrations/ counts as in the database.
+  migrations_owner?: string;
+}
+
+// What define_app's older options give an app that the manifest does not name itself, as they were.
+type KeptOptions = Partial<Omit<AppOptions<readonly Feature[]>, keyof AppIdentity | "version" | "features" | "commands" | "widgets" | "local_mcp" | "phone" | "desktop" | "security_headers">>;
+
+export interface ManifestWidget<Shows extends string> extends Omit<WidgetSpec, "id" | "shows">, Pick<EntityWidget, "fields" | "filter" | "sort" | "limit" | "empty"> {
+  // The record it shows; one without is drawn by web.widget_views.
+  shows?: Shows;
+}
+
+// Android's side of the app.
+export interface AndroidPart {
+  // Android's application id; com.xtechlaboratories.<id without hyphens> unless set.
+  app_id?: string;
+  min_runtime_version?: number;
+  // The app's own Java handlers for the daemon's bridge, permissions and manifest components (see x-app-android).
+  handlers?: readonly string[];
+  permissions?: readonly string[];
+  components?: readonly string[];
+}
+
+export interface PackagePart {
+  // freedesktop.org categories, such as ["Office"]; Utility unless given.
+  categories?: readonly string[];
+  // What else the Flatpak may reach, such as "--socket=pulseaudio".
+  flatpak_permissions?: readonly string[];
+  // More of what nix/lib.nix reads of an app, such as { native_modules: ["better-sqlite3"] }.
+  nix?: Readonly<Record<string, unknown>>;
+}
+
+export interface ManifestParts<Kept extends Records, AppCalls, Views extends string> {
+  pages: Readonly<Record<string, PageSpec<(keyof Kept & string) | Views>>>;
+  widgets?: Readonly<Record<string, ManifestWidget<keyof Kept & string>>>;
+  // Runs in the app's daemon wherever that is: on a computer, on a phone and in the web server.
+  daemon?: HostPart<Kept, DaemonTools<Kept, AppCalls>>;
+  // Runs in the web server alone, beside what daemon says.
+  server?: HostPart<Kept, DaemonTools<Kept, AppCalls>>;
+  // The desktop app's window and tray.
+  desktop?: Pick<DesktopOptions, "default_size" | "min_size" | "external_schemes" | "tray" | "route_of_link" | "daemon_env">;
+  android?: AndroidPart;
+  package?: PackagePart;
+  // Pictures from other sites the page may show, such as ["https:"], and the server's headers where that is not enough.
+  security?: { images_from?: readonly string[]; headers?: SecurityHeadersOptions };
+  // What only a developer's own copy has: seed fills a new development database through the app's calls.
+  dev?: { seed?: (tools: { commands: AppCalls; database: SqlDatabase }) => void };
+  // Features written with define_feature, for an app moving onto the manifest a part at a time.
+  features?: readonly Feature[];
+}
+
+// oxlint-disable typescript/no-explicit-any -- any app's manifest, with records and calls X-App cannot know
+export type Manifest = AppIdentity &
+  KeptOptions & { records?: Records; commands?: (command: any) => Readonly<Record<string, CommandSpecOf<any, any, unknown>>>; web?: WebPart<string, any> } & Omit<ManifestParts<any, any, string>, "pages"> & {
+    pages: Readonly<Record<string, PageSpec<string>>>;
+  };
+// oxlint-enable typescript/no-explicit-any
+
+// ── Parts kept in files of their own ─────────────────────────────────────────
+
+// Records and commands apart from the manifest, whose types functions in other files take, as it imports those files.
+export function define_records<const Kept extends Records>(records: Kept): Kept {
+  return records;
+}
+
+export function define_commands<Kept extends Records, Commands>(_records: Kept, commands: (command: MakeCommand<Kept>) => Commands): (command: MakeCommand<Kept>) => Commands {
+  return commands;
+}
+
+type CommandsMade<Made> = [Made] extends [never] ? Record<never, never> : Made extends (...args: never[]) => infer Commands ? Commands : Record<never, never>;
+
+// What a view and a shortcut, and what a daemon's function, is handed: PageToolsOf<typeof records, typeof commands>.
+export type PageToolsOf<Kept extends Records, Made = never> = PageTools<Kept, Calls<Kept, CommandsMade<Made>>>;
+export type DaemonToolsOf<Kept extends Records, Made = never> = DaemonTools<Kept, Calls<Kept, CommandsMade<Made>>>;
+
+// ── define_app ───────────────────────────────────────────────────────────────
+
+// The app as one object, where a wrong field, argument, event, call or page name fails to compile.
+export function define_app<const Kept extends Records = Record<never, never>, Commands = Record<never, never>, Views extends string = never>(
+  manifest: AppIdentity &
+    KeptOptions & {
+      records?: Kept;
+      commands?: (command: MakeCommand<Kept>) => Commands;
+      web?: WebPart<string, PageTools<NoInfer<Kept>, Calls<NoInfer<Kept>, NoInfer<Commands>>>> & { views?: Readonly<Record<Views, unknown>> };
+    } & ManifestParts<NoInfer<Kept>, Calls<NoInfer<Kept>, NoInfer<Commands>>, NoInfer<Views>>,
+): Manifest {
+  return manifest as unknown as Manifest;
+}
+
+// ── Names ────────────────────────────────────────────────────────────────────
+
+// The id's last part, such as "notes" in x-notes.
+const short_name = (id: string): string => id.replace(/^x-/, "");
+
+// Every name an app is known by, worked out from its id where the manifest gives none.
+export function names_of_manifest(manifest: Pick<Manifest, "id" | "env_prefix" | "database_file" | "backup_prefix" | "link_scheme" | "migrations_owner" | "android">) {
+  const short = short_name(manifest.id);
+  return {
+    env_prefix: manifest.env_prefix ?? manifest.id.replaceAll("-", "_").toUpperCase(),
+    database_file: manifest.database_file ?? `${short}.db`,
+    backup_prefix: manifest.backup_prefix ?? short,
+    link_scheme: manifest.link_scheme ?? manifest.id,
+    migrations_owner: manifest.migrations_owner ?? short,
+    app_id: manifest.android?.app_id ?? `com.xtechlaboratories.${manifest.id.replaceAll("-", "")}`,
+  };
+}
+
+// A record's names in calls and in the database.
+export function names_of_record(name: string, spec: RecordSpec): { plural: string; table: string } {
+  const plural = spec.plural ?? `${name}s`;
+  return { plural, table: spec.table ?? plural };
+}

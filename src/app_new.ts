@@ -10,7 +10,6 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { DrizzleMigration } from "./drizzle.ts";
-import { migrations_module } from "./drizzle_migrations.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
@@ -85,23 +84,23 @@ const packager_overrides = {
 };
 
 function package_json(names: Names, options: NewAppOptions): string {
-  const prefix = names.env_prefix;
   const scripts: Record<string, string> = {
-    "dev:server": `${prefix}_CONFIG=\${${prefix}_CONFIG:-config.example.json} ${prefix}_PASSWORD_HASH_FILE=\${${prefix}_PASSWORD_HASH_FILE:-dev-data/password.hash} node --watch src/server/main.ts`,
-    "dev:web": "vite -c config/vite.config.ts",
-    ...(options.desktop ? { dev: `${prefix}_USER_DATA=\${${prefix}_USER_DATA:-dev-data/desktop} electron-vite dev -c config/electron.vite.config.ts` } : {}),
-    build: "tsc -b && vite build -c config/vite.config.ts",
-    ...(options.desktop ? { "build:desktop": "tsc -b && electron-vite build -c config/electron.vite.config.ts" } : {}),
-    ...(options.android ? { "build:android": "tsc -b && vite build -c config/vite.android.config.ts && x-app-android" } : {}),
-    start: "NODE_ENV=production node src/server/main.ts",
-    ...(options.desktop ? { "start:desktop": "electron-vite preview -c config/electron.vite.config.ts" } : {}),
-    typecheck: "tsc -b",
+    "dev:server": "x-app dev server",
+    "dev:web": "x-app dev web",
+    ...(options.desktop ? { dev: "x-app dev" } : {}),
+    build: "tsc && x-app build",
+    ...(options.desktop ? { "build:desktop": "tsc && x-app build desktop" } : {}),
+    ...(options.android ? { "build:android": "tsc && x-app build android" } : {}),
+    start: "NODE_ENV=production node out/server/server.js",
+    typecheck: "tsc",
     test: "vitest run --config config/vitest.config.ts",
     coverage: "vitest run --coverage --config config/vitest.config.ts",
     lint: "oxlint",
-    "hash-password": "node src/server/hash_password.ts",
+    "hash-password": "node out/server/hash_password.js",
     icons: "x-app-icons",
-    "db:generate": 'for config in src/shared/*/drizzle.config.ts; do drizzle-kit generate --config "$config" && x-app-bundle-migrations "$(dirname "$config")/migrations" || exit 1; done',
+    facts: "x-app facts",
+    "db:generate": "x-app db",
+    seed: "x-app seed",
   };
   const dependencies = [
     ...(options.android ? ["@capacitor/app", "@capacitor/core"] : []),
@@ -120,8 +119,6 @@ function package_json(names: Names, options: NewAppOptions): string {
   const dev_dependencies = [
     ...(options.android ? ["@capacitor/android", "@capacitor/cli"] : []),
     "@resvg/resvg-js",
-    "@testing-library/dom",
-    "@testing-library/react",
     "@types/node",
     "@types/react",
     "@types/react-dom",
@@ -129,7 +126,6 @@ function package_json(names: Names, options: NewAppOptions): string {
     "@vitest/coverage-v8",
     "drizzle-kit",
     ...(options.desktop ? ["electron", "electron-builder", "electron-vite"] : []),
-    "jsdom",
     "oxlint",
     "typescript",
     "vite",
@@ -151,90 +147,78 @@ function package_json(names: Names, options: NewAppOptions): string {
   });
 }
 
+const sync_port_of = (port: number): number => 20000 + ((port + 1) % 10000);
+
 function app_ts(names: Names, options: NewAppOptions): string {
-  return `// ${names.name} as the base app runs it: its name, ports and files, and its features.
+  return `// ${names.name}, the whole of it: X-App makes its tables, calls, pages, sync and every program that runs it from this object.
 
-// ── Imports ──────────────────────────────────────────────────────────────────
+import { define_app } from "@x-tech-laboratories/x-app";
 
-import { define_app, type AppMethodsOf } from "@x-tech-laboratories/x-app/app/define";
-
-import package_json from "../package.json" with { type: "json" };
-import { notes_feature } from "./shared/notes/store.ts";
-
-// ── App ──────────────────────────────────────────────────────────────────────
-
-export const app = define_app({
+export default define_app({
   id: "${names.slug}",
   name: "${names.name}",
-  env_prefix: "${names.env_prefix}",
-  version: package_json.version,
+  description: "What it keeps, in a few words",
   summary: "Serves ${names.name} as a web app and syncs its devices.",
   instructions: "${names.name} holds notes. Start with list_notes.",
   data_name: "notes",
-  database_file: "${names.short}.db",
-  backup_prefix: "${names.short}",
-  ports: { server: ${options.port}, peer: ${20000 + ((options.port + 1) % 10000)} },
+  ports: { server: ${options.port}, sync: ${sync_port_of(options.port)} },
   server_example: "https://${names.short}.example.org",
-  features: [notes_feature],
-});
 
-// Every call the page can make, as it makes them.
-export type AppMethods = AppMethodsOf<typeof app>;
+  // After a change to a record's fields, npm run db:generate writes the migration.
+  records: {
+    note: {
+      label: "Note",
+      add_with: ["title"],
+      order: "title",
+      body: "text",
+      fields: {
+        title: { type: "text", required: true, title: true, hint: "The note's title." },
+        text: { type: "markdown", hint: "What the note says, as Markdown." },
+      },
+    },
+  },
+
+  pages: {
+    notes: { label: "Notes", shows: "note" },
+    history: { label: "History", shows: "history", subtitle: "The latest changes to notes." },
+  },
+${options.desktop ? "" : `
+  package: { nix: { desktop: false } },
+`}
+  dev: {
+    seed: ({ commands }) => {
+      for (const title of ["Groceries", "Ideas", "Reading list"]) commands.add_note(title);
+    },
+  },
+});
 `;
 }
 
-const notes_schema_ts = `// Notes, each a title, as the example feature: the record described once, from which X-App makes its table and its calls.
-
-// ── Imports ──────────────────────────────────────────────────────────────────
-
-import { define_entity } from "@x-tech-laboratories/x-app/entity";
-import { drizzle_table } from "@x-tech-laboratories/x-app/entity_drizzle";
-
-// ── Notes ────────────────────────────────────────────────────────────────────
-
-export const note_entity = define_entity({
-  name: "note",
-  plural: "notes",
-  label: "Note",
-  table: "notes",
-  fields: { title: { type: "text", required: true, title: true, hint: "The note's title." } },
-  add_with: ["title"],
-  order: "title",
-});
-
-// The table drizzle-kit writes the migrations from; \`npm run db:generate\` after a change to the fields above.
-export const notes = drizzle_table(note_entity);
-`;
-
-const notes_store_ts = `// The notes feature: the entity's table, its migrations and its calls, as the base app runs them.
-
-// ── Imports ──────────────────────────────────────────────────────────────────
-
-import { define_feature } from "@x-tech-laboratories/x-app/app/define";
-import type { EntityRecord } from "@x-tech-laboratories/x-app/entity";
-
-import { migrations } from "./migrations/index.ts";
-import { note_entity } from "./schema.ts";
-
-// ── Notes ────────────────────────────────────────────────────────────────────
-
-export type Note = EntityRecord<typeof note_entity.fields>;
-
-export const notes_feature = define_feature({
-  id: "notes",
-  migrations: migrations.map((migration) => migration.statements),
-  tables: [note_entity.synced_table],
-  methods: note_entity.methods,
-  api: note_entity.api,
-});
-`;
+// The manifest's names and ports as x-app facts writes them, which Nix reads and a test holds to the manifest above.
+function app_json(names: Names, options: NewAppOptions): string {
+  return json({
+    name: names.slug,
+    display_name: names.name,
+    env_prefix: names.env_prefix,
+    description: "What it keeps, in a few words",
+    module_description: "a web app that its devices sync with",
+    desktop_comment: "What it keeps, in a few words",
+    link_scheme: names.slug,
+    app_id: names.app_id,
+    port: options.port,
+    sync_port: sync_port_of(options.port),
+    database_file: `${names.short}.db`,
+    sync_example: `https://${names.short}.example.org/api/`,
+    ...(options.desktop ? {} : { desktop: false }),
+  });
+}
 
 // The first migration as drizzle-kit writes it from the entity, so a new app runs before its first db:generate.
 const notes_start: DrizzleMigration = {
   name: "20260101000000_start",
-  statements: ["CREATE TABLE `notes` (\n\t`id` text PRIMARY KEY,\n\t`title` text NOT NULL\n);"],
+  statements: ["CREATE TABLE `notes` (\n\t`id` text PRIMARY KEY,\n\t`title` text NOT NULL,\n\t`text` text DEFAULT '' NOT NULL\n);"],
 };
-const notes_column = (name: string, required: boolean) => ({ table: "notes", name, type: "text", notNull: required, autoincrement: false, default: null, generated: null, entityType: "columns" });
+const notes_column = (name: string, required: boolean, value: string | null = null) => ({ table: "notes", name, type: "text", notNull: required, autoincrement: false, default: value, generated: null, entityType: "columns" });
 const notes_snapshot = {
   version: "7",
   dialect: "sqlite",
@@ -244,171 +228,19 @@ const notes_snapshot = {
     { name: "notes", entityType: "tables" },
     notes_column("id", false),
     notes_column("title", true),
+    notes_column("text", true, "''"),
     { table: "notes", name: "notes_pk", columns: ["id"], nameExplicit: false, entityType: "pks" },
   ],
   renames: [],
 };
 const notes_migration_files: Record<string, string> = {
-  "src/shared/notes/migrations/index.ts": migrations_module([notes_start]),
-  [`src/shared/notes/migrations/${notes_start.name}/migration.sql`]: `${notes_start.statements.join("\n")}\n`,
-  [`src/shared/notes/migrations/${notes_start.name}/snapshot.json`]: json(notes_snapshot),
+  [`migrations/${notes_start.name}/migration.sql`]: `${notes_start.statements.join("\n")}\n`,
+  [`migrations/${notes_start.name}/snapshot.json`]: json(notes_snapshot),
 };
 
-const notes_drizzle_config_ts = `// Where drizzle-kit reads the notes schema and writes its migrations; \`npm run db:generate\` runs it for every feature.
-export default { dialect: "sqlite", schema: "./src/shared/notes/schema.ts", out: "./src/shared/notes/migrations" };
-`;
-
-function entry_points(names: Names): Record<string, string> {
-  return {
-    "src/server/main.ts": `// Starts the ${names.name} web server on the database the config names.
-
-import { run_server } from "@x-tech-laboratories/x-app/app/server";
-
-import { app } from "../app.ts";
-
-await run_server(app, { web_folder: new URL("../../out/web", import.meta.url) });
-`,
-    "src/server/hash_password.ts": `// Adds or replaces a user's line in the accounts file ${names.env_prefix}_PASSWORD_HASH_FILE names, asking at a terminal so the
-// password never lands in argv or shell history.
-
-import { hash_password_command } from "@x-tech-laboratories/x-app/server/hash_password";
-
-await hash_password_command("${names.env_prefix}_PASSWORD_HASH_FILE");
-`,
-  };
-}
-
-function desktop_entry_points(names: Names): Record<string, string> {
-  return {
-    "src/daemon/main.ts": `// Starts the desktop app's daemon on the database and socket the window names, and ends the process once it stops.
-
-import { run_daemon } from "@x-tech-laboratories/x-app/app/daemon";
-
-import { app } from "../app.ts";
-
-await run_daemon(app);
-`,
-    "src/main/index.ts": `// The desktop app's window: Electron's main process, which shows ${names.name} and leaves the work to this computer's daemon
-// or to the ${names.name} server chosen under Settings → Connections.
-
-import * as electron from "electron";
-import { run_desktop } from "@x-tech-laboratories/x-app/app/desktop";
-
-import { app } from "../app.ts";
-
-run_desktop(app, electron, { main_dir: import.meta.dirname });
-`,
-    "src/preload/index.ts": `// Gives the desktop app's page its calls to the main process, under the names the page looks for.
-
-import { contextBridge, ipcRenderer } from "electron";
-import { run_preload } from "@x-tech-laboratories/x-app/app/preload";
-
-import { app } from "../app.ts";
-
-run_preload(app, { contextBridge, ipcRenderer });
-`,
-  };
-}
-
-function web_files(names: Names): Record<string, string> {
-  return {
-    "src/web/index.html": `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'" />
-    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <title>${names.name}</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <script type="module" src="./main.tsx"></script>
-  </body>
-</html>
-`,
-    "src/web/main.tsx": `// Starts the page on whichever host it runs: the desktop app, the phone app or a browser.
-
-import "./app.css";
-import { render_app } from "@x-tech-laboratories/x-app/app/web/app_page";
-
-import { app } from "../app.ts";
-import { pages } from "./pages.tsx";
-
-void render_app({ app, pages });
-`,
-    "src/web/api.ts": `// The page's calls typed with ${names.name}'s own, on whichever host the base app started the page.
-
-import { page_hooks } from "@x-tech-laboratories/x-app/app/web/page";
-
-import type { AppMethods } from "../app.ts";
-
-export const { calls, page, use_data, use_settings } = page_hooks<AppMethods>();
-`,
-    "src/web/pages.tsx": `// The sections of the app, each a page with its own settings, in the order the sidebar lists them.
-
-import type { AppPage } from "@x-tech-laboratories/x-app/app/web/app_page";
-
-import { NotesView } from "./notes/NotesView.tsx";
-
-export const pages: AppPage[] = [{ id: "notes", label: "Notes", view: () => <NotesView /> }];
-`,
-    "src/web/notes/NotesView.tsx": `// The notes, and a field to add one.
-
-// ── Imports ──────────────────────────────────────────────────────────────────
-
-import { useState } from "react";
-import { PageHeading } from "@x-tech-laboratories/x-app/web/react/layout";
-import { Loaded } from "@x-tech-laboratories/x-app/web/react/states";
-import { attempt } from "@x-tech-laboratories/x-app/web/react/toasts";
-
-import { calls, use_data } from "../api.ts";
-
-// ── Notes ────────────────────────────────────────────────────────────────────
-
-export function NotesView() {
-  const notes = use_data((api) => api.list_notes());
-  const [title, set_title] = useState("");
-
-  return (
-    <>
-      <PageHeading title="Notes" />
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          attempt(calls().add_note(title).then(() => set_title("")));
-        }}
-      >
-        <input aria-label="New note" value={title} onChange={(event) => set_title(event.currentTarget.value)} />
-        <button type="submit">Add note</button>
-      </form>
-      <Loaded resource={notes}>{(list) => <ul>{list.map((note) => <li key={note.id}>{note.title}</li>)}</ul>}</Loaded>
-    </>
-  );
-}
-`,
-    "src/web/app.css": "/* Layout only; every colour, size and widget look comes from Halon's tokens and stylesheet. */\n",
-  };
-}
-
 function config_files(names: Names, options: NewAppOptions): Record<string, string> {
-  const preset = "@x-tech-laboratories/x-app/config/tsconfig";
-  const node_include = ["../src/app.ts", "../src/server", ...(options.desktop ? ["../src/daemon", "../src/main", "../src/preload"] : []), "../src/shared", "vite.config.ts", ...(options.android ? ["vite.android.config.ts"] : []), ...(options.desktop ? ["electron.vite.config.ts"] : []), "vitest.config.ts"];
-  const target = (name: string, include: string[]) =>
-    json({ extends: ["./tsconfig.base.json", `${preset}/${name}.json`], include, compilerOptions: { tsBuildInfoFile: `../node_modules/.tmp/tsconfig.${name}.tsbuildinfo` } });
   return {
-    "tsconfig.json": json({ files: [], references: ["node", "web", "tests"].map((name) => ({ path: `./config/tsconfig.${name}.json` })) }),
-    "config/tsconfig.base.json": json({ extends: `${preset}/base.json` }),
-    "config/tsconfig.node.json": target("node", node_include),
-    "config/tsconfig.web.json": target("web", ["../src/app.ts", "../src/web", "../src/shared"]),
-    "config/tsconfig.tests.json": target("tests", ["../tests", "../src"]),
-    "config/vite.config.ts": `// The page for a browser, from X-App's preset.
-
-import { defineConfig } from "vite";
-import { web_vite_config } from "@x-tech-laboratories/x-app/config/vite";
-
-export default defineConfig(web_vite_config({ port: ${options.port} }));
-`,
+    "tsconfig.json": json({ extends: "@x-tech-laboratories/x-app/config/tsconfig/app.json" }),
     "config/vitest.config.ts": `// X-App's test preset, with this app's coverage floor, which only rises.
 
 import { defineConfig, mergeConfig } from "vitest/config";
@@ -430,82 +262,23 @@ export default mergeConfig(
   }),
 );
 `,
-    ...(options.desktop
-      ? {
-          "config/electron.vite.config.ts": `// The desktop app's window, daemon, preload and page, from X-App's preset.
-
-import { defineConfig } from "electron-vite";
-import { desktop_vite_config } from "@x-tech-laboratories/x-app/config/electron_vite";
-
-export default defineConfig(desktop_vite_config());
-`,
-          "config/electron-builder.mjs": `// The desktop app's AppImage and Flatpak bundle, from X-App's preset.
-
-import { electron_builder_config } from "@x-tech-laboratories/x-app/config/electron_builder";
-
-export default electron_builder_config({ id: "${names.slug}", name: "${names.name}", app_id: "${names.app_id}", comment: "${names.name}" });
-`,
-        }
-      : {}),
-    ...(options.android
-      ? {
-          "config/vite.android.config.ts": `// The page for the Capacitor app, which keeps its database on the phone, from X-App's preset.
-
-import { defineConfig } from "vite";
-import { android_vite_config } from "@x-tech-laboratories/x-app/config/vite";
-
-export default defineConfig(android_vite_config());
-`,
-          "capacitor.config.json": json({ appId: names.app_id, appName: names.name, webDir: "out/android", android: { allowMixedContent: true }, plugins: { CapacitorHttp: { enabled: true } } }),
-        }
-      : {}),
     "config.example.json": json({ database: `dev-data/server/${names.short}.db`, backups_folder: "dev-data/server/backups" }),
     // The Android project is Capacitor's template that x-app-android makes and keeps up to date, so it is not kept.
-    ".gitignore": [".claude/", "node_modules", "out/", "dist/", "result", "result-*", "*.tsbuildinfo", "dev-data/", "coverage/", ...(options.android ? ["android/"] : []), ""].join("\n"),
+    ".gitignore": [".claude/", "node_modules", "out/", "dist/", "result", "result-*", "*.tsbuildinfo", "dev-data/", "coverage/", ...(options.android ? ["android/", "capacitor.config.json"] : []), ""].join("\n"),
   };
 }
 
-function nix_files(names: Names, options: NewAppOptions): Record<string, string> {
+function nix_files(names: Names): Record<string, string> {
   return {
-    "nix/app.nix": `# ${names.name} as X-App's Nix lib builds it; the flake and shell.nix both read it.
-{
-  name = "${names.slug}";
-  display_name = "${names.name}";
-  env_prefix = "${names.env_prefix}";
-  src = ../.;
-  description = "${names.name}: what it keeps, synced through your own server";
-  module_description = "a web app that its devices sync with";
-  desktop_comment = "${names.name}";
-  port = ${options.port};
-  database_file = "${names.short}.db";
-  sync_example = "https://${names.short}.example.org/api/";
-  desktop = ${options.desktop};
-}
-`,
     "nix/flake.nix": `{
   description = "${names.name}";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    flake-utils.url = "github:numtide/flake-utils";
     x-app.url = "github:x-tech-laboratories/X-App";
   };
 
-  outputs = { self, nixpkgs, flake-utils, x-app }:
-    let
-      app = import ./app.nix;
-    in
-    flake-utils.lib.eachDefaultSystem (system:
-      let
-        pkgs = import nixpkgs { inherit system; };
-      in
-      {
-        packages.default = x-app.lib.package pkgs app;${options.desktop ? "\n        packages.desktop = x-app.lib.desktop_package pkgs app;" : ""}
-        devShells.default = x-app.lib.shell pkgs app;${options.android ? "\n        devShells.android = x-app.lib.android_shell nixpkgs system;\n        devShells.android-emulator = x-app.lib.android_emulator_shell nixpkgs system app;" : ""}
-      }
-    ) // {
-      nixosModules.default = x-app.lib.module self app;
-    };
+  outputs = inputs: inputs.x-app.lib.app_flake inputs ../.;
 }
 `,
     "nix/shell.nix": `# The flake's dev shell for nix-shell, with X-App's lib at the version flake.lock pins.
@@ -514,8 +287,9 @@ function nix_files(names: Names, options: NewAppOptions): Record<string, string>
 let
   pinned = (builtins.fromJSON (builtins.readFile ./flake.lock)).nodes.x-app.locked;
   x_app = builtins.fetchTarball "https://github.com/\${pinned.owner}/\${pinned.repo}/archive/\${pinned.rev}.tar.gz";
+  lib = import "\${x_app}/nix/lib.nix";
 in
-(import "\${x_app}/nix/lib.nix").shell pkgs (import ./app.nix)
+lib.shell pkgs (lib.app_of ../.)
 `,
   };
 }
@@ -659,8 +433,10 @@ updates:
 function doc_files(names: Names, options: NewAppOptions): Record<string, string> {
   const agents = `# Instructions for AI agents
 
-${names.name} runs on the X-App base app: \`src/app.ts\` describes it with \`define_app\`, and each entry point is one call
-into X-App. Its own code is its features (\`src/shared/<feature>/\`) and pages (\`src/web/\`).
+${names.name} is one object, in \`src/app.ts\`: its records, commands, pages and widgets, and its own functions under where they
+run. X-App makes the tables, calls, pages, entry points and build configs from it, so the app has none of those files;
+\`npm run facts\` writes \`app.json\` after a change to its names or ports, and \`npm run db:generate\` a migration after a
+change to its records. Move a part into a file of its own only where that reads better.
 
 ## X-Tech standards
 
@@ -716,25 +492,6 @@ GPL-3.0-or-later.
   };
 }
 
-const test_ts = `import { DatabaseSync } from "node:sqlite";
-
-import { describe, expect, it } from "vitest";
-
-import { app } from "../src/app.ts";
-
-describe("notes", () => {
-  it("adds a note and lists it", () => {
-    const database = new DatabaseSync(":memory:");
-    app.open_store(database);
-    const methods = app.bind_methods(() => database, () => undefined);
-
-    const id = methods.add_note("Groceries");
-
-    expect(methods.list_notes()).toEqual([{ id, title: "Groceries" }]);
-  });
-});
-`;
-
 // The X-Tech hexagon with a plain mark, to be redrawn as the app's own glyph.
 const icon_svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <path d="M32 3 57 17.5v29L32 61 7 46.5v-29z" fill="#2563eb" />
@@ -749,20 +506,14 @@ const oxlintrc_json = `{
 `;
 
 // X-App's conformance checks on the app's own description, which find nothing in an app that meets the standard.
-const conformance_test_ts = `import { describe, expect, it } from "vitest";
+const conformance_test_ts = `import { expect, it } from "vitest";
 
-import { conformance_findings, read_only_findings } from "@x-tech-laboratories/x-app/app/conformance";
+import { manifest_findings } from "@x-tech-laboratories/x-app/app/manifest_checks";
 
-import { app } from "../src/app.ts";
+import app from "../src/app.ts";
 
-describe("the Application Standard", () => {
-  it("finds nothing in the app's description", () => {
-    expect(conformance_findings(app)).toEqual([]);
-  });
-
-  it("changes nothing in a call named as a read", async () => {
-    expect(await read_only_findings(app)).toEqual([]);
-  });
+it("follows the Application Standard", async () => {
+  expect(await manifest_findings(app)).toEqual([]);
 });
 `;
 
@@ -772,21 +523,14 @@ export function new_app_files(options: NewAppOptions): Record<string, string> {
   return {
     "package.json": package_json(names, options),
     "src/app.ts": app_ts(names, options),
-    "src/shared/notes/schema.ts": notes_schema_ts,
-    "src/shared/notes/store.ts": notes_store_ts,
-    "src/shared/notes/drizzle.config.ts": notes_drizzle_config_ts,
+    "app.json": app_json(names, options),
     ...notes_migration_files,
-    ...entry_points(names),
-    ...(options.desktop ? desktop_entry_points(names) : {}),
-    ...web_files(names),
-    "src/web/public/icon.svg": icon_svg,
     "resources/icon.svg": icon_svg,
-    "tests/app.test.ts": test_ts,
     ".oxlintrc.json": oxlintrc_json,
     "config/conformance-baseline.json": '{\n  "lint": {}\n}\n',
     "tests/conformance.test.ts": conformance_test_ts,
     ...config_files(names, options),
-    ...nix_files(names, options),
+    ...nix_files(names),
     ...github_files(options),
     ...doc_files(names, options),
     LICENSE: readFileSync(new URL("LICENSE", package_root), "utf8"),

@@ -15,6 +15,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { Plugin } from "vite";
+
 import { write_app_icons } from "./app_icons.ts";
 
 // ── Release settings ─────────────────────────────────────────────────────────
@@ -246,12 +248,13 @@ export function app_daemon_entry(app_folder: string, config: PhoneDaemonConfig):
 }
 
 // The app's daemon as one ES module with all it imports but Node's own, built with the app's Vite; dynamic imports stay lazy.
-export async function bundle_app_daemon(app_folder: string, entry: string, out_dir = join(app_folder, "node_modules", ".cache", "x-app-daemon")): Promise<string> {
+export async function bundle_app_daemon(app_folder: string, entry: string, out_dir = join(app_folder, "node_modules", ".cache", "x-app-daemon"), plugins: Plugin[] = []): Promise<string> {
   const { build } = await import("vite");
   await build({
     configFile: false,
     root: app_folder,
     logLevel: "warn",
+    plugins,
     ssr: { noExternal: true, target: "node" },
     build: {
       ssr: entry,
@@ -376,7 +379,7 @@ export async function widgets_of_app(app_folder: string): Promise<readonly HomeW
 // Runs one Capacitor command in the app's folder, failing loudly; tests swap it for a recorder.
 export type RunCapacitor = (app_folder: string, args: string[]) => void;
 
-const run_capacitor: RunCapacitor = (app_folder, args) => {
+export const run_capacitor: RunCapacitor = (app_folder, args) => {
   const result = spawnSync("npx", ["cap", ...args], { cwd: app_folder, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cap ${args.join(" ")} failed`);
 };

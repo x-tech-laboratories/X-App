@@ -1,0 +1,191 @@
+---
+title: An app as one object
+description: The manifest, an app's records, commands, pages, widgets and functions in one define_app object, and what X-App makes from it.
+sidebar:
+  order: 1.5
+---
+
+An app is one object. `src/app.ts` says who the app is, what it keeps, what it can do and what it shows, and holds its
+own functions under where they run and what runs them. X-App makes everything else from it: the tables and their
+calls, history, sync, the pages, the API and MCP, and the programs that run it on a server, a computer and a phone.
+
+## A whole app
+
+```ts
+// src/app.ts
+import { define_app } from "@x-tech-laboratories/x-app";
+
+export default define_app({
+  id: "x-pad",
+  name: "X-Pad",
+  description: "One scratchpad that saves itself",
+  summary: "Serves X-Pad as a web app and syncs its devices.",
+  instructions: "X-Pad holds one scratchpad. Read it with get_pad; update_pad replaces all of it.",
+  data_name: "pad",
+  ports: { server: 7830, sync: 27831, mcp: 3924 },
+  server_example: "https://pad.example.org",
+
+  records: {
+    pad: {
+      label: "Pad",
+      single: true,
+      body: "text",
+      fields: { text: { type: "markdown", hint: "What is written on the pad.", placeholder: "Write anything" } },
+    },
+  },
+  pages: { pad: { label: "Pad", shows: "pad" }, history: { label: "History", shows: "history" } },
+  widgets: { pad: { name: "Pad", shows: "pad", sizes: ["fill", "tall"], places: ["sidebar", "home_screen"] } },
+});
+```
+
+The app has no entry points and no build configs. The other names it is known by, such as `X_PAD`, `pad.db` and
+`x-pad://`, come from its id; an app older than the manifest gives its own in `env_prefix`, `database_file`,
+`backup_prefix`, `link_scheme` and `migrations_owner`.
+
+## Records
+
+Each key of `records` is one kind of record, named as its calls name it. `task` gives `list_tasks`, `get_task`,
+`add_task`, `update_task` and `remove_task`, the table `tasks`, a history and the item calls other programs read.
+
+| Part | What it says |
+| --- | --- |
+| `label`, `plural_label` | Its name on screen. |
+| `fields` | Its fields, as an [entity's](./entities.md#an-entity), each with an optional `placeholder`. |
+| `add_with` | The fields `add_` takes, in order; every `required` field is among them. |
+| `body` | The text field that is its content, for search and snippets. |
+| `single` | The app keeps only one, there from the start. It has `get_` and `update_` alone and needs a `body`. |
+| `plural`, `table`, `order` | Its plural in calls, its table, and how `list_` orders it. |
+
+`npm run db:generate` writes a migration into `migrations/` after a change to the fields. The build reads that folder,
+so nothing imports it.
+
+## Commands
+
+A command is a call of the app's own, made by the page, the API and MCP alike. `commands` is given the function that
+makes one, which types `run` by what the command takes:
+
+```ts
+commands: (command) => ({
+  finish_task: command({
+    does: "Marks a task done.",
+    takes: { id: "text", note: { type: "text", hint: "What to add to its notes.", optional: true } },
+    run: ({ records, database }, { id }) => records.task.update(id, { done: true }),
+  }),
+}),
+```
+
+One whose name starts with `list_`, `get_`, `search_`, `lookup_` or `export_` only reads. `destructive` makes an MCP
+client ask first, and `page_only` keeps the command to the app's own page. The app's own functions call it with one
+object, `commands.finish_task({ id })`.
+
+## Functions, by where they run
+
+```ts
+daemon: {
+  schedules: {
+    sync_from_caldav: { every: "15m", run: ({ commands }) => read_calendar(commands) },
+    tidy: { cron: "0 3 * * *", run: ({ records }) => remove_old(records) },
+  },
+  on: {
+    "task.changed": ({ notify }, task) => remind(notify, task),
+    "task.removed": (_tools, id) => forget(id),
+  },
+  services: {
+    player: ({ context }) => {
+      const player = start_player(context.profile);
+      return () => player.stop();
+    },
+  },
+},
+web: {
+  views: { deck: ({ commands }, parts) => <Deck load={commands.get_task_count} /> },
+  shortcuts: { "mod+n": ({ open }) => open("tasks") },
+},
+```
+
+- **`daemon`** runs wherever the app's daemon does: on a computer, on a phone and in the web server. `host` says which.
+- **`server`** takes the same parts and runs in the web server alone, beside `daemon`'s.
+- **`web`** is the page: `views` for what no record's page shows, `shortcuts`, and the rest of what `render_app` takes,
+  such as `use_chrome`, `general_settings` and `default_page`.
+- **`desktop`** is the window and tray: `default_size`, `min_size`, `tray` and `external_schemes`.
+- **`dev.seed`** fills a development database, `npm run seed -- <file>`.
+
+A schedule with `every` runs as the daemon starts and then that often; one with `cron` runs at its times. No schedule
+runs twice at once. An event comes after a change by anyone, on this device or by sync; what changed while the daemon
+was stopped is not told of. A service starts with the daemon, and what it gives back stops it. A function that throws is
+said in the log and the rest carry on. Every device's daemon runs them, so work that must happen once, such as writing
+to an outside calendar, has to bear being done by two devices.
+
+Each function is handed `commands`, every call the app answers, and `records`, the same calls by record. In the page
+they answer with a promise. The daemon's also get `notify`, `withdraw` and `context`, the whole
+[`HostContext`](./services-and-jobs.md).
+
+## Pages and widgets
+
+`pages` lists the sidebar in order. `shows` names a record, `"history"` or one of `web.views`. A record's page is its
+table with its form, or for a `single` one its text, saving itself. A [widget](./widgets.md) shows a record the same
+way, with `fields`, `filter`, `sort` and `limit`.
+
+## One file or many
+
+An app can be one file. Each host's build takes only its own parts of the object, then the imports and the top-level
+code only the other parts used, so a daemon's Node code can sit beside the page's React. An app that writes JSX in it
+names the file `src/app.tsx`. A build that finds a Node module in a part the page runs says so.
+
+Two rules let the build see the parts:
+
+- The object is written out in `define_app({ … })`, and each part is named there: no spread and no computed name.
+- `src/app.ts` exports it as its default.
+
+Move a part to a file of its own where that reads better; how the app runs does not change. A function in its own file
+takes its types from the records and commands, so those are in files of their own by then too:
+
+```ts
+// src/records.ts
+export const records = define_records({ task: { … } });
+// src/commands.ts
+export const commands = define_commands(records, (command) => ({ … }));
+// src/deck.tsx
+export function deck({ commands }: PageToolsOf<typeof records, typeof commands>) { … }
+// src/app.ts
+export default define_app({ …, records, commands, web: { views: { deck } } });
+```
+
+Commands kept in another file are carried in the page's build too, though it never runs them.
+
+## What the app still has
+
+`package.json`, `tsconfig.json`, `app.json`, `config.example.json`, `migrations/`, `resources/icon.svg`, `nix/`,
+`.github/`, its tests and its docs. `app.json` holds the manifest's names and ports for Nix, which reads no TypeScript;
+`npm run facts` writes it, and a build refuses one that is out of date. `src/app.css` and `src/public/` are used when
+they are there.
+
+`tests/conformance.test.ts` is one call, `manifest_findings(app)`, which checks the app against the Application
+Standard, its migrations against its records, and `app.json`.
+
+## The x-app command
+
+| Command | What it does |
+| --- | --- |
+| `x-app build [web] [server] [desktop] [android]` | Builds the targets named, or the page and its server. |
+| `x-app dev [desktop\|web\|server]` | Runs one while it is being worked on. |
+| `x-app db` | Writes a migration for what changed in the records. |
+| `x-app facts [--check]` | Writes `app.json`, or checks it is current. |
+| `x-app seed <file> [--reset]` | Makes a development database from `dev.seed`. |
+
+The entries and packagers' configs it writes are in `out/entries/`, made afresh by every run.
+
+## Moving an app onto it
+
+An app on `define_app` from `app/define` keeps working. It moves by giving `features` its `define_feature` parts as they
+are, then turning them into `records` and `commands` one at a time. The other options of the older `define_app`, such as
+`settings`, `synced_files` and `host_tables`, are given as they were.
+
+- A feature kept in `features` keeps its own migrations and its own count of them.
+- `records` count their migrations under `migrations_owner`, so an app whose records were one feature gives that
+  feature's id.
+
+## Modules
+
+- `@x-tech-laboratories/x-app` (`app/manifest`): `define_app`, `define_records`, `define_commands`, `PageToolsOf`, `DaemonToolsOf`
+- `app/manifest_checks`: `manifest_findings`
