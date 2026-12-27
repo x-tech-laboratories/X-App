@@ -110,6 +110,14 @@ as its scheme. The desktop app opens its links on the page they name.
 - `app_link(scheme, route)` makes a link to a page route, such as `x-notes://note/<id>` for `#/note/<id>`, and
   `route_of_link(scheme, link)` reads the route back, or null for any other text (`app/links`).
 
+A link can also add something: `x-tasks://task/add?title=Buy%20milk` names a kind, `add` and the fields to fill. The
+page opens, says what the link would add and adds it only once the user agrees, since any program or web page can open
+a link. In a manifest every record with `add_with` that a page shows takes such links, with the fields its form has
+apart from links to other records, and a `single` record adds the text to its end: `x-pad://pad/add?text=Buy%20milk`.
+An app that writes its own pages gives `render_app` its `link_adds`, by kind: `entity_link_add(entity, page, add_with)`
+from `app/web/add_links`, or an object of its own. The same address works on the app's web page, as
+`#/task/add?title=…`.
+
 `app/links` also makes and reads the link a computer's code for a phone holds (`device_link`,
 `addresses_of_device_link`, `follow_device_link`); that is part of linking devices, described in
 [Connecting devices](../connecting.md).

@@ -33,6 +33,17 @@ describe("electron_builder_config", () => {
     expect(config.flatpak.finishArgs).toEqual(expect.arrayContaining(["--share=network", "--system-talk-name=org.bluez", "--socket=pulseaudio"]));
   });
 
+  it("offers the app's pages on a right click of its icon, each run by its package's own program", () => {
+    const options = { id: "x-notes", name: "X-Notes", app_id: "com.xtechlaboratories.xnotes", comment: "Notes", launcher_actions: [{ label: "Pad", opens: "pad" }, { label: "New note", opens: "note/new" }] };
+    expect(electron_builder_config({ ...options, link_scheme: "x-notes" })).toMatchObject({
+      linux: { desktop: { entry: { Actions: "1-pad;2-note-new;" } } },
+      appImage: { desktop: { desktopActions: { "1-pad": { Name: "Pad", Exec: "AppRun --no-sandbox x-notes://pad" } } } },
+      flatpak: { desktop: { desktopActions: { "2-note-new": { Name: "New note", Exec: "electron-wrapper x-notes://note/new" } } } },
+    });
+    expect(JSON.stringify(electron_builder_config(options))).not.toContain("Actions");
+    expect(() => electron_builder_config({ ...options, link_scheme: "x-notes", launcher_actions: [{ label: "Odd", opens: "a b; rm" }] })).toThrow("not a route");
+  });
+
   it("leaves out links an app has none of, and files it under Utility unless told", () => {
     const config = electron_builder_config({ id: "x-sample", name: "X-Sample", app_id: "com.xtechlaboratories.xsample", comment: "A sample" });
 

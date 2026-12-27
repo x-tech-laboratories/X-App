@@ -1,6 +1,6 @@
 // Modal dialogs on the native one: any body and buttons, one that asks before an action, and one that shows a long text.
 
-import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { FormFields, SettingRow } from "./layout.tsx";
 import { CopyButton } from "./copy_button.tsx";
 
@@ -160,11 +160,16 @@ type Builder = (close: () => void) => ReactNode;
 
 let open: { id: number; build: Builder }[] = [];
 let next_id = 1;
-const listeners = new Set<(dialogs: typeof open) => void>();
+const listeners = new Set<() => void>();
+
+function subscribe_dialogs(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
 
 function publish(dialogs: typeof open): void {
   open = dialogs;
-  for (const listener of listeners) listener(open);
+  for (const listener of listeners) listener();
 }
 
 // Opens what the builder makes, such as a Dialog, from an event handler; returns the function that closes it.
@@ -218,10 +223,7 @@ export function SettingsDialogRow({ name, status, about, children }: { name: str
 
 // Where dialogs opened from anywhere are drawn; the Shell holds one.
 export function Dialogs() {
-  const [dialogs, set_dialogs] = useState(open);
-  useEffect(() => {
-    listeners.add(set_dialogs);
-    return () => void listeners.delete(set_dialogs);
-  }, []);
+  // Not state set by an effect, which would miss a dialog opened as the page first draws.
+  const dialogs = useSyncExternalStore(subscribe_dialogs, () => open, () => open);
   return <>{dialogs.map((dialog) => <Fragment key={dialog.id}>{dialog.build(() => publish(open.filter((other) => other.id !== dialog.id)))}</Fragment>)}</>;
 }

@@ -7,6 +7,7 @@ import { use_shortcuts, type Shortcut } from "../../web/react/shortcuts.ts";
 import { is_single, type ListedEntity } from "../entity_widgets.ts";
 import type { Manifest, PageSpec, PageTools, WebPart } from "../manifest.ts";
 import { call_tools, type ManifestApp } from "../manifest_app.ts";
+import { entity_link_add, type LinkAdd } from "./add_links.tsx";
 import { HistoryView } from "./item_history.tsx";
 import { calls } from "./page.ts";
 import { RecordsPage } from "./records_page.tsx";
@@ -46,6 +47,17 @@ function shown_by(manifest: Manifest, app: ManifestApp, id: string, page: PageSp
   return { view: () => <RecordsPage links={links} entity={entity as ListedEntity} add_with={spec.add_with ?? []} {...(spec.calls ? { calls: spec.calls } : {})} has_history={!spec.part_of} title={page.label} subtitle={page.subtitle} /> };
 }
 
+// Links may add to each record a page shows, as the app's own Add button may.
+function link_adds_of(manifest: Manifest, app: ManifestApp): Record<string, LinkAdd> {
+  return Object.fromEntries(
+    Object.entries(manifest.pages).flatMap(([id, page]) => {
+      const entity = Object.hasOwn(app.entities, page.shows) ? app.entities[page.shows] : undefined;
+      const add_with = manifest.records?.[page.shows]?.add_with ?? [];
+      return entity && (is_single(entity) || add_with.length > 0) ? [[page.shows, entity_link_add(entity, id, add_with)]] : [];
+    }),
+  );
+}
+
 export function manifest_pages(manifest: Manifest, app: ManifestApp): AppPages & { app: ManifestApp } {
   const tools = page_tools(manifest);
   const { views: _views, page_parts = {}, shortcuts = {}, use_chrome, ...web } = (manifest.web ?? {}) as AnyWeb;
@@ -56,6 +68,7 @@ export function manifest_pages(manifest: Manifest, app: ManifestApp): AppPages &
   const unknown = Object.keys(page_parts).find((id) => !Object.hasOwn(manifest.pages, id));
   if (unknown !== undefined) throw new Error(`${manifest.name}'s web.page_parts names ${unknown}, which is none of its pages.`);
   return {
+    link_adds: link_adds_of(manifest, app),
     ...web,
     app,
     // What the page says of itself wins over how what it shows usually sits.

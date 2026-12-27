@@ -4,6 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { WidgetPlacement } from "../widgets.ts";
+import type { LinkAdd } from "./add_links.tsx";
 import type { PluginsPageProps } from "../../web/react/plugins.tsx";
 import type { PageDashboard } from "./page_dashboards.tsx";
 import { useEffect, useState } from "react";
@@ -102,6 +103,8 @@ export interface AppPages {
   pages: readonly AppPage[];
   // What draws each widget define_app's widgets names, by its id; X-App draws one that shows an entity and has no view here.
   widget_views?: Readonly<Record<string, (placement: WidgetPlacement) => React.ReactNode>>;
+  // What links such as x-tasks://task/add?title=… may add, by the kind they name; the user is asked each time.
+  link_adds?: Readonly<Record<string, LinkAdd>>;
   // The app's plugins: given, a Plugins page joins the sidebar after the app's own pages, drawn by X-App from the host.
   // oxlint-disable-next-line no-explicit-any -- each app types its host by its own plugin API.
   plugins?: PluginsPageProps<any>;
@@ -191,6 +194,9 @@ function Desktop({ app_name, own }: { app_name: string; own: Readonly<Record<str
       </SettingRow>
       <SettingRow label="Start at login" hint={`Starts ${app_name} in the background when you log in.`} as_label>
         <Switch label="Start at login" checked={settings.start_at_login} disabled={!settings.keep_running_in_background} on_change={(on) => change("start_at_login", on)} />
+      </SettingRow>
+      <SettingRow label="Start in the tray" hint={`At login, also shows ${app_name}'s tray icon, so its window opens at once.`} as_label>
+        <Switch label="Start in the tray" checked={settings.start_in_tray === true} disabled={!settings.keep_running_in_background || !settings.start_at_login || !settings.show_tray_icon} on_change={(on) => change("start_in_tray", on)} />
       </SettingRow>
       {Object.entries(own).map(([key, spec]) => (
         <SettingRow key={key} label={spec.label} {...(spec.hint ? { hint: spec.hint } : {})} as_label>

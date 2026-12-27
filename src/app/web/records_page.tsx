@@ -21,6 +21,13 @@ type RecordCalls = Record<string, (...args: unknown[]) => Promise<unknown>>;
 
 const record_calls = (): RecordCalls => calls() as unknown as RecordCalls;
 
+// Adds a record: the fields add_ takes first, then the rest that are set.
+export async function add_record(entity: ListedEntity, add_with: readonly string[], values: Readonly<Record<string, unknown>>): Promise<void> {
+  const id = await record_calls()[`add_${entity.name}`]!(...add_with.map((key) => values[key]));
+  const rest = Object.fromEntries(Object.entries(values).filter(([key]) => !add_with.includes(key)));
+  if (Object.keys(rest).length > 0) await record_calls()[entity.call_names.update]!(id, rest);
+}
+
 export interface RecordsPageProps {
   entity: ListedEntity;
   // The fields add_ takes, in order.
@@ -59,12 +66,9 @@ export function RecordsPage({ entity, add_with, calls: offered = ["list", "get",
   // A field add_ needs that no form may set is given only by a command.
   const can_add = can_edit && offered.includes("add") && add_with.every((key) => entity.fields[key]?.writable !== false);
 
-  // A new record takes the fields add_ needs first, then the rest the form set.
   async function save(row: Row, changes: Partial<Row>, adding: boolean): Promise<void> {
     if (!adding) return void (await record_calls()[entity.call_names.update]!(row.id, changes));
-    const id = await record_calls()[`add_${entity.name}`]!(...add_with.map((key) => row[key]));
-    const rest = Object.fromEntries(Object.entries(changes).filter(([key]) => !add_with.includes(key)));
-    if (Object.keys(rest).length > 0) await record_calls()[entity.call_names.update]!(id, rest);
+    await add_record(entity, add_with, { ...Object.fromEntries(add_with.map((key) => [key, row[key]])), ...changes });
   }
 
   return (

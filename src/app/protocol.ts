@@ -30,6 +30,8 @@ export const desktop_setting_defaults: DesktopSettings = {
   show_tray_icon: true,
   keep_running_in_background: true,
   start_at_login: true,
+  // At login, starts the app in the tray rather than its daemon alone.
+  start_in_tray: false,
 };
 
 // One of the app's own desktop switches, as Settings → Desktop app shows it.

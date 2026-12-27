@@ -1,6 +1,6 @@
 // Short notes in the page's corner after something happened, with an optional link or action such as Undo.
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 import { describe_call_error } from "../errors.ts";
 
@@ -27,11 +27,16 @@ interface Shown extends ToastOptions {
 
 let shown: Shown[] = [];
 let next_id = 1;
-const listeners = new Set<(toasts: Shown[]) => void>();
+const listeners = new Set<() => void>();
+
+function subscribe_toasts(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
 
 function publish(toasts: Shown[]): void {
   shown = toasts;
-  for (const listener of listeners) listener(shown);
+  for (const listener of listeners) listener();
 }
 
 // Takes the toast away and tells its owner why, once only.
@@ -131,11 +136,8 @@ export function undoable(message: string, { commit, undo, duration_in_millisecon
 
 // Where toasts stack; the Shell holds one, and a page without the Shell renders its own.
 export function Toasts() {
-  const [toasts, set_toasts] = useState(shown);
-  useEffect(() => {
-    listeners.add(set_toasts);
-    return () => void listeners.delete(set_toasts);
-  }, []);
+  // Not state set by an effect, which would miss a toast shown as the page first draws.
+  const toasts = useSyncExternalStore(subscribe_toasts, () => shown, () => shown);
 
   return (
     <div id="toasts" className="toasts">

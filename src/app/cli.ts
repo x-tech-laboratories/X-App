@@ -14,7 +14,7 @@ import type { InlineConfig } from "vite";
 import { bundle_app_daemon, prepare_android, run_capacitor } from "../app_android.ts";
 import { manifest_split } from "../config/manifest_split.ts";
 import { android_vite_config, web_vite_config, type PageFolders } from "../config/vite.ts";
-import { are_facts_current, capacitor_config, entries_folder, facts_file, facts_text, public_folder, read_manifest, widgets_of_manifest, write_entries } from "./build.ts";
+import { are_facts_current, capacitor_config, entries_folder, facts_file, facts_text, public_folder, read_manifest, shared_text_link, widgets_of_manifest, write_entries } from "./build.ts";
 import { names_of_manifest, type Manifest } from "./manifest.ts";
 
 // ── Configs ──────────────────────────────────────────────────────────────────
@@ -85,7 +85,7 @@ const builds: Readonly<Record<string, Command>> = {
     await build(with_split(app_folder, android_vite_config(page_folders(app_folder, "android")), true));
     writeFileSync(join(app_folder, "capacitor.config.json"), `${JSON.stringify(capacitor_config(manifest), null, 2)}\n`);
     const daemon = await bundle_app_daemon(app_folder, join(app_folder, entries_folder, "daemon.js"), undefined, [manifest_split()]);
-    for (const line of prepare_android(app_folder, run_capacitor, daemon, widgets_of_manifest(app_folder, manifest))) say(line);
+    for (const line of prepare_android(app_folder, run_capacitor, daemon, widgets_of_manifest(app_folder, manifest), shared_text_link(app_folder, manifest))) say(line);
   },
 };
 

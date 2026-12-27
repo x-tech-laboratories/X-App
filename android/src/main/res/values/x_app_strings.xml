@@ -3,4 +3,5 @@
     <string name="x_app_widget_unopened">Open the app once to show this here.</string>
     <string name="x_app_widget_done">Done</string>
     <string name="x_app_widget_not_done">Not done</string>
+    <string name="x_app_shared_too_long">That text is too long to share. Copy it instead.</string>
 </resources>

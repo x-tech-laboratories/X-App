@@ -2,6 +2,8 @@
 // electron-vite's out/ and the app's resources/. The Flatpak keeps its data in ~/.config/<id>, as the other builds do,
 // so moving between them keeps the data, and may write the login entry that starts the app in the background.
 
+import { named_launcher_actions, type LauncherAction } from "./launcher_actions.ts";
+
 // ── Options ──────────────────────────────────────────────────────────────────
 
 export interface ElectronBuilderOptions {
@@ -16,6 +18,8 @@ export interface ElectronBuilderOptions {
   categories?: readonly string[];
   // The scheme of the app's links, such as "x-notes", which the desktop entry opens in the app.
   link_scheme?: string;
+  // The pages offered on a right click of the app's icon, for an app with links.
+  launcher_actions?: readonly LauncherAction[];
   // Who the packages are by.
   copyright?: string;
   // What else the Flatpak may reach, such as "--system-talk-name=org.bluez" or "--socket=pulseaudio".
@@ -26,6 +30,10 @@ export interface ElectronBuilderOptions {
 
 export function electron_builder_config(options: ElectronBuilderOptions): Record<string, unknown> {
   const categories = options.categories ?? ["Utility"];
+  const actions = options.link_scheme ? named_launcher_actions(options.launcher_actions ?? []) : [];
+  // Each package starts the app by a program of its own, which electron-builder puts in the main entry only.
+  const actions_run_by = (program: string): Record<string, unknown> =>
+    actions.length === 0 ? {} : { desktop: { desktopActions: Object.fromEntries(actions.map(({ id, label, opens }) => [id, { Name: label, Exec: `${program} ${options.link_scheme}://${opens}` }])) } };
   return {
     appId: options.app_id,
     productName: options.name,
@@ -39,11 +47,12 @@ export function electron_builder_config(options: ElectronBuilderOptions): Record
       category: categories[0],
       icon: "resources/icon.png",
       synopsis: options.comment,
-      desktop: { entry: { Name: options.name, Comment: options.comment, Categories: `${categories.join(";")};` } },
+      desktop: { entry: { Name: options.name, Comment: options.comment, Categories: `${categories.join(";")};`, ...(actions.length ? { Actions: `${actions.map(({ id }) => id).join(";")};` } : {}) } },
     },
-    appImage: { artifactName: `${options.id}-\${arch}.AppImage` },
+    appImage: { artifactName: `${options.id}-\${arch}.AppImage`, ...actions_run_by("AppRun --no-sandbox") },
     flatpak: {
       artifactName: `${options.id}-\${arch}.flatpak`,
+      ...actions_run_by("electron-wrapper"),
       runtimeVersion: "25.08",
       baseVersion: "25.08",
       finishArgs: [

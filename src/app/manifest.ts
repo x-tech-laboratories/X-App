@@ -11,6 +11,7 @@ import type { EntityCall, EntityChanges, EntityField, EntityRecord } from "../en
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { SettingsMethods } from "../settings.ts";
 import type { SqlDatabase } from "../sql.ts";
+import type { LauncherAction } from "../config/launcher_actions.ts";
 import type { Shortcut } from "../web/react/shortcuts.ts";
 import type { IconGlyph } from "../web/react/icons.tsx";
 import type { AppOptions, Feature } from "./define.ts";
@@ -267,11 +268,15 @@ export interface AndroidPart {
   handlers?: readonly string[];
   permissions?: readonly string[];
   components?: readonly string[];
+  // Where text shared from another app goes, such as { record: "note", field: "title" }, or false for an app that takes none; the first page's record that one text is enough for unless set.
+  shared_text?: false | { record: string; field: string };
 }
 
 export interface PackagePart {
   // freedesktop.org categories, such as ["Office"]; Utility unless given.
   categories?: readonly string[];
+  // What a right click on the app's icon offers; the first five pages of the sidebar unless given, none for [].
+  launcher_actions?: readonly LauncherAction[];
   // What else the Flatpak may reach, such as "--socket=pulseaudio".
   flatpak_permissions?: readonly string[];
   // More of what nix/lib.nix reads of an app, such as { native_modules: ["better-sqlite3"] }.
@@ -333,6 +338,13 @@ export function define_app<const Kept extends Records = Record<never, never>, Co
     } & ManifestParts<NoInfer<Kept>, Calls<NoInfer<Kept>, NoInfer<Commands>>, NoInfer<Views>>,
 ): Manifest {
   return manifest as unknown as Manifest;
+}
+
+// ── The launcher ─────────────────────────────────────────────────────────────
+
+export function launcher_actions_of_manifest(manifest: Pick<Manifest, "pages" | "package">): readonly LauncherAction[] {
+  const listed = Object.entries(manifest.pages).filter(([, page]) => page.in_sidebar !== false);
+  return manifest.package?.launcher_actions ?? listed.slice(0, 5).map(([id, page]) => ({ label: page.label, opens: id }));
 }
 
 // ── Names ────────────────────────────────────────────────────────────────────
