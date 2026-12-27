@@ -1,4 +1,4 @@
-# Updates an X-app's flake lock, merges it once the app's CI passes on it, and publishes its builds to the nix-cache
+# Updates an X-app's flake lock, has GitHub merge it once the app's CI passes on it, and publishes its builds to the nix-cache
 # release. Without it the lock's X-App pin falls behind the X-App the app's npm dependency follows, and a host that
 # refreshes its lock gets the old module. Each app calls this from its own workflow:
 #
@@ -38,7 +38,7 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 30
     env:
       GH_REPO: ${{ github.repository }}
       CI: ${{ inputs.ci }}
@@ -73,50 +73,20 @@ jobs:
           pr-title: "build(nix): update the flake's inputs"
           pr-labels: dependencies
           token: ${{ steps.app.outputs.token || github.token }}
-      # The app's pull request starts CI itself and its merge starts main's push workflows, nix-cache among them. It waits
-      # for the checks itself rather than using auto-merge, which a repository without required checks refuses.
-      - name: Merge once CI passes, as the app
-        if: steps.update.outputs.pull-request-number != '' && steps.app.outputs.token != ''
+      # GitHub merges it once the checks main requires pass. This job never waits for them: a release starts it in every
+      # app at once, and jobs that hold the organisation's runners while their own checks queue for one block everything.
+      - name: Merge once CI passes
+        if: steps.update.outputs.pull-request-number != ''
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          IS_APP: ${{ steps.app.outputs.token != '' }}
           PR: ${{ steps.update.outputs.pull-request-number }}
         run: |
-          # Only the checks main's ruleset requires decide; an app's other jobs, failing or not, never hold the update back.
+          # A pull request the workflow token opened starts no workflows, so CI is dispatched on its branch. Its merge starts
+          # none either, so the next run publishes main's builds.
+          if [ "$IS_APP" = false ]; then gh workflow run "$CI" --ref nix-lock-update; fi
           head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
-          for _ in $(seq 30); do
-            sleep 10
-            [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" -gt 0 ] && break
-          done
-          gh pr checks "$PR" --required --watch --fail-fast --interval 60 > /dev/null || { echo "CI failed on the update: $(gh pr view "$PR" --json url --jq .url)"; exit 1; }
-          # A merge queue picks the method and refuses --delete-branch, so there the update joins the queue as it stands.
-          if [ "$(gh api "repos/$GH_REPO/rules/branches/main" --jq '[.[] | select(.type == "merge_queue")] | length')" -gt 0 ]; then
-            gh pr merge "$PR" --auto --match-head-commit "$head"
-          else
-            gh pr merge "$PR" --merge --delete-branch --match-head-commit "$head"
-          fi
-      # A pull request the workflow token opened starts no workflows, so CI is dispatched on its branch, and its checks on
-      # the head commit are the ones main's ruleset requires.
-      - name: Merge once CI passes, as the workflow
-        if: steps.update.outputs.pull-request-number != '' && steps.app.outputs.token == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ steps.update.outputs.pull-request-number }}
-        run: |
-          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
-          gh workflow run "$CI" --ref nix-lock-update
-          run=""
-          for _ in $(seq 30); do
-            sleep 10
-            run=$(gh run list --workflow "$CI" --branch nix-lock-update --event workflow_dispatch --commit "$head" --json databaseId --jq '.[0].databaseId // empty')
-            [ -n "$run" ] && break
-          done
-          [ -n "$run" ] || { echo "CI never started on $head"; exit 1; }
-          gh run watch "$run" --exit-status --interval 60 > /dev/null || { echo "CI failed on the update: $(gh run view "$run" --json url --jq .url)"; exit 1; }
-          # A merge queue picks the method and refuses --delete-branch, so there the update joins the queue as it stands and
-          # the queue's merge starts main's push workflows; a direct merge by the workflow token starts none, so the cache is run.
-          if [ "$(gh api "repos/$GH_REPO/rules/branches/main" --jq '[.[] | select(.type == "merge_queue")] | length')" -gt 0 ]; then
-            gh pr merge "$PR" --auto --match-head-commit "$head"
-          else
-            gh pr merge "$PR" --merge --delete-branch --match-head-commit "$head"
-            if [ -n "$CACHE" ]; then gh workflow run "$CACHE" --ref main; fi
-          fi
+          # A merge queue picks the method itself.
+          method=(--merge)
+          if [ "$(gh api "repos/$GH_REPO/rules/branches/main" --jq '[.[] | select(.type == "merge_queue")] | length')" -gt 0 ]; then method=(); fi
+          gh pr merge "$PR" --auto "${method[@]}" --match-head-commit "$head"
