@@ -115,8 +115,14 @@ describe("tree checks", () => {
     ]);
   });
 
+  it("hold an app without its src/app.ts to every app rule", () => {
+    const app = app_tree({ "src/app.ts": null, "docs/index.md": "# X-Notes\n" });
+    expect(is_x_app(app)).toBe(true);
+    expect(rules(tree_findings(app))).toEqual(["layout/files src/app.ts", "docs/screenshots docs/"]);
+  });
+
   it("hold a library to the rules for any repository only", () => {
-    const library = app_tree({ "src/app.ts": null, "src/web/app.css": ".a { color: #f00; }", "resources/icon.svg": null, ".github/workflows/ci.yml": null });
+    const library = app_tree({ "src/app.ts": null, "src/server/main.ts": null, "src/web/main.tsx": null, "src/web/app.css": ".a { color: #f00; }", "resources/icon.svg": null, ".github/workflows/ci.yml": null });
     expect(is_x_app(library)).toBe(false);
     expect(tree_findings(library)).toEqual([]);
   });

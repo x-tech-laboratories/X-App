@@ -31,9 +31,9 @@ function manifest_of(tree: Tree): Manifest | null {
   }
 }
 
-// Whether the checkout is an app on X-App's base, which the layout, CI, icon and style rules are for.
+// Whether the checkout is an app on X-App's base, by any of its entry files, which the layout, CI, icon and style rules are for.
 export function is_x_app(tree: Tree): boolean {
-  return tree.paths.includes("src/app.ts") && Boolean(manifest_of(tree)?.dependencies?.["@x-tech-laboratories/x-app"]);
+  return app_files.some((path) => path.startsWith("src/") && tree.paths.includes(path)) && Boolean(manifest_of(tree)?.dependencies?.["@x-tech-laboratories/x-app"]);
 }
 
 // ── Rules ────────────────────────────────────────────────────────────────────

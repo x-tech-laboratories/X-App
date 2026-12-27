@@ -1129,14 +1129,14 @@ rules for a repository's files, each finding named by its rule in [the conforman
 - Any repository: `package.json` is ESM (`code/esm-only`), GPL-3.0-or-later with the GPL-3 `LICENSE` (`code/licence`)
   and on Node 24 (`stack/versions`); Dependabot keeps the `x-tech` group out of its cooldown (`ci/dependabot`); there
   is no `CHANGELOG.md` and `ROADMAP.md` has no checkboxes (`tracking/files`).
-- An app on X-App's base (`src/app.ts` and a dependency on X-App): the standard script names (`layout/scripts`), the
-  reference layout's files (`layout/files`), tool configs in `config/` and a root `tsconfig.json` of references only
-  (`layout/config-folder`), CI on X-App's `app-ci` and `app-nix` with `pull_request`, `merge_group` and
-  `pull-requests: read` (`ci/workflow`), the Dependabot auto-merge workflow (`ci/dependabot`), `resources/icon.svg` on the X-Tech hexagon
-  with a 64 by 64 viewBox and a title (`brand/icon`), a README and docs that each show a described screenshot from
-  `docs/public/assets/screenshots/` (`docs/screenshots`), and CSS under `src/` with no raw colours outside a `var()`
-  fallback (`style/tokens-only`), no `box-shadow` (`style/flat-cards`) and no circular pictures
-  (`style/no-circular-pictures`).
+- An app on X-App's base (any of `src/app.ts`, `src/server/main.ts` or `src/web/main.tsx`, and a dependency on X-App):
+  the standard script names (`layout/scripts`), the reference layout's files (`layout/files`), tool configs in
+  `config/` and a root `tsconfig.json` of references only (`layout/config-folder`), CI on X-App's `app-ci` and
+  `app-nix` with `pull_request`, `merge_group` and `pull-requests: read` (`ci/workflow`), the Dependabot auto-merge
+  workflow (`ci/dependabot`), `resources/icon.svg` on the X-Tech hexagon with a 64 by 64 viewBox and a title
+  (`brand/icon`), a README and docs that each show a described screenshot from `docs/public/assets/screenshots/`
+  (`docs/screenshots`), and CSS under `src/` with no raw colours outside a `var()` fallback (`style/tokens-only`), no
+  `box-shadow` (`style/flat-cards`) and no circular pictures (`style/no-circular-pictures`).
 
 Its findings are held to the `tree` section of `config/conformance-baseline.json` as the lint warnings are to its
 `lint` section, and `x-app-check --write-baseline` writes both.
