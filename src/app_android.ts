@@ -114,7 +114,7 @@ export interface PhoneDaemonConfig {
   entry?: string;
   // The app's own Java handlers for the daemon's bridge: classes implementing DaemonBridge.Handlers, by full name.
   handlers?: string[];
-  // Android permissions the app's own code needs beyond the daemon's, by full name (android.permission.READ_SMS).
+  // Android permissions the app's own code needs beyond the daemon's, by full name (android.permission.READ_SMS); its page may ask for these and no others.
   permissions?: string[];
   // The app's own manifest components, each one element as it goes in <application> (a <service>, <receiver> or <activity>).
   components?: string[];
@@ -142,6 +142,8 @@ export const phone_daemon_permissions = [
 
 const min_runtime_meta = "com.xtechlaboratories.xlibs.NODE_RUNTIME_MIN_VERSION";
 const bridge_handlers_meta = "com.xtechlaboratories.xlibs.BRIDGE_HANDLERS";
+// The permissions the page may ask for, which PhonePermissions reads.
+const app_permissions_meta = "com.xtechlaboratories.xlibs.APP_PERMISSIONS";
 
 // Sets one meta-data entry in <application>, replacing the one there, or takes it out when the value is null.
 function set_meta(manifest: string, name: string, value: string | null): string {
@@ -200,6 +202,7 @@ export function apply_phone_daemon_manifest(app_folder: string, config: PhoneDae
   }
   manifest = set_meta(manifest, min_runtime_meta, config.minRuntimeVersion ? String(config.minRuntimeVersion) : null);
   manifest = set_meta(manifest, bridge_handlers_meta, config.handlers?.length ? config.handlers.join(",") : null);
+  manifest = set_meta(manifest, app_permissions_meta, config.permissions?.length ? config.permissions.join(",") : null);
   manifest = apply_app_manifest_parts(manifest, config);
   if (manifest === before) return false;
   writeFileSync(manifest_file, manifest);

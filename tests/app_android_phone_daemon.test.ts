@@ -126,6 +126,8 @@ test("x-app-android adds the app's own permissions, components and resources, an
   const manifest = manifest_of(app);
   expect(manifest).toContain('    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />');
   expect(manifest.split('android:name="android.permission.WAKE_LOCK"').length).toBe(2);
+  // Named for the page to ask for, the one the daemon needs anyway included.
+  expect(manifest).toContain('<meta-data android:name="com.xtechlaboratories.xlibs.APP_PERMISSIONS" android:value="android.permission.ACCESS_NETWORK_STATE,android.permission.WAKE_LOCK" />');
   expect(manifest).toContain('        <service android:name=".Listener"');
   expect(manifest).toContain('                <action android:name="android.service.notification.NotificationListenerService" />');
   expect(manifest.indexOf("x-app:app-components")).toBeLessThan(manifest.indexOf("</application>"));
@@ -135,6 +137,7 @@ test("x-app-android adds the app's own permissions, components and resources, an
   writeFileSync(join(app, "capacitor.config.json"), JSON.stringify({ appId: "com.xtechlaboratories.xcontrol", appName: "X-Control", plugins: { XLibsPhoneDaemon: { enabled: true } } }));
   expect(apply_phone_daemon(app, entry)).toBe(true);
   expect(manifest_of(app)).not.toContain("ACCESS_NETWORK_STATE");
+  expect(manifest_of(app)).not.toContain("APP_PERMISSIONS");
   expect(manifest_of(app)).not.toContain(".Listener");
   expect(manifest_of(app)).not.toContain("x-app:app-");
 });

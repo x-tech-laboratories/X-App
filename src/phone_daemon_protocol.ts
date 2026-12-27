@@ -10,6 +10,10 @@ export interface PhoneDaemonHealth {
   uptime_ms: number;
 }
 
+// How one of the run-time permissions the app declares stands: "denied" may be asked for again, "denied_for_good" only
+// changes in Android's settings, and "not_needed" is one there is nothing to ask for, off a phone or on an Android without it.
+export type PhonePermissionState = "granted" | "not_asked" | "denied" | "denied_for_good" | "not_needed";
+
 // What the page learned of its daemon, for Settings → About.
 export type PhoneDaemonCheck = { answered: true; port: number; health: PhoneDaemonHealth } | { answered: false; error: string };
 
