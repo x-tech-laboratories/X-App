@@ -82,6 +82,12 @@ describe("manifest_pages", () => {
     await waitFor(() => expect(document.querySelector('[placeholder="Write anything"], [data-placeholder="Write anything"]')).toBeTruthy());
   });
 
+  it("lets the one text fill the window, and no other page", () => {
+    const { pages } = open_page();
+    expect(pages.pages.filter((page) => page.contained).map((page) => page.id)).toEqual(["pad"]);
+    expect(pages.pages.find((page) => page.id === "pad")!.view_key!(["a"])).toBe("");
+  });
+
   it("gives the app's own view its commands, records and the route's parts", async () => {
     const { bound, view } = open_page();
     bound.add_task!("Wash up");

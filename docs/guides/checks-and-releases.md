@@ -140,6 +140,7 @@ that brings new rules in, by changing the lint config or the X-App version, may 
   against the pull request's base (on pull requests only), `npm run coverage`, a check that the run changed no file,
   and `npm run lint`. Its `extra-checks` input adds checks such as `descriptions`.
 - `app-nix`, the `nix` job: `nix build` of the flake outputs in `targets`, so a bump that breaks what is deployed fails.
+  It downloads from WPE-Node's and the app's own binary cache, so `./nix#wpe-node` does not build WebKit.
 - `app-android` and `app-linux`, on a push to `main` once `ci` passes: the APK, and the AppImage and Flatpak bundle.
 - `app-release`: publishes the push as the latest GitHub release, `v<version>.<run>`, with those packages and notes
   made from the Conventional Commits since the previous release. A release with an APK ends its notes with a link that

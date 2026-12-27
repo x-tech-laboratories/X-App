@@ -166,6 +166,7 @@ public final class DaemonBridge {
         handle("wifi.multicast_lock", (context, args) -> set_multicast(args.optBoolean("held", true)));
         PhoneNotices.register(this);
         HomeWidget.register(this);
+        PhonePermissions.register(this, context);
     }
 
     private synchronized boolean set_multicast(boolean held) {

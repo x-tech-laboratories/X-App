@@ -14,6 +14,7 @@ on:
       - src/app_android.ts
       - src/app/web/app_page.tsx
       - src/app/web/phone_runtime_screen.tsx
+      - src/app/web/phone_permissions.ts
       - src/app/web/start_failed_screen.tsx
       - src/app/phone_daemon_run.ts
       - src/app/daemon.ts
