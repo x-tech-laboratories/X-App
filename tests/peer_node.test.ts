@@ -97,6 +97,50 @@ describe("a daemon's libp2p node", () => {
     expect(await hash_bytes((await desktop.files.read(name))!)).toBe(name);
   }, 30_000);
 
+  // Two nodes whose answerer sends back the bytes it was sent, knowing only the device KNOWN.
+  async function echoing(): Promise<{ call: (device: string, body: Uint8Array) => Promise<Response> }> {
+    const start = (port: number | null) => start_daemon_node({
+      app: "x-test", key_file: join(folder(), "key"), port, host: "127.0.0.1", local_discovery: false, open_router_port: false, webrtc_direct: false,
+      answerer: { hello: () => ({ app: "x-test", device: "D", public_key: "K", name: "D" }), answer: async ({ body }) => ({ status: 200, body }), is_known: (device) => device === "KNOWN" },
+    });
+    const listening = await start(0);
+    const calling = await start(null);
+    nodes.push(listening, calling);
+    return { call: (device, body) => calling.fetch(listening.addresses()[0]!, "sync/peer", { method: "POST", headers: { "x-sync-device": device }, body: body as Uint8Array<ArrayBuffer>, signal: AbortSignal.timeout(30_000) }) };
+  }
+
+  it.each([6, 20])("carries a call and an answer of %i MiB whole", async (size) => {
+    const { call } = await echoing();
+    const body = new Uint8Array(size * 1024 * 1024).map((_byte, at) => at % 251);
+    const response = await call("KNOWN", body);
+    expect(response.status).toBe(200);
+    expect(Buffer.compare(new Uint8Array(await response.arrayBuffer()), body)).toBe(0);
+  }, 60_000);
+
+  it("holds no more than 4 MiB for a device it does not know, and still answers a small call from one", async () => {
+    const { call } = await echoing();
+    await expect(call("STRANGER", new Uint8Array(6 * 1024 * 1024))).rejects.toThrow();
+    expect((await (await call("STRANGER", new Uint8Array(1024))).arrayBuffer()).byteLength).toBe(1024);
+  }, 60_000);
+
+  it("refuses a call over the 256 MiB limit before sending any of it", async () => {
+    const { call } = await echoing();
+    await expect(call("KNOWN", new Uint8Array(256 * 1024 * 1024 + 1))).rejects.toThrow("at most 256 MiB");
+  }, 60_000);
+
+  it("syncs a file over 4 MiB each way", async () => {
+    const desktop = await device("Desktop", true);
+    const phone = await device("Phone", false);
+    const from_phone = await put_file(phone.files, new Uint8Array(6 * 1024 * 1024).fill(1));
+    const from_desktop = await put_file(desktop.files, new Uint8Array(6 * 1024 * 1024).fill(2));
+    phone.database.prepare("INSERT INTO covers VALUES ('c1', ?)").run(from_phone);
+    desktop.database.prepare("INSERT INTO covers VALUES ('c2', ?)").run(from_desktop);
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    await expect.poll(async () => [await desktop.files.has(from_phone), await phone.files.has(from_desktop)], { timeout: 20_000 }).toEqual([true, true]);
+    expect(await hash_bytes((await desktop.files.read(from_phone))!)).toBe(from_phone);
+    expect(await hash_bytes((await phone.files.read(from_desktop))!)).toBe(from_desktop);
+  }, 60_000);
+
   it("links to a typed IP address and port, dialled over TCP with no peer ID, which the handshake tells", async () => {
     const desktop = await device("Desktop", true);
     const laptop = await device("Laptop", false);
