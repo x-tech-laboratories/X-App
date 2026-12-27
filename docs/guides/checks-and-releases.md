@@ -141,8 +141,9 @@ that brings new rules in, by changing the lint config or the X-App version, may 
   and `npm run lint`. Its `extra-checks` input adds checks such as `descriptions`.
 - `app-nix`, the `nix` job: `nix build` of the flake outputs in `targets`, so a bump that breaks what is deployed fails.
   It downloads from WPE-Node's and the app's own binary cache, so `./nix#wpe-node` does not build WebKit.
-  `scripts/fetch_nix_paths.sh` first downloads every path a cache holds, with retries, and fails the job rather than let Nix
-  compile one whose download failed. The Nix cache build does the same.
+  `scripts/fetch_nix_paths.sh` first downloads every path a cache holds, with retries. It fails the job only when a
+  package that takes over an hour to build (WebKit, GStreamer, Electron, Node) is still missing; any other path whose
+  download failed is left for the build. The Nix cache build does the same.
 - `app-android` and `app-linux`, on a push to `main` that ships something: the APK, and the AppImage and Flatpak bundle.
 - `app-release`: publishes the push as the latest GitHub release, `v<version>.<run>`, with those packages and notes
   made from the Conventional Commits since the previous release. A release with an APK ends its notes with a link that
