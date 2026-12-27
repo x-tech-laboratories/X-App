@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import { widget_sizes } from "../src/app/widgets.ts";
-import { apply_home_widgets, widget_cells, widgets_of_app, type HomeWidgetSpec } from "../src/app_android.ts";
+import { apply_home_widgets, apply_shared_text, widget_cells, widgets_of_app, type HomeWidgetSpec } from "../src/app_android.ts";
 
 const stock_manifest = '<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application\n        android:allowBackup="true">\n    </application>\n</manifest>\n';
 const pad: HomeWidgetSpec = { id: "pad", name: 'Pad & "more"', sizes: ["tall", "fill"], places: ["sidebar", "home_screen"] };
@@ -40,6 +40,23 @@ test("an app with no home-screen widget keeps its manifest as it was", () => {
   const { app, main } = android_app();
   expect(apply_home_widgets(app, [{ ...pad, places: ["glass"] }])).toBe(false);
   expect(existsSync(join(main, "res"))).toBe(false);
+});
+
+test("the app is in the Share menu for text while it takes any, beside its widgets", () => {
+  const { app, main } = android_app();
+  const manifest = () => readFileSync(join(main, "AndroidManifest.xml"), "utf8");
+
+  expect(apply_shared_text(app, null)).toBe(false);
+  expect(apply_shared_text(app, "x-pad://pad/add?text=")).toBe(true);
+  expect(apply_shared_text(app, "x-pad://pad/add?text=")).toBe(false);
+  expect(manifest()).toContain('android:name="com.xtechlaboratories.xlibs.SHARED_TEXT_LINK" android:value="x-pad://pad/add?text="');
+  expect(manifest()).toContain("android.intent.action.SEND");
+  apply_home_widgets(app, [pad]);
+  expect(manifest()).toContain("xlibs.SharedText");
+
+  apply_home_widgets(app, []);
+  expect(apply_shared_text(app, null)).toBe(true);
+  expect(manifest()).toBe(stock_manifest);
 });
 
 test("every size a widget may have has its cells", () => {

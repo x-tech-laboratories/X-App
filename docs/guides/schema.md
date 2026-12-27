@@ -302,7 +302,8 @@ Every one of these functions is given:
 | --- | --- |
 | `views` | The app's own components by name, for what no record's page shows. Each is given the page's tools and the route's parts after its page. |
 | `page_parts` | [More of a page](#more-of-a-page) by its id, for what takes a function. |
-| `shortcuts` | Functions by their keys, such as `"mod+n"`, or `{ run, when, over_overlays, keep_default }`. |
+| `shortcuts` | Functions by their keys, such as `"mod+n"`, or `{ run, label, group, when, over_overlays, keep_default }`. |
+| `link_adds` | How [links that add something](./items.md#links) add what X-App's own do not, by kind. |
 | `widget_views` | What draws each widget that shows no record. |
 | `use_chrome` | A hook for what the app shows around its pages, such as a tree in the sidebar or a side pane. |
 | `default_page` | The page an empty route opens. The first page unless set. |
@@ -352,6 +353,7 @@ What a page says with a function goes in `web.page_parts`, by the page's id, so 
 | `handlers` | The app's own Java handlers for the daemon's bridge. | None |
 | `permissions` | Android permissions it asks for. | None |
 | `components` | Components added to Android's manifest. | None |
+| `shared_text` | Where [text from other apps](./the-phone.md#text-from-other-apps) goes, such as `{ record: "note", field: "title" }`, or `false` to take none. | The first page's record that one text is enough to add |
 
 `package` is for the Linux packages and Nix:
 
@@ -359,6 +361,7 @@ What a page says with a function goes in `web.page_parts`, by the page's id, so 
 | --- | --- | --- |
 | `categories` | freedesktop.org categories, such as `["Office"]`. | `Utility` |
 | `flatpak_permissions` | What else the Flatpak may reach, such as `"--socket=pulseaudio"`. | None |
+| `launcher_actions` | What a right click on the app's icon offers, such as `[{ label: "Inbox", opens: "inbox" }]`. | The first five pages in the sidebar |
 | `nix` | More of what X-App's `nix/lib.nix` reads, below. | None |
 
 `package.nix` is copied into `app.json` as it is. Its keys are listed at the top of

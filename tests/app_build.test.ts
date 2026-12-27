@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseAst } from "vite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { app_facts, are_facts_current, capacitor_config, entry_files, facts_text, manifest_file, read_manifest, write_entries } from "../src/app/build.ts";
+import { app_facts, are_facts_current, capacitor_config, entry_files, facts_text, manifest_file, read_manifest, shared_text_link, write_entries } from "../src/app/build.ts";
 import { run_x_app, usage } from "../src/app/cli.ts";
 import { define_app, type Manifest } from "../src/app/manifest.ts";
 
@@ -44,8 +44,16 @@ describe("app.json", () => {
   it("holds every name and port Nix needs, worked out from the manifest", () => {
     expect(app_facts(app)).toEqual({
       name: "x-media-notes", display_name: "X-Media-Notes", env_prefix: "X_MEDIA_NOTES", description: "Notes & media", module_description: "a web app that its devices sync with", desktop_comment: "Notes & media",
-      link_scheme: "x-media-notes", app_id: "com.xtechlaboratories.xmedianotes", port: 7790, sync_port: 27791, database_file: "media-notes.db", sync_example: "https://notes.example.org/api/", desktop_categories: ["Office"], native_modules: ["usocket"],
+      link_scheme: "x-media-notes", app_id: "com.xtechlaboratories.xmedianotes", port: 7790, sync_port: 27791, database_file: "media-notes.db", sync_example: "https://notes.example.org/api/", desktop_categories: ["Office"], launcher_actions: [{ id: "1-notes", label: "Notes", opens: "notes" }], native_modules: ["usocket"],
     });
+  });
+
+  it("offers the sidebar's first five pages from the launcher, unless the app names its own or none", () => {
+    const pages = Object.fromEntries(["a", "b", "c", "d", "e", "f"].map((id) => [id, { label: id, shows: "note" as const, ...(id === "b" ? { in_sidebar: false } : {}) }]));
+    const opened = (given: typeof app) => (app_facts(given).launcher_actions as { opens: string }[] | undefined)?.map(({ opens }) => opens);
+    expect(opened({ ...app, pages: { ...pages, g: { label: "g", shows: "note" } } })).toEqual(["a", "c", "d", "e", "f"]);
+    expect(opened({ ...app, package: { launcher_actions: [{ label: "New", opens: "note/new" }] } })).toEqual(["note/new"]);
+    expect(opened({ ...app, package: { launcher_actions: [] } })).toBeUndefined();
   });
 
   it("is current only while it says what the manifest does", () => {
@@ -125,5 +133,29 @@ describe("the x-app command", () => {
   it("says how the manifest must be written when the build cannot read it", async () => {
     writeFileSync(join(folder, "src/app.ts"), source);
     await expect(read_manifest(folder)).rejects.toThrow("names each of its parts itself");
+  });
+});
+
+describe("text another app shares", () => {
+  const notes = (add_with: string[], android: Manifest["android"] = {}): Manifest => ({
+    ...app,
+    android,
+    records: {
+      note: { label: "Note", add_with, fields: { text: { type: "text", hint: "It." }, title: { type: "text", hint: "Its title." }, done: { type: "boolean", hint: "Whether it is done." } } },
+      pad: { label: "Pad", single: true, body: "words", fields: { words: { type: "markdown", hint: "What it says." } } },
+    },
+    pages: { history: { label: "History", shows: "history" }, notes: { label: "Notes", shows: "note" }, pad: { label: "Pad", shows: "pad" } },
+  });
+
+  it("goes to the first page's record that one text is enough to add", () => {
+    expect(shared_text_link(folder, notes(["title"]))).toBe("x-media-notes://note/add?title=");
+    for (const add_with of [[], ["title", "text"], ["done"]]) expect(shared_text_link(folder, notes(add_with))).toBe("x-media-notes://pad/add?words=");
+    expect(shared_text_link(folder, app)).toBeNull();
+  });
+
+  it("goes where the manifest says, or nowhere", () => {
+    expect(shared_text_link(folder, notes(["title"], { shared_text: { record: "pad", field: "words" } }))).toBe("x-media-notes://pad/add?words=");
+    expect(shared_text_link(folder, notes(["title"], { shared_text: false }))).toBeNull();
+    expect(() => shared_text_link(folder, notes(["title"], { shared_text: { record: "note", field: "text" } }))).toThrow("note.text");
   });
 });

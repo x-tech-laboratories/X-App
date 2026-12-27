@@ -56,6 +56,7 @@ The `android/` folder is not kept in git: `x-app-android` makes it.
   need https;
 - lets the app open its own links, in a scheme that is the app's name in lower case, such as `x-notes`;
 - declares the widgets `define_app` in `src/app.ts` offers on the home screen;
+- puts an app that is one manifest in Android's Share menu for text ([Text from other apps](#text-from-other-apps));
 - draws the launcher icons from `resources/icon.svg`;
 - runs `cap sync android`, which copies in the built page and X-App's own Android plugins.
 
@@ -254,6 +255,18 @@ the worker trade JSON messages (`worker_host` on the worker's side). `phone_sock
 sockets, with TLS started on a connected socket and held to the peer's certificate fingerprint, or open to any peer
 while pairing, which the worker must say. The app declares the service, its boot receiver and their
 permissions in its `AndroidManifest.xml`, as the module's opening comment lists; the base app does not start it.
+
+## Text from other apps
+
+An app that is [one manifest](./manifest.md) is in Android's Share menu when another app shares text. The text opens the
+app on its [link that adds something](./items.md#links), so the page shows it and adds it only once the user agrees.
+Nothing is saved before that.
+
+It goes to the first page's record that one text is enough to add: the end of a `single` record's text, or a new record
+whose `add_with` names one text field. `android.shared_text` names another, `{ record: "note", field: "title" }`, or
+is `false` for an app that takes none. A subject, such as the title a browser gives with a page's address, goes on
+the line before the text. Android cannot pass very long text between apps, so for more than about 200,000 characters,
+fewer where they are not plain letters, it says to copy the text instead.
 
 ## Widgets on the home screen
 

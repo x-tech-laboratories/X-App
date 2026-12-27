@@ -12,6 +12,8 @@
 # An app may also give git_dependencies, each lock entry fetched over https, such as
 # { "node_modules/@x-tech-laboratories/smartharness" = "https://github.com/x-tech-laboratories/SmartHarness.git"; },
 # since the lock names them by ssh, which needs a key; and link_scheme, such as "codex", whose links the desktop opens.
+# launcher_actions, such as [ { id = "1-inbox"; label = "Inbox"; opens = "inbox"; } ], are the pages a right click on the
+# app's icon offers, for an app with links.
 # desktop_path, such as [ "libnotify" ] or pkgs: [ pkgs.libnotify ], puts programs the desktop app runs on its PATH, and state_name, such
 # as "x-tasks-server", keeps an older service's data folder /var/lib/<state_name> in place of /var/lib/<name>.
 # revision, such as self.rev or self.dirtyRev or null, is the commit the app's About section shows.
@@ -327,6 +329,18 @@ rec {
           icon = app.name;
           categories = app.desktop_categories or [ "Utility" ];
           mimeTypes = lib.optional (app ? link_scheme) "x-scheme-handler/${app.link_scheme}";
+          # The pages a right click on the app's icon offers.
+          actions = lib.optionalAttrs (app ? link_scheme) (
+            lib.listToAttrs (
+              map (action: {
+                name = action.id;
+                value = {
+                  name = action.label;
+                  exec = "${app.name}-desktop ${app.link_scheme}://${action.opens}";
+                };
+              }) (app.launcher_actions or [ ])
+            )
+          );
         })
       ];
 

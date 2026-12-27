@@ -15,6 +15,15 @@ it("takes no other scheme's link, and nothing that is not a plain path", () => {
   expect(route_of_link("x-notes", "x-notes://note/<script>")).toBeNull();
 });
 
+it("reads a link that adds something, whatever its text holds, and no other link with values", () => {
+  const text = "Milk & 2 eggs / 50% off?\n- zürich/";
+  const route = route_of_link("x-pad", `x-pad://pad/add?${new URLSearchParams({ text })}`);
+  expect(new URLSearchParams(route!.split("?")[1]).get("text")).toBe(text);
+  expect(route_of_link("x-pad", "x-pad://pad/add?text=a/")).toBe("#/pad/add?text=a/");
+  expect(route_of_link("x-pad", "x-pad://pad/remove?text=a")).toBeNull();
+  expect(route_of_link("x-pad", "x-pad://pad/add?text=<b>")).toBeNull();
+});
+
 it("opens the page of an item link whatever its id holds, the id read back whole", () => {
   for (const id of ["a1", "note:2026/12", "a.b~c", "it's (draft)!", "zürich & co", "100%"]) {
     const link = item_link("x-tasks", "task", id);

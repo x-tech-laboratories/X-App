@@ -4,7 +4,7 @@
 // applies X-App's release settings (the version CI gives each build, and signing when the release key is present),
 // lets the main activity open the app's links (such as a computer's code for a phone), adds the app's own daemon on the
 // phone for an app that turns XLibsPhoneDaemon on in capacitor.config.json (phone_daemon), declares the widgets define_app
-// names for the home screen, draws the launcher icons from `resources/icon.svg`, and syncs the built page and plugins into it. Run it after the
+// names for the home screen, puts the app in the Share menu for text, draws the launcher icons from `resources/icon.svg`, and syncs the built page and plugins into it. Run it after the
 // Android page is built, since Capacitor copies that page in.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
@@ -377,6 +377,23 @@ export async function widgets_of_app(app_folder: string): Promise<readonly HomeW
   return module.app?.widgets ?? [];
 }
 
+// ── Shared text ──────────────────────────────────────────────────────────────
+
+// Puts the app in Android's Share menu for text, which SharedText opens it with through this link, or takes it out when there is none; says whether that changed the manifest.
+export function apply_shared_text(app_folder: string, link: string | null): boolean {
+  const manifest_file = join(app_folder, "android", "app", "src", "main", "AndroidManifest.xml");
+  const activity = `        <activity android:name="com.xtechlaboratories.xlibs.SharedText" android:exported="true" android:theme="@android:style/Theme.NoDisplay" android:taskAffinity="" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <meta-data android:name="com.xtechlaboratories.xlibs.SHARED_TEXT_LINK" android:value="${escape_xml(link ?? "")}" />
+        </activity>
+`;
+  return write_changed(manifest_file, set_block(readFileSync(manifest_file, "utf8"), "shared-text", /^[ \t]*<\/application>/m, "        ", link === null ? "" : activity));
+}
+
 // ── Command ──────────────────────────────────────────────────────────────────
 
 // Runs one Capacitor command in the app's folder, failing loudly; tests swap it for a recorder.
@@ -388,7 +405,7 @@ export const run_capacitor: RunCapacitor = (app_folder, args) => {
 };
 
 // Brings the app's Android project up to date and returns what it did, one line each.
-export function prepare_android(app_folder: string, run: RunCapacitor = run_capacitor, daemon_entry = default_daemon_entry, widgets: readonly HomeWidgetSpec[] = []): string[] {
+export function prepare_android(app_folder: string, run: RunCapacitor = run_capacitor, daemon_entry = default_daemon_entry, widgets: readonly HomeWidgetSpec[] = [], shared_text: string | null = null): string[] {
   if (!existsSync(join(app_folder, "capacitor.config.json"))) throw new Error(`no Android app: ${join(app_folder, "capacitor.config.json")} is missing`);
   const done: string[] = [];
   if (!existsSync(join(app_folder, "android"))) {
@@ -400,6 +417,7 @@ export function prepare_android(app_folder: string, run: RunCapacitor = run_capa
   if (apply_link_scheme(app_folder)) done.push("Let the app open its links");
   if (apply_phone_daemon(app_folder, daemon_entry)) done.push("Added the app's daemon on the phone");
   if (apply_home_widgets(app_folder, widgets)) done.push("Declared the app's home-screen widgets");
+  if (apply_shared_text(app_folder, shared_text)) done.push("Set what Android's Share menu gives the app");
   done.push(`Drew ${write_app_icons(app_folder).length} icons`);
   run(app_folder, ["sync", "android"]);
   done.push("Synced the page and plugins into the Android project");

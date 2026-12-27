@@ -42,3 +42,16 @@ export function set_task(text: string, place: number, label: string, done: boole
   const mark = marks[place]?.label === label ? marks[place] : alike.length === 1 ? alike[0] : undefined;
   return mark ? `${text.slice(0, mark.at)}${done ? "x" : " "}${text.slice(mark.at + 1)}` : null;
 }
+
+// ── Joining ──────────────────────────────────────────────────────────────────
+
+const list_line = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
+
+// The text with more at its end: a blank line between, or none where a list goes on.
+export function append_markdown(text: string, added: string): string {
+  const before = text.trimEnd();
+  const after = added.trim();
+  if (before === "" || after === "") return before || after;
+  const last_line = before.slice(before.lastIndexOf("\n") + 1);
+  return `${before}${list_line.test(last_line) && list_line.test(after) ? "\n" : "\n\n"}${after}`;
+}

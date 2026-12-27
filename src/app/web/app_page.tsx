@@ -31,6 +31,7 @@ import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { DaemonStatus, PageApi } from "../protocol.ts";
 import type { PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
 import { EntityWidgetView } from "./entity_widget.tsx";
+import { AddLinkPrompt } from "./add_links.tsx";
 import { default_plugin_host, start_page_plugins } from "./folder_plugins.ts";
 import { draw_app, show_start_failure } from "./start_failed_screen.tsx";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
@@ -186,7 +187,10 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   if (placed) return <WidgetFrame pages={pages} placed={placed} />;
   // An empty route waits for the page the setting names, rather than showing another first.
   if (default_page === null && route.parts.length === 0) return null;
-  return <RoutedPages pages={pages} account={account} default_page={default_page ?? pages.default_page ?? pages.pages[0]?.id ?? "settings"} />;
+  return <>
+    {pages.link_adds && <AddLinkPrompt adds={pages.link_adds} />}
+    <RoutedPages pages={pages} account={account} default_page={default_page ?? pages.default_page ?? pages.pages[0]?.id ?? "settings"} />
+  </>;
 }
 
 function RoutedPages({ pages, account, default_page }: { pages: AppPages; account: Account | null; default_page: string }) {

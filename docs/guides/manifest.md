@@ -104,6 +104,10 @@ web: {
 - **`web`** is the page: `views` for what no record's page shows, `page_parts` for what a page says with a function, such
   as its badge, `shortcuts`, and the rest of what `render_app` takes, such as `use_chrome` and `default_page`.
 - **`desktop`** is the window and tray: `default_size`, `min_size`, `tray` and `external_schemes`.
+- **`android`** is the phone's side: `shared_text`, where [text from other apps](./the-phone.md#text-from-other-apps) goes,
+  and the daemon's `handlers`, `permissions` and `components`.
+- **`package`** is what the packages say: `categories`, `flatpak_permissions`, and `launcher_actions`, what a right click
+  on the app's icon offers, the first five pages of the sidebar unless given.
 - **`dev.seed`** fills a development database, `npm run seed -- <file>`.
 
 A schedule with `every` runs as the daemon starts and then that often; one with `cron` runs at its times. No schedule
