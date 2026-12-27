@@ -16,6 +16,7 @@ import { backup_method_names } from "../backups.ts";
 import { certificate_method_names } from "../certificate_protocol.ts";
 import { local_mcp_method_names } from "../local_mcp_protocol.ts";
 import { create_certificate_trust } from "../certificates.ts";
+import { built_icon } from "../config/built_icon.ts";
 import { connection_file_storage } from "../connection_file_storage.ts";
 import { create_connections } from "../connections.ts";
 import { create_daemon_link } from "../daemon_link.ts";
@@ -174,7 +175,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   // Any other profile gets a daemon, socket and log of its own, so a dev or test run never reaches the user's daemon.
   const socket_path = daemon_socket_path({ app: app.id, data_file: is_own_profile ? null : database_path });
   const log_file = is_own_profile ? daemon_log_path(app.id) : join(profile, "daemon.log");
-  const icon_path = join(options.main_dir, "../../resources/icon.png");
+  const drawn_icon = join(options.main_dir, built_icon);
+  const icon_path = existsSync(drawn_icon) ? drawn_icon : join(options.main_dir, "../../resources/icon.png");
 
   // The command that starts this app again, which the login entry runs.
   const own_command = (args: string[]): string[] =>

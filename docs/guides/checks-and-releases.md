@@ -76,7 +76,8 @@ With no checks named it runs these:
   finding names the kind and place, never the value.
 - `leftovers`: console logging, `debugger`, code commented out and a TODO without an issue in added code lines.
 - `comments`: a comment of more than one line in added code, but for a file's opening overview.
-- `coverage`: a coverage floor lowered, or code newly left out of coverage, in `config/vitest.config.ts`.
+- `coverage`: a [coverage floor](./testing.md#the-coverage-floor) lowered, in `config/vitest.config.ts` or, without one, in
+  `package.json`, or code newly left out of coverage.
 - `x-app`: an import of a library X-App wraps, outside X-App itself.
 - `dependencies`: each new dependency named with its licence, failing one whose licence is not allowed.
 - `advisories`: `npm audit` at the base and now; fails on an advisory the change brings in and on a high or critical
@@ -113,7 +114,8 @@ its cooldown entry (`ci/dependabot`); and a `CHANGELOG.md` or checkboxes in `ROA
 For an app on X-App's base it also finds:
 
 - a missing standard script: `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage` or `lint` (`layout/scripts`);
-- a missing reference file, or no `tests/` folder (`layout/files`);
+- a missing reference file, or no `tests/` folder (`layout/files`); an app that is one object needs only `app.json`,
+  `src/app.ts`, `nix/flake.nix` and `README.md`;
 - a tool config at the root rather than in `config/`, or a root `tsconfig.json` that holds more than references
   (`layout/config-folder`);
 - a `ci.yml` without `pull_request`, `merge_group`, `cancel-in-progress`, a job skipped on `pull_request`, `app-ci` and
@@ -127,7 +129,8 @@ For an app on X-App's base it also finds:
 ## The baseline
 
 `config/conformance-baseline.json` holds the lint warnings and tree findings an app carries for now, counted by rule
-and file, in a `lint` and a `tree` section. `x-app-new` writes it empty. A count above the baseline fails, a count
+and file, in a `lint` and a `tree` section. An app that is one object and has nothing to carry has no such file, which means
+the same as an empty one; in any other repository the two checks are skipped until it is written. A count above the baseline fails, a count
 below it fails until the baseline is lowered, and a baseline that grew from the base fails, so it only falls. A change
 that brings new rules in, by changing the lint config or the X-App version, may add those rules to it.
 `npx x-app-check --write-baseline` writes both sections from what is found now. Errors are never counted.

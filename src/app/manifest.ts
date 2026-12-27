@@ -296,8 +296,8 @@ export interface ManifestParts<Kept extends Records, AppCalls, Views extends str
   package?: PackagePart;
   // Pictures from other sites the page may show, such as ["https:"], and the server's headers where that is not enough.
   security?: { images_from?: readonly string[]; headers?: SecurityHeadersOptions };
-  // What only a developer's own copy has: seed fills a new development database through the app's calls.
-  dev?: { seed?: (tools: { commands: AppCalls; database: SqlDatabase }) => void };
+  // What only a developer's own copy has: seed fills a new development database through the app's calls, and server_config is the server's config keys beside its database and backups folder, as x-app dev server runs with them.
+  dev?: { seed?: (tools: { commands: AppCalls; database: SqlDatabase }) => void; server_config?: Readonly<Record<string, unknown>> };
   // Features written with define_feature, for an app moving onto the manifest a part at a time.
   features?: readonly Feature[];
 }

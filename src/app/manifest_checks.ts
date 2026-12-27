@@ -1,6 +1,6 @@
 // Every check X-App has of an app that is one manifest, in one call: its description against the Application Standard,
 // its read calls and item calls on a store its seed filled, the tables its migrations make against its records, and
-// app.json. The app's tests/conformance.test.ts expects no findings.
+// app.json. `x-app test` runs it beside the app's own tests and expects no findings.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 

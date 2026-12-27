@@ -771,3 +771,22 @@ them by table, so an app moves by describing what is there.
 **Ruled out.** Nesting the parts inside their owner's entry: a third level would nest again, and every function that
 takes a record by its name would need a path. Working it out from any cascading link: a transaction deleted with its
 budget is still an item people look for.
+
+## A one-object app keeps no file X-App can stand in for
+
+Decided 2026-12-27 (the user's choice). An app that is one object needs no `config.example.json`, `config/vitest.config.ts`,
+`tests/conformance.test.ts`, `config/conformance-baseline.json`, `nix/shell.nix` or `resources/icon.png`. X-App does the
+work of each, and one the app has wins. See [the guide](guides/manifest.md#what-the-app-still-has).
+
+- The conformance checks run as a test inside `x-app test`, so what they reach counts towards coverage.
+- The coverage floor is `coverage_floor` in `package.json`, under the key the change checks already read.
+- The server's extra settings are `dev.server_config`, and `x-app config` prints the whole config.
+- The desktop build draws the icon into `out/main/`, which every package already takes whole.
+- No baseline means an empty one for a one-object app alone. Every other repository without the file skips the lint and
+  tree checks as it did, since reading it as empty would fail them all at once.
+
+**Why.** The files were the same in every app but for a name or a number, and their copies drifted apart.
+
+**Ruled out.** Running the conformance checks in `x-app-check`: an app whose only test they were would cover nothing.
+Drawing the icon into `resources/icon.png`: an ignored copy left from an older drawing would win over a new one. Letting
+Vitest raise the floor: it only writes to a config file.

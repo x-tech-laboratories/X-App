@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The `x-app` command, which builds and runs an app that is one manifest (app/manifest): every target's build, the
-// development servers, the migrations, app.json and the seed. The app's package.json scripts call it by the
+// development servers, the tests, the migrations, app.json and the seed. The app's package.json scripts call it by the
 // Application Standard's names.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
@@ -14,8 +14,9 @@ import type { InlineConfig } from "vite";
 import { bundle_app_daemon, prepare_android, run_capacitor } from "../app_android.ts";
 import { manifest_split } from "../config/manifest_split.ts";
 import { android_vite_config, web_vite_config, type PageFolders } from "../config/vite.ts";
-import { are_facts_current, capacitor_config, entries_folder, facts_file, facts_text, public_folder, read_manifest, shared_text_link, widgets_of_manifest, write_entries } from "./build.ts";
+import { are_facts_current, capacitor_config, entries_folder, facts_file, facts_text, public_folder, read_manifest, server_config_text, shared_text_link, widgets_of_manifest, write_entries, write_server_config } from "./build.ts";
 import { names_of_manifest, type Manifest } from "./manifest.ts";
+import { run_tests } from "./test_run.ts";
 
 // ── Configs ──────────────────────────────────────────────────────────────────
 
@@ -102,7 +103,7 @@ const developments: Readonly<Record<string, Command>> = {
     await build_server(app_folder);
     const config = script_config(app_folder, "server", ["server", "hash_password"]);
     await build({ ...config, build: { ...config.build, emptyOutDir: false, watch: {} } });
-    keep(app_folder, process.execPath, ["--watch", "out/server/server.js"], { [`${prefix}_CONFIG`]: "config.example.json", [`${prefix}_PASSWORD_HASH_FILE`]: "dev-data/password.hash" });
+    keep(app_folder, process.execPath, ["--watch", "out/server/server.js"], { [`${prefix}_CONFIG`]: await write_server_config(app_folder), [`${prefix}_PASSWORD_HASH_FILE`]: "dev-data/password.hash" });
   },
   desktop: async (app_folder, manifest) => {
     const { createServer } = await import("electron-vite");
@@ -138,23 +139,32 @@ const commands: Readonly<Record<string, Command>> = {
   },
 };
 
+// What needs no entries, so it leaves those a running x-app dev reads as they are.
+const plain_commands: Readonly<Record<string, (app_folder: string, rest: readonly string[]) => Promise<void>>> = {
+  config: async (app_folder) => void process.stdout.write(await server_config_text(app_folder)),
+  test: run_tests,
+};
+
 export const usage = `Usage: x-app <command>
 
   build [web] [server] [desktop] [android]   builds the targets named, or the page and its server
   dev [desktop|web|server]                   runs one while it is being worked on
   db                                         writes a migration for what changed in the records
+  test [--coverage] [vitest options]         runs the app's tests and X-App's conformance checks of it
+  config                                     prints the server's whole default config, which dev server runs with
   facts [--check]                            writes app.json, which Nix reads, or checks it is current
   seed <file> [--reset]                      makes a development database with example data`;
 
-function named(table: Readonly<Record<string, Command>>, name: string): Command {
-  if (!Object.hasOwn(table, name)) throw new Error(`There is no ${name}; there is ${Object.keys(table).join(", ")}.`);
+function named(table: Readonly<Record<string, Command>>, name: string, others: readonly string[] = []): Command {
+  if (!Object.hasOwn(table, name)) throw new Error(`There is no ${name}; there is ${[...Object.keys(table), ...others].join(", ")}.`);
   return table[name]!;
 }
 
 export async function run_x_app(argv: readonly string[], app_folder = resolve(".")): Promise<void> {
   const [name, ...rest] = argv;
   if (!name || name === "--help") return say(usage);
-  const command = named(commands, name);
+  if (Object.hasOwn(plain_commands, name)) return plain_commands[name]!(app_folder, rest);
+  const command = named(commands, name, Object.keys(plain_commands));
   const manifest = await read_manifest(app_folder);
   write_entries(app_folder, manifest);
   await command(app_folder, manifest, rest);

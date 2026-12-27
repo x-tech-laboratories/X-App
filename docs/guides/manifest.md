@@ -108,7 +108,8 @@ web: {
   and the daemon's `handlers`, `permissions` and `components`.
 - **`package`** is what the packages say: `categories`, `flatpak_permissions`, and `launcher_actions`, what a right click
   on the app's icon offers, the first five pages of the sidebar unless given.
-- **`dev.seed`** fills a development database, `npm run seed -- <file>`.
+- **`dev.seed`** fills a development database, `npm run seed -- <file>`, and `dev.server_config` holds
+  [the server's config keys](#the-servers-config) beside its database and backups folder.
 
 A schedule with `every` runs as the daemon starts and then that often; one with `cron` runs at its times. No schedule
 runs twice at once. An event comes after a change by anyone, on this device or by sync; what changed while the daemon
@@ -131,7 +132,7 @@ way, with `fields`, `filter`, `sort` and `limit`.
 
 An app can be one file. Each host's build takes only its own parts of the object, then the imports and the top-level
 code only the other parts used, so a daemon's Node code can sit beside the page's React. An app that writes JSX in it
-names the file `src/app.tsx`, in its conformance test too. A build that finds a Node module in a part the page runs says so.
+names the file `src/app.tsx`. A build that finds a Node module in a part the page runs says so.
 
 Two rules let the build see the parts:
 
@@ -157,13 +158,36 @@ out what they run.
 
 ## What the app still has
 
-`package.json`, `tsconfig.json`, `app.json`, `config.example.json`, `migrations/`, `resources/icon.svg`, `nix/`,
-`.github/`, its tests and its docs. `app.json` holds the manifest's names and ports for Nix, which reads no TypeScript;
+`package.json`, `tsconfig.json`, `app.json`, `migrations/`, `resources/icon.svg`, `nix/flake.nix` with its lock,
+`.github/`, its docs, and tests of its own functions. `app.json` holds the manifest's names and ports for Nix, which reads no TypeScript;
 `npm run facts` writes it, and a build refuses one that is out of date. `src/app.css` and `src/public/` are used when
 they are there.
 
-`tests/conformance.test.ts` is one call, `manifest_findings(app)`, which checks the app against the Application
-Standard, its migrations against its records, and `app.json`.
+X-App does the work of these files, and uses one the app has instead of its own:
+
+| File | Without it |
+| --- | --- |
+| `config.example.json` | [The server's config](#the-servers-config) comes from the manifest. |
+| `config/vitest.config.ts` | `x-app test` runs on X-App's preset, with the [coverage floor](./testing.md#the-coverage-floor) in `package.json`. |
+| `tests/conformance.test.ts` | `x-app test` adds the test: `manifest_findings(app)`, which checks the app against the Application Standard, its migrations against its records, and `app.json`. |
+| `config/conformance-baseline.json` | [The baseline](./checks-and-releases.md#the-baseline) is empty. |
+| `nix/shell.nix` | `nix develop ./nix` gives the same shell. |
+| `resources/icon.png` | The desktop build draws it from `resources/icon.svg` into `out/main/icon.png`. |
+
+A picture the docs show, such as `docs/public/icon.svg`, stays in the repository: a site that mounts the docs fetches
+only their folder.
+
+## The server's config
+
+`x-app dev server` runs on a database and a backups folder in `dev-data/server/`, with the keys of
+`dev.server_config` beside them:
+
+```ts
+dev: { server_config: { plugins_folder: "dev-data/plugins", logging: { retention_days: 30 } } },
+```
+
+`npx x-app config` prints the whole of it, to start a server's own config file from; [The server](./the-server.md) lists
+what else a config takes. The file `<PREFIX>_CONFIG` names wins over it, and so does a `config.example.json` in the app.
 
 ## The x-app command
 
@@ -171,11 +195,14 @@ Standard, its migrations against its records, and `app.json`.
 | --- | --- |
 | `x-app build [web] [server] [desktop] [android]` | Builds the targets named, or the page and its server. |
 | `x-app dev [desktop\|web\|server]` | Runs one while it is being worked on. |
+| `x-app test [--coverage]` | Runs the app's tests and X-App's checks of the app, with any of Vitest's own options and file names. |
+| `x-app config` | Prints the server's whole default config. |
 | `x-app db` | Writes a migration for what changed in the records. |
 | `x-app facts [--check]` | Writes `app.json`, or checks it is current. |
 | `x-app seed <file> [--reset]` | Makes a development database from `dev.seed`. |
 
-The entries and packagers' configs it writes are in `out/entries/`, made afresh by every run.
+The entries and packagers' configs it writes are in `out/entries/`, made afresh by every run but those of `test` and
+`config`.
 
 ## Moving an app onto it
 

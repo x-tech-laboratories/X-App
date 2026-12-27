@@ -520,6 +520,20 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(daemon.start_daemon).toHaveBeenCalledWith(expect.objectContaining({ env: expect.objectContaining({ X_SAMPLE_DECLARED_FILE: "", X_SAMPLE_ICON: join(main_dir, "../../resources/icon.png") }) }));
   });
 
+  it("shows the icon its build drew beside the window's code, in the tray and to the daemon", async () => {
+    const drawn = join(main_dir, "icon.png");
+    mkdirSync(main_dir, { recursive: true });
+    writeFileSync(drawn, "");
+    const fake = fake_electron();
+    const read_image = vi.spyOn(fake.electron.nativeImage!, "createFromPath");
+    const daemon = fake_daemon({ show_tray_icon: true, keep_running_in_background: true, start_at_login: true });
+    run(fake, daemon, { env: { X_SAMPLE_USER_DATA: "dev-data" } });
+    await until(() => FakeTray.made.length > 0);
+
+    expect(daemon.start_daemon).toHaveBeenCalledWith(expect.objectContaining({ env: expect.objectContaining({ X_SAMPLE_ICON: drawn }) }));
+    expect(read_image).toHaveBeenCalledWith(drawn);
+  });
+
   it("passes the page's MCP endpoint calls to the daemon only for an app that serves one", async () => {
     const fake = fake_electron();
     run_desktop(sample_app_with_mcp, fake.electron, { main_dir, argv: [], env: {}, cwd: profile, ...(({ calls: _calls, ...rest }) => rest)(fake_daemon()) });

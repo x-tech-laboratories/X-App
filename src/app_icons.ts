@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The `x-app-icons [app folder]` command: every icon an app ships, generated from its one `resources/icon.svg`, as
 // the Design Guidelines ask, so no size is ever drawn by hand. It writes the desktop icon, the Android launcher icons
-// when the app has an Android project, and the web page's icons when it has a `src/web/public` folder.
+// when the app has an Android project, and the web page's icons when it has a `src/web/public` folder. An app that is one
+// manifest gets its desktop icon from its build, so only one it already keeps is drawn again.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -66,7 +67,8 @@ export function write_app_icons(app_folder: string): string[] {
   const svg = readFileSync(source, "utf8");
   const written: string[] = [];
 
-  write(join(app_folder, "resources", "icon.png"), render_png(svg, 512), written);
+  const desktop_icon = join(app_folder, "resources", "icon.png");
+  if (existsSync(desktop_icon) || !existsSync(join(app_folder, "app.json"))) write(desktop_icon, render_png(svg, 512), written);
 
   const res = join(app_folder, "android", "app", "src", "main", "res");
   if (existsSync(res)) {

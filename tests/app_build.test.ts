@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { parseAst } from "vite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { app_facts, are_facts_current, capacitor_config, entry_files, facts_text, manifest_file, read_manifest, shared_text_link, write_entries } from "../src/app/build.ts";
+import { app_facts, are_facts_current, capacitor_config, entry_files, facts_text, manifest_file, read_manifest, server_config_text, shared_text_link, write_entries, write_server_config } from "../src/app/build.ts";
 import { run_x_app, usage } from "../src/app/cli.ts";
+import { desktop_icon } from "../src/app/desktop_config.ts";
 import { define_app, type Manifest } from "../src/app/manifest.ts";
 
 let folder = "";
@@ -102,6 +103,32 @@ describe("entries", () => {
     expect(readFileSync(join(folder, "out/entries/parts.js"), "utf8")).toContain('"CREATE TABLE more (id text);"');
     expect(readFileSync(join(folder, "out/entries/daemon.js"), "utf8")).toContain("src/app.tsx?x-app=daemon");
     expect(existsSync(join(folder, "out/entries/public/icon-192.png"))).toBe(true);
+    const packager_icon = () => (JSON.parse(readFileSync(join(folder, "out/entries/electron-builder.json"), "utf8")) as { linux: { icon: string } }).linux.icon;
+    expect(packager_icon()).toBe("out/main/icon.png");
+    writeFileSync(join(folder, "resources/icon.png"), "");
+    write_entries(folder, app);
+    expect(packager_icon()).toBe("resources/icon.png");
+  });
+});
+
+describe("the desktop icon", () => {
+  it("is drawn beside the window's code, unless the app keeps one", () => {
+    const drawn: unknown[] = [];
+    const draw = () => (desktop_icon(folder).generateBundle as unknown as (this: unknown) => void).call({ emitFile: (file: { fileName: string }) => drawn.push(file.fileName) });
+    draw();
+    expect(drawn).toEqual([]);
+    mkdirSync(join(folder, "resources"));
+    writeFileSync(join(folder, "resources/icon.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"></svg>');
+    draw();
+    expect(drawn).toEqual(["icon.png"]);
+    writeFileSync(join(folder, "resources/icon.png"), "");
+    draw();
+    expect(drawn).toEqual(["icon.png"]);
+  });
+
+  it("is named to the packager from where it is", () => {
+    const icon = (has_own_icon: boolean) => (JSON.parse(entry_files(app, "src/app.ts", false, has_own_icon)["electron-builder.json"]!) as { linux: { icon: string } }).linux.icon;
+    expect([icon(false), icon(true)]).toEqual(["out/main/icon.png", "resources/icon.png"]);
   });
 });
 
@@ -116,6 +143,18 @@ describe("the x-app command", () => {
     expect(manifest.daemon).toBeUndefined();
   });
 
+  it("makes the dev server's config from the manifest, unless the app keeps one", async () => {
+    writeFileSync(join(folder, "src/app.ts"), written.replace("pages: {},", 'pages: {}, dev: { server_config: { plugins_folder: "dev-data/plugins" } },'));
+    const config = { database: "dev-data/server/one.db", backups_folder: "dev-data/server/backups", plugins_folder: "dev-data/plugins" };
+    expect(JSON.parse(await server_config_text(folder))).toEqual(config);
+    const file = await write_server_config(folder);
+    expect(JSON.parse(readFileSync(join(folder, file), "utf8"))).toEqual(config);
+
+    writeFileSync(join(folder, "config.example.json"), '{ "database": "own.db" }');
+    expect(await server_config_text(folder)).toBe('{ "database": "own.db" }');
+    expect(await write_server_config(folder)).toBe("config.example.json");
+  });
+
   it("writes app.json, and refuses to build while it is out of date", async () => {
     writeFileSync(join(folder, "src/app.ts"), written);
     await expect(run_x_app(["build"], folder)).rejects.toThrow("app.json does not say what the manifest does");
@@ -126,8 +165,8 @@ describe("the x-app command", () => {
 
   it("names what there is when asked for something else", async () => {
     writeFileSync(join(folder, "src/app.ts"), written);
-    await expect(run_x_app(["bild"], folder)).rejects.toThrow("There is no bild; there is build, dev, facts, db, seed.");
-    for (const command of ["build", "dev", "db", "facts", "seed"]) expect(usage).toContain(`\n  ${command}`);
+    await expect(run_x_app(["bild"], folder)).rejects.toThrow("There is no bild; there is build, dev, facts, db, seed, config, test.");
+    for (const command of ["build", "dev", "db", "facts", "seed", "config", "test"]) expect(usage).toContain(`\n  ${command}`);
   });
 
   it("says how the manifest must be written when the build cannot read it", async () => {

@@ -51,7 +51,8 @@ run_preload(app, { contextBridge, ipcRenderer });
 ```
 
 and `config/electron.vite.config.ts` (`desktop_vite_config()` from `config/electron_vite`), which builds them into
-`out/main`, `out/preload` and `out/renderer`. The app's icon is `resources/icon.svg`.
+`out/main`, `out/preload` and `out/renderer`. The app's icon is `resources/icon.svg`; the build of an app that is one object draws `out/main/icon.png` from it, unless
+the app keeps a `resources/icon.png`.
 
 ## What X-App then does
 

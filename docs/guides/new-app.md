@@ -25,7 +25,7 @@ Android application id (`com.xtechlaboratories.xnotes`).
 | `--no-desktop` | Leaves out the desktop app: the daemon, the window, the preload and their configs. |
 | `--no-android` | Leaves out the Android app: the Capacitor config, its Vite config and its packages. |
 
-It then prints the next steps: `git init && npm install`, `nix flake lock ./nix`, `npm run icons` and `npm test`.
+It then prints the next steps: `git init && npm install`, `nix flake lock ./nix` and `npm test`.
 
 ## What it writes
 
@@ -33,14 +33,15 @@ It then prints the next steps: `git init && npm install`, `nix flake lock ./nix`
 src/app.ts                 the whole app: one object, with an example record, its page and the history's
 app.json                   its names and ports, which Nix reads (npm run facts)
 migrations/                the example record's first migration, as drizzle-kit writes it
-tests/conformance.test.ts  X-App's checks of the app, in one call
-config/vitest.config.ts    X-App's test preset with the app's own coverage floor
-nix/                       flake.nix and shell.nix, each a call into X-App's Nix lib
+nix/flake.nix              one call into X-App's Nix lib
 .github/                   CI, Dependabot, auto-merge and the weekly X-App upgrade issue
 resources/icon.svg
-config.example.json, package.json, tsconfig.json
+package.json, tsconfig.json
 README.md, AGENTS.md, CLAUDE.md (a link to AGENTS.md), LICENSE, .oxlintrc.json, .gitignore
 ```
+
+It has no test config, conformance test, server config or icon sizes: X-App [does the work of
+those](./manifest.md#what-the-app-still-has).
 
 The app's own code is `src/app.ts`; [An app as one object](./manifest.md) says what goes in it, and
 [the app's schema](./schema.md) lists every key. The example keeps notes,
@@ -54,20 +55,19 @@ the older `define_app`.
 | Script | Runs |
 | --- | --- |
 | `dev` | The desktop app, rebuilt as its code changes, with its data in `dev-data/desktop` (desktop) |
-| `dev:server` | The server, started again as its code changes, against `config.example.json` and `dev-data/password.hash` unless the variables say otherwise |
+| `dev:server` | The server, started again as its code changes, with [the config from the manifest](./manifest.md#the-servers-config) and `dev-data/password.hash` unless the variables say otherwise |
 | `dev:web` | The page in Vite, which sends `/api/` and `/login` to the running server |
 | `build` | `tsc`, then the page into `out/web` and the server into `out/server` |
 | `build:desktop` | `tsc`, then the desktop app (desktop) |
 | `build:android` | `tsc`, then the phone's page, its daemon and the Android project (Android) |
 | `start` | The built server |
 | `typecheck` | `tsc` |
-| `test`, `coverage` | Vitest with the app's config, without and with coverage |
+| `test`, `coverage` | `x-app test`: the app's tests and X-App's checks of the app, without and with coverage |
 | `lint` | oxlint with X-App's preset |
 | `hash-password` | Adds or replaces the owner's line in the accounts file, asking at a terminal |
 | `facts` | `x-app facts`, which writes `app.json` after a change to the app's names or ports |
 | `db:generate` | `x-app db`, which writes what changed in the records as a migration |
 | `seed` | `x-app seed`, which makes a development database from the manifest's `dev.seed` |
-| `icons` | `x-app-icons`, which draws the app's icons from `resources/icon.svg` |
 
 The script names are the Application Standard's; see
 [Delivery](https://x-tech-laboratories.github.io/standards/application/delivery/).
@@ -82,7 +82,7 @@ The script names are the Application Standard's; see
 - `config/electron_vite`: `desktop_vite_config()` builds the window's main process, the daemon (`src/daemon/main.ts`
   unless `daemon` names another entry, or `null` for none), the preload and the page.
 - `config/vitest`: `vitest_config()` runs `tests/**/*.test.ts(x)` in UTC and reports coverage of `src/` to the terminal.
-  The app merges its own coverage floor into it. The floor rises by itself (`coverage_ratchet`) once a run beats it by
+  The app merges its own coverage floor into it, or a one-object app names it in `package.json`. The floor rises by itself (`coverage_ratchet`) once a run beats it by
   two points, to one below the run's whole percent.
 - `config/electron_builder`: `electron_builder_config({ id, name, app_id, comment })` is the AppImage and Flatpak bundle.
   `categories`, `link_scheme`, `copyright` and `flatpak_permissions` are optional.
@@ -112,7 +112,7 @@ whatever path leads there. `seed_app_database(app, { file, reset, seed })` is th
 
 ## What X-App does from here
 
-The server, the desktop daemon and window and the phone all run from the one object. The conformance test checks the app's description against the parts of the Application Standard it
+The server, the desktop daemon and window and the phone all run from the one object. `npm test` checks the app's description against the parts of the Application Standard it
 shows. The CI jobs call X-App's actions: `app-ci` for tests and change checks, `app-nix` for the Nix packages, and on
 every push to `main` that ships something, `app-android`, `app-linux` and `app-release` for a release. Each job in the workflow states its
 own `permissions:`, the least its action needs: `contents: read` for all but `app-release`, which writes the release

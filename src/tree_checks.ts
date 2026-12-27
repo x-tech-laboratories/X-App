@@ -36,13 +36,18 @@ export function is_x_app(tree: Tree): boolean {
   return entry_files.some((path) => tree.paths.includes(path)) && Boolean(manifest_of(tree)?.dependencies?.["@x-tech-laboratories/x-app"]);
 }
 
+// Whether that app is one object, which its app.json beside src/app.ts tells.
+export function is_one_object_app(tree: Tree): boolean {
+  return is_x_app(tree) && tree.paths.includes("app.json");
+}
+
 // ── Rules ────────────────────────────────────────────────────────────────────
 
 export const standard_scripts = ["dev:server", "dev:web", "build", "start", "test", "coverage", "lint"];
-const shared_files = ["nix/flake.nix", "nix/shell.nix", "config.example.json", "README.md"];
-// An app that is one object, whose entry points X-App writes; and the earlier layout, which has its own.
+const shared_files = ["nix/flake.nix", "README.md"];
+// An app that is one object, whose entry points, server config and conformance test X-App writes; and the earlier layout, which has its own.
 export const app_files = ["app.json", ...shared_files];
-export const earlier_app_files = ["src/app.ts", "src/server/main.ts", "src/web/main.tsx", ...shared_files];
+export const earlier_app_files = ["src/app.ts", "src/server/main.ts", "src/web/main.tsx", "nix/shell.nix", "config.example.json", ...shared_files];
 const entry_files = ["src/app.ts", "src/app.tsx", "src/server/main.ts", "src/web/main.tsx"];
 const app_tsconfig = "@x-tech-laboratories/x-app/config/tsconfig/app.json";
 const hexagon = "M63 32 47.5 58.847 16.5 58.847 1 32 16.5 5.153 47.5 5.153";
@@ -61,10 +66,10 @@ function manifest_findings(tree: Tree, app: boolean): LintFinding[] {
 }
 
 function layout_findings(tree: Tree): LintFinding[] {
-  const is_one_object = tree.paths.includes("app.json");
+  const is_one_object = is_one_object_app(tree);
   const findings = (is_one_object ? app_files : earlier_app_files).filter((path) => !tree.paths.includes(path)).map((path) => finding("layout/files", path));
   if (is_one_object && !tree.paths.includes("src/app.ts") && !tree.paths.includes("src/app.tsx")) findings.push(finding("layout/files", "src/app.ts"));
-  if (!tree.paths.some((path) => path.startsWith("tests/"))) findings.push(finding("layout/files", "tests/"));
+  if (!is_one_object && !tree.paths.some((path) => path.startsWith("tests/"))) findings.push(finding("layout/files", "tests/"));
   for (const path of tree.paths.filter((each) => !each.includes("/"))) {
     if (/^(?:vite|vitest|electron\.vite)\.config\.[cm]?[jt]s$/.test(path) || /^tsconfig\..+\.json$/.test(path)) findings.push(finding("layout/config-folder", path));
   }

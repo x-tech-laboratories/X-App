@@ -11,7 +11,8 @@ import { parseArgs } from "node:util";
 
 import { run_program } from "./agent/programs.ts";
 import { count_lint, create_check_registry, format_lint_baseline, lint_baseline_path, type ChangeCheckOptions, type CheckRegistry, type GateResult } from "./change_checks.ts";
-import { read_change, run_lint, run_tree } from "./change_checks_git.ts";
+import { read_change, read_tree, run_lint } from "./change_checks_git.ts";
+import { is_one_object_app, tree_findings } from "./tree_checks.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
@@ -114,7 +115,12 @@ export async function run_check_command(args: string[], context: CheckCommandCon
   if (values["write-baseline"]) {
     try {
       const findings = await run_lint(context.cwd);
-      const tree = await run_tree(context.cwd);
+      const checkout = await read_tree(context.cwd);
+      const tree = tree_findings(checkout);
+      if (findings.length + tree.length === 0 && is_one_object_app(checkout) && !existsSync(join(context.cwd, lint_baseline_path))) {
+        context.out.write(`Nothing was found, and no ${lint_baseline_path} means the same as an empty one\n`);
+        return 0;
+      }
       mkdirSync(join(context.cwd, "config"), { recursive: true });
       writeFileSync(join(context.cwd, lint_baseline_path), format_lint_baseline(count_lint(findings), count_lint(tree)));
       const errors = findings.filter((each) => each.severity === "error").length;
