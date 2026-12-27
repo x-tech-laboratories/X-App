@@ -108,6 +108,8 @@ web: {
 - **`web`** is the page: `views` for what no record's page shows, `shortcuts`, and the rest of what `render_app` takes,
   such as `use_chrome`, `general_settings` and `default_page`.
 - **`desktop`** is the window and tray: `default_size`, `min_size`, `tray` and `external_schemes`.
+- **`package`** is what the packages say: `categories`, `flatpak_permissions`, and `launcher_actions`, what a right click
+  on the app's icon offers, the first five pages of the sidebar unless given.
 - **`dev.seed`** fills a development database, `npm run seed -- <file>`.
 
 A schedule with `every` runs as the daemon starts and then that often; one with `cron` runs at its times. No schedule

@@ -44,8 +44,16 @@ describe("app.json", () => {
   it("holds every name and port Nix needs, worked out from the manifest", () => {
     expect(app_facts(app)).toEqual({
       name: "x-media-notes", display_name: "X-Media-Notes", env_prefix: "X_MEDIA_NOTES", description: "Notes & media", module_description: "a web app that its devices sync with", desktop_comment: "Notes & media",
-      link_scheme: "x-media-notes", app_id: "com.xtechlaboratories.xmedianotes", port: 7790, sync_port: 27791, database_file: "media-notes.db", sync_example: "https://notes.example.org/api/", desktop_categories: ["Office"], native_modules: ["usocket"],
+      link_scheme: "x-media-notes", app_id: "com.xtechlaboratories.xmedianotes", port: 7790, sync_port: 27791, database_file: "media-notes.db", sync_example: "https://notes.example.org/api/", desktop_categories: ["Office"], launcher_actions: [{ id: "1-notes", label: "Notes", opens: "notes" }], native_modules: ["usocket"],
     });
+  });
+
+  it("offers the sidebar's first five pages from the launcher, unless the app names its own or none", () => {
+    const pages = Object.fromEntries(["a", "b", "c", "d", "e", "f"].map((id) => [id, { label: id, shows: "note" as const, ...(id === "b" ? { in_sidebar: false } : {}) }]));
+    const opened = (given: typeof app) => (app_facts(given).launcher_actions as { opens: string }[] | undefined)?.map(({ opens }) => opens);
+    expect(opened({ ...app, pages: { ...pages, g: { label: "g", shows: "note" } } })).toEqual(["a", "c", "d", "e", "f"]);
+    expect(opened({ ...app, package: { launcher_actions: [{ label: "New", opens: "note/new" }] } })).toEqual(["note/new"]);
+    expect(opened({ ...app, package: { launcher_actions: [] } })).toBeUndefined();
   });
 
   it("is current only while it says what the manifest does", () => {

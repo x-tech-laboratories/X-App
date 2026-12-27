@@ -192,6 +192,9 @@ function Desktop({ app_name, own }: { app_name: string; own: Readonly<Record<str
       <SettingRow label="Start at login" hint={`Starts ${app_name} in the background when you log in.`} as_label>
         <Switch label="Start at login" checked={settings.start_at_login} disabled={!settings.keep_running_in_background} on_change={(on) => change("start_at_login", on)} />
       </SettingRow>
+      <SettingRow label="Start in the tray" hint={`At login, also shows ${app_name}'s tray icon, so its window opens at once.`} as_label>
+        <Switch label="Start in the tray" checked={settings.start_in_tray === true} disabled={!settings.keep_running_in_background || !settings.start_at_login || !settings.show_tray_icon} on_change={(on) => change("start_in_tray", on)} />
+      </SettingRow>
       {Object.entries(own).map(([key, spec]) => (
         <SettingRow key={key} label={spec.label} {...(spec.hint ? { hint: spec.hint } : {})} as_label>
           <Switch label={spec.label} checked={settings[key] ?? spec.default} on_change={(on) => change(key, on)} />

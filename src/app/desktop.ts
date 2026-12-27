@@ -335,7 +335,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     // A portal has no daemon to start at login.
     if (!is_own_profile || portal) return;
     write_autostart(
-      { id: `${app.id}-daemon`, name: `${app.name} in the background`, comment: `Sync and backups for ${app.name}`, icon: icon_path, command: own_command(["--daemon"]) },
+      { id: `${app.id}-daemon`, name: `${app.name} in the background`, comment: `Sync and backups for ${app.name}`, icon: icon_path, command: own_command([settings.start_in_tray && settings.show_tray_icon ? "--hidden" : "--daemon"]) },
       settings.start_at_login && settings.keep_running_in_background,
     );
   }

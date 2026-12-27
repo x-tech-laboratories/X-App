@@ -376,6 +376,19 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(daemon.set_autostart).toHaveBeenLastCalledWith(expect.anything(), false);
   });
 
+  it("starts in the tray at login once told to, and only while it has a tray", async () => {
+    const fake = fake_electron();
+    const settings = { show_tray_icon: true, keep_running_in_background: true, start_at_login: true, start_in_tray: true };
+    const daemon = fake_daemon(settings);
+    run(fake, daemon);
+    await until(() => daemon.set_autostart.mock.calls.length > 0);
+    expect(daemon.set_autostart).toHaveBeenLastCalledWith(expect.objectContaining({ command: expect.arrayContaining(["--hidden"]) }), true);
+
+    settings.show_tray_icon = false;
+    await fake.handlers.get("x_sample_desktop:set_desktop_setting")!(from_page(), "show_tray_icon", false);
+    expect(daemon.set_autostart).toHaveBeenLastCalledWith(expect.objectContaining({ command: expect.arrayContaining(["--daemon"]) }), true);
+  });
+
   it("keeps a tray with the app's own rows above Show and Quit, and stays in it when the last window closes", async () => {
     const fake = fake_electron();
     const daemon = fake_daemon({ show_tray_icon: true, keep_running_in_background: true, start_at_login: true });

@@ -68,13 +68,15 @@ the page under the names the page looks for (`electron/bridge`), and the main pr
 (`daemon_router`). Errors cross as their own words. The daemon's change events reach every window, so each page
 refetches (`electron/events`).
 
-**Settings → Desktop app.** Three switches, each on unless the user turns it off:
+**Settings → Desktop app.** Four switches, the first three on unless the user turns them off:
 
 - *Show tray icon*: a tray menu (`electron/tray`) with the app's rows above Show, Quit and Quit completely. Closing the
   window keeps the app in the tray.
 - *Keep running in the background*: off, the daemon stops 30 seconds after its last window has gone.
 - *Start at login*: an XDG autostart entry (`autostart`) runs `<app> --daemon`, which starts only the daemon. It is
   written again on each start, so it follows a moved AppImage.
+- *Start in the tray*, off unless turned on: the login entry runs `<app> --hidden` instead, which also puts the app in
+  the tray with no window. `--hidden` does the same from any launcher; without a tray icon it opens the window.
 
 Quit completely stops the daemon too.
 
@@ -88,6 +90,11 @@ for a desktop surface, which the app hands to its window unread.
 
 X-DE starts an app that is not running with `--widgets`, which opens no main window. Launching the app after that opens
 it beside its widgets. A widget in front does not count as the app in front, so its notifications still show.
+
+**Launcher shortcuts.** A right click on the app's icon in a launcher offers its main pages, as desktop entry actions
+that open the app's own links, so the app needs a `link_scheme`. A manifest offers the first five pages of its sidebar,
+or what `package.launcher_actions` lists, such as `[{ label: "New task", opens: "task/new" }]`. An app that writes its
+own configs gives the same list to `electron_builder_config`, and to Nix with an `id` each.
 
 **Notices.** The daemon shows the app's notices through `notify-send`, each kind behind its own switch,
 `notify_<kind>` in `desktop_settings`, on unless declared otherwise.
@@ -163,7 +170,8 @@ export default electron_builder_config({ id: "x-notes", name: "X-Notes", app_id:
 ```
 
 The Flatpak keeps its data in `~/.config/<id>`, as the other builds do, so moving between them keeps the data, and may
-write the login entry. `categories`, `link_scheme` and `flatpak_permissions` add to it. Nix builds the desktop
+write the login entry. `categories`, `link_scheme`,
+`launcher_actions` and `flatpak_permissions` add to it. Nix builds the desktop
 package with `x-app.lib.desktop_package`, and the NixOS module's `programs.<name>` installs it.
 
 The Application Standard's rules for the daemon and the desktop app are on its

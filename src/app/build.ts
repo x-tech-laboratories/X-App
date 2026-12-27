@@ -10,9 +10,10 @@ import { dirname, join } from "node:path";
 import { render_png } from "../app_icons.ts";
 import type { PhoneDaemonConfig } from "../app_android.ts";
 import { electron_builder_config } from "../config/electron_builder.ts";
+import { named_launcher_actions } from "../config/launcher_actions.ts";
 import { host_query, manifest_split, type ManifestHost } from "../config/manifest_split.ts";
 import { read_migrations } from "../drizzle_migrations.ts";
-import { names_of_manifest, type Manifest } from "./manifest.ts";
+import { launcher_actions_of_manifest, names_of_manifest, type Manifest } from "./manifest.ts";
 import { build_app, kept_records } from "./manifest_app.ts";
 import type { WidgetSpec } from "./widgets.ts";
 
@@ -56,6 +57,7 @@ export async function read_manifest(app_folder: string): Promise<Manifest> {
 // app.json: the manifest's names and ports as data, for Nix, which reads no TypeScript.
 export function app_facts(manifest: Manifest): Record<string, unknown> {
   const names = names_of_manifest(manifest);
+  const launcher_actions = named_launcher_actions(launcher_actions_of_manifest(manifest));
   return {
     name: manifest.id,
     display_name: manifest.name,
@@ -70,6 +72,7 @@ export function app_facts(manifest: Manifest): Record<string, unknown> {
     database_file: names.database_file,
     sync_example: `${manifest.server_example}/api/`,
     ...(manifest.package?.categories ? { desktop_categories: manifest.package.categories } : {}),
+    ...(launcher_actions.length ? { launcher_actions } : {}),
     ...manifest.package?.nix,
   };
 }
@@ -144,7 +147,7 @@ export function entry_files(manifest: Manifest, manifest_path: string, has_style
     ].join("\n"),
     "drizzle.config.ts": `export default ${JSON.stringify({ dialect: "sqlite", schema: "./out/schema/schema.js", out: `./${migrations_folder}` })};\n`,
     "electron.vite.config.js": `import { desktop_manifest_config } from "${x_app}/app/desktop_config";\n\nexport default desktop_manifest_config();\n`,
-    "electron-builder.json": json(electron_builder_config({ id: manifest.id, name: manifest.name, app_id: names.app_id, comment: manifest.description, link_scheme: names.link_scheme, ...(manifest.package?.categories ? { categories: manifest.package.categories } : {}), ...(manifest.package?.flatpak_permissions ? { flatpak_permissions: manifest.package.flatpak_permissions } : {}) })),
+    "electron-builder.json": json(electron_builder_config({ id: manifest.id, name: manifest.name, app_id: names.app_id, comment: manifest.description, link_scheme: names.link_scheme, launcher_actions: launcher_actions_of_manifest(manifest), ...(manifest.package?.categories ? { categories: manifest.package.categories } : {}), ...(manifest.package?.flatpak_permissions ? { flatpak_permissions: manifest.package.flatpak_permissions } : {}) })),
     "page/index.html": page_html(manifest),
     "page/main.js": `${start("page", "../../../", [...(has_styles ? ['import "../../../src/app.css";'] : []), `import { render_app } from "${x_app}/app/web/app_page";`, `import { manifest_pages } from "${x_app}/app/web/manifest_page";`])}void render_app(manifest_pages(manifest, app));\n`,
   };
