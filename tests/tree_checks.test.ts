@@ -18,7 +18,9 @@ function app_tree(files: Record<string, string | null> = {}): Tree {
   const all: Record<string, string | null> = {
     "package.json": JSON.stringify(manifest),
     LICENSE: gpl,
-    "README.md": "# X-Notes",
+    "README.md": "# X-Notes\n\n![The notes, newest first](docs/public/assets/screenshots/notes.png)\n",
+    "docs/index.md": "![The notes, newest first](/assets/screenshots/notes.png)\n",
+    "docs/public/assets/screenshots/notes.png": "",
     "tsconfig.json": JSON.stringify({ references: [{ path: "config/tsconfig.web.json" }] }),
     "config.example.json": "{}",
     "src/app.ts": "",
@@ -89,6 +91,17 @@ describe("tree checks", () => {
   it("find an icon off the X-Tech hexagon", () => {
     expect(rules(tree_findings(app_tree({ "resources/icon.svg": '<svg viewBox="0 0 32 32"><path d="M1 1Z"/></svg>' })))).toEqual(["brand/icon resources/icon.svg#viewBox", "brand/icon resources/icon.svg#hexagon", "brand/icon resources/icon.svg#title"]);
     expect(rules(tree_findings(app_tree({ "resources/icon.svg": null })))).toEqual(["brand/icon resources/icon.svg"]);
+  });
+
+  it("find a README and docs that do not show the app in use", () => {
+    expect(rules(tree_findings(app_tree({ "README.md": "# X-Notes\n![Build](https://example.org/badge.svg)", "docs/index.md": null })))).toEqual(["docs/screenshots README.md", "docs/screenshots docs/"]);
+    const shown = { "README.md": '<img width="300" src="docs/public/assets/screenshots/notes.png" alt="The notes">', "docs/index.md": "# Notes", "docs/user/index.mdx": "| ![The notes](../public/assets/screenshots/notes.png) |" };
+    expect(tree_findings(app_tree(shown))).toEqual([]);
+  });
+
+  it("find a screenshot that is gone or says nothing of what it shows", () => {
+    const docs = "![The notes](/assets/screenshots/notes.png)\n\n![](/assets/screenshots/notes.png)\n![Settings](/assets/screenshots/settings.png)";
+    expect(rules(tree_findings(app_tree({ "docs/index.md": docs })))).toEqual(["docs/screenshots docs/index.md:3", "docs/screenshots docs/index.md:4"]);
   });
 
   it("find raw colours, shadows and circles in the page's CSS, but not in comments or var() fallbacks", () => {

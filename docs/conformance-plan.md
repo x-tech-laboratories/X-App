@@ -211,6 +211,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `delivery/release` | every push to `main` releases `v<version>.<run>` with each target's packages | O | the latest release's name and assets | ➖ |
 | `tracking/files` | no `CHANGELOG.md`; `ROADMAP.md` has no checkboxes; no to-do files | T | file names and checkbox lines | ✅ |
 | `tracking/labels` | default labels plus `chore` and `security` | O | labels through the API | ➖ |
+| `docs/screenshots` | the README and the docs each show the UI in use, with sample data | T | a described picture from `docs/public/assets/screenshots/` in each; whether it is current and shows sample data is read by a person | ✅ files |
 | `docs/pages` | docs on GitHub Pages | O | Pages is on and its site answers | ➖ |
 
 ### Styling and branding

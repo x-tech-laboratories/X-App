@@ -118,6 +118,8 @@ For an app on X-App's base it also finds:
 - a `ci.yml` without `pull_request`, `merge_group`, `app-ci` and `app-nix` (`ci/workflow`), and no Dependabot
   auto-merge workflow (`ci/dependabot`);
 - a `resources/icon.svg` without the X-Tech hexagon, a 64 by 64 viewBox or a title (`brand/icon`);
+- a README, or docs, with no screenshot from `docs/public/assets/screenshots/`, and any screenshot shown there that is
+  missing or has no words saying what is on it (`docs/screenshots`);
 - in CSS under `src/`, a raw colour outside a `var()` fallback (`style/tokens-only`), a `box-shadow`
   (`style/flat-cards`) or a circular `border-radius` (`style/no-circular-pictures`).
 

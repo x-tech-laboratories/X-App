@@ -1133,7 +1133,8 @@ rules for a repository's files, each finding named by its rule in [the conforman
   reference layout's files (`layout/files`), tool configs in `config/` and a root `tsconfig.json` of references only
   (`layout/config-folder`), CI on X-App's `app-ci` and `app-nix` with `pull_request`, `merge_group` and
   `pull-requests: read` (`ci/workflow`), the Dependabot auto-merge workflow (`ci/dependabot`), `resources/icon.svg` on the X-Tech hexagon
-  with a 64 by 64 viewBox and a title (`brand/icon`), and CSS under `src/` with no raw colours outside a `var()`
+  with a 64 by 64 viewBox and a title (`brand/icon`), a README and docs that each show a described screenshot from
+  `docs/public/assets/screenshots/` (`docs/screenshots`), and CSS under `src/` with no raw colours outside a `var()`
   fallback (`style/tokens-only`), no `box-shadow` (`style/flat-cards`) and no circular pictures
   (`style/no-circular-pictures`).
 
