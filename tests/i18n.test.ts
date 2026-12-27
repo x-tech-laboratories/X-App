@@ -1,3 +1,5 @@
+import { basename, join } from "node:path";
+import { build } from "vite";
 import { describe, expect, it } from "vitest";
 
 import { best_locale, create_translator, fill_placeholders, merge_messages, text_direction } from "../src/i18n.ts";
@@ -46,5 +48,29 @@ describe("best locale", () => {
     expect(text_direction("ar-EG")).toBe("rtl");
     expect(text_direction("he")).toBe("rtl");
     expect(text_direction("en")).toBe("ltr");
+  });
+});
+
+// ============================================================================
+// What it loads
+// ============================================================================
+
+// Every file that ends up in a page built from one of the sources.
+async function files_loaded_by(source: string): Promise<string[]> {
+  const result = await build({ configFile: false, logLevel: "silent", build: { write: false, minify: false, lib: { entry: join(import.meta.dirname, "../src", source), formats: ["es"] } } });
+  const chunks = [result].flat().flatMap((each) => ("output" in each ? each.output : [])).filter((each) => each.type === "chunk");
+  return chunks.flatMap((chunk) => chunk.moduleIds);
+}
+
+describe("the module", () => {
+  it("loads nothing else, so a page that only picks a locale has no message parser", async () => {
+    expect((await files_loaded_by("i18n.ts")).map((file) => basename(file))).toEqual(["i18n.ts"]);
+  });
+
+  it("leaves the documentation site's page without the message catalogue", async () => {
+    const files = await files_loaded_by("web/site/client.tsx");
+
+    expect(files.map((file) => basename(file))).toEqual(expect.arrayContaining(["client.tsx", "site.tsx", "i18n.ts"]));
+    expect(files.filter((file) => /@lingui|message_catalogue/.test(file))).toEqual([]);
   });
 });

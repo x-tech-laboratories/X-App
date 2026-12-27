@@ -52,4 +52,5 @@ The guides below cover building an app with X-App, from a new app to keeping it 
 - [Testing](./testing.md): The test preset and its coverage floor, tests of an app's calls on a store in memory, the conformance checks, and rendered tests in jsdom.
 - [Checks and releases](./checks-and-releases.md): The lint preset and the x-app plugin, the change and tree checks of x-app-check with their baseline, the CI actions an app uses, and keeping up with X-App releases.
 - [Text and numbers](./text-and-numbers.md): Dates, durations, units, money, categories, groups, templates, translations and logs, as small functions an app calls instead of writing its own.
+- [Translations](./translations.md): The message catalogue, how a component writes its text so it can be translated, and the made-up test language.
 - [Documentation site](./documentation-site.md): A static site from a folder of Markdown and MDX with x-app-site, its config, frontmatter and MDX components, and other repositories' docs mounted into it.

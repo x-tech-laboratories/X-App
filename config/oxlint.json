@@ -159,7 +159,8 @@
         "patterns": [
           {
             "group": [
-              "@tiptap/*"
+              "@tiptap/*",
+              "@lingui/*"
             ],
             "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
           },
@@ -317,7 +318,8 @@
             "patterns": [
               {
                 "group": [
-                  "@tiptap/*"
+                  "@tiptap/*",
+                  "@lingui/*"
                 ],
                 "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
               },
@@ -479,7 +481,8 @@
             "patterns": [
               {
                 "group": [
-                  "@tiptap/*"
+                  "@tiptap/*",
+                  "@lingui/*"
                 ],
                 "message": "X-App wraps it; import it from @x-tech-laboratories/x-app"
               },

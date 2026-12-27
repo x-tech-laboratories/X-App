@@ -194,7 +194,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `plugins/host` | the plugin host runs, a Plugins section, a README trust note | C, T | host started with the app's bundled plugins; T finds the trust note in the README | ➖ |
 | `notifications/kinds` | a Notifications section, or a README note | C, T | `define_app` declares notifications, or the README says why there are none | ➖ |
 | `platforms/targets` | web, desktop and Android, or the limit in the README | T | the desktop and Android files exist, or a waiver points at the README | ➖ |
-| `i18n/text` | all user text translatable | L | `x-app/no-literal-jsx-text` in `src/web`, a warning until X-App's message catalogue ships | ✅ plugin |
+| `i18n/text` | all user text translatable | L | `x-app/no-literal-jsx-text` in `src/web`, a warning until X-App's page text has moved into the message catalogue, which only the shortcuts window has | ✅ plugin |
 
 ### Testing, CI, delivery and tracking
 

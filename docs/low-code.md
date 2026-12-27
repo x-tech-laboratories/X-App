@@ -352,5 +352,5 @@ them, and capabilities the steps above do not reach are consolidated by themselv
 
 ## Not now
 
-Field-level and row-level permissions (an install has one owner, with no users or roles), a formula language, a workflow engine, a page layout language beyond a list of views, and translating the apps (no app uses `i18n` today; the
-labels stay English until that is decided).
+Field-level and row-level permissions (an install has one owner, with no users or roles), a formula language, a workflow engine, a page layout language beyond a list of views, and translating an app's own words: X-App has a
+[message catalogue](guides/translations.md), but only its shortcuts window uses it, and the labels in `define_app` stay English.
