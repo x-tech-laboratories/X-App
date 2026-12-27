@@ -470,11 +470,16 @@ describe("the services' ask_device on the server", { timeout: 30_000 }, () => {
     await expect(context!.ask_device!("NOTADEVICE", "ping")).rejects.toThrow("is not one of this device's devices");
     // A token is refused the page's call, and no path of its own serves the services' one.
     expect((await running.server.inject({ method: "POST", url: "/api/sync/ask_device", payload: ["NOTADEVICE", "ping"], headers })).statusCode).toBe(403);
-    for (const url of ["/api/call/ask_device", "/api/host/ask_device", "/api/services/ask_device"]) {
+    // The page's streams are the page's alone too.
+    expect(context!.open_stream).toEqual(expect.any(Function));
+    for (const [method, payload] of [["open_stream", ["NOTADEVICE", "echo"]], ["send_to_stream", ["ID", []]], ["receive_from_stream", ["ID"]], ["close_stream", ["ID"]], ["cancel_stream", ["ID"]]] as const) {
+      expect((await running.server.inject({ method: "POST", url: `/api/sync/${method}`, payload: [...payload], headers })).statusCode).toBe(403);
+    }
+    for (const url of ["/api/call/open_stream", "/api/call/ask_device", "/api/host/ask_device", "/api/services/ask_device"]) {
       expect((await running.server.inject({ method: "POST", url, payload: ["NOTADEVICE", "ping"], headers })).statusCode).toBeGreaterThanOrEqual(400);
     }
     const document = (await running.server.inject({ method: "GET", url: "/api/openapi.json", headers })).json() as { paths: Record<string, unknown> };
-    expect(Object.keys(document.paths).filter((path) => path.includes("ask_device"))).toEqual([]);
+    expect(Object.keys(document.paths).filter((path) => path.includes("ask_device") || path.includes("stream"))).toEqual([]);
     const mcp_headers = { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" };
     const mcp_call = async (method: string, params: unknown) => {
       const reply = await running!.server.inject({ method: "POST", url: "/api/mcp", headers: mcp_headers, payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
@@ -482,7 +487,7 @@ describe("the services' ask_device on the server", { timeout: 30_000 }, () => {
     };
     await mcp_call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } });
     const listed = await mcp_call("tools/list", {});
-    expect((listed.result!.tools as { name: string }[]).map((tool) => tool.name)).not.toContain("ask_device");
+    expect((listed.result!.tools as { name: string }[]).map((tool) => tool.name).filter((name) => name === "ask_device" || name.includes("stream"))).toEqual([]);
     const called = await mcp_call("tools/call", { name: "ask_device", arguments: { device: "NOTADEVICE", command: "ping" } });
     expect(called.error ?? called.result?.isError).toBeTruthy();
     expect(requests()).toBe(0);

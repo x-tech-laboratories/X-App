@@ -11,11 +11,14 @@ import type { FastifyInstance } from "fastify";
 
 import type { Need } from "../server/account_sign_in.ts";
 import type { DeclaredToken } from "../server/declared_tokens.ts";
+import type { DeviceStream } from "../device_streams.ts";
 import type { SyncFileStore } from "../sync_files.ts";
 import type { DataChange, RequestState, RequestView } from "../sync_protocol.ts";
 import { ask_and_follow, type RequestClient } from "../web/requests.ts";
 import type { App } from "./define.ts";
 import type { AppNotice } from "./protocol.ts";
+
+export { DeviceStreamError, type DeviceStream } from "../device_streams.ts";
 
 // ── Context ──────────────────────────────────────────────────────────────────
 
@@ -66,6 +69,16 @@ export interface HostContext {
   withdraw: (key: string) => void;
   // Asks another device to run a command as the page's ask_device does; resolves with the result, absent without sync.
   ask_device?: AskDevice;
+  // Opens a live two-way stream to a command another device offers as one; rejects with a DeviceStreamError when it is
+  // refused or cannot be reached now, as nothing waits for it. Absent without sync.
+  open_stream?: OpenStream;
+}
+
+export type OpenStream = (device: string, command: string, args?: unknown, options?: OpenStreamOptions) => Promise<DeviceStream>;
+
+export interface OpenStreamOptions {
+  // Stops the opening, and cancels the stream once open.
+  signal?: AbortSignal;
 }
 
 export type AskDevice = (device: string, command: string, args?: unknown, options?: AskDeviceOptions) => Promise<unknown>;

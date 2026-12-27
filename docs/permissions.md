@@ -1,7 +1,7 @@
 # Permissions
 
-**Status: steps 1 to 4 and 6 to 8 are built** (the lists, following, data checks, commands, secrets, a host without a
-page and tokens); 5 (the `stream` call) and 9 (the apps moving) are not. What each device of an install, and each token, is allowed to do. It adds to
+**Status: steps 1 to 8 are built** (the lists, following, data checks, commands, streams, secrets, a host without a
+page and tokens); 9 (the apps moving) is not. What each device of an install, and each token, is allowed to do. It adds to
 [Connecting devices](connecting.md): that plan makes every device a peer in one mesh, and today every peer may do
 everything. With this, a device does only what it was granted.
 
@@ -383,7 +383,26 @@ skip a check that does not run on it, and cannot raise what it holds, since that
     or a record is never run again, however often it arrives. Every outcome is recorded on this device
     (`command_runs`), refused and failed with a reason in words, which travels sealed to the asker.
   - The rows of both tables are removed a day after they end, by their answer or by running out, on every device.
-  - Not yet: confirm, a token asking, and live output (the `stream` call).
+  - Not yet: confirm, and a token asking.
+- **Streams.** A command may be declared as a stream instead of a request: a live two-way channel for pointer and keys,
+  a log as it is written, or a file in chunks. Nothing of it is stored, synced or queued, so a device that cannot be
+  reached now is an error, not a wait.
+  - The device asked checks the opening as it checks a request: the opener is in its device list and the seal opens as
+    its, it was made now and not seen before, and this device's own list grants the opener Commands at Use in the
+    command's scope, a sensitive scope needing a grant naming it or Manage, one with confirm refused as "needs
+    confirming here". A refusal tells the opener why. Each stream refused, run or failed is kept in `command_runs`.
+  - The grant is checked again every second while the stream is open: one lowered, run out or taken away, or a device
+    removed, ends the stream on both ends.
+  - The opening and its answer are sealed with the two devices' keys, as every peer call is, and carry a one-time key
+    each. Every message after is sealed with the key those two give, numbered in each direction, so whatever passes it
+    on can neither read, change, repeat nor reorder one, and an opening recorded and sent again runs nothing.
+  - It travels on a libp2p protocol of its own (`/x-app/<app>/stream/1.0.0`), over whichever connection the two devices
+    have, direct or relayed. A server's https route does not carry one: a device whose only address is https is refused
+    with an error that says so. A device older than streams is told apart and named as needing an update.
+  - A connection upgraded from a relay to a direct one ends the streams that were open on the relayed one, as "lost";
+    opening again uses the direct one.
+  - The app's services open one with `HostContext.open_stream`, and a page through its own daemon. A token reaches
+    neither, over the API or MCP, whatever its grants, and a phone's page opens streams but answers none.
 - **Secrets.** Never part of ordinary sync. A secret is sent sealed to each device this device grants Secrets at Use.
   - An app marks a secret where it declares the rest: a setting with `secret` (in its `secret_scope`, the sensitive
     `settings` unless named), or a synced table's `secret_columns`, each column by its Secrets scope. A secret setting
@@ -504,7 +523,8 @@ define_app({
 settings: { "hosts.token": { secret: true, secret_scope: "deploy" } }
 ```
 
-A table or command with no scope is in its domain's ordinary part. A handler runs on the daemon or server of the device
+A table or command with no scope is in its domain's ordinary part. A command
+gives a `handler`, for a request, or a `stream(stream, args, context)`, never both. Either runs on the daemon or server of the device
 asked, never in a page, told the device that asked (`from`) and its name as this device's own list of devices has it
 (`from_name`, undefined when it has none), this device's id and name, the database and the services.
 define_app refuses at start a table, command or secret naming a scope no one declared, a command name a grant could not carry,
@@ -513,7 +533,8 @@ refuses a device column its table lacks, and the sync engine a table with `devic
 helper `synced_tables` takes `device_columns` by table name.
 
 X-App's own command is `ping`, in the ordinary Commands scope `ping` ("Check that it answers"): the device answers
-with its name and its time. The Access dialog's Ping button asks it.
+with its name and its time. The Access dialog's Ping button asks it. In the same scope is the stream `echo`, which sends
+back what it is sent.
 
 X-App's own tables: the synced settings are the sensitive Data scope `settings`, and a `secret` setting is in the
 sensitive Secrets scope `settings` unless it names another; the published lists need Devices at
@@ -541,7 +562,8 @@ Each step is its own X-App release, and nothing is removed until the apps have m
 3. Data checks: sync sends a peer part of the data and refuses changes outside a peer's grants.
 4. Commands: the `command_requests` and `command_results` tables and the runner of the connecting plan, sealed between the two
    devices, with the check, sent at once and not on the timer; `ping` and the Ping button.
-5. The `stream` call over the peer connection, opened by a command.
+5. The `stream` call over the peer connection, opened by a command. Built between daemons and from a page, not over a
+   server's https route; no migration step, since a stream stores nothing.
 6. Secrets: kept out of sync and sent sealed. Built: secret settings and `secret_columns` leave ordinary sync both ways,
    and go beside each exchange sealed to a peer given Secrets at Use, taken only from one given Manage; no new
    migration step.

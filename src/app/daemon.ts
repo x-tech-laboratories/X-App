@@ -23,6 +23,7 @@ import { register_error_replies, register_lenient_json_body } from "../server/re
 import { read_build_stamp } from "../build_stamp.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { create_sync_peer, sync_device_methods } from "../sync_peer.ts";
+import { is_stream_call } from "../sync_protocol.ts";
 import { find_servers } from "../sync_peer_discovery.ts";
 import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
@@ -134,6 +135,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     commands: app.sync_commands({ database: opened.database, services: () => services }),
     addresses: () => listening.addresses(),
     peer_fetch: (address, path, init) => listening.fetch(address, path, init),
+    peer_stream: (address, signal) => listening.open_wire(address, signal),
     on_remote_change: () => {
       changes.announce_change();
       services.after_remote_change?.();
@@ -249,7 +251,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       changes.register(api, "/events");
       register_app_calls(api, app, opened.database, changes);
       register_call_table(api, "/backups", opened.backup_methods, { is_read_only, on_change: tell_others });
-      register_call_table(api, "/device", sync_device_methods(sync), { is_read_only, on_change: tell_others });
+      register_call_table(api, "/device", sync_device_methods(sync), { is_read_only: (method) => is_stream_call(method) || is_read_only(method), on_change: tell_others });
       register_call_table(api, "/peer_listening", listening.methods, { is_read_only });
       register_call_table(api, "/certificates", certificates.methods, { is_read_only });
       if (local_mcp) register_call_table(api, "/local_mcp", local_mcp.methods, { is_read_only });
@@ -341,6 +343,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
       notify,
       withdraw,
       ask_device: services_ask_device(sync),
+      open_stream: sync.open_stream,
     });
   }
   if (app.plugin_kinds && files) {

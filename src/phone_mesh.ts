@@ -19,7 +19,8 @@ import { webRTC, webRTCDirect } from "@libp2p/webrtc";
 import { yamux } from "@libp2p/yamux";
 import { createLibp2p } from "libp2p";
 
-import { serve_wire, wire_fetch, type WireAnswerer, type WireFetch } from "./peer_wire.ts";
+import type { OpenWire } from "./device_streams.ts";
+import { serve_wire, wire_fetch, wire_stream, type WireAnswerer, type WireFetch } from "./peer_wire.ts";
 import type { SyncPeer } from "./sync_peer.ts";
 import { is_peer_address, type FoundServer } from "./sync_protocol.ts";
 import { from_base64, to_base64 } from "./sync_seal.ts";
@@ -103,6 +104,8 @@ export interface PhoneMesh {
   peer_id: () => string;
   // Calls to a device at a multiaddr, for the sync peer.
   fetch: WireFetch;
+  // Opens a stream's wire to a device at a multiaddr, for the sync peer.
+  open_wire: OpenWire;
 }
 
 export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
@@ -161,6 +164,11 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
       await started?.catch(() => {});
       if (call === null) throw new Error("the phone's sync node is not running");
       return call(address, path, init);
+    },
+    open_wire: async (address, signal) => {
+      await started?.catch(() => {});
+      if (node === null) throw new Error("the phone's sync node is not running");
+      return wire_stream(node, options.app)(address, signal);
     },
   };
 }

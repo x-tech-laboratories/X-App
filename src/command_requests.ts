@@ -5,6 +5,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { check_permission, type PermissionEntry, type PermissionScopes } from "./permissions.ts";
+import type { DeviceStream } from "./device_streams.ts";
 import type { MigrationStep, SqlDatabase } from "./sql.ts";
 import type { RequestView, ResultState } from "./sync_protocol.ts";
 import type { RowVet, SyncedTable } from "./sync_engine.ts";
@@ -63,11 +64,12 @@ export function has_command_tables(database: SqlDatabase): boolean {
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 
-// One command an app offers other devices: its Commands scope (the ordinary part unless named) and what runs it.
-export interface CommandSpec<Context = CommandContext> {
-  scope?: string;
-  handler: (args: unknown, context: Context) => unknown;
-}
+// One command an app offers other devices: its Commands scope (the ordinary part unless named) and what runs it, either
+// a handler that answers a request once, or a stream it holds open with the device that asked (see device_streams).
+export type CommandSpec<Context = CommandContext> =
+  | { scope?: string; handler: (args: unknown, context: Context) => unknown; stream?: undefined }
+  // The stream is over once this returns, failed when it throws.
+  | { scope?: string; stream: (stream: DeviceStream, args: unknown, context: Context) => unknown; handler?: undefined };
 
 // What a handler is told: the device that asked, and this one.
 export interface CommandContext {
@@ -268,18 +270,28 @@ function judged(row: RequestRow, keys: CommandKeys, options: RunOptions, now: nu
   if (!opened_request(row, keys)) return { state: "refused", reason: "The request's seal does not open as the asking device's." };
   if (now > row.expires_at) return { state: "ran_out", reason: "It ran out before it reached this device." };
   if (row.asked_at > now + clock_ahead_ms) return { state: "refused", reason: "It was asked at a time ahead of this device's clock." };
-  const scope = options.scope_of(row.command);
-  if (scope === null) return { state: "refused", reason: `This device has no command ${row.command}.` };
-  const answer = check_permission(options.list, { holder: row.from_device, domain: "commands", level: "use", ...(scope === undefined ? {} : { scope }), at: now }, options.scopes);
-  if (answer === "confirm") return { state: "refused", reason: "needs confirming here" };
-  if (answer !== "allowed") return { state: "refused", reason: "Not allowed on this device." };
-  return null;
+  const reason = command_refusal(options, row.command, row.from_device, now);
+  return reason === null ? null : { state: "refused", reason };
+}
+
+// Why the device may not use the command by this device's own list, the same for a request and a stream; null when it may.
+export function command_refusal(options: Pick<RunOptions, "list" | "scopes" | "scope_of">, command: string, from: string, now: number): string | null {
+  const scope = options.scope_of(command);
+  if (scope === null) return `This device has no command ${command}.`;
+  const answer = check_permission(options.list, { holder: from, domain: "commands", level: "use", ...(scope === undefined ? {} : { scope }), at: now }, options.scopes);
+  if (answer === "confirm") return "needs confirming here";
+  return answer === "allowed" ? null : "Not allowed on this device.";
+}
+
+// Keeps what became of a request or a stream in this device's own record, over what it said of it before.
+export function record_run(database: SqlDatabase, run: CommandRun): void {
+  database.prepare("INSERT INTO command_runs (request, from_device, command, state, reason, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (request) DO UPDATE SET state = excluded.state, reason = excluded.reason, at = excluded.at").run(run.request, run.from_device, run.command, run.state, run.reason, run.at);
 }
 
 // Judges one request and, when allowed, runs it once: the run is recorded before it starts, and the result written sealed.
 export async function run_request(database: () => SqlDatabase, keys: CommandKeys, row: RequestRow, options: RunOptions): Promise<ResultState> {
   const now = (options.now ?? Date.now)();
-  const record = (state: ResultState, reason: string) => database().prepare("INSERT INTO command_runs (request, from_device, command, state, reason, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (request) DO UPDATE SET state = excluded.state, reason = excluded.reason, at = excluded.at").run(row.id, row.from_device, row.command, state, reason, (options.now ?? Date.now)());
+  const record = (state: ResultState, reason: string) => record_run(database(), { request: row.id, from_device: row.from_device, command: row.command, state, reason, at: (options.now ?? Date.now)() });
   const refusal = judged(row, keys, options, now);
   let state: ResultState;
   let reason = "";
