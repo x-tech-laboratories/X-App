@@ -202,7 +202,7 @@ const sms = "android.permission.READ_SMS";
 const bridge = phone_bridge();
 if (bridge) {
   const follow = (states: Record<string, PhonePermissionState>) => (states[sms] === "granted" ? messages.start() : messages.stop());
-  bridge.on("permission.changed", (data) => follow((data as { states: Record<string, PhonePermissionState> }).states));
+  bridge.on("permission.changed", (data) => follow(data as Record<string, PhonePermissionState>));
   follow(await bridge.call("permission.state", { names: [sms] }));
 }
 ```

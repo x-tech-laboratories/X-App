@@ -272,12 +272,12 @@ check_page 7-undeclared "a permission the app does not declare is refused" "does
 page_text --click "Ask for contacts" > /dev/null
 tap "${DIALOG}/permission_deny_button" 60
 check_page 7-denied "refused once in Android's dialog" "Contacts: denied." 30
-check_daemon_permission "the daemon hears it was denied" "\"event\":{\"states\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"denied\"}}"
+check_daemon_permission "the daemon hears it was denied" "\"event\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"denied\"},\"now\""
 
 page_text --click "Ask for contacts" > /dev/null
 tap "${DIALOG}/permission_deny_and_dont_ask_again_button" 60
 check_page 7-denied-for-good "refused for good in Android's dialog" "Contacts: denied_for_good." 30
-check_daemon_permission "the daemon hears it was denied for good" "\"${CONTACTS}\":\"denied_for_good\"}}"
+check_daemon_permission "the daemon hears it was denied for good" "\"event\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"denied_for_good\"},\"now\""
 
 page_text --click "Open settings" > /dev/null
 sleep 5
@@ -285,7 +285,7 @@ record "the app's page in Android's settings is open" "com.android.settings" "$(
 adb shell pm grant "${APP}" "${CONTACTS}"
 adb shell am start -n "${APP}/.MainActivity" > /dev/null
 check_page 7-granted "granted while the settings were open" "Contacts: granted." 30
-check_daemon_permission "the daemon hears it was granted" "\"event\":{\"states\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"granted\"}}"
+check_daemon_permission "the daemon hears it was granted" "\"event\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"granted\"},\"now\""
 
 # Android ends the app when a permission is taken away.
 adb shell pm revoke "${APP}" "${CONTACTS}"
