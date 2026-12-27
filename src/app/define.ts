@@ -285,9 +285,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // the data still names, so sync sends those and forgets the rest. The page shows one with file_src(name), and the
   // services keep them through context.files.
   synced_files?: { folder: string; referenced: (database: SqlDatabase) => (string | FileReference)[] };
-  // The kinds of plugins the app takes, such as title catalogues and importers. Given, the app gets X-App's Plugins
-  // page, the synced plugins and added_plugins settings, the plugin_installs host table, and synced files (a "files"
-  // folder unless it has its own) carrying the added plugins' zips to every device.
+  // The kinds of plugins of its own the app takes, such as title catalogues and importers, beside the import and export
+  // plugins every app takes. Given, the app hands render_app their host as plugins: { host } for the Plugins page.
   plugin_kinds?: readonly PluginKind[];
   // The import and export plugins the app ships, such as iCalendar for tasks; every app takes added ones too.
   transfer_plugins?: readonly TransferPlugin[];
@@ -831,8 +830,12 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     know_build: (stamp: BuildStamp): void => void (build = stamp),
     catalogues,
     plugin_kinds,
-    // The host adds the plugins in its plugins folder, their server side, as added ones.
-    add_transfer_plugins: (plugins: readonly TransferPlugin[]): Promise<void> => transfer_plugins.add(plugins),
+    // The import and export plugins the app ships, for its Plugins page to list.
+    transfer_plugins: options.transfer_plugins ?? [],
+    // Whether the app has plugins or a plugins setting of its own, so it gives its page the host of them itself.
+    has_own_plugins: Boolean(options.plugin_kinds?.length || options.plugin_manifests?.length || declares(plugins_key)),
+    // The host gives the plugins in its plugins folder, their server side, in place of those it gave before.
+    set_added_transfer_plugins: (plugins: readonly TransferPlugin[]): Promise<void> => transfer_plugins.set_added(plugins),
     // A host says how it backs up the database it opened, so an import into it is backed up first; the answer forgets it.
     know_import_backup: (database: () => SqlDatabase, back_up: () => Promise<void>): (() => void) => {
       const host = { database, back_up };

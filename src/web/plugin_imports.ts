@@ -1,9 +1,10 @@
 // Plugins a page loads at run time from its server's plugins folder. Each web entry is one bundled ESM file, imported from
 // a data URL; its imports of modules the page shares, such as "react", are pointed at the page's own copies, since a
 // loaded file cannot resolve them. es-module-lexer finds the imports, chosen because it is what es-module-shims rewrites
-// import maps with and parses a bundle in a millisecond; import maps cannot be added once a page has loaded a module.
+// import maps with and parses a bundle in a millisecond, in its build without WebAssembly, which a page's
+// Content-Security-Policy would refuse; import maps cannot be added once a page has loaded a module.
 
-import { init, parse } from "es-module-lexer";
+import { init, parse } from "es-module-lexer/js";
 import type { Plugin, PluginApi } from "../plugins.ts";
 
 export interface LoadedPlugins<Api extends PluginApi> {

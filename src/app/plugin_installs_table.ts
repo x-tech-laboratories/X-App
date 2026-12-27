@@ -4,6 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { AddedPlugin } from "../plugin_install.ts";
+import type { PluginManifest } from "../plugins.ts";
 import { read_setting } from "../settings.ts";
 import type { SqlDatabase } from "../sql.ts";
 import type { FileReference } from "../sync_files.ts";
@@ -18,8 +19,13 @@ export const plugin_installs_table_name = "plugin_installs";
 // The event every page hears once a host's plugins folder changed, so it loads its plugins again.
 export const plugins_changed_event = "plugins_changed";
 
+// An added plugin as a host lists it, with what its server side says of itself once loaded there.
+export interface ListedPlugin extends AddedPlugin {
+  manifest?: PluginManifest;
+}
+
 export interface PluginInstallMethods {
-  list_added_plugins: () => Promise<AddedPlugin[]>;
+  list_added_plugins: () => Promise<ListedPlugin[]>;
   add_plugin_from_url: (url: string) => Promise<AddedPlugin>;
   add_plugin_file: (name: string, base64: string) => Promise<AddedPlugin>;
   remove_added_plugin: (id: string) => Promise<void>;

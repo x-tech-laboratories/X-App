@@ -6,9 +6,12 @@
 import * as React from "react";
 import * as jsx_runtime from "react/jsx-runtime";
 
-import type { PluginApi, PluginHost } from "../../plugins.ts";
+import { create_plugin_host, type PluginApi, type PluginHost } from "../../plugins.ts";
 import { bridge_fetch_text, load_plugin_modules, share_modules } from "../../web/plugin_imports.ts";
+import type { App } from "../define.ts";
+import { plugin_installs_table_name, type PluginInstallMethods } from "../plugin_installs_table.ts";
 import type { PageApi } from "../protocol.ts";
+import { page_plugin_storage } from "./page.ts";
 
 // ── Loading ──────────────────────────────────────────────────────────────────
 
@@ -27,4 +30,40 @@ export async function add_folder_plugins<Api extends PluginApi>(host: PluginHost
     console.warn("plugins folder:", error);
     return 0;
   }
+}
+
+// Lists on the page the added plugins that only have a server side, such as an export format, so they too are turned
+// off, set and removed there; they run beside the data, so here they do nothing.
+export async function add_server_side_plugins<Api extends PluginApi>(host: PluginHost<Api>, api: Pick<PageApi, "tables">): Promise<void> {
+  const installs = api.tables?.[plugin_installs_table_name] as unknown as Partial<PluginInstallMethods> | undefined;
+  if (!installs?.list_added_plugins) return;
+  try {
+    const here = new Set(host.list().map((status) => status.manifest.id));
+    for (const { id, name, version, manifest } of await installs.list_added_plugins()) {
+      if (!here.has(id)) await host.add({ ...(manifest ?? { id, name, version }), start: () => undefined }, "added");
+    }
+  } catch (error) {
+    console.warn("added plugins:", error);
+  }
+}
+
+// ── Host ─────────────────────────────────────────────────────────────────────
+
+// The host behind the Plugins page of an app with no plugins of its own: its import and export plugins and added ones.
+export async function default_plugin_host(app: Pick<App, "id" | "version" | "plugin_kinds" | "transfer_plugins">): Promise<PluginHost> {
+  const host = create_plugin_host({ app: { id: app.id, version: app.version }, kinds: [...app.plugin_kinds], storage: page_plugin_storage() });
+  // Their formats run beside the data, so the page only lists them.
+  for (const plugin of app.transfer_plugins) await host.add({ ...plugin, start: () => undefined, stop: () => undefined });
+  return host;
+}
+
+const started = new WeakSet<object>();
+
+// Starts the page's plugins once, those in the host's plugins folder included.
+export async function start_page_plugins<Api extends PluginApi>(host: PluginHost<Api>, api: PageApi): Promise<void> {
+  if (started.has(host)) return;
+  started.add(host);
+  await add_folder_plugins(host, api);
+  await add_server_side_plugins(host, api);
+  await host.start().catch((error: unknown) => console.error("The plugins could not start", error));
 }
