@@ -205,7 +205,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | `tests/query-by-role` | queries by role and text, never by class | L | `x-app/no-class-query`: `querySelector('.…')`, `getElementsByClassName`, `container.querySelector` in tests | ✅ plugin |
 | `tests/no-network` | tests use no network | L | `x-app/no-network-in-tests`: `fetch`/`http.request` to a host other than localhost (warning) | ✅ plugin |
 | `tests/follow-behaviour` | a change to behaviour changes a test | D | a `feat`, `fix` or `perf` change touching `src/` and no test is a warning (the `tests` check) | ✅ |
-| `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; a replaced pull request run is cancelled; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ✅ |
+| `ci/workflow` | the CI workflow's triggers and jobs | T | `on` holds `push: main`, `pull_request`, `workflow_dispatch`, `merge_group`; the work runs in the queue, not on the pull request; jobs `ci` and `nix` use `app-ci` and `app-nix`; `android` and `linux` jobs exist exactly when the targets do; `release` uses `app-release` | ✅ |
 | `ci/dependabot` | weekly npm, `x-tech` and `npm` groups, cooldown exempt; auto-merge workflow | T | `.github/dependabot.yml` and `dependabot-auto-merge.yml` | ✅ |
 | `ci/ruleset` | "Protect main", required `ci` and `nix`, not strict, squash merge queue, auto-merge | O | rulesets and repository settings through the API | ➖ |
 | `delivery/release` | every push to `main` that ships something releases `v<version>.<run>` with each target's packages | O | the latest release's name and assets | ➖ |

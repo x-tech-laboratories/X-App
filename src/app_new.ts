@@ -358,9 +358,9 @@ concurrency:
   cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Not run again on the push the merge queue makes, whose commit it already checked.
+  # Checked once, in the merge queue; skipped on the pull request, which the ruleset takes as passed, and on the queue's push.
   ci:
-    if: github.event_name != 'push' || github.actor != 'github-merge-queue[bot]'
+    if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.actor != 'github-merge-queue[bot]')
     runs-on: ubuntu-latest
     # The merge queue's run reads the pull request's title, to check it as it lands.
     permissions:

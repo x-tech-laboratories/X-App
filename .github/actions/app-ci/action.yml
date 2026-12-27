@@ -1,13 +1,20 @@
 name: X-app CI
-description: Builds an X-app, runs X-App's change checks on a pull request (advisories included) and the title check in the merge queue, checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks. A change that cannot affect the build, tests or lint, such as one to docs, runs only the change checks, and a push the merge queue made runs nothing.
+description: In the merge queue, builds an X-app, runs X-App's change checks (advisories and the pull request's title included), checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks. A change that cannot affect the build, tests or lint, such as one to docs, runs only the change checks. A pull request before the queue, and the push the queue makes, run nothing.
 
 inputs:
   extra-checks:
-    description: Change checks to run on a pull request besides the default ones, separated by spaces, such as "descriptions" for a check that runs only when named.
+    description: Change checks to run besides the default ones, separated by spaces, such as "descriptions" for a check that runs only when named.
+    required: false
+    default: ""
+  watch:
+    description: A regular expression of paths, such as those of the phone's daemon; the watched output says whether the change touches one.
     required: false
     default: ""
 
 outputs:
+  watched:
+    description: Whether the change touches a path the watch input matches, true or false, for a job of the app's own.
+    value: ${{ steps.changed.outputs.watched }}
   nix:
     description: Whether the change can affect the Nix packages, true or false, for the nix job's condition.
     value: ${{ steps.changed.outputs.nix }}
@@ -15,20 +22,23 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - if: github.event_name != 'pull_request'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         # The change checks read every commit since the base branch.
         fetch-depth: 0
     - id: changed
       shell: bash
       run: '"$GITHUB_ACTION_PATH/changed.sh"'
+      env:
+        WATCH: ${{ inputs.watch }}
     # The change checks and the title check are X-App's, so they need the packages whatever changed.
-    - if: steps.changed.outputs.code == 'true' || github.event_name != 'push'
+    - if: steps.changed.outputs.code == 'true' || github.event_name == 'merge_group'
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
         node-version: 24
         cache: npm
-    - if: steps.changed.outputs.code == 'true' || github.event_name != 'push'
+    - if: steps.changed.outputs.code == 'true' || github.event_name == 'merge_group'
       run: npm ci
       shell: bash
       env:
@@ -46,43 +56,16 @@ runs:
     - if: steps.changed.outputs.code == 'true'
       run: npm run build
       shell: bash
-    # A pull request's commits, secrets, leftovers, comments, coverage floor, wrapped imports, licences and advisories, also written to the run's summary; skipped with a notice on an X-App too old to read config/vitest.config.ts.
-    - if: github.event_name == 'pull_request'
-      run: |
-        if npx --no-install x-app-check --help | grep -q -- --json; then
-          set -o pipefail
-          also=()
-          for check in $EXTRA_CHECKS; do also+=(--also "$check"); done
-          if [ ${#also[@]} -gt 0 ] && ! npx --no-install x-app-check --help | grep -q -- --also; then
-            echo "::notice::Extra checks skipped: update @x-tech-laboratories/x-app to run $EXTRA_CHECKS"
-            also=()
-          fi
-          npx --no-install x-app-check --base "origin/$GITHUB_BASE_REF" "${also[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-        else
-          echo "::notice::Change checks skipped: update @x-tech-laboratories/x-app to run them"
-        fi
-      shell: bash
-      env:
-        EXTRA_CHECKS: ${{ inputs.extra-checks }}
-    # In the merge queue, the pull request's title as it lands, since a retitle runs no pull_request check.
+    # The pull request's commits, title, secrets, leftovers, comments, coverage floor, wrapped imports, licences and advisories, also written to the run's summary.
     - if: github.event_name == 'merge_group'
       run: |
-        if ! npx --no-install x-app-check --help | grep -q -- --title; then
-          echo "::notice::Title check skipped: update @x-tech-laboratories/x-app to run it"
-          exit 0
-        fi
-        number="${HEAD_REF#refs/heads/gh-readonly-queue/*/pr-}"
-        number="${number%%-*}"
-        if ! title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .title)"; then
-          echo "::warning::Title check skipped: the ci job needs permissions pull-requests: read to read pull request #$number"
-          exit 0
-        fi
         set -o pipefail
-        npx --no-install x-app-check --base "$BASE" --title="$title" title | tee -a "$GITHUB_STEP_SUMMARY"
+        "$GITHUB_ACTION_PATH/queued_checks.sh" "$PWD/node_modules/.bin/x-app-check" | tee -a "$GITHUB_STEP_SUMMARY"
       shell: bash
       env:
         BASE: ${{ github.event.merge_group.base_sha }}
         HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        EXTRA_CHECKS: ${{ inputs.extra-checks }}
         GH_TOKEN: ${{ github.token }}
     - if: steps.changed.outputs.code == 'true'
       run: npm run coverage

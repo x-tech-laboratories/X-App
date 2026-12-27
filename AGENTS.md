@@ -23,9 +23,12 @@
 
 ## CI
 
+- Each change is checked once, in the merge queue, not on its pull request. Set auto-merge when opening one
+  (`gh pr merge <number> --squash --auto`), then follow it until it lands. A failed check drops it from the queue and clears
+  auto-merge: push the fix and set auto-merge again.
 - A job runs only when what it checks has changed, as [What runs when](docs/guides/checks-and-releases.md#what-runs-when)
   lists; a new job or workflow says what starts it there. A job the ruleset requires is skipped by an `if`, never by
-  `on.paths`, and every workflow on a pull request cancels the run a push replaces.
+  `on.paths`, and one the ruleset does not require holds nothing back unless a required job fails with it.
 - Push a finished change once, with fixes for all its failed checks in one more push, since every push takes runners from
   the other repositories.
 

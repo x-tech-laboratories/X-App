@@ -1,5 +1,5 @@
 name: X-app Nix build
-description: Builds an X-app's Nix packages, so a dependency bump that breaks what gets deployed fails in CI. A change that cannot affect them, such as one to docs or tests, and a push the merge queue made build nothing.
+description: Builds an X-app's Nix packages, so a dependency bump that breaks what gets deployed fails in CI. A change that cannot affect them, such as one to docs or tests, a pull request before the merge queue and the push the queue makes build nothing.
 
 inputs:
   targets:
@@ -9,10 +9,8 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      with:
-        # The merge of the pull request and its base, which tell what changed.
-        fetch-depth: 2
+    - if: github.event_name != 'pull_request'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
     - id: changed
       shell: bash
       run: '"$GITHUB_ACTION_PATH/../app-ci/changed.sh"'

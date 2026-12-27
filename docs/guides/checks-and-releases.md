@@ -88,9 +88,9 @@ With no checks named it runs these:
 - `tests`: a warning when a `feat`, `fix` or `perf` change touches code under `src/` and no test.
 - `title`: the pull request's title by the commit rules, since the squash merge makes it the commit on `main`.
 
-In X-App's own merge queue the CI reads the pull request's title as it is then and runs `title` on it again, since a
-retitle starts no pull request run, and `scripts/queued_version_check.sh` fails a pull request that raises X-App's or
-the agent package's version to one not above the version on the queue's base, so it is rebased and raised again. A
+The merge queue's run reads the pull request's title as it is then. In X-App's own queue,
+`scripts/queued_version_check.sh` fails a pull request that raises X-App's or the agent package's version to one not above
+the version on the queue's base, so it is rebased and raised again. A
 `chore(release): ...` pull request must also raise what `scripts/cut_release.sh` raises on that base
 (`scripts/queued_release_check.sh`): a breaking commit or a change to `packages/agent` that landed after the cut sends
 it back to be cut again.
@@ -116,8 +116,8 @@ For an app on X-App's base it also finds:
 - a missing reference file, or no `tests/` folder (`layout/files`);
 - a tool config at the root rather than in `config/`, or a root `tsconfig.json` that holds more than references
   (`layout/config-folder`);
-- a `ci.yml` without `pull_request`, `merge_group`, `cancel-in-progress`, `app-ci` and `app-nix` (`ci/workflow`), and no
-  Dependabot auto-merge workflow (`ci/dependabot`);
+- a `ci.yml` without `pull_request`, `merge_group`, `cancel-in-progress`, a job skipped on `pull_request`, `app-ci` and
+  `app-nix` (`ci/workflow`), and no Dependabot auto-merge workflow (`ci/dependabot`);
 - a `resources/icon.svg` without the X-Tech hexagon, a 64 by 64 viewBox or a title (`brand/icon`);
 - a README, or docs, with no screenshot from `docs/public/assets/screenshots/`, and any screenshot shown there that is
   missing or has no words saying what is on it (`docs/screenshots`);
@@ -137,7 +137,7 @@ that brings new rules in, by changing the lint config or the X-App version, may 
 `x-app-new` writes the workflows. Each step uses an action from X-App's repository at `@main`:
 
 - `app-ci`, the `ci` job: `npm ci`, the `x-app-upgrade` notes in the run's summary, `npm run build`, `x-app-check`
-  against the pull request's base (on pull requests only), `npm run coverage`, a check that the run changed no file,
+  against the commit the queue builds on, `npm run coverage`, a check that the run changed no file,
   and `npm run lint`. Its `extra-checks` input adds checks such as `descriptions`.
 - `app-nix`, the `nix` job: `nix build` of the flake outputs in `targets`, so a bump that breaks what is deployed fails.
   It downloads from WPE-Node's and the app's own binary cache, so `./nix#wpe-node` does not build WebKit.
@@ -155,27 +155,35 @@ that brings new rules in, by changing the lint config or the X-App version, may 
 
 ## What runs when
 
-The organisation's repositories share a small number of runners, so a job runs only when what it checks has changed:
+Each change is checked once, in the merge queue, on the very commit that lands: the change on top of the current `main` and of
+whatever is queued ahead of it. On the pull request itself every job is skipped, which the ruleset takes as passed, so a pull
+request with auto-merge on enters the queue at once and the queue's run is its feedback. The organisation's repositories share a
+small number of runners, so in the queue too a job runs only when what it checks has changed:
 
-| Change | Pull request | Merge queue | Push to `main` |
-| --- | --- | --- | --- |
-| Docs, Markdown, `LICENSE`, Dependabot's settings | `ci`, the change checks only | `ci`, the title only | nothing |
-| `nix/`, such as a lock update | `ci`, the change checks only, and `nix` | the same | the Nix cache |
-| `tests/`, or a workflow other than `ci.yml` | `ci` | `ci` | nothing |
-| Dependencies, `config/`, `app.json` or `ci.yml` | `ci` and `nix` | `ci` and `nix` | the same as any source |
-| Any source | `ci` | `ci` and `nix` | `android`, `linux`, `release` and the Nix cache |
+| Change | Merge queue | Push to `main` |
+| --- | --- | --- |
+| Docs, Markdown, `LICENSE`, Dependabot's settings | `ci`, the change checks only | nothing |
+| `nix/`, such as a lock update | `ci`, the change checks only, and `nix` | the Nix cache |
+| `tests/`, or a workflow other than `ci.yml` | `ci` | nothing |
+| Anything else | `ci` and `nix` | `android`, `linux`, `release` and the Nix cache |
+| What the phone's daemon is made of, where a workflow tests it on an emulator | the emulator too | as its files say |
 
+- Open a pull request with `gh pr merge <number> --squash --auto`. When a required check fails, the queue drops the pull
+  request and its timeline says why. Nothing puts it back by itself: push the fix, then run that command again. Until then it
+  sits there unchecked.
+- To try a branch before queueing it, start its workflow by hand: `gh workflow run ci.yml --ref <branch>`.
+- Only a check the ruleset requires holds a change back in the queue. A job of another name, such as the emulator's, counts
+  only when a required job fails with it, as `ci` in X-App's own workflow does.
 - CodeQL's security and quality queries run once a week and by hand, through X-App's `code-analysis.yml`, never on a push.
   The alerts go to code scanning, and each run keeps one issue, "Code analysis findings", up to date and closes it once
   nothing is left. Of a security finding the issue names only the rule, as the alerts are private and the issue is not.
-- `.github/actions/app-ci/changed.sh` works this out from the change's files. What it cannot work out, such as a manual
-  run, is checked in full.
-- The `nix` job waits for `ci`, so a change whose tests fail builds no packages. A change to source alone builds
-  them only in the merge queue. It is skipped by its `if`, never by
+- `.github/actions/app-ci/changed.sh` works out what changed. What it cannot work out, such as a manual run, is checked in
+  full. A push to `main` from outside the queue is too.
+- The `nix` job waits for `ci`, so a change whose tests fail builds no packages. It is skipped by its `if`, never by
   `on.paths`: a required check that a filter kept from starting blocks the merge, while a skipped job passes. Path filters
-  are for what no ruleset requires, such as pushes to `main` and the emulator workflows.
-- A push to `main` checks nothing again, since the merge queue ran that very commit. A push from outside the queue is
-  checked in full.
+  are for pushes to `main`, which no ruleset waits for.
+- The `commits` check reads the pull request's own commits, since the queue squashes them; the other change checks read the
+  commit that lands. `.github/actions/app-ci/queued_checks.sh` runs them.
 - A new push to a pull request cancels the run it replaces. A merge queue run, a release or a publish is never cancelled.
 - X-App's own Publish workflow starts only when a `package.json` changed.
 - A release of X-App starts the apps' lock updates only when `flake.nix` or `nix/` changed since the release before, and an

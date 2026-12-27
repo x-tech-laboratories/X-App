@@ -422,7 +422,7 @@ The rest of an app's files are short calls into X-App too:
 - **Android**: `npm run build:android` builds the phone's page and runs `x-app-android`, which makes or updates the
   Capacitor project in `android/`, so the app keeps only `capacitor.config.json` and leaves `android/` out of git.
   `x-app-android-key --org <org>` makes the organization's release key once and stores it as organization secrets every app signs with (without `--org`, one app's key as its repository's secrets).
-- **Security**: on a pull request, `app-ci`'s change checks include `advisories`, which fails when the pull request
+- **Security**: in the merge queue, `app-ci`'s change checks include `advisories`, which fails when the pull request
   brings in an npm advisory its base lacked, at any severity, or when a production dependency carries a high or critical
   one, however old. The rest, dev-only or moderate, are listed as a warning in the run's summary. An advisory is
   resolved by an update, an `overrides` entry in `package.json` that moves the package to a fixed version, or replacing
@@ -1070,10 +1070,9 @@ read as it was at the base so a change cannot loosen its own checks:
 }
 ```
 
-The `app-ci` action runs it on every pull request, after `npm ci`, against the pull request's base branch. An app
-whose X-App predates `--json` gets a notice instead, until Dependabot updates it; one whose X-App predates `--also`
-runs the default checks without its `extra-checks`, with a notice. In the merge queue it runs the `title` check on the
-queued pull request's title, since a retitle runs no pull request check and the title becomes the commit on `main`.
+The `app-ci` action runs it in the merge queue, after `npm ci`, against the commit the queue builds on, with the pull
+request's title as it is then and any `extra-checks`. Its `commits` check reads the pull request's own commits, which the
+queue squashes. An app whose X-App does not say which checks it runs fails until it is updated.
 
 An app with checks of its own, such as a firmware build, adds them to a registry and runs the same command from its
 own script:
