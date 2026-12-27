@@ -26,6 +26,8 @@ export interface ChangedFile {
   status: "added" | "modified" | "deleted" | "renamed";
   // The path a renamed file had before the change.
   from?: string;
+  // Whether a renamed file says exactly what it did.
+  is_same?: boolean;
   // The lines the change added, each with its line number in the new file.
   added: { line: number; text: string }[];
   // The whole file after the change; left out for a deleted file.
@@ -421,7 +423,9 @@ export function check_coverage(before: string | null, after: string | null): Gat
 // A migration drizzle-kit wrote, one folder each under a migrations folder.
 export const migration_file = /(?:^|\/)migrations\/[^/]+\/migration\.sql$/;
 
-// Fails on a change that edits, moves or deletes a migration a release has shipped; a new migration follows it instead.
+const migration_name = (path: string): string => path.split("/").at(-2) ?? "";
+
+// Fails on a change to a migration a release shipped, save moving it as it is, since a database knows it by its folder.
 export function check_migrations(files: readonly ChangedFile[], released: { tag: string; paths: string[] } | null | undefined): GateResult {
   if (!released) return skipped("migrations", "no release tag comes before the base");
   const shipped = new Set(released.paths);
@@ -429,6 +433,7 @@ export function check_migrations(files: readonly ChangedFile[], released: { tag:
   for (const file of files) {
     const old_path = file.status === "renamed" ? file.from : file.path;
     if (!old_path || !shipped.has(old_path) || file.status === "added") continue;
+    if (file.is_same && migration_file.test(file.path) && migration_name(file.path) === migration_name(old_path)) continue;
     const what = { modified: "edits", deleted: "deletes", renamed: "moves", added: "" }[file.status];
     findings.push(`${what} ${old_path}, which ${released.tag} released; add a new migration instead`);
   }

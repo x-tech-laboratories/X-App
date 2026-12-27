@@ -84,6 +84,7 @@ With no checks named it runs these:
 - `lint`: the app's oxlint, held to the baseline below.
 - `tree`: the tree checks below, held to the baseline.
 - `migrations`: a change that edits, moves or deletes a migration held by the last `v…` tag before the base.
+  Moving one as it is, under the same folder name, passes, as an app does when it becomes one object.
 - `tests`: a warning when a `feat`, `fix` or `perf` change touches code under `src/` and no test.
 - `title`: the pull request's title by the commit rules, since the squash merge makes it the commit on `main`.
 
