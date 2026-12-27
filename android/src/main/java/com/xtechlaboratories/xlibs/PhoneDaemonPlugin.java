@@ -1,5 +1,6 @@
 // The page's side of DaemonService: whether the X-Tech Node runtime is installed and usable, installing or updating
-// it, starting and stopping the daemon, and the daemon's port and token once it listens.
+// it, starting and stopping the daemon, the daemon's port and token once it listens, and the run-time permissions the app
+// declares.
 package com.xtechlaboratories.xlibs;
 
 import android.Manifest;
@@ -16,6 +17,9 @@ import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -31,7 +35,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -48,6 +57,7 @@ public class PhoneDaemonPlugin extends Plugin {
 
     @Override
     public void load() {
+        permission_dialog = bridge.registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), this::after_permissions);
         install_receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -272,6 +282,114 @@ public class PhoneDaemonPlugin extends Plugin {
             Log.w(TAG, reason);
             call.reject(reason);
         });
+    }
+
+    // ========================================================================
+    // Permissions
+    // ========================================================================
+
+    // One request of the page's: what it asked for and, once Android is asked, how each of those stood before.
+    private static final class PermissionRequest {
+        final PluginCall call;
+        final List<String> names;
+        final Map<String, String> asked = new LinkedHashMap<>();
+
+        PermissionRequest(PluginCall call, List<String> names) {
+            this.call = call;
+            this.names = names;
+        }
+    }
+
+    // Android asks about one set at a time, so later requests wait; all of this runs on the main thread.
+    private ActivityResultLauncher<String[]> permission_dialog;
+    private final ArrayDeque<PermissionRequest> permission_requests = new ArrayDeque<>();
+    private PermissionRequest asking;
+    // The states last told to the daemon and the page.
+    private String told_permissions = "";
+
+    // The declared names the call is about, or null once it was refused for one the app does not declare.
+    private List<String> permission_names(PluginCall call) {
+        try {
+            return PhonePermissions.named(getContext(), call.getArray("names", null));
+        } catch (IllegalArgumentException undeclared) {
+            call.reject(undeclared.getMessage());
+            return null;
+        }
+    }
+
+    private JSObject permission_states_of(List<String> names) {
+        return new JSObject().put("states", PhonePermissions.states(getContext(), names, getActivity()));
+    }
+
+    @PluginMethod
+    public void permission_states(PluginCall call) {
+        List<String> names = permission_names(call);
+        if (names != null) call.resolve(permission_states_of(names));
+    }
+
+    // Asks for the named permissions not granted yet and resolves with how each then stands; Android shows no dialog for one refused for good.
+    @PluginMethod
+    public void request_permissions(PluginCall call) {
+        List<String> names = permission_names(call);
+        if (names == null) return;
+        getActivity().runOnUiThread(() -> {
+            permission_requests.add(new PermissionRequest(call, names));
+            if (asking == null) ask_next();
+        });
+    }
+
+    private void ask_next() {
+        asking = permission_requests.poll();
+        if (asking == null) return;
+        for (String name : asking.names) {
+            String state = PhonePermissions.state(getContext(), name, getActivity());
+            if (!state.equals(PhonePermissions.GRANTED) && !state.equals(PhonePermissions.NOT_NEEDED)) asking.asked.put(name, state);
+        }
+        if (asking.asked.isEmpty()) after_permissions(Collections.emptyMap());
+        else permission_dialog.launch(asking.asked.keySet().toArray(new String[0]));
+    }
+
+    private void after_permissions(Map<String, Boolean> answers) {
+        PermissionRequest request = asking;
+        // An answer to a window Android has since made anew has no request here.
+        if (request == null) return;
+        for (Map.Entry<String, String> asked : request.asked.entrySet()) {
+            if (Boolean.FALSE.equals(answers.get(asked.getKey()))) PhonePermissions.keep_refusal(getContext(), asked.getKey(), asked.getValue(), getActivity());
+        }
+        request.call.resolve(permission_states_of(request.names));
+        tell_permissions(true);
+        ask_next();
+    }
+
+    // Tells the daemon and the page how every declared permission stands, when that changed or a request just finished.
+    private void tell_permissions(boolean finished) {
+        List<String> declared = PhonePermissions.declared(getContext());
+        if (declared.isEmpty()) return;
+        JSObject event = permission_states_of(declared);
+        String now = event.toString();
+        if (!finished && now.equals(told_permissions)) return;
+        told_permissions = now;
+        PhonePermissions.tell_daemon(getContext());
+        notifyListeners("permissions", event);
+    }
+
+    // Back from Android's settings, where the user may have changed them.
+    @Override
+    protected void handleOnResume() {
+        tell_permissions(false);
+    }
+
+    // The app's own page in Android's settings, for a permission refused for good.
+    @PluginMethod
+    public void open_app_settings(PluginCall call) {
+        Intent settings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getContext().getPackageName(), null));
+        settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(settings);
+            call.resolve();
+        } catch (RuntimeException no_screen) {
+            call.reject("Android's settings for this app did not open: " + no_screen.getMessage());
+        }
     }
 
     private static JSObject as_js(JSONObject json) {

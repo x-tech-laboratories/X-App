@@ -14,6 +14,8 @@
 # 4. Opened again after the daemon was killed, with its daemon.json left behind: a new daemon answers and the app draws.
 # 5. Told to stop, Node's start returns and the :daemon process ends.
 # 6. A daemon that cannot start: the page says so with the reason and Try again, which works once the cause is gone.
+# 7. The contacts permission, asked for by the page: each answer in Android's dialog, a grant while the app's settings are
+#    open and a revoke, seen by the page and by the daemon.
 # Every step also fails on an uncaught error in the page's console or a crash of the app.
 set -uo pipefail
 
@@ -122,6 +124,36 @@ check_page() {
   record_none "$1: the app crashed" "$(grep -A1 'FATAL EXCEPTION' "${RES}/$1.log" | grep -F "Process: ${APP}" | head -n 2)"
 }
 
+# tap <resource id> <seconds>: taps the element Android shows with that id, such as a button of its permission dialog.
+tap() {
+  local bounds until=$((SECONDS + $2))
+  while [ "${SECONDS}" -lt "${until}" ]; do
+    adb shell uiautomator dump /data/local/tmp/window.xml > /dev/null 2>&1
+    bounds=$(sh_ cat /data/local/tmp/window.xml 2> /dev/null | grep -o "resource-id=\"$1\"[^>]*" | grep -o 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')
+    if [ -n "${bounds}" ]; then
+      # shellcheck disable=SC2086 # The four numbers are words of their own.
+      set -- ${bounds}
+      adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+      return 0
+    fi
+    sleep 1
+  done
+  adb exec-out screencap -p > "${RES}/no-$(basename "$1").png"
+  echo "== nothing on the screen with the id $1"
+  return 1
+}
+
+# check_daemon_permission <check> <text>: what the daemon last wrote of its permissions, heard within ten seconds.
+check_daemon_permission() {
+  local seen=""
+  for _ in $(seq 10); do
+    seen=$(app_file x-app-data/permissions-check.json)
+    if printf '%s' "${seen}" | grep -qF -- "$2"; then break; fi
+    sleep 1
+  done
+  record "$1" "$2" "${seen:-no permissions-check.json}" must
+}
+
 save_log() { adb logcat -d > "${RES}/$1.log" 2>&1; }
 
 case ",$(sh_ getprop ro.product.cpu.abilist)," in
@@ -171,6 +203,7 @@ record "bridge: device.info" '"package":"'"${APP}"'"' "${bridge}" must
 record "bridge: the app's own handler" '"greeting":"hello daemon"' "${bridge}" must
 record "bridge: multicast lock held" '"multicast":true' "${bridge}" must
 record "bridge: unknown handler refused" '"missing":{"error":' "${bridge}" must
+record "bridge: the state of an undeclared permission refused" '"undeclared":{"error":"the app does not declare android.permission.READ_SMS' "${bridge}" must
 record "bridge: event from Java reached the daemon" '"event":{"n":1}' "${bridge}" must
 record "bridge: notice shown" '"notice":true' "${bridge}" must
 record "the notice is in Android's list" "Bridge check" "$(sh_ dumpsys notification --noredact | grep -o 'Bridge check' | head -n1 || echo "not found")" must
@@ -237,5 +270,39 @@ record "the page offers Try again" "Try again" "$(cat "${RES}/6-cannot-start-pag
 adb shell "rm /data/data/${APP}/files/x-app-data && mv /data/data/${APP}/files/kept /data/data/${APP}/files/x-app-data"
 page_text --click "Try again" > /dev/null
 check_page 6-tried-again "Try again started the daemon and drew the app" "Note: from the page" 180
+
+# ── 7. A run-time permission ─────────────────────────────────────────────────
+
+CONTACTS=android.permission.READ_CONTACTS
+DIALOG=com.android.permissioncontroller:id
+check_page 7-not-asked "a permission nobody asked for" "Contacts: not_asked." 60
+check_daemon_permission "the daemon: not asked" "\"now\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"not_asked\"}"
+page_text --click "Ask for messages" > /dev/null
+check_page 7-undeclared "a permission the app does not declare is refused" "does not declare android.permission.READ_SMS" 30
+
+page_text --click "Ask for contacts" > /dev/null
+tap "${DIALOG}/permission_deny_button" 60
+check_page 7-denied "refused once in Android's dialog" "Contacts: denied." 30
+check_daemon_permission "the daemon hears it was denied" "\"event\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"denied\"},\"now\""
+
+page_text --click "Ask for contacts" > /dev/null
+tap "${DIALOG}/permission_deny_and_dont_ask_again_button" 60
+check_page 7-denied-for-good "refused for good in Android's dialog" "Contacts: denied_for_good." 30
+check_daemon_permission "the daemon hears it was denied for good" "\"event\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"denied_for_good\"},\"now\""
+
+page_text --click "Open settings" > /dev/null
+sleep 5
+record "the app's page in Android's settings is open" "com.android.settings" "$(sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -n1)" must
+adb shell pm grant "${APP}" "${CONTACTS}"
+adb shell am start -n "${APP}/.MainActivity" > /dev/null
+check_page 7-granted "granted while the settings were open" "Contacts: granted." 30
+check_daemon_permission "the daemon hears it was granted" "\"event\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"granted\"},\"now\""
+
+# Android ends the app when a permission is taken away.
+adb shell pm revoke "${APP}" "${CONTACTS}"
+sleep 3
+open_app
+check_page 7-revoked "revoked again" "Contacts: denied" 120
+check_daemon_permission "the daemon after the revoke" "\"now\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"denied"
 
 finish

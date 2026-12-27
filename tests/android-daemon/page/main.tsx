@@ -2,9 +2,11 @@
 // (start_phone_daemon_answered), with each step logged as "XAPP_TEST <step> <json>", which Capacitor passes to logcat
 // for run.sh to read, then the app itself, drawn by render_app, whose text run.sh reads through DevTools.
 import { App } from "@capacitor/app";
+import { useEffect, useState } from "react";
 
 import { render_app } from "../../../src/app/web/app_page.tsx";
 import { use_data } from "../../../src/app/web/page.ts";
+import { on_permissions, open_app_settings, read_permissions, request_permissions } from "../../../src/app/web/phone_permissions.ts";
 import { start_phone_daemon_answered } from "../../../src/app/web/phone_runtime_screen.tsx";
 import { web_api } from "../../../src/app/web/hosts.ts";
 import { phone_daemon_plugin } from "../../../src/phone_daemon.ts";
@@ -13,10 +15,33 @@ import { test_app } from "../app/src/test_app.ts";
 const log = (step: string, value: unknown): void => console.warn(`XAPP_TEST ${step} ${JSON.stringify(value)}`);
 const root = document.getElementById("app")!;
 
-// The app's one page: its notes, read from the daemon.
+const contacts = "android.permission.READ_CONTACTS";
+
+// How the one permission the test asks for stands, and asking for it.
+function ContactsPermission() {
+  const [state, set_state] = useState("unread");
+  const show = (states: Record<string, string>): void => set_state(states[contacts] ?? "missing");
+  const failed = (error: unknown): void => set_state(`failed: ${String(error)}`);
+  useEffect(() => {
+    read_permissions([contacts]).then(show, failed);
+    return on_permissions(show);
+  }, []);
+  // One the app does not declare is refused.
+  const ask_undeclared = (): void => void request_permissions(["android.permission.READ_SMS"]).then(() => set_state("asked for one not declared"), (error: unknown) => set_state(`refused: ${String(error)}`));
+  return (
+    <>
+      <p>{`Contacts: ${state}.`}</p>
+      <button type="button" onClick={() => void request_permissions([contacts]).then(show, failed)}>Ask for contacts</button>
+      <button type="button" onClick={ask_undeclared}>Ask for messages</button>
+      <button type="button" onClick={() => void open_app_settings().catch(failed)}>Open settings</button>
+    </>
+  );
+}
+
+// The app's one page: its notes, read from the daemon, and the permission.
 function NotesPage() {
   const notes = use_data((api) => (api as unknown as { list_notes: () => Promise<{ title: string }[]> }).list_notes());
-  return <ul>{notes.data?.map((note, at) => <li key={at}>{`Note: ${note.title}`}</li>)}</ul>;
+  return <><ul>{notes.data?.map((note, at) => <li key={at}>{`Note: ${note.title}`}</li>)}</ul><ContactsPermission /></>;
 }
 
 async function run(): Promise<void> {

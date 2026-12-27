@@ -11,9 +11,9 @@
 
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
-import type { PhoneDaemonCheck, PhoneDaemonHealth } from "./phone_daemon_protocol.ts";
+import type { PhoneDaemonCheck, PhoneDaemonHealth, PhonePermissionState } from "./phone_daemon_protocol.ts";
 
-export type { PhoneDaemonCheck, PhoneDaemonHealth } from "./phone_daemon_protocol.ts";
+export type { PhoneDaemonCheck, PhoneDaemonHealth, PhonePermissionState } from "./phone_daemon_protocol.ts";
 export { phone_daemon_words } from "./phone_daemon_protocol.ts";
 
 // ── Plugin ───────────────────────────────────────────────────────────────────
@@ -65,7 +65,17 @@ export interface PhoneDaemonPlugin {
   addListener: (event: "install", listener: (event: RuntimeInstallEvent) => void) => Promise<PluginListenerHandle>;
 }
 
-export const phone_daemon_plugin = registerPlugin<PhoneDaemonPlugin>("XLibsPhoneDaemon");
+// The same plugin's calls for the permissions under plugins.XLibsPhoneDaemon.permissions, which app/web/phone_permissions makes; one not listed there is refused.
+export interface PhonePermissionsPlugin {
+  // Every declared permission unless names are given.
+  permission_states: (options: { names?: readonly string[] }) => Promise<{ states: Record<string, PhonePermissionState> }>;
+  request_permissions: (options: { names: readonly string[] }) => Promise<{ states: Record<string, PhonePermissionState> }>;
+  open_app_settings: () => Promise<void>;
+  // When a request finishes, and when the app comes back to the front with a state changed: every declared permission's state.
+  addListener: (event: "permissions", listener: (event: { states: Record<string, PhonePermissionState> }) => void) => Promise<PluginListenerHandle>;
+}
+
+export const phone_daemon_plugin = registerPlugin<PhoneDaemonPlugin & PhonePermissionsPlugin>("XLibsPhoneDaemon");
 
 // ── The runtime ──────────────────────────────────────────────────────────────
 

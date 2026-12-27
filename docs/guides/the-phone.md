@@ -157,8 +157,60 @@ public class BatteryHandlers implements DaemonBridge.Handlers {
 `x-app-android` copies the Java into the Android project. A release build's shrinker keeps every class implementing
 `DaemonBridge.Handlers`, which X-App's Android module asks for in its keep rules (`android/consumer-rules.pro`), so an
 app writes none for them. A listed class that cannot be loaded is an error in Android's log naming it. The handlers run in the daemon's process, not the page's.
-X-App's own handlers are `bridge.echo`, `bridge.emit`, `bridge.handlers`, `device.info` and `wifi.multicast_lock`;
+X-App's own handlers are `bridge.echo`, `bridge.emit`, `bridge.handlers`, `device.info`, `wifi.multicast_lock` and
+[`permission.state`](#asking-for-a-permission);
 the daemon takes the multicast lock itself at its start, since finding devices on the network needs it.
+
+### Asking for a permission
+
+Some of Android's permissions, such as reading messages, are granted by the user while the app runs. The app lists those
+it uses in `capacitor.config.json`, by full name:
+
+```json
+{ "plugins": { "XLibsPhoneDaemon": { "enabled": true, "permissions": ["android.permission.READ_SMS"] } } }
+```
+
+Its page asks for one when the user turns on what needs it (`app/web/phone_permissions`):
+
+```tsx
+import { open_app_settings, request_permissions } from "@x-tech-laboratories/x-app/app/web/phone_permissions";
+
+const sms = "android.permission.READ_SMS";
+
+async function turn_on_messages() {
+  const states = await request_permissions([sms]);
+  if (states[sms] === "denied_for_good") await open_app_settings();
+}
+```
+
+`read_permissions(names)` gives the states without asking, and `on_permissions(listener)` hears every listed
+permission's state when a request finishes and when the user comes back from Android's settings with one changed. A
+permission the app does not list is refused. A state is one of:
+
+| State | Meaning |
+|---|---|
+| `granted` | The app has it. |
+| `not_asked` | The user was never asked. |
+| `denied` | The user refused, or closed Android's first dialog without answering; asking again shows it again. |
+| `denied_for_good` | Android shows its dialog no more; only its settings change this, which `open_app_settings` opens. |
+| `not_needed` | There is nothing to ask for: not on a phone, or this version of Android has no such permission. |
+
+The daemon learns the same over the bridge, so a service turns its feature on once it may:
+
+```ts
+const sms = "android.permission.READ_SMS";
+const bridge = phone_bridge();
+if (bridge) {
+  const follow = (states: Record<string, PhonePermissionState>) => (states[sms] === "granted" ? messages.start() : messages.stop());
+  bridge.on("permission.changed", (data) => follow(data as Record<string, PhonePermissionState>));
+  follow(await bridge.call("permission.state", { names: [sms] }));
+}
+```
+
+`permission.changed` comes when the page's `on_permissions` does, with every listed permission's state; `PhonePermissionState`
+is in `phone_daemon_protocol`. The daemon has no window to ask from, so it knows a refusal as the page last saw it, and a
+grant at once whenever it asks. When the user takes a permission away in Android's settings, Android ends the app and its
+daemon, which read the states again at their next start.
 
 ## Work while the app is closed
 
@@ -264,6 +316,8 @@ The Application Standard's rules for the Android app are on its
 - `phone_daemon_start`
 - `app/phone_daemon_run`
 - `phone_bridge`
+- `phone_daemon_protocol`
+- `app/web/phone_permissions`
 - `app/web/phone_runtime_screen`
 - `app/web/start_failed_screen`
 - `phone_backups`
