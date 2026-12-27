@@ -11,29 +11,37 @@ import StarterKit from "@tiptap/starter-kit";
 import { useEffect, useRef, type ReactNode } from "react";
 import { cx } from "../dom.ts";
 import { as_code_block } from "../markdown_text.ts";
+import { describe_keys, use_listed_shortcuts, type ListedShortcut } from "./shortcuts.ts";
 
 // ── Toolbar ──────────────────────────────────────────────────────────────────
 
 interface Format {
   label: string;
   glyph: ReactNode;
-  keys?: string;
+  // What Tiptap binds to the same action.
+  keys: string;
   active: (editor: Editor) => boolean;
   run: (editor: Editor) => void;
 }
 
 const FORMATS: Format[] = [
-  { label: "Bold", glyph: <b>B</b>, keys: "Ctrl+B", active: (editor) => editor.isActive("bold"), run: (editor) => editor.chain().focus().toggleBold().run() },
-  { label: "Italic", glyph: <i>I</i>, keys: "Ctrl+I", active: (editor) => editor.isActive("italic"), run: (editor) => editor.chain().focus().toggleItalic().run() },
-  { label: "Strikethrough", glyph: <s>S</s>, keys: "Ctrl+Shift+S", active: (editor) => editor.isActive("strike"), run: (editor) => editor.chain().focus().toggleStrike().run() },
-  { label: "Inline code", glyph: "`", keys: "Ctrl+E", active: (editor) => editor.isActive("code"), run: (editor) => editor.chain().focus().toggleCode().run() },
-  { label: "Heading", glyph: "H", active: (editor) => editor.isActive("heading"), run: (editor) => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-  { label: "Bulleted list", glyph: "•", active: (editor) => editor.isActive("bulletList"), run: (editor) => editor.chain().focus().toggleBulletList().run() },
-  { label: "Numbered list", glyph: "1.", active: (editor) => editor.isActive("orderedList"), run: (editor) => editor.chain().focus().toggleOrderedList().run() },
-  { label: "Checklist", glyph: "☑", active: (editor) => editor.isActive("taskList"), run: (editor) => editor.chain().focus().toggleTaskList().run() },
-  { label: "Quote", glyph: "❝", active: (editor) => editor.isActive("blockquote"), run: (editor) => editor.chain().focus().toggleBlockquote().run() },
-  { label: "Code block", glyph: "{}", active: (editor) => editor.isActive("codeBlock"), run: (editor) => editor.chain().focus().toggleCodeBlock().run() },
+  { label: "Bold", glyph: <b>B</b>, keys: "mod+b", active: (editor) => editor.isActive("bold"), run: (editor) => editor.chain().focus().toggleBold().run() },
+  { label: "Italic", glyph: <i>I</i>, keys: "mod+i", active: (editor) => editor.isActive("italic"), run: (editor) => editor.chain().focus().toggleItalic().run() },
+  { label: "Strikethrough", glyph: <s>S</s>, keys: "mod+shift+s", active: (editor) => editor.isActive("strike"), run: (editor) => editor.chain().focus().toggleStrike().run() },
+  { label: "Inline code", glyph: "`", keys: "mod+e", active: (editor) => editor.isActive("code"), run: (editor) => editor.chain().focus().toggleCode().run() },
+  { label: "Heading", glyph: "H", keys: "mod+alt+2", active: (editor) => editor.isActive("heading"), run: (editor) => editor.chain().focus().toggleHeading({ level: 2 }).run() },
+  { label: "Bulleted list", glyph: "•", keys: "mod+shift+8", active: (editor) => editor.isActive("bulletList"), run: (editor) => editor.chain().focus().toggleBulletList().run() },
+  { label: "Numbered list", glyph: "1.", keys: "mod+shift+7", active: (editor) => editor.isActive("orderedList"), run: (editor) => editor.chain().focus().toggleOrderedList().run() },
+  { label: "Checklist", glyph: "☑", keys: "mod+shift+9", active: (editor) => editor.isActive("taskList"), run: (editor) => editor.chain().focus().toggleTaskList().run() },
+  { label: "Quote", glyph: "❝", keys: "mod+shift+b", active: (editor) => editor.isActive("blockquote"), run: (editor) => editor.chain().focus().toggleBlockquote().run() },
+  { label: "Code block", glyph: "{}", keys: "mod+alt+c", active: (editor) => editor.isActive("codeBlock"), run: (editor) => editor.chain().focus().toggleCodeBlock().run() },
 ];
+
+const EDITOR_SHORTCUTS: ListedShortcut[] = [
+  ...FORMATS.map(({ keys, label }) => ({ keys, label })),
+  { keys: "mod+z", label: "Undo" },
+  { keys: "mod+shift+z", label: "Redo" },
+].map((each) => ({ ...each, group: "Writing" }));
 
 function Toolbar({ editor }: { editor: Editor }) {
   const pressed = useEditorState({ editor, selector: ({ editor }) => FORMATS.map((format) => format.active(editor)) });
@@ -47,7 +55,7 @@ function Toolbar({ editor }: { editor: Editor }) {
           className="icon"
           aria-label={format.label}
           aria-pressed={pressed[index]}
-          title={format.keys ? `${format.label} (${format.keys})` : format.label}
+          title={`${format.label} (${describe_keys(format.keys)})`}
           // Keeps the selection in the text while the button is clicked.
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => format.run(editor)}
@@ -89,6 +97,8 @@ export function RichText({ value, on_change, on_blur, label, placeholder, autofo
   const callbacks = useRef({ on_change, on_blur });
   callbacks.current = { on_change, on_blur };
   const last_markdown = useRef(value);
+
+  use_listed_shortcuts(EDITOR_SHORTCUTS);
 
   const editor = useEditor({
     extensions: [

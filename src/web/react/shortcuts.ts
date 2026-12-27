@@ -2,9 +2,17 @@
 
 import { useEffect, useRef } from "react";
 
-export interface Shortcut {
+// What the window of an app's shortcuts says of one.
+export interface ListedShortcut {
   // Keys joined by "+", such as "mod+z", "escape" or "ctrl+shift+a", where mod is Ctrl, or Cmd on Apple devices.
   keys: string;
+  // What it does, such as "Undo"; without one the window says it has no description.
+  label?: string;
+  // The heading it is listed under; "General" unless set.
+  group?: string;
+}
+
+export interface Shortcut extends ListedShortcut {
   // Whether the shortcut also fires inside text fields; it does not by default.
   when?: "always" | "outside_fields";
   // Whether the shortcut also fires while a dialog or popover is open; it does not by default.
@@ -100,12 +108,33 @@ export function is_shortcut_allowed(shortcut: Shortcut, event: KeyboardEvent): b
   return shortcut.over_overlays === true || !is_overlay_open(document);
 }
 
+// ── Registered ───────────────────────────────────────────────────────────────
+
+const registered = new Set<{ readonly current: readonly ListedShortcut[] }>();
+
+// Every shortcut the components on screen registered, in the order they were first shown.
+export function registered_shortcuts(): ListedShortcut[] {
+  return [...registered].flatMap((each) => each.current);
+}
+
+// Lists keys that something else already handles, such as a text editor's own, while the component is shown.
+export function use_listed_shortcuts(shortcuts: readonly ListedShortcut[]): void {
+  const latest = useRef(shortcuts);
+  latest.current = shortcuts;
+
+  useEffect(() => {
+    registered.add(latest);
+    return () => void registered.delete(latest);
+  }, []);
+}
+
 // ── Hook ─────────────────────────────────────────────────────────────────────
 
 // Listens on the window while the component is shown; the first shortcut that matches runs, and the list may change on every render.
 export function use_shortcuts(shortcuts: Shortcut[]): void {
   const latest = useRef(shortcuts);
   latest.current = shortcuts;
+  use_listed_shortcuts(shortcuts);
 
   useEffect(() => {
     function on_key(event: KeyboardEvent): void {

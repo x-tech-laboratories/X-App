@@ -17,9 +17,9 @@ redraw logic or local storage itself.
 import { use_shortcuts } from "@x-tech-laboratories/x-app/web/react/shortcuts";
 
 use_shortcuts([
-  { keys: "mod+z", run: undo },
-  { keys: "n", run: start_new_note },
-  { keys: "escape", run: clear_picks },
+  { keys: "mod+z", label: "Undo", run: undo },
+  { keys: "n", label: "New note", run: start_new_note },
+  { keys: "escape", label: "Clear the picked notes", run: clear_picks },
 ]);
 ```
 
@@ -35,9 +35,13 @@ shortcut stays quiet:
 Alt+A still matches on a Mac where it types "å". `describe_keys("mod+shift+z")` gives the keys as a person reads them:
 "Ctrl+Shift+Z", or "⌘⇧Z" on Apple devices.
 
-The Application Standard asks for a window that lists every shortcut an app registers (its
-[features page](https://x-tech-laboratories.github.io/standards/application/features/)). X-App has no such window
-yet; `use_shortcuts` keeps no list of what is registered.
+Every app on `render_app` has a window that lists the shortcuts on screen, which the Application Standard asks for (its
+[features page](https://x-tech-laboratories.github.io/standards/application/features/)). It opens from **Keyboard
+shortcuts** in the sidebar, with `?`, or with Ctrl+/ (Cmd+/ on Apple devices), which also works while typing. Give each
+shortcut a `label`, since one without is listed as "No description", and a `group` when it belongs under a heading other
+than General. Keys with the same label share a row. `use_listed_shortcuts` lists keys something else already handles, as
+`RichText` does for its formatting. An app that draws its own `Shell` opens the window with `use_shortcuts_window` and
+`ShortcutsRow` from `web/react/shortcuts_window`.
 
 ## Watches and stores
 
@@ -107,7 +111,8 @@ X-App's own account calls (`web/accounts`) are built on `create_api`.
 
 ## Modules
 
-- `web/react/shortcuts`: `use_shortcuts`, `Shortcut`, `describe_keys`, `matches_keys`, `is_apple_platform`
+- `web/react/shortcuts_window`: `use_shortcuts_window`, `ShortcutsRow`, `shortcut_groups`
+- `web/react/shortcuts`: `use_shortcuts`, `use_listed_shortcuts`, `Shortcut`, `describe_keys`, `matches_keys`, `is_apple_platform`
 - `web/watch`, `web/react/watch`: `create_watch`, `coalesce_bumps`, `use_watch`
 - `web/store`, `web/react/store`: `create_store`, `use_store`
 - `web/prefs`, `web/react/prefs`: `use_pref`, `read_pref`, `write_pref`, `one_of`, `is_boolean`, `is_number_in`
