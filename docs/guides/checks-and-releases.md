@@ -172,6 +172,10 @@ small number of runners, so in the queue too a job runs only when what it checks
 - Open a pull request with `gh pr merge <number> --squash --auto`. When a required check fails, the queue drops the pull
   request and its timeline says why. Nothing puts it back by itself: push the fix, then run that command again. Until then it
   sits there unchecked.
+- A repository keeps CodeQL's default setup off, since it analyses every pull request. A pull request with auto-merge on waits
+  for those analyses even though the ruleset does not require them, and GitHub often leaves it outside the queue once they have
+  passed. Without them it enters within seconds, with every job skipped. One that sits ready outside the queue enters after
+  `gh pr merge <number> --disable-auto` and then `gh pr merge <number> --squash --auto`.
 - To try a branch before queueing it, start its workflow by hand: `gh workflow run ci.yml --ref <branch>`.
 - Only a check the ruleset requires holds a change back in the queue. A job of another name, such as the emulator's, counts
   only when a required job fails with it, as `ci` in X-App's own workflow does.

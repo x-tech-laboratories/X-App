@@ -26,6 +26,8 @@
 - Each change is checked once, in the merge queue, not on its pull request. Set auto-merge when opening one
   (`gh pr merge <number> --squash --auto`), then follow it until it lands. A failed check drops it from the queue and clears
   auto-merge: push the fix and set auto-merge again.
+- CodeQL's default setup stays off in every repository: a pull request it analyses can stay outside the queue. The weekly
+  `code-analysis.yml` runs those queries instead.
 - A job runs only when what it checks has changed, as [What runs when](docs/guides/checks-and-releases.md#what-runs-when)
   lists; a new job or workflow says what starts it there. A job the ruleset requires is skipped by an `if`, never by
   `on.paths`, and one the ruleset does not require holds nothing back unless a required job fails with it.
