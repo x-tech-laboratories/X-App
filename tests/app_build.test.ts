@@ -165,8 +165,8 @@ describe("the x-app command", () => {
 
   it("names what there is when asked for something else", async () => {
     writeFileSync(join(folder, "src/app.ts"), written);
-    await expect(run_x_app(["bild"], folder)).rejects.toThrow("There is no bild; there is build, dev, facts, db, seed, config, test.");
-    for (const command of ["build", "dev", "db", "facts", "seed", "config", "test"]) expect(usage).toContain(`\n  ${command}`);
+    await expect(run_x_app(["bild"], folder)).rejects.toThrow("There is no bild; there is build, dev, facts, db, seed, config, test, files.");
+    for (const command of ["build", "dev", "db", "facts", "seed", "config", "test", "files"]) expect(usage).toContain(`\n  ${command}`);
   });
 
   it("says how the manifest must be written when the build cannot read it", async () => {

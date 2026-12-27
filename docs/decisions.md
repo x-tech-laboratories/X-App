@@ -812,3 +812,26 @@ the parser out of the page, about 6.5 kB, but then the English needs a compiled 
 a step to make its own. `@lingui/react`: its provider would have to wrap every page and test, and a hook of a few lines
 redraws as well. Dropping `labels`: an app may still want other words than X-App's. The documentation site keeps
 `create_translator` and its named keys until its frame moves onto the catalogue.
+
+## X-App writes the files a repository has to hold
+
+Decided 2026-12-27 (the user's choice). GitHub, Nix and editors read workflows, `dependabot.yml`, `flake.nix` and the like
+from each repository, so in an app that is one object `x-app files` writes them, from the templates `x-app-new` uses. See
+[the guide](guides/manifest.md#the-files-x-app-writes).
+
+- X-App rewrites only what a comment marks as its own, a part or a whole file; everything else is the app's, and a file
+  without the marks is kept until a person says otherwise. One rule covers YAML, Nix, Markdown and `.gitignore`, and an
+  addition stands where the tool reading the file needs it.
+- The `files` check compares what is marked before and after the change. A change that altered it fails; one that is only
+  behind is a warning, since Dependabot merges X-App updates and cannot run the command.
+- The weekly upgrade issue stays open while a file is behind, since after such a merge nothing else says so.
+- What an app writes below a part may change X-App's job above it, such as `continue-on-error`. That is accepted: the
+  repository is the app's, and its review sees the line.
+- `nix/flake.nix` lays the app's own outputs over X-App's with `recursiveUpdate`, so an app adds one package without
+  repeating the rest.
+
+**Why.** The copies in the apps had drifted apart: at the time 16 apps held 12 versions of `ci.yml`.
+
+**Ruled out.** Failing on any file that differs: every X-App release that changes a template would block every app's
+updates. Additions as settings in `package.json`: each kind would need a setting of its own, and YAML inside JSON. Merging
+parsed YAML: it loses the comments, and cannot tell a line X-App dropped from one the app added.

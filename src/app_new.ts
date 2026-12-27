@@ -5,10 +5,11 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { app_files, facts_of, write_app_file, type AppFile } from "./app_files.ts";
 import { named_launcher_actions } from "./config/launcher_actions.ts";
 import type { DrizzleMigration } from "./drizzle.ts";
 
@@ -239,225 +240,18 @@ const notes_migration_files: Record<string, string> = {
   [`migrations/${notes_start.name}/snapshot.json`]: json(notes_snapshot),
 };
 
-function config_files(options: NewAppOptions): Record<string, string> {
-  return {
-    "tsconfig.json": json({ extends: "@x-tech-laboratories/x-app/config/tsconfig/app.json" }),
-    // The Android project is Capacitor's template that x-app-android makes and keeps up to date, so it is not kept.
-    ".gitignore": [".claude/", "node_modules", "out/", "dist/", "result", "result-*", "*.tsbuildinfo", "dev-data/", "coverage/", ...(options.android ? ["android/", "capacitor.config.json"] : []), ""].join("\n"),
-  };
-}
-
-function nix_files(names: Names): Record<string, string> {
-  return {
-    "nix/flake.nix": `{
-  description = "${names.name}";
-
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    x-app.url = "github:x-tech-laboratories/X-App";
-  };
-
-  outputs = inputs: inputs.x-app.lib.app_flake inputs ../.;
-}
-`,
-  };
-}
-
-// Every push to main that ships something builds the Android package, signed with the key x-app-android-key made.
-const android_job = `
-  android:
-    needs: ci
-    if: \${{ github.event_name == 'push' && !failure() && !cancelled() }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-android@main
-        with:
-          release: push
-          keystore-base64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          keystore-password: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          key-alias: \${{ secrets.ANDROID_KEY_ALIAS }}
-`;
-
-// Every push to main that ships something builds the desktop app's AppImage and Flatpak bundle.
-const linux_job = `
-  linux:
-    needs: ci
-    if: \${{ github.event_name == 'push' && !failure() && !cancelled() }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-linux@main
-`;
-
-// Each push to main is published as the latest release, v<version>.<run>, with every package the jobs above built.
-function release_job(options: NewAppOptions): string {
-  const needs = [...(options.android ? ["android"] : []), ...(options.desktop ? ["linux"] : [])];
-  return `
-  release:
-    needs: [${needs.join(", ")}]
-    if: \${{ !cancelled() && ${needs.map((job) => `needs.${job}.result == 'success'`).join(" && ")} }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-release@main
-`;
-}
-
-function github_files(options: NewAppOptions): Record<string, string> {
-  return {
-    ".github/workflows/ci.yml": `name: CI
-
-on:
-  # A push of these alone ships nothing, so it starts nothing.
-  push:
-    branches: [main]
-    paths-ignore: [docs/**, tests/**, .github/**, nix/**, "**.md"]
-  merge_group:
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
-
-# A push to a pull request cancels the run it replaces; a merge queue run or a release is never cancelled.
-concurrency:
-  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
-
-jobs:
-  # Checked once, in the merge queue; skipped on the pull request, which the ruleset takes as passed, and on the queue's push.
-  ci:
-    if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.actor != 'github-merge-queue[bot]')
-    runs-on: ubuntu-latest
-    # The merge queue's run reads the pull request's title, to check it as it lands.
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      nix: \${{ steps.ci.outputs.nix }}
-    steps:
-      - id: ci
-        uses: x-tech-laboratories/X-App/.github/actions/app-ci@main
-
-  # Builds the deployed package${options.desktop ? " and the desktop app" : ""}, so a dependency bump that breaks either fails here.
-  nix:
-    needs: ci
-    if: needs.ci.outputs.nix != 'false'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-nix@main
-        with:
-          targets: ./nix#default${options.desktop ? " ./nix#desktop" : ""}
-${options.android ? android_job : ""}${options.desktop ? linux_job : ""}${options.android || options.desktop ? release_job(options) : ""}`,
-    ".github/workflows/dependabot-auto-merge.yml": `name: Dependabot auto-merge
-
-on: pull_request
-
-concurrency:
-  group: \${{ github.workflow }}-\${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
-permissions:
-  contents: write
-  pull-requests: write
-
-jobs:
-  auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-dependabot-auto-merge@main
-        with:
-          github-token: \${{ secrets.GITHUB_TOKEN }}
-`,
-    ".github/workflows/x-app-upgrade.yml": `name: X-App upgrade
-
-# Keeps one "Update to X-App" issue open while the app is behind the latest X-App, with what changed since its own.
-on:
-  schedule:
-    - cron: "17 6 * * 1"
-  workflow_dispatch:
-
-permissions:
-  contents: read
-  issues: write
-
-jobs:
-  upgrade-issue:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-upgrade-issue@main
-`,
-    ".github/dependabot.yml": `version: 2
-updates:
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: weekly
-    groups:
-      # X-App and Halon in one pull request, so the Halon peer of X-App matches.
-      x-tech:
-        patterns: ["@x-tech-laboratories/*"]
-      # Third-party patch and minor updates in one pull request; a major update comes on its own.
-      npm:
-        patterns: ["*"]
-        exclude-patterns: ["@x-tech-laboratories/*"]
-        update-types: [minor, patch]
-    ignore:
-      # The types follow the Node runtime, 24 in CI and the flakes, so their majors move with it by hand.
-      - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
-    # Our own releases skip the default 3-day cooldown.
-    cooldown:
-      exclude: ["@x-tech-laboratories/*"]
-`,
-  };
-}
-
-function doc_files(names: Names, options: NewAppOptions): Record<string, string> {
-  const agents = `# Instructions for AI agents
+// What the new app's AGENTS.md opens with, for the app to go on from.
+const about_app = (names: Names): string => `# Instructions for AI agents
 
 ${names.name} is one object, in \`src/app.ts\`: its records, commands, pages and widgets, and its own functions under where they
 run. X-App makes the tables, calls, pages, entry points and build configs from it, so the app has none of those files;
 \`npm run facts\` writes \`app.json\` after a change to its names or ports, and \`npm run db:generate\` a migration after a
 change to its records. Move a part into a file of its own only where that reads better.
 
-## X-Tech standards
-
-- Follow the [Application Standard](https://x-tech-laboratories.github.io/standards/application/) and the
-  [Design Guidelines](https://x-tech-laboratories.github.io/standards/design/), whose source is \`src/content/docs/standards/\`
-  in [x-tech-laboratories.github.io](https://github.com/x-tech-laboratories/x-tech-laboratories.github.io). Ask before
-  changing either, since a change applies to every X-app.
-- **Look in X-App before building anything.** Before adding a feature, widget, helper or style, search X-App for it: the
-  module table in its [README](https://github.com/x-tech-laboratories/X-App#readme), its
-  [guides](https://github.com/x-tech-laboratories/X-App/tree/main/docs/guides), its source, by what the thing does and
-  not only by name, [its decisions](https://github.com/x-tech-laboratories/X-App/blob/main/docs/decisions.md), its open and closed
-  issues, its merged pull requests and its unmerged branches. Do the same in
-  [Halon](https://github.com/x-tech-laboratories/Halon) for styling. Search \`origin/main\` after a \`git fetch\`, since a local
-  checkout may be weeks behind.
-  Use what is there; where it falls short, extend it there rather than writing a second one.
-- **Say which kind of missing it is.** Report a gap as one of: not in X-App; in X-App but not connected to the app; or
-  connected but broken. Name the file or pull request that shows it. "Missing" alone hides what is already built.
-- **A follow-up is an issue.** Work a pull request leaves for later is filed as an issue before it merges, and the pull
-  request links it; a line in its description is lost once it lands.
-- **An app's code is only its own subject.** An app keeps its records, rules and outside services, declared through X-App.
-  Anything another app could use, such as saving, syncing, history, forms, lists or a page's layout, goes into X-App, or
-  Halon for styling, with tests, a README row and its guide, and the app then uses it. If that is out of reach, open an
-  issue for it in X-App and say so.
-
-## Keeping up with X-App
-
-- Before other work, run \`npx x-app-upgrade\`. When X-App has moved on, update first, in a pull request of its own:
-  move to the latest X-App, fix what Breaking lists, stop using what Deprecated lists, adopt what Added lists wherever
-  ${names.name} could use it, and drop ${names.name}'s own workarounds for what Fixed lists.
-- The weekly "Update to X-App" issue holds the same list; the update closes it.
 `;
-  return {
-    "README.md": `# ${names.name}
+
+function readme(names: Names, options: NewAppOptions): string {
+  return `# ${names.name}
 ${options.android ? `\n<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/x-tech-laboratories/${names.name}"><img alt="Get it on Obtainium" src="https://x-tech-laboratories.github.io/obtainium.png" height="48"></a>\n` : ""}
 ${names.name}: what it keeps, in one sentence. It runs in a browser against its own server${options.desktop ? ", as a desktop app" : ""}${options.android ? ", and on Android" : ""}, all syncing
 through the server, on the [X-App](https://github.com/x-tech-laboratories/X-App) base app.
@@ -475,9 +269,7 @@ npm test
 ## License
 
 GPL-3.0-or-later.
-`,
-    "AGENTS.md": agents,
-  };
+`;
 }
 
 // The X-Tech hexagon with a plain mark, to be redrawn as the app's own glyph.
@@ -485,12 +277,6 @@ const icon_svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <path d="M32 3 57 17.5v29L32 61 7 46.5v-29z" fill="#2563eb" />
   <path d="M22 22h20v4H22zm0 8h20v4H22zm0 8h14v4H22z" fill="#fff" />
 </svg>
-`;
-
-// X-App's lint preset, which an app extends and loosens only with a one-line reason per rule.
-const oxlintrc_json = `{
-  "extends": ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"]
-}
 `;
 
 // Every file the app starts with, by path.
@@ -502,34 +288,21 @@ export function new_app_files(options: NewAppOptions): Record<string, string> {
     "app.json": app_json(names, options),
     ...notes_migration_files,
     "resources/icon.svg": icon_svg,
-    ".oxlintrc.json": oxlintrc_json,
-    ...config_files(options),
-    ...nix_files(names),
-    ...github_files(options),
-    ...doc_files(names, options),
-    LICENSE: readFileSync(new URL("LICENSE", package_root), "utf8"),
+    "README.md": readme(names, options),
+    ...Object.fromEntries(shared_files(names, options).filter((file) => !file.is_link).map((file) => [file.path, file.text])),
   };
 }
 
-// The files the app starts with as links to another of its files, by path: CLAUDE.md reads AGENTS.md, never a copy.
-export const new_app_links: Readonly<Record<string, string>> = { "CLAUDE.md": "AGENTS.md" };
+// The files x-app files keeps up to date from here on, made from the same facts it reads of the app.
+function shared_files(names: Names, options: NewAppOptions): AppFile[] {
+  return app_files(facts_of(app_json(names, options), package_json(names, options)), about_app(names));
+}
 
 // Writes the app into a folder that is empty or not there yet, and gives the paths written.
 export function write_new_app(folder: string, options: NewAppOptions): string[] {
   if (existsSync(join(folder, "package.json"))) throw new Error(`${folder} already holds an app`);
-  const written: string[] = [];
-  for (const [path, text] of Object.entries(new_app_files(options))) {
-    const target = join(folder, path);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, text);
-    written.push(target);
-  }
-  for (const [path, link] of Object.entries(new_app_links)) {
-    const target = join(folder, path);
-    symlinkSync(link, target);
-    written.push(target);
-  }
-  return written;
+  const links = shared_files(names_of(options.name), options).filter((file) => file.is_link);
+  return [...Object.entries(new_app_files(options)).map(([path, text]) => ({ path, text })), ...links].map((file) => write_app_file(folder, file));
 }
 
 // ── Command ──────────────────────────────────────────────────────────────────

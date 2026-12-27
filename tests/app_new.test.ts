@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { Manifest } from "../src/app/manifest.ts";
 import { manifest_findings } from "../src/app/manifest_checks.ts";
-import { names_of, new_app_files, new_app_links, parse_new_app_args, write_new_app, type NewAppOptions } from "../src/app_new.ts";
+import { names_of, new_app_files, parse_new_app_args, write_new_app, type NewAppOptions } from "../src/app_new.ts";
 
 const folders: string[] = [];
 
@@ -96,7 +96,7 @@ describe("x-app-new", () => {
 
     const written = write_new_app(folder, options);
 
-    expect(written.length).toBe(Object.keys(new_app_files(options)).length + Object.keys(new_app_links).length);
+    expect(written.length).toBe(Object.keys(new_app_files(options)).length + 1);
     expect(readlinkSync(join(folder, "CLAUDE.md"))).toBe("AGENTS.md");
     expect(readFileSync(join(folder, "CLAUDE.md"), "utf8")).toBe(readFileSync(join(folder, "AGENTS.md"), "utf8"));
     expect(readFileSync(join(folder, "LICENSE"), "utf8")).toContain("GNU GENERAL PUBLIC LICENSE");

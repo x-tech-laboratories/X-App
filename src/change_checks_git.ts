@@ -9,8 +9,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { run_program } from "./agent/programs.ts";
+import { compare_app_files, facts_of, read_app_file, text_of_link, type AppFacts } from "./app_files.ts";
 import { is_one_object_app, tree_findings, type Tree } from "./tree_checks.ts";
-import { new_dependencies, advisories_of, migration_file, lint_baseline_path, type Advisory, type LintFinding, type AdvisoryReports, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
+import { new_dependencies, advisories_of, migration_file, lint_baseline_path, type Advisory, type LintFinding, type AdvisoryReports, type AppFilesReport, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
 
 // ── Git ──────────────────────────────────────────────────────────────────────
 
@@ -216,12 +217,42 @@ async function was_one_object(folder: string, commit: string, package_json: stri
   return is_one_object_app({ paths, read: (path) => (path === "package.json" ? package_json : null) });
 }
 
+// ── X-App's files ────────────────────────────────────────────────────────────
+
+// A file's text at a commit, a link as the files' templates give one, or null where there is none.
+async function app_file_at(folder: string, commit: string, path: string): Promise<string | null> {
+  const text = await file_at(folder, commit, path);
+  const is_link = text !== null && (await git(["ls-tree", commit, "--", path], folder)).startsWith("120000 ");
+  return is_link ? text_of_link(text) : text;
+}
+
+// The facts at the base, null where its app.json gives none, which the change may be there to put right.
+function facts_or_null(app_json: string, package_json: string): AppFacts | null {
+  try {
+    return facts_of(app_json, package_json);
+  } catch {
+    return null;
+  }
+}
+
+// The files X-App writes for an app that is one object, compared at the base and after the change.
+async function read_app_files(folder: string, base: string, working_tree: boolean, package_json: BeforeAndAfter, was_one: boolean, is_one: boolean): Promise<AppFilesReport> {
+  const read = async (path: string) => (working_tree ? read_app_file(folder, path) : app_file_at(folder, "HEAD", path));
+  if (!is_one) throw new Error("the app was one object and no longer is: that takes app.json, which npx x-app facts writes, beside src/app.ts, and X-App in package.json");
+  const old_app = was_one ? await file_at(folder, base, "app.json") : null;
+  return compare_app_files(
+    { facts: old_app === null ? null : facts_or_null(old_app, package_json.before!), read: (path) => app_file_at(folder, base, path) },
+    { facts: facts_of((await read("app.json"))!, package_json.after!), read },
+  );
+}
+
 // The whole change since the base, as the change checks take it, with the base resolved to its commit.
 export async function read_change(folder: string, base: string, options: ReadChangeOptions = {}): Promise<Change> {
   const working_tree = options.working_tree ?? false;
   const after = (path: string) => (working_tree ? Promise.resolve(file_on_disk(folder, path)) : file_at(folder, "HEAD", path));
   const package_json = { before: await file_at(folder, base, "package.json"), after: await after("package.json") };
   const added = new_dependencies(parse_or_null(package_json.before), parse_or_null(package_json.after));
+  const one_object = { before: await was_one_object(folder, base, package_json.before), after: working_tree ? is_one_object_app(await read_tree(folder)) : await was_one_object(folder, "HEAD", package_json.after) };
   const repository = options.repository ?? repository_of_remote(await git(["remote", "get-url", "origin"], folder).catch(() => ""));
   return {
     repository,
@@ -233,7 +264,8 @@ export async function read_change(folder: string, base: string, options: ReadCha
     licences: Object.fromEntries(added.map((name) => [name, installed_licence(folder, name)])),
     ...(existsSync(join(folder, "package-lock.json")) ? { advisories: () => read_advisories(folder, base) } : {}),
     lint_baseline: { before: await file_at(folder, base, lint_baseline_path), after: await after(lint_baseline_path) },
-    one_object: { before: await was_one_object(folder, base, package_json.before), after: working_tree ? is_one_object_app(await read_tree(folder)) : await was_one_object(folder, "HEAD", package_json.after) },
+    one_object,
+    ...(one_object.before || one_object.after ? { app_files: () => read_app_files(folder, base, working_tree, package_json, one_object.before, one_object.after) } : {}),
     ...(existsSync(join(folder, "node_modules", ".bin", "oxlint")) ? { lint: () => run_lint(folder) } : {}),
     tree: () => run_tree(folder),
     released_migrations: await read_released_migrations(folder, base),

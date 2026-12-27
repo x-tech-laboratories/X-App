@@ -34,7 +34,7 @@ src/app.ts                 the whole app: one object, with an example record, it
 app.json                   its names and ports, which Nix reads (npm run facts)
 migrations/                the example record's first migration, as drizzle-kit writes it
 nix/flake.nix              one call into X-App's Nix lib
-.github/                   CI, Dependabot, auto-merge and the weekly X-App upgrade issue
+.github/                   CI, Dependabot and its auto-merge, the Nix cache and lock update, the weekly X-App upgrade issue and code analysis
 resources/icon.svg
 package.json, tsconfig.json
 README.md, AGENTS.md, CLAUDE.md (a link to AGENTS.md), LICENSE, .oxlintrc.json, .gitignore
@@ -45,7 +45,9 @@ those](./manifest.md#what-the-app-still-has).
 
 The app's own code is `src/app.ts`; [An app as one object](./manifest.md) says what goes in it, and
 [the app's schema](./schema.md) lists every key. The example keeps notes,
-each a title and a text. The rest is written once and changes only when X-App's presets do.
+each a title and a text. The workflows, `nix/flake.nix`, `AGENTS.md`'s shared part and the like stay X-App's:
+[`npx x-app files`](./manifest.md#the-files-x-app-writes) writes them again when X-App changes them. The rest is written
+once.
 
 The other guides grow this example app. Where one shows a file of an entry point or a feature, that is an app still on
 the older `define_app`.

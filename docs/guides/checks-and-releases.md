@@ -84,6 +84,11 @@ With no checks named it runs these:
   one in what ships.
 - `lint`: the app's oxlint, held to the baseline below.
 - `tree`: the tree checks below, held to the baseline.
+- `files`: in an app that is one object, the files [X-App writes](./manifest.md#the-files-x-app-writes). A change that
+  alters what is marked as X-App's fails, and so does one that takes the marks away, or that changes the app's name,
+  build scripts or desktop package and leaves the files as they were. Any other file that is not as X-App writes it, such
+  as after an X-App update or one that never had the marks, is a warning naming `npx x-app files`, so Dependabot's updates
+  still merge. The app's own lines are never a finding.
 - `migrations`: a change that edits, moves or deletes a migration held by the last `v…` tag before the base.
   Moving one as it is, under the same folder name, passes, as an app does when it becomes one object.
 - `tests`: a warning when a `feat`, `fix` or `perf` change touches code under `src/` and no test.
@@ -137,7 +142,7 @@ that brings new rules in, by changing the lint config or the X-App version, may 
 
 ## The CI actions
 
-`x-app-new` writes the workflows. Each step uses an action from X-App's repository at `@main`:
+`x-app-new` writes the workflows and [`x-app files`](./manifest.md#the-files-x-app-writes) keeps them up to date. Each step uses an action from X-App's repository at `@main`:
 
 - `app-ci`, the `ci` job: `npm ci`, the `x-app-upgrade` notes in the run's summary, `npm run build`, `x-app-check`
   against the commit the queue builds on, `npm run coverage`, a check that the run changed no file,
@@ -155,7 +160,8 @@ that brings new rules in, by changing the lint config or the X-App version, may 
   nothing, so no device downloads the same app again. A host takes Nix files from `main` and the Nix cache.
 - `app-dependabot-auto-merge`: turns on auto-merge for X-App and Halon at any version and for other packages' patch
   and minor updates.
-- `app-upgrade-issue`, weekly: keeps one "Update to X-App <version>" issue open while the app is behind.
+- `app-upgrade-issue`, weekly: keeps one "Update to X-App <version>" issue open while the app is behind, or a file X-App
+  writes for it is.
 
 ## What runs when
 
@@ -213,7 +219,10 @@ npx x-app-upgrade [--from <version>] [--to <version>] [--json]
 
 Whoever works on an app runs it first. When X-App has moved on, the update comes first, in a pull request of its own:
 fix what is Breaking, stop using what is Deprecated, adopt what is Added where the app could use it, and drop the
-app's own workarounds for what is Fixed. The app's `AGENTS.md`, as `x-app-new` writes it, says the same. The command
+app's own workarounds for what is Fixed. In an app that is one object, run
+[`npx x-app files`](./manifest.md#the-files-x-app-writes) in the same pull request; the command names the files that are
+behind the X-App installed, and the weekly issue stays open until they are written. Dependabot merges an update without
+them, so the next person to work on the app commits them. The app's `AGENTS.md`, as `x-app-new` writes it, says the same. The command
 reads GitHub's public API and sends `GITHUB_TOKEN` where it is set.
 
 ## Modules
@@ -223,5 +232,6 @@ reads GitHub's public API and sends `GITHUB_TOKEN` where it is set.
 - `change_checks_git`
 - `change_checks_cli`
 - `tree_checks`
+- `app_files`
 - `release_notes`
 - `upgrade_cli`
