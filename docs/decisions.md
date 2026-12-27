@@ -790,3 +790,25 @@ work of each, and one the app has wins. See [the guide](guides/manifest.md#what-
 **Ruled out.** Running the conformance checks in `x-app-check`: an app whose only test they were would cover nothing.
 Drawing the icon into `resources/icon.png`: an ignored copy left from an older drawing would win over a new one. Letting
 Vitest raise the floor: it only writes to a config file.
+
+## A page's text comes from one catalogue on Lingui, with the English in the code as its key
+
+Decided 2026-12-27 (Lingui is the user's choice). Text is written as `i18n._("Close")`, and `src/message_catalogue.ts`
+makes the one `i18n` every part of an app reads. Messages are ICU messages, read in the page as they are first shown, so
+a catalogue is plain JSON with no build step. Components redraw through `use_language`. See
+[the guide](guides/translations.md).
+
+It costs a page about 9 kB gzipped: X-Pad's main file is 397,786 bytes without it and 406,873 with it. Most of that is
+the ICU parser. The catalogue is a file of its own, so a page that only picks a locale with `i18n`, such as the
+documentation site's, loads none of it.
+
+**Why.** The text stays readable where it is used, a language that lacks a message shows the English, and plurals, the
+extractor and the check for missing messages come with the library. X-App makes its own instance because an app with a
+second copy of Lingui would otherwise have two languages at once, and because Lingui throws while a page draws when a
+translation's plural has no `other`; X-App's shows the English instead.
+
+**Ruled out.** Lingui's macros: `tsc` builds X-App, and they need Babel or a bundler. Compiled catalogues: they leave
+the parser out of the page, about 6.5 kB, but then the English needs a compiled catalogue in the page too, and every app
+a step to make its own. `@lingui/react`: its provider would have to wrap every page and test, and a hook of a few lines
+redraws as well. Dropping `labels`: an app may still want other words than X-App's. The documentation site keeps
+`create_translator` and its named keys until its frame moves onto the catalogue.

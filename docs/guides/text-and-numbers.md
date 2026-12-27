@@ -133,8 +133,9 @@ format follows a colon: `%02d`, `m:ss`, `h:mm:ss`, `join(", ")`, `count`, `first
 
 ## Words in other languages
 
-`i18n` holds the pieces for translated text. `create_translator(...catalogs)` looks each key up in the catalogs in
-turn, so a translation that lacks a key falls back to the next, and fills `{name}` placeholders:
+A page's text comes from the message catalogue, which has [a guide of its own](./translations.md). `i18n` holds the
+pieces the documentation site's frame uses, with named keys. `create_translator(...catalogs)` looks each key up in the
+catalogs in turn, so a translation that lacks a key falls back to the next, and fills `{name}` placeholders:
 
 ```ts
 import { create_translator } from "@x-tech-laboratories/x-app/i18n";
@@ -144,8 +145,7 @@ t("notes.count", { count: 3 });
 ```
 
 `merge_messages` joins catalogs, `best_locale(available, preferred, fallback)` picks the locale that fits the
-reader's best, and `text_direction(tag)` gives `ltr` or `rtl` for the page's `dir`. The static site builder uses them
-for its frame. X-App has no language setting or message catalogue for an app's pages yet.
+reader's best, and `text_direction(tag)` gives `ltr` or `rtl` for the page's `dir`. X-App has no language setting.
 
 ## Logs
 
