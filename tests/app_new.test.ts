@@ -50,6 +50,9 @@ describe("x-app-new", () => {
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-linux@main");
     expect(files[".github/workflows/ci.yml"]).toContain("needs: [android, linux]");
     const jobs = files[".github/workflows/ci.yml"]!;
+    expect(jobs).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+    expect(jobs).toContain("if: needs.ci.outputs.nix != 'false'");
+    expect(jobs).toContain("if: ${{ !cancelled() && needs.android.result == 'success' && needs.linux.result == 'success' }}");
     expect(jobs.match(/permissions:/g)).toHaveLength(jobs.match(/runs-on:/g)!.length);
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-release@main");
     expect(manifest.scripts["build:android"]).toBe("tsc && x-app build android");

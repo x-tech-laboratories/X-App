@@ -37,8 +37,8 @@ function ships(options: { files?: string[]; release?: string; event?: string; re
 }
 
 describe("whether a push ships", () => {
-  it("ships nothing when only docs, tests, CI or Markdown changed", () => {
-    expect(ships({ files: ["docs/guide.md", "tests/a.test.ts", ".github/workflows/ci.yml", "README.md", "src/notes.md"] })).toBe("false");
+  it("ships nothing when only docs, tests, CI, Nix files or Markdown changed", () => {
+    expect(ships({ files: ["docs/guide.md", "tests/a.test.ts", ".github/workflows/ci.yml", "nix/flake.lock", "README.md", "src/notes.md"] })).toBe("false");
   });
 
   it("ships when anything else changed", () => {

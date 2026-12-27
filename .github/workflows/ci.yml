@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A push to a pull request cancels the run it replaces; a merge queue run is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -19,12 +24,17 @@ jobs:
         with:
           # The change checks read every commit since the base branch.
           fetch-depth: 0
+      # A change to docs alone runs only the change checks, which need no packages.
+      - id: changed
+        run: .github/actions/app-ci/changed.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
+          cache: ${{ steps.changed.outputs.code == 'true' && 'npm' || '' }}
+      - if: steps.changed.outputs.code == 'true'
+        run: npm ci
+      - if: steps.changed.outputs.code == 'true'
+        run: npm run build
       - if: github.event_name == 'pull_request'
         run: |
           set -o pipefail
@@ -55,6 +65,9 @@ jobs:
           node src/change_checks_cli.ts --base "$BASE" --title="$title" title | tee -a "$GITHUB_STEP_SUMMARY"
           # A release raises what cut_release.sh raises on the main it lands on, the agent package included.
           scripts/queued_release_check.sh "$BASE" HEAD "$title"
-      - run: npm run coverage
-      - run: git diff --exit-code vitest.config.ts
-      - run: npm run lint
+      - if: steps.changed.outputs.code == 'true'
+        run: npm run coverage
+      - if: steps.changed.outputs.code == 'true'
+        run: git diff --exit-code vitest.config.ts
+      - if: steps.changed.outputs.code == 'true'
+        run: npm run lint

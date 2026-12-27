@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Prints true when a push to main changes what the app ships since its latest release, false when it changes only
-# docs, tests, CI or Markdown. Anything else (a tag, a manual run, no release yet, a failed lookup) counts as shipping.
+# docs, tests, CI, Nix files or Markdown. Nix files reach a host from main and the Nix cache, never from a release: they
+# pin only the SDK the APK is built with. Anything else (a tag, a manual run, no release yet, a failed lookup) counts as
+# shipping.
 set -uo pipefail
 
 if [ "${GITHUB_EVENT_NAME:-}" != push ] || [ "${GITHUB_REF_TYPE:-}" = tag ]; then echo true; exit 0; fi
@@ -13,7 +15,7 @@ files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_SHA" --jq 
 while IFS= read -r file; do
   [ -z "$file" ] && continue
   case "$file" in
-    docs/* | tests/* | .github/* | *.md) ;;
+    docs/* | tests/* | .github/* | nix/* | *.md) ;;
     *) echo true; exit 0 ;;
   esac
 done <<< "$files"

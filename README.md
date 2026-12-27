@@ -432,8 +432,9 @@ The rest of an app's files are short calls into X-App too:
   `x-app-upgrade.yml` workflow `app-upgrade-issue@main`, which keeps one "Update to X-App <version>" issue open while the
   app is behind, holding `x-app-upgrade`'s notes, and closes it once the app catches up. `app-ci` writes the same notes
   into each run's summary. The `ci` job grants `pull-requests: read`, so its merge queue run checks the pull request's
-  title as it lands. Every push to
-  `main` that changes what the app ships is a release (one changing only `docs/`, `tests/`, `.github/` or Markdown
+  title as it lands. Each job runs only when what it checks has changed, as
+  [What runs when](docs/guides/checks-and-releases.md#what-runs-when) lists. Every push to
+  `main` that changes what the app ships is a release (one changing only `docs/`, `tests/`, `.github/`, `nix/` or Markdown
   files since the latest release builds and publishes nothing): an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
   secrets, a desktop app's `linux` job runs `app-linux@main` for the AppImage and Flatpak bundle from
   `config/electron-builder.mjs`, and a `release` job after them runs `app-release@main`, which publishes them as the
@@ -1149,7 +1150,7 @@ rules for a repository's files, each finding named by its rule in [the conforman
 - An app on X-App's base (any of `src/app.ts`, `src/server/main.ts` or `src/web/main.tsx`, and a dependency on X-App):
   the standard script names (`layout/scripts`), the reference layout's files (`layout/files`), tool configs in
   `config/` and a root `tsconfig.json` of references only (`layout/config-folder`), CI on X-App's `app-ci` and
-  `app-nix` with `pull_request`, `merge_group` and `pull-requests: read` (`ci/workflow`), the Dependabot auto-merge
+  `app-nix` with `pull_request`, `merge_group`, `cancel-in-progress` and `pull-requests: read` (`ci/workflow`), the Dependabot auto-merge
   workflow (`ci/dependabot`), `resources/icon.svg` on the X-Tech hexagon with a 64 by 64 viewBox and a title
   (`brand/icon`), a README and docs that each show a described screenshot from `docs/public/assets/screenshots/`
   (`docs/screenshots`), and CSS under `src/` with no raw colours outside a `var()` fallback (`style/tokens-only`), no

@@ -1,11 +1,16 @@
 name: X-app CI
-description: Builds an X-app, runs X-App's change checks on a pull request (advisories included) and the title check in the merge queue, checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks.
+description: Builds an X-app, runs X-App's change checks on a pull request (advisories included) and the title check in the merge queue, checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks. A change that cannot affect the build, tests or lint, such as one to docs, runs only the change checks, and a push the merge queue made runs nothing.
 
 inputs:
   extra-checks:
     description: Change checks to run on a pull request besides the default ones, separated by spaces, such as "descriptions" for a check that runs only when named.
     required: false
     default: ""
+
+outputs:
+  nix:
+    description: Whether the change can affect the Nix packages, true or false, for the nix job's condition.
+    value: ${{ steps.changed.outputs.nix }}
 
 runs:
   using: composite
@@ -14,16 +19,23 @@ runs:
       with:
         # The change checks read every commit since the base branch.
         fetch-depth: 0
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+    - id: changed
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/changed.sh"'
+    # The change checks and the title check are X-App's, so they need the packages whatever changed.
+    - if: steps.changed.outputs.code == 'true' || github.event_name != 'push'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
         node-version: 24
         cache: npm
-    - run: npm ci
+    - if: steps.changed.outputs.code == 'true' || github.event_name != 'push'
+      run: npm ci
       shell: bash
       env:
         ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     # How far the app is behind the latest X-App, in the run's summary; skipped where its X-App has no x-app-upgrade.
-    - run: |
+    - if: steps.changed.outputs.code == 'true'
+      run: |
         if npx --no-install x-app-upgrade --help > /dev/null 2>&1; then
           npx --no-install x-app-upgrade >> "$GITHUB_STEP_SUMMARY" || echo "::notice::x-app-upgrade could not read X-App's releases"
         fi
@@ -31,7 +43,8 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
     # Built before the change checks, whose lint check loads X-App's oxlint plugin from dist/.
-    - run: npm run build
+    - if: steps.changed.outputs.code == 'true'
+      run: npm run build
       shell: bash
     # A pull request's commits, secrets, leftovers, comments, coverage floor, wrapped imports, licences and advisories, also written to the run's summary; skipped with a notice on an X-App too old to read config/vitest.config.ts.
     - if: github.event_name == 'pull_request'
@@ -71,10 +84,13 @@ runs:
         BASE: ${{ github.event.merge_group.base_sha }}
         HEAD_REF: ${{ github.event.merge_group.head_ref }}
         GH_TOKEN: ${{ github.token }}
-    - run: npm run coverage
+    - if: steps.changed.outputs.code == 'true'
+      run: npm run coverage
       shell: bash
     # A run that raised the coverage floor, or changed any other file, fails here until the change is committed.
-    - run: git diff --exit-code
+    - if: steps.changed.outputs.code == 'true'
+      run: git diff --exit-code
       shell: bash
-    - run: npm run lint
+    - if: steps.changed.outputs.code == 'true'
+      run: npm run lint
       shell: bash

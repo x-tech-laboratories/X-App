@@ -116,8 +116,8 @@ For an app on X-App's base it also finds:
 - a missing reference file, or no `tests/` folder (`layout/files`);
 - a tool config at the root rather than in `config/`, or a root `tsconfig.json` that holds more than references
   (`layout/config-folder`);
-- a `ci.yml` without `pull_request`, `merge_group`, `app-ci` and `app-nix` (`ci/workflow`), and no Dependabot
-  auto-merge workflow (`ci/dependabot`);
+- a `ci.yml` without `pull_request`, `merge_group`, `cancel-in-progress`, `app-ci` and `app-nix` (`ci/workflow`), and no
+  Dependabot auto-merge workflow (`ci/dependabot`);
 - a `resources/icon.svg` without the X-Tech hexagon, a 64 by 64 viewBox or a title (`brand/icon`);
 - a README, or docs, with no screenshot from `docs/public/assets/screenshots/`, and any screenshot shown there that is
   missing or has no words saying what is on it (`docs/screenshots`);
@@ -141,15 +141,41 @@ that brings new rules in, by changing the lint config or the X-App version, may 
   and `npm run lint`. Its `extra-checks` input adds checks such as `descriptions`.
 - `app-nix`, the `nix` job: `nix build` of the flake outputs in `targets`, so a bump that breaks what is deployed fails.
   It downloads from WPE-Node's and the app's own binary cache, so `./nix#wpe-node` does not build WebKit.
-- `app-android` and `app-linux`, on a push to `main` once `ci` passes: the APK, and the AppImage and Flatpak bundle.
+- `app-android` and `app-linux`, on a push to `main` that ships something: the APK, and the AppImage and Flatpak bundle.
 - `app-release`: publishes the push as the latest GitHub release, `v<version>.<run>`, with those packages and notes
   made from the Conventional Commits since the previous release. A release with an APK ends its notes with a link that
   adds the app to Obtainium, as the README `x-app-new` writes does. A push that changes only `docs/`, `tests/`,
-  `.github/` or Markdown files since the latest release ships nothing new: these three build and publish nothing, so
-  no device downloads the same app again.
+  `.github/`, `nix/` or Markdown files since the latest release ships nothing new: these three build and publish
+  nothing, so no device downloads the same app again. A host takes Nix files from `main` and the Nix cache.
 - `app-dependabot-auto-merge`: turns on auto-merge for X-App and Halon at any version and for other packages' patch
   and minor updates.
 - `app-upgrade-issue`, weekly: keeps one "Update to X-App <version>" issue open while the app is behind.
+
+## What runs when
+
+The organisation's repositories share a small number of runners, so a job runs only when what it checks has changed:
+
+| Change | Pull request | Merge queue | Push to `main` |
+| --- | --- | --- | --- |
+| Docs, Markdown, `LICENSE`, Dependabot's settings | `ci`, the change checks only | `ci`, the title only | nothing |
+| `nix/`, such as a lock update | `ci`, the change checks only, and `nix` | the same | the Nix cache |
+| `tests/`, or a workflow other than `ci.yml` | `ci` | `ci` | nothing |
+| Dependencies, `config/`, `app.json` or `ci.yml` | `ci` and `nix` | `ci` and `nix` | the same as any source |
+| Any source | `ci` | `ci` and `nix` | `android`, `linux`, `release` and the Nix cache |
+
+- `.github/actions/app-ci/changed.sh` works this out from the change's files. What it cannot work out, such as a manual
+  run, is checked in full.
+- The `nix` job waits for `ci`, so a change whose tests fail builds no packages. A change to source alone builds
+  them only in the merge queue. It is skipped by its `if`, never by
+  `on.paths`: a required check that a filter kept from starting blocks the merge, while a skipped job passes. Path filters
+  are for what no ruleset requires, such as pushes to `main` and the emulator workflows.
+- A push to `main` checks nothing again, since the merge queue ran that very commit. A push from outside the queue is
+  checked in full.
+- A new push to a pull request cancels the run it replaces. A merge queue run, a release or a publish is never cancelled.
+- X-App's own Publish workflow starts only when a `package.json` changed.
+- A release of X-App starts the apps' lock updates only when `flake.nix` or `nix/` changed since the release before, and an
+  app's lock moves its `x-app` input only then, as its code comes from npm. The daily lock update still brings nixpkgs and
+  the other inputs, in one pull request an app.
 
 ## Keeping up with X-App
 
