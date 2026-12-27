@@ -16,9 +16,9 @@ last_raise() {
     git log -1 --format=%H -G'^  "version":' -- "$1/package.json"
 }
 
-# Whether a commit since $1 that touches $2 is breaking.
+# Whether a commit since $1 that touches $2 is breaking. grep reads to the end (no -q), or git log fails on a closed pipe.
 has_breaking() {
-    git log --format='%s%n%b' "$1..HEAD" -- "$2" | grep -qE '^[a-z]+(\([^)]*\))?!:|^BREAKING CHANGE:'
+    git log --format='%s%n%b' "$1..HEAD" -- "$2" | grep -E '^[a-z]+(\([^)]*\))?!:|^BREAKING CHANGE:' > /dev/null
 }
 
 # The version after $1: a new minor when $2 is true, a patch otherwise.

@@ -19,7 +19,7 @@ function released_repository() {
   const commit = (message: string, file: string) => {
     writeFileSync(join(folder, file), message);
     git("add", ".");
-    git("commit", "-q", "-m", message);
+    git("commit", "-q", "-F", file);
     return git("rev-parse", "HEAD");
   };
   git("init", "-q", "-b", "main");
@@ -69,6 +69,14 @@ describe("the merge queue's release check", () => {
     const result = repository.check(base, head, "chore(release): 1.2.1");
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("makes X-App 1.2.1, but on the main it lands on cut_release.sh makes 1.3.0");
+  });
+
+  it("sees a breaking commit whose title comes before a long history", () => {
+    const repository = released_repository();
+    repository.commit(`fix: words\n\n${"A long line of reasons.\n".repeat(20_000)}`, "words.txt");
+    const base = repository.commit("feat(table)!: columns by id", "table.txt");
+    const { head } = repository.release("1.3.0", "0.5.0");
+    expect(repository.check(base, head, "chore(release): 1.3.0").stdout).toContain("package.json: 1.3.0, as cut_release.sh makes it");
   });
 
   it("passes any pull request that is not a release", () => {
