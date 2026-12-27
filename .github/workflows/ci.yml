@@ -28,7 +28,7 @@ jobs:
         with:
           # The change checks read every commit since the base branch.
           fetch-depth: 0
-      # A change to docs alone runs only the change checks, which need no packages.
+      # A change to docs alone runs only the change checks, which X-App runs from its own source.
       - id: changed
         run: .github/actions/app-ci/changed.sh
         env:
@@ -37,11 +37,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-          cache: ${{ steps.changed.outputs.code == 'true' && 'npm' || '' }}
-      - if: steps.changed.outputs.code == 'true'
-        run: npm ci
-      - if: steps.changed.outputs.code == 'true'
-        run: npm run build
+          cache: npm
+      # Whatever changed, as the change checks load the agent package and the oxlint plugin from dist/.
+      - run: npm ci
+      - run: npm run build
       - if: github.event_name == 'merge_group'
         env:
           BASE: ${{ github.event.merge_group.base_sha }}
