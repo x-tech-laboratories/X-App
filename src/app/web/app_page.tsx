@@ -23,7 +23,7 @@ import { Dialogs } from "../../web/react/dialog.tsx";
 import { ContextMenus } from "../../web/react/menus.tsx";
 import { Toasts } from "../../web/react/toasts.tsx";
 import { SyncButton } from "../../web/react/sync_settings.tsx";
-import { apply_theme_colors, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
+import { apply_theme_colors, follow_host_theme, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
 import type { App } from "../define.ts";
 import { widget_of_route, type WidgetPlacement, type WidgetSpec } from "../widgets.ts";
 import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
@@ -444,6 +444,8 @@ async function start_app(given: AppPages & { app: App }, root: HTMLElement): Pro
   const pages = given.plugins || given.app.has_own_plugins ? given : { ...given, plugins: { host: await default_plugin_host(given.app) } };
   // The rows' height this device keeps, set before anything draws.
   apply_density(read_density(pages.app.id));
+  // Embedded in a host that hands over its colours, such as the Linux sidebar, the page takes them.
+  follow_host_theme();
   // An app whose daemon runs on the phone needs the Node runtime before anything else, then starts the daemon.
   const phone_daemon = is_android() && pages.app.phone === "daemon" ? await start_phone_daemon(pages.app, root) : undefined;
   const api = await host_api(pages.app, pages);

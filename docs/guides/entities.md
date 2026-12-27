@@ -23,10 +23,16 @@ host. `sql` also gives:
 - `tidy_database(database)`: refreshes the query planner's statistics and rewrites the file smaller once a tenth of it
   is empty. The base app runs it on opening, after a restore and daily.
 
+## Records in the app's object
+
+A new app describes its records under `records` in its one object, and X-App makes the entity, the table, the feature
+and the history from each. [The app's schema](./schema.md#records) lists what a record and its fields say. The rest of
+this page is what lies under that: entities and features written by hand, for an app not yet one object, and queries
+and ids for any app.
+
 ## An entity
 
-`define_entity` describes one kind of record. The feature `x-app-new` writes keeps its notes this way, in
-`src/shared/notes/schema.ts`:
+`define_entity` describes one kind of record:
 
 ```ts
 import { define_entity } from "@x-tech-laboratories/x-app/entity";
@@ -97,8 +103,8 @@ X-App freezes that SQL so a new X-App never changes an app's schema.
 
 ### The one record
 
-An app or a feature that keeps a single record, such as a scratchpad, describes it with `single_entity_feature` and gets
-the whole feature: the table, `get_<name>()`, `update_<name>(changes)`, the history calls and the item calls.
+A one-object app marks such a record `single`. A feature of its own that keeps one record, such as a scratchpad, describes
+it with `single_entity_feature` and gets the whole feature: the table, `get_<name>()`, `update_<name>(changes)`, the history calls and the item calls.
 
 ```ts
 // schema.ts
@@ -127,24 +133,27 @@ syncs over a filled one; until then `get_` gives each field's default, and no fi
 
 ## Migrations
 
-drizzle-kit writes an app's migrations from its `schema.ts` files, and they are committed with the change that made
-them. After changing an entity's fields, run:
+drizzle-kit writes an app's migrations, and they are committed with the change that made them. After changing a
+record's fields, run:
 
 ```sh
 npm run db:generate
 ```
 
-For each feature with a `drizzle.config.ts` it writes what changed as a new folder under `migrations/`, holding the SQL
-and a snapshot of the tables, and `x-app-bundle-migrations` turns the folders into the `migrations/index.ts` that the
-server, the desktop app and the phone's page all import. Run with nothing changed, it writes nothing, which shows that
-the entity and its migrations match.
+In a one-object app this is `x-app db`: it writes what changed in `records` as a new folder under `migrations/`, holding
+the SQL and a snapshot of the tables, and each build reads that folder. Run with nothing changed, it writes nothing,
+which shows that the records and their migrations match.
+
+An app not yet one object has a `drizzle.config.ts` and a `schema.ts` for each feature, and `x-app-bundle-migrations`
+turns the folders into the `migrations/index.ts` that the server, the desktop app and the phone's page all import.
 
 - A released migration is never edited: devices that already ran it will not run it again. Sync compares the steps each
   device has run and refuses to trade changes until both have run the same ones.
 - A new `required` field, or a link or date that is not `nullable`, needs a value for the records already there: give it
   a `default`, or make it `nullable`.
-- A migration that only moves data is written by hand, in the file `drizzle-kit generate --custom --config
-  src/shared/<feature>/drizzle.config.ts` makes for it. `x-app-bundle-migrations` then bundles it.
+- A migration that only moves data is written by hand, in the file `npx drizzle-kit generate --custom --config
+  out/entries/drizzle.config.ts` makes for it after a run of `x-app db`. An app not yet one object names the feature's own
+  `drizzle.config.ts`.
 - `schema_problems(database)` lists any difference between a live table and its entity.
 
 An app whose released steps are SQL in its code keeps them as they are and puts the generated ones after them, or, when

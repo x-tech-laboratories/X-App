@@ -11,6 +11,7 @@ The guides below cover building an app with X-App, from a new app to keeping it 
 
 - [A new app](./new-app.md): What x-app-new writes, the scripts it sets up, the config presets and the development database.
 - [An app as one object](./manifest.md): The manifest, an app's records, commands, pages, widgets and functions in one define_app object, and what X-App makes from it.
+- [The app's schema](./schema.md): Every key of the one define_app object, its records, field types, commands, pages, widgets and functions, with what each means and its default.
 - [Declaring an app](./define-app.md): define_app and define_feature, for an app not yet one object, and the options both share.
 
 ## What the app stores
@@ -41,8 +42,8 @@ The guides below cover building an app with X-App, from a new app to keeping it 
 
 ## Where the app runs
 
-- [The server](./the-server.md): How one line starts an app's web server, and what that server does with its config, its owner's sign-in and its tokens.
-- [The desktop](./the-desktop.md): How three one-line files give an app its desktop window, its background daemon, its tray and its packages.
+- [The server](./the-server.md): What an app's web server does with its config, its owner's sign-in and its tokens.
+- [The desktop](./the-desktop.md): What an app's desktop window, background daemon, tray and packages do, and what an app says of them.
 - [The phone](./the-phone.md): How an app becomes an Android app that keeps its own copy of the data, and what X-App builds and runs for it there.
 - [Agents](./agents.md): How an app that manages other machines runs its work on them through a small agent that dials its server.
 

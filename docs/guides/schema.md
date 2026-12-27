@@ -1,0 +1,429 @@
+---
+title: The app's schema
+description: Every key of the one define_app object, its records, field types, commands, pages, widgets and functions, with what each means and its default.
+sidebar:
+  order: 1.6
+---
+
+Every key an app's `define_app` object takes, with its default. [An app as one object](./manifest.md) introduces the
+object and shows how it is built; this page is for looking things up. A test in X-App fails when a key is added or
+removed and this page is not, and TypeScript reports a wrong key, field, event or page name in the app itself.
+
+A key marked **required** has no default. Every other key may be left out.
+
+## A full example
+
+A small app that uses most parts, in one file:
+
+```tsx
+// src/app.tsx
+import { define_app } from "@x-tech-laboratories/x-app";
+
+import { Week } from "./week.tsx";
+
+export default define_app({
+  id: "x-chores",
+  name: "X-Chores",
+  description: "Chores and who does them",
+  summary: "Serves X-Chores as a web app and syncs its devices.",
+  instructions: "X-Chores holds chores, each in a room. Start with list_chores.",
+  data_name: "chores",
+  ports: { server: 7850, sync: 27851 },
+  server_example: "https://chores.example.org",
+
+  records: {
+    room: {
+      label: "Room",
+      add_with: ["name"],
+      order: "name",
+      fields: { name: { type: "text", required: true, title: true, hint: "The room's name." } },
+    },
+    chore: {
+      label: "Chore",
+      add_with: ["title"],
+      body: "notes",
+      order: "due, title",
+      fields: {
+        title: { type: "text", required: true, title: true, hint: "What to do." },
+        room_id: { type: "link", to: "rooms", nullable: true, label: "Room", hint: "The room it is in." },
+        effort: { type: "choice", options: ["small", "large"], hint: "How much work it is." },
+        due: { type: "date", nullable: true, hint: "The day it is due." },
+        done: { type: "boolean", hint: "Whether it is done." },
+        notes: { type: "markdown", hint: "How to do it." },
+      },
+    },
+    // Part of its chore: kept in the chore's history and deleted with it.
+    step: {
+      label: "Step",
+      add_with: ["chore_id", "text"],
+      part_of: "chore_id",
+      fields: {
+        chore_id: { type: "link", to: "chores", on_delete: "cascade", label: "Chore", hint: "The chore it is a step of." },
+        text: { type: "text", required: true, title: true, hint: "The step." },
+      },
+    },
+  },
+
+  commands: (command) => ({
+    finish_chore: command({
+      does: "Marks a chore done.",
+      takes: { id: "text" },
+      run: ({ records }, { id }) => records.chore.update(id, { done: true }),
+    }),
+  }),
+
+  pages: {
+    chores: { label: "Chores", shows: "chore" },
+    week: { label: "Week", shows: "week", contained: true },
+    rooms: { label: "Rooms", shows: "room" },
+    history: { label: "History", shows: "history" },
+  },
+
+  widgets: {
+    due: {
+      name: "Due chores",
+      shows: "chore",
+      fields: ["title", "due"],
+      filter: { field: "done", op: "is", value: 0 },
+      sort: [{ field: "due" }],
+      limit: 8,
+      sizes: ["medium", "tall"],
+      places: ["sidebar", "home_screen"],
+    },
+  },
+
+  daemon: {
+    schedules: {
+      tidy: { cron: "0 3 * * *", run: ({ records }) => records.chore.list({ done: 1 }).forEach((chore) => records.chore.remove(chore.id)) },
+    },
+    on: {
+      "chore.changed": ({ notify }, chore) => {
+        if (chore.done) notify({ kind: "chore_done", key: chore.id, title: "Chore done", body: chore.title, url: "" });
+      },
+    },
+  },
+
+  web: {
+    views: { week: ({ commands }) => <Week load={commands.list_chores} finish={commands.finish_chore} /> },
+    shortcuts: { "mod+n": ({ open }) => open("chores") },
+  },
+
+  dev: { seed: ({ commands }) => void commands.add_chore("Water the plants") },
+});
+```
+
+## Who the app is
+
+| Key | What it says | Default |
+| --- | --- | --- |
+| `id` | Such as `x-notes`. It names the app's links, files, folder and variables. | **required** |
+| `name` | Such as `X-Notes`. | **required** |
+| `description` | One line on what the app is, for menus and packages. | **required** |
+| `summary` | One sentence for the server's `--help`. | **required** |
+| `instructions` | What an MCP client is told first. | **required** |
+| `data_name` | The data in plain words, such as "notes", used in Sync and Backups. | **required** |
+| `ports` | `server`, the web server's; `sync`, the one other devices sync on, from 10000 to 32767; `mcp`, the desktop's own MCP endpoint, for an app that has one. | **required** |
+| `server_example` | A server address shown as an example. | **required** |
+
+The other names come from the id. An app older than the one object gives the names it already uses:
+
+| Key | What it says | Default for `x-notes` |
+| --- | --- | --- |
+| `env_prefix` | The start of its environment variables. | `X_NOTES` |
+| `database_file` | The database's file name. | `notes.db` |
+| `backup_prefix` | The start of each backup's name. | `notes` |
+| `link_scheme` | The scheme of its links. | `x-notes` |
+| `migrations_owner` | The name `migrations/` is counted under in the database. | `notes` |
+
+## Records
+
+`records` holds each kind of record under its name in calls. `chore` gives `list_chores`, `get_chore`, `add_chore`,
+`update_chore` and `remove_chore`, the synced table `chores`, a history, the [item calls](./items.md) other programs
+read, and a page and widgets that can show it.
+
+| Key | What it says | Default |
+| --- | --- | --- |
+| `label` | Its name on screen, such as `Chore`. | **required** |
+| `plural_label` | The plural on screen. | The usual English ending |
+| `plural` | The plural in calls. | The name and an `s` |
+| `table` | Its table. | `plural` |
+| `fields` | Its [fields](#fields), by key. Every record also has an `id`. | **required** |
+| `add_with` | The fields `add_` takes, in order. Every `required` field is among them. | None |
+| `order` | How `list_` orders them, as SQL. | `id` |
+| `body` | The text field that is its content, for search and snippets. A `single` record needs one. | None |
+| `single` | The app keeps only one, there from the start. It has `get_` and `update_` alone, and no field may be `required`. | `false` |
+| `part_of` | The link field naming the record [it is part of](#records-that-are-part-of-another). | None |
+| `calls` | The calls the page and other programs may make, out of `list`, `get`, `add`, `update` and `remove`. The app's own commands may make every one. | All five |
+| `aliases` | Older names of its calls, kept for other programs, such as `{ delete_chore: "remove" }`. | None |
+| `history_name` | Its history's name in the database, where an older version chose another. | `<name>_history` |
+
+`npm run db:generate` writes a migration after a change to the fields; see [Migrations](./entities.md#migrations).
+
+### Fields
+
+| Key | What it says | Default |
+| --- | --- | --- |
+| `type` | One of the [types](#field-types) below. | **required** |
+| `hint` | What it holds, in words a person or a model reads. The API describes it by this. | **required** |
+| `label` | Its name on screen. | Its key in sentence case |
+| `title` | It names the record, on screen and in history. | `false` |
+| `required` | Every record is given a value when it is added; `add_with` must name it. | `false` |
+| `default` | The column's default. | The type's own |
+| `nullable` | A `date` or `link` may be empty, which reads as null. | `false` |
+| `options` | The values a `choice` takes. | **required** for a `choice` |
+| `places` | A `money` field's decimal places, a number or a function of the database. | 2 |
+| `to` | The table a `link` points at. | **required** for a `link` a page picks |
+| `must_exist` | The record a `link` names must be there when it is written. | `false` |
+| `on_delete` | `"cascade"` deletes the record along with the one its `link` names. | Left as it is |
+| `placeholder` | What the empty text of a `single` record shows, such as "Write anything". | None |
+| `column` | Its column, where that is not its key. | Its key |
+| `writable` | `false` refuses it in `update_` and leaves it off forms, for a field only a command writes. | `true` |
+
+### Field types
+
+| Type | Holds | Reads as | Default | On a page |
+| --- | --- | --- | --- | --- |
+| `text` | One line of text | string | Empty | Text box, column |
+| `markdown` | Long text | string | Empty | Rich text at the form's end, no column |
+| `number` | Any number | number | 0 | Number box, column |
+| `integer` | A whole number | number | 0 | Number box, column |
+| `money` | An amount, rounded to `places` | number | 0 | Number box, column |
+| `boolean` | Yes or no; written as `true` or `false` | 1 or 0 | 0 | Switch in the form and the table |
+| `date` | A day, `2026-12-27` | string or null | None | Date box, column |
+| `link` | Another record's id | string or null | None | A choice of the records it points at |
+| `choice` | One of `options` | string | The first option | A choice, column |
+| `json` | Text holding JSON, such as a list | string | `[]` | Not shown |
+
+A value a field does not take is refused by `add_` and left out by `update_`. A `date` or `link` that is not `nullable`
+and has no `default` must be in `add_with`.
+
+### Records that are part of another
+
+A chore's steps are records of their own, with their own table and calls, but a person thinks of them as the chore.
+`part_of` names the link that says so, which must have `on_delete: "cascade"`:
+
+- Adding, changing or removing a step makes a version of its chore. Restoring one brings back the chore and its steps.
+- A step has no history of its own, and other programs find the chore, not the step.
+- A part may have parts of its own, such as a workout's exercises and their sets.
+- Events come under the part's own name: `step.changed`, not `chore.changed`.
+
+A record that links to its own table with `on_delete: "cascade"`, such as a budget line under another line, is deleted
+with the one above it and restored with it too. That needs no `part_of`.
+
+A table with no `id` of its own, such as one that only joins two others, is not a record. Keep it in a
+[feature](#moving-an-older-app).
+
+## Commands
+
+`commands` is a function given `command`, which makes each call: `commands: (command) => ({ finish_chore: command({ … }) })`.
+
+| Key | What it says | Default |
+| --- | --- | --- |
+| `does` | What it does, in words a person or a model reads before using it. | **required** |
+| `takes` | Its arguments: a kind, or `{ type, hint, optional }`. | None |
+| `destructive` | It deletes or overwrites data, so an MCP client asks first. | `false` |
+| `page_only` | Only the user may make it, at the app's own page. | `false` |
+| `run` | The function, given `{ database, records }` and the arguments as one object. | **required** |
+
+An argument's kinds are `text`, `number`, `integer`, `boolean`, `date` and `json`. A command whose name starts with
+`list_`, `get_`, `search_`, `lookup_` or `export_` only reads; any other is a write, kept in history and told to every
+page. It cannot take the name of a call its records offer, but may take one a record's `calls` leaves out.
+
+## Pages
+
+`pages` lists the sidebar's rows in order, each under the first part of its route: `chores` is `#/chores`.
+
+| Key | What it says | Default |
+| --- | --- | --- |
+| `label` | Its name in the sidebar and as its heading. | **required** |
+| `shows` | A record's name, `"history"` for the latest changes to every record, or one of `web.views`. | **required** |
+| `subtitle` | A line under the heading, on a record's page and the history's. | None |
+| `icon` | Its row's icon. Once one page has one, give every page one. | None |
+| `in_sidebar` | `false` for a page reached only by its route. | `true` |
+| `active_as` | The page whose row lights up while this one is open. | Itself |
+| `contained` | Only the page scrolls, not the window, for a page that fills it. | `true` for a `single` record |
+
+A record's page is its table, with a form to add and edit, search, each row's history and deleting it. It offers only
+what the record's `calls` allow. A `single` record's page is its text, saving itself.
+
+## Widgets
+
+`widgets` holds each [widget](./widgets.md) under its id.
+
+| Key | What it says | Default |
+| --- | --- | --- |
+| `name` | What the user picks it by. | **required** |
+| `sizes` | Out of `small`, `medium`, `tall` and `fill`, the usual one first. | **required** |
+| `places` | Out of `sidebar`, `lock_screen`, `glass` and `home_screen`. | **required** |
+| `lock_screen` | `"safe"` when it shows nothing private; the lock screen needs it. | Not on the lock screen |
+| `shows` | The record it shows, which `home_screen` needs. One without is drawn by `web.widget_views`. | None |
+| `fields` | The fields shown, in order. | All that show |
+| `filter` | Which records, such as `{ field: "done", op: "is", value: 0 }`. | All |
+| `sort` | Their order, such as `[{ field: "due", descending: true }]`. | The record's own |
+| `limit` | How many at most. | All |
+| `empty` | What it says with nothing to show. | The field's `placeholder` for a `single` record |
+
+## The daemon and the server
+
+`daemon` runs wherever the app's daemon does: on a computer, on a phone and in the web server. `server` takes the same
+parts and runs in the web server alone, beside `daemon`'s.
+
+| Key | What it says |
+| --- | --- |
+| `schedules` | Work done over and over, each by its name. |
+| `on` | Functions run after a change, by event: `<record>.changed` is given the record, `<record>.removed` its id. |
+| `services` | Work that runs as long as the host does. Each starts with it and may give back a function that stops it. |
+| `tables` | What answers the app's `host_tables`, by name. |
+| `routes` | The app's own [routes](./services-and-jobs.md) beside its calls. Only one of `daemon` and `server` may have them. |
+
+A schedule says one of `every` and `cron`:
+
+| Key | What it says |
+| --- | --- |
+| `every` | How long between runs, such as `15m`. The first is as the daemon starts. |
+| `cron` | A cron expression, such as `0 3 * * *`. |
+| `run` | The function. |
+
+Every one of these functions is given:
+
+| Key | What it is |
+| --- | --- |
+| `host` | `"desktop"` for a computer's or a phone's own daemon, `"server"` for the web server. |
+| `commands` | Every call the app answers. The app's own commands take one object of arguments. |
+| `records` | The same calls by record, such as `records.chore.update(id, { done: true })`. |
+| `notify`, `withdraw` | Shows a [notification](./notifications.md), and takes one back by its key. |
+| `context` | The rest of what the host gives, its [`HostContext`](./services-and-jobs.md). |
+
+## The page
+
+`web` holds what only the page runs.
+
+| Key | What it says |
+| --- | --- |
+| `views` | The app's own components by name, for what no record's page shows. Each is given the page's tools and the route's parts after its page. |
+| `page_parts` | [More of a page](#more-of-a-page) by its id, for what takes a function. |
+| `shortcuts` | Functions by their keys, such as `"mod+n"`, or `{ run, when, over_overlays, keep_default }`. |
+| `widget_views` | What draws each widget that shows no record. |
+| `use_chrome` | A hook for what the app shows around its pages, such as a tree in the sidebar or a side pane. |
+| `default_page` | The page an empty route opens. The first page unless set. |
+| `default_page_setting` | A setting naming that page, so the user picks it. |
+| `general_settings` | The app's own sections under Settings, General. |
+| `settings_categories` | Settings categories of the app's own. |
+| `brand_icon` | The icon the sidebar and sign-in show; `icon.svg` unless set. |
+| `plugins` | The app's [plugins](./plugins.md) host, for a Plugins page. |
+| `remote_access_reach` | What other devices can do once let connect, for the switch's hint. |
+| `exports_secrets` | Offers "Include keys and tokens" when settings are exported. |
+| `history_hint` | What the History setting's hint says is kept. |
+
+Views and shortcuts are given `commands` and `records`, whose calls answer with a promise here, and `open(route)`.
+
+### More of a page
+
+What a page says with a function goes in `web.page_parts`, by the page's id, so that no other host's build carries it:
+
+| Key | What it says |
+| --- | --- |
+| `use_badge` | A hook giving what its row shows beside its label, such as how many wait. |
+| `children` | Its own pages, as rows folding open under it: `[{ id, label }]`. |
+| `use_items` | A hook giving its items as such rows, such as each device. |
+| `title` | The window's title for the route's parts, such as "Job 12". |
+| `view_key` | What names one view among the route's parts, so moving between parts that share it keeps its state. |
+| `settings` | Its sections on the Settings page. |
+| `dashboard` | [Dashboards](./pages.md) each person arranges on it. |
+
+## The desktop, Android and packages
+
+`desktop` is the window and the tray; see [The desktop](./the-desktop.md).
+
+| Key | What it says |
+| --- | --- |
+| `default_size`, `min_size` | The window's sizes, `{ width, height }`. The default may be a function of the screen's free area. |
+| `external_schemes` | Links the window hands to other apps, with their colon, such as `"steam:"`. |
+| `tray` | A function giving the tray's own rows and tooltip. |
+| `route_of_link` | The page a link opens, where that is not the link's own path. |
+| `daemon_env` | More of the daemon's environment. |
+
+`android` is the phone app's; see [The phone](./the-phone.md).
+
+| Key | What it says | Default |
+| --- | --- | --- |
+| `app_id` | Android's application id. | `com.xtechlaboratories.<id without hyphens>` |
+| `min_runtime_version` | The oldest X-Tech Node runtime it runs on. | Any |
+| `handlers` | The app's own Java handlers for the daemon's bridge. | None |
+| `permissions` | Android permissions it asks for. | None |
+| `components` | Components added to Android's manifest. | None |
+
+`package` is for the Linux packages and Nix:
+
+| Key | What it says | Default |
+| --- | --- | --- |
+| `categories` | freedesktop.org categories, such as `["Office"]`. | `Utility` |
+| `flatpak_permissions` | What else the Flatpak may reach, such as `"--socket=pulseaudio"`. | None |
+| `nix` | More of what X-App's `nix/lib.nix` reads, below. | None |
+
+`package.nix` is copied into `app.json` as it is. Its keys are listed at the top of
+[`nix/lib.nix`](https://github.com/x-tech-laboratories/X-App/blob/main/nix/lib.nix), such as
+`desktop_path: ["libnotify", "mpv"]`, the nixpkgs programs the desktop app runs, `native_modules: ["better-sqlite3"]`,
+and `state_name` for a server whose data folder has an older name.
+
+## Security and development
+
+| Key | What it says |
+| --- | --- |
+| `security` | `images_from`, other sites the page may show pictures from, such as `["https:"]`; and `headers`, the server's own [headers](./the-server.md) where that is not enough. |
+| `dev` | `seed`, a function that fills a new development database, given `commands` and `database`. |
+
+## Other options
+
+These work as they did in the older `define_app`, each covered by its guide.
+
+| Key | What it says | Guide |
+| --- | --- | --- |
+| `settings` | The app's settings, by key. | [Settings](./settings.md) |
+| `settings_descriptions` | What each settings call says of itself to other programs. | [Settings](./settings.md) |
+| `setting_key_example` | A setting's key as an example, for the same. | [Settings](./settings.md) |
+| `settings_knows` | Whether an import takes a key that has no setting declared. | [Settings](./settings.md) |
+| `desktop_settings` | The desktop app's own switches, kept on the computer. | [Settings](./settings.md) |
+| `synced_theme` | Keeps the light, dark or system theme alike on every device. | [Settings](./settings.md) |
+| `sync` | `false` for an app whose one server is the only copy of its data. | [Sync](./sync.md) |
+| `synced_files` | Files kept beside the database that travel with sync. | [Sync](./sync.md) |
+| `require_peer_schema` | Refuses to sync with a device too old to say which migrations it has run. | [Sync](./sync.md) |
+| `history_days` | Days of history kept until the user chooses; 365. | [History](./history-backups-transfer.md) |
+| `backup_suffix` | The end of each backup's name; `.db`. | [History](./history-backups-transfer.md) |
+| `transfer_plugins` | The import and export formats the app ships. | [History](./history-backups-transfer.md) |
+| `tools` | What MCP offers in place of the page's calls. | [Calls](./calls.md) |
+| `mcp_listing` | Whether MCP lists every call, `"all"`, or a search over them, `"search"`, which is the default. | [Calls](./calls.md) |
+| `page_only_refusal` | What a program is told when it makes a `page_only` call. | [Calls](./calls.md) |
+| `host_tables` | Tables of calls the hosts answer themselves; `daemon.tables` and `server.tables` answer them. | [Services](./services-and-jobs.md) |
+| `outside` | Outside sites the page may reach. | [Other services](./other-services.md) |
+| `plugin_kinds` | The app's own kinds of plugin. | [Plugins](./plugins.md) |
+| `plugin_manifests` | The manifests of the plugins it ships. | [Plugins](./plugins.md) |
+| `remote_access` | Offers "Let other devices connect" on the desktop. | [The desktop](./the-desktop.md) |
+| `account_prefs` | The preferences each person keeps on the server. | [The server](./the-server.md) |
+| `token_prefix` | The start of the server's access tokens; `xt`. | [The server](./the-server.md) |
+| `token_scopes` | Deprecated: use a token's grants. | [The server](./the-server.md) |
+| `declared_tokens` | Tokens a server's config declares. | [The server](./the-server.md) |
+| `permission_scopes` | Parts of each permission domain granted apart. | [The server](./the-server.md) |
+| `upgrade_layout` | Brings a database an older version laid out its own way in line, before any migration. | [Moving an older app](#moving-an-older-app) |
+
+## Moving an older app
+
+`features` takes parts written with `define_feature`, as they are, so an app moves onto the object at once and turns
+them into `records` and `commands` one at a time. [The guide](./manifest.md#moving-an-app-onto-it) has the steps. For
+data already on people's devices:
+
+- **Names.** `table`, `column`, `plural` and `aliases` keep a record on the table and the calls it has.
+- **Migrations.** `migrations_owner` is the id of the feature the records were, so its released steps count as run.
+- **History.** `history_name` keeps the versions a device holds. Versions kept by `item_history_feature`, or by an
+  entity with `history: true`, are read as they are. An app that shaped its versions itself with `create_history` keeps
+  that feature.
+- **Older layouts.** `upgrade_layout` is `{ needed, run }`, each given the open database. The database is backed up
+  first. This is also where settings an older version kept elsewhere are moved.
+
+Two options have no place here, since the app runs its own daemon on the desktop and the phone alike: `desktop` as
+`"portal"` and `phone`.
+
+## Modules
+
+- `@x-tech-laboratories/x-app` (`app/manifest`)
+- `entity`: `EntityField`, `FieldType`

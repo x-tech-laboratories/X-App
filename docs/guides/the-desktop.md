@@ -1,6 +1,6 @@
 ---
 title: The desktop
-description: How three one-line files give an app its desktop window, its background daemon, its tray and its packages.
+description: What an app's desktop window, background daemon, tray and packages do, and what an app says of them.
 sidebar:
   order: 21
 ---
@@ -14,7 +14,12 @@ definition.
 
 ## What the app writes
 
-`x-app-new` writes three entry points:
+A [one-object app](./manifest.md) writes nothing here: X-App makes the daemon, the window and the preload from the
+object. What it says of them is under `daemon`, `desktop` and `package`; see
+[the app's schema](./schema.md#the-desktop-android-and-packages). Options this page gives to `run_desktop` go in
+`desktop`, and `services` and `routes` are `daemon`'s functions.
+
+An app still on the older `define_app` writes three entry points:
 
 ```ts
 // src/daemon/main.ts

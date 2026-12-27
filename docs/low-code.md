@@ -1,5 +1,7 @@
 # X-App as a low-code framework
 
+This is the plan. What it has become is documented in [the app's schema](guides/schema.md).
+
 X-App already runs an app everywhere from one `define_app`: the server, the desktop daemon and window, the phone, sync,
 backups, accounts, MCP and the Shell. What an app still writes by hand is its data and its UI: the tables and their
 migrations, the calls that change them, the lists, forms, filters and settings pages. This plan has X-App generate those

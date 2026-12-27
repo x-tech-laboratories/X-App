@@ -93,7 +93,7 @@ function commands_feature(manifest: Manifest, records: RecordsFeature): Feature 
       // The page's and the window's builds hold a command's name and arguments alone.
       if (typeof command.run !== "function") throw new Error(`${name} runs in ${manifest.name}'s daemon, not here.`);
       const args = Object.fromEntries(params.map((param, index) => [param.name, given[index]]).filter(([, value]) => value !== undefined));
-      const run_record: (call: string, call_args: unknown[]) => unknown = (call, call_args) => (records.methods[call] as unknown as AnyCall)(database, ...call_args);
+      const run_record: (call: string, call_args: unknown[]) => unknown = (call, call_args) => (records.own_calls[call] as unknown as AnyCall)(database, ...call_args);
       return command.run({ database, records: record_tools(manifest, run_record) as never }, args as never);
     };
     api[name] = { description: command.does, params, ...(command.destructive ? { destructive: true } : {}), ...(command.page_only ? { page_only: true } : {}) };
@@ -132,7 +132,7 @@ function widgets_of(manifest: Manifest, records: RecordsFeature): WidgetSpec[] {
   });
 }
 
-export type ManifestApp = App & { readonly entities: RecordsFeature["entities"]; readonly schema_problems: RecordsFeature["schema_problems"] };
+export type ManifestApp = App & Readonly<Pick<RecordsFeature, "entities" | "schema_problems" | "own_calls">>;
 
 export function build_app(manifest: Manifest, { version, migrations }: BuiltParts): ManifestApp {
   const names = names_of_manifest(manifest);
@@ -155,7 +155,7 @@ export function build_app(manifest: Manifest, { version, migrations }: BuiltPart
     widgets: widgets_of(manifest, records),
     features: [records, commands_feature(manifest, records), ...(manifest.features ?? [])],
   });
-  return Object.assign(app, { entities: records.entities, schema_problems: records.schema_problems }) as unknown as ManifestApp;
+  return Object.assign(app, { entities: records.entities, schema_problems: records.schema_problems, own_calls: records.own_calls }) as unknown as ManifestApp;
 }
 
 // ── Schedules ────────────────────────────────────────────────────────────────
@@ -243,7 +243,7 @@ export function host_services(manifest: Manifest, app: ManifestApp, on_error: (m
         const record = tables.get(table);
         if (!record) continue;
         const is_kept = context.database().prepare(`SELECT 1 FROM ${record.table} WHERE id = ?`).get(row_key) !== undefined;
-        const row = is_kept ? calls[`get_${record.name}`]!(...(record.single ? [] : [row_key])) : undefined;
+        const row = is_kept ? (app.own_calls[`get_${record.name}`] as unknown as AnyCall)(context.database(), ...(record.single ? [] : [row_key])) : undefined;
         if (row) tell(`${record.name}.changed`, row);
         else tell(`${record.name}.removed`, row_key);
       }

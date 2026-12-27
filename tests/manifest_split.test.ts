@@ -43,6 +43,12 @@ describe("split_manifest", () => {
     expect(daemon).toContain('"desktop": undefined');
   });
 
+  it("leaves an older layout's upgrade to the hosts that open the database", () => {
+    const code = 'import { statSync } from "node:fs";\nexport default define_app({ id: "x", upgrade_layout: { needed: () => statSync("a") } });';
+    expect(split("page", code)).not.toContain("statSync");
+    expect(split("daemon", code)).toContain('statSync("a")');
+  });
+
   it("keeps what a command says of itself where its function is left out", () => {
     expect(split("facts")).toContain('command({ does: "Finishes.", takes: { id: "text" }, "run": undefined })');
   });

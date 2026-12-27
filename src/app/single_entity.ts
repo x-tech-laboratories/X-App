@@ -50,6 +50,6 @@ export function single_entity_feature<const Name extends string, const Fields ex
   options: SingleEntityOptions<Name, Fields, Text>,
 ): SingleEntityFeature<Name, Fields> {
   const { name, label, table, fields, text_field, migrations, link_scheme } = options;
-  const { entities, ...feature } = records_feature([{ name, plural: `${name}s`, label, table, fields, single: true, body: text_field }], { id: name, migrations, link_scheme });
+  const { entities, own_calls: _own_calls, ...feature } = records_feature([{ name, plural: `${name}s`, label, table, fields, single: true, body: text_field }], { id: name, migrations, link_scheme });
   return { ...feature, entity: entities[name] } as unknown as SingleEntityFeature<Name, Fields>;
 }

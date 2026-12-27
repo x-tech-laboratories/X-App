@@ -44,13 +44,16 @@ const manifest: Manifest = define_app({
 const app = build_app(manifest, { version: "1.0.0", migrations: [{ name: "1", statements: ["CREATE TABLE tasks (id text PRIMARY KEY NOT NULL, title text NOT NULL, place text DEFAULT '' NOT NULL)", "CREATE TABLE pads (id text PRIMARY KEY NOT NULL, text text DEFAULT '' NOT NULL)"] }] });
 
 // The page on a store of its own, each call answered as a host answers it.
-function open_page() {
-  const database = new DatabaseSync(":memory:");
-  app.open_store(database);
-  const bound = app.bind_methods(() => database, () => data_watch.bump()) as unknown as Record<string, (...args: unknown[]) => unknown>;
+let database = new DatabaseSync(":memory:");
+const database_of = () => database;
+
+function open_page(shown: Manifest = manifest, built = app) {
+  database = new DatabaseSync(":memory:");
+  built.open_store(database);
+  const bound = built.bind_methods(() => database, () => data_watch.bump()) as unknown as Record<string, (...args: unknown[]) => unknown>;
   const calls = Object.fromEntries(Object.entries(bound).map(([name, call]) => [name, async (...args: unknown[]) => call(...args)]));
   set_page_api({ host: "web", calls: calls as unknown as PageApi["calls"], device: null, backups: null, on_change: () => () => undefined });
-  const pages = manifest_pages(manifest, app);
+  const pages = manifest_pages(shown, built);
   return { bound, pages, view: (id: string, parts: string[] = []) => render(pages.pages.find((page) => page.id === id)!.view(parts)) };
 }
 
@@ -101,6 +104,41 @@ describe("manifest_pages", () => {
     renderHook(() => pages.use_chrome!([]));
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     expect(shortcut).toHaveBeenCalledWith("function");
+  });
+
+  it("takes what else a page says, in data and in web.page_parts", () => {
+    const use_badge = () => 3;
+    const said: Manifest = { ...manifest, pages: { ...manifest.pages, deck: { label: "Deck", shows: "deck", contained: true, active_as: "chores" } }, web: { ...manifest.web, page_parts: { deck: { use_badge, children: [{ id: "left", label: "Left" }] } } } };
+    expect(manifest_pages(said, app).pages.find((page) => page.id === "deck")).toMatchObject({ contained: true, active_as: "chores", use_badge, children: [{ id: "left" }] });
+    expect(() => manifest_pages({ ...manifest, web: { page_parts: { lost: {} } } }, app)).toThrow("web.page_parts names lost, which is none of its pages");
+  });
+
+  it("picks a link from the records it points at, and offers only what the record's calls allow", async () => {
+    const linked: Manifest = {
+      ...manifest,
+      records: {
+        task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "" } } },
+        note: { label: "Note", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "" }, task_id: { type: "link", to: "tasks", nullable: true, hint: "" } } },
+        photo: { label: "Photo", add_with: ["day"], calls: ["list"], fields: { day: { type: "text", title: true, hint: "" } } },
+      },
+      commands: () => ({}),
+      pages: { notes: { label: "Notes", shows: "note" }, photos: { label: "Photos", shows: "photo" } },
+      web: {},
+    };
+    const made = build_app(linked, { version: "1.0.0", migrations: [{ name: "1", statements: ["CREATE TABLE tasks (id text PRIMARY KEY NOT NULL, title text NOT NULL)", "CREATE TABLE notes (id text PRIMARY KEY NOT NULL, title text NOT NULL, task_id text)", "CREATE TABLE photos (id text PRIMARY KEY NOT NULL, day text DEFAULT '' NOT NULL)"] }] });
+    const { bound, view } = open_page(linked, made);
+    const task = bound.add_task!("Wash up") as string;
+    const note = bound.add_note!("Buy soap") as string;
+    bound.update_note!(note, { task_id: task });
+    (made.own_calls.add_photo as unknown as (from: unknown, day: string) => string)(database_of(), "2026-12-27");
+
+    view("notes");
+    expect(await screen.findByText("Buy soap")).toBeTruthy();
+    expect(screen.getByText("Wash up")).toBeTruthy();
+    cleanup();
+    view("photos");
+    expect(await screen.findByText("2026-12-27")).toBeTruthy();
+    for (const name of [/^add photo/i, /^edit/i, /^(delete|remove)/i]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
   it("refuses a page that shows nothing the app has", () => {

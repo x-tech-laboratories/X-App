@@ -12,7 +12,7 @@
 # An app may also give git_dependencies, each lock entry fetched over https, such as
 # { "node_modules/@x-tech-laboratories/smartharness" = "https://github.com/x-tech-laboratories/SmartHarness.git"; },
 # since the lock names them by ssh, which needs a key; and link_scheme, such as "codex", whose links the desktop opens.
-# desktop_path, such as pkgs: [ pkgs.libnotify ], puts programs the desktop app runs on its PATH, and state_name, such
+# desktop_path, such as [ "libnotify" ] or pkgs: [ pkgs.libnotify ], puts programs the desktop app runs on its PATH, and state_name, such
 # as "x-tasks-server", keeps an older service's data folder /var/lib/<state_name> in place of /var/lib/<name>.
 # revision, such as self.rev or self.dirtyRev or null, is the commit the app's About section shows.
 # sources, such as [ "src/core" "src/monitors" ], are more folders the server runs from beside src/server and
@@ -36,6 +36,17 @@ let
       npmRoot = app.src;
       fetcherOpts = builtins.mapAttrs (_: url: { inherit url; }) (app.git_dependencies or { });
     };
+
+  # The programs the desktop app runs, named as nixpkgs has them or given by a function of it.
+  desktop_programs =
+    pkgs: app:
+    let
+      programs = app.desktop_path or [ ];
+    in
+    if builtins.isFunction programs then
+      programs pkgs
+    else
+      map (name: pkgs.lib.getAttrFromPath (pkgs.lib.splitString "." name) pkgs) programs;
 
   # The build's environment, with the About section's commit from the app's revision, as a store copy has no .git.
   build_env =
@@ -300,7 +311,7 @@ rec {
           --set ${app.env_prefix}_LAUNCHER ${app.name}-desktop${
             lib.optionalString (
               app ? desktop_path
-            ) " --prefix PATH : ${lib.makeBinPath (app.desktop_path pkgs)}"
+            ) " --prefix PATH : ${lib.makeBinPath (desktop_programs pkgs app)}"
           }
 
         runHook postInstall
@@ -340,7 +351,7 @@ rec {
       app = "${desktop}/lib/${app.name}-desktop";
       share = desktop;
       environment."${app.env_prefix}_LAUNCHER" = "${app.name}-desktop";
-      path = if app ? desktop_path then app.desktop_path pkgs else [ ];
+      path = desktop_programs pkgs app;
     };
 
   # The earlier name, from when WPE-Node was X-WebView.

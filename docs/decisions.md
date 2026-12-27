@@ -758,3 +758,16 @@ hand-written. Node running the server from `.ts` files as before: it cannot run 
 the server is built like the rest. Typing a command's arguments with no `command(…)` round it: TypeScript does not work
 out what `run` is given from the same object's `takes`. Reading the names from `package.json`: the manifest would no
 longer say everything about the app.
+
+## A record that is part of another is a record of its own
+
+Decided 2026-12-27. A chore's steps or a workout's sets are entries in `records` like any other, with `part_of` naming
+the link to their owner. The owner's history keeps them, and they are no item of their own. See
+[the schema](guides/schema.md#records-that-are-part-of-another).
+
+**Why.** The apps already keep such rows in tables of their own with cascading links, and their histories already hold
+them by table, so an app moves by describing what is there.
+
+**Ruled out.** Nesting the parts inside their owner's entry: a third level would nest again, and every function that
+takes a record by its name would need a path. Working it out from any cascading link: a transaction deleted with its
+budget is still an item people look for.

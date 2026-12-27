@@ -13,13 +13,13 @@ export type ManifestHost = "page" | "daemon" | "server" | "window" | "preload" |
 
 // What each host leaves out; "facts" is what the build itself reads: names, records and pages, with no function.
 export const left_out: Readonly<Record<ManifestHost, readonly string[]>> = {
-  page: ["daemon", "server", "desktop", "dev"],
+  page: ["daemon", "server", "desktop", "dev", "upgrade_layout"],
   daemon: ["web", "server", "desktop", "dev"],
   server: ["web", "desktop", "dev"],
-  window: ["web", "daemon", "server", "dev"],
-  preload: ["web", "daemon", "server", "desktop", "dev"],
+  window: ["web", "daemon", "server", "dev", "upgrade_layout"],
+  preload: ["web", "daemon", "server", "desktop", "dev", "upgrade_layout"],
   seed: ["web", "daemon", "server", "desktop"],
-  facts: ["web", "daemon", "server", "desktop", "dev"],
+  facts: ["web", "daemon", "server", "desktop", "dev", "upgrade_layout"],
 };
 
 // Hosts that answer no call themselves, so a command's own function stays out of them.

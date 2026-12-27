@@ -27,6 +27,8 @@ export function page_tools(manifest: Manifest): Tools {
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 
+const offers_list = (manifest: Manifest, { name }: ListedEntity): boolean => manifest.records![name]!.calls?.includes("list") !== false;
+
 // What the page shows, and how it sits in the window where that is not as any page does.
 function shown_by(manifest: Manifest, app: ManifestApp, id: string, page: PageSpec<string>, tools: Tools): Pick<AppPage, "view" | "view_key" | "contained"> {
   const own = (manifest.web as AnyWeb | undefined)?.views?.[page.shows];
@@ -39,20 +41,25 @@ function shown_by(manifest: Manifest, app: ManifestApp, id: string, page: PageSp
     const placeholder = spec.fields[entity.text_field]!.placeholder;
     return text_page({ name: entity.name, label: page.label, field: entity.text_field, ...(placeholder ? { placeholder } : {}) });
   }
-  return { view: () => <RecordsPage entity={entity as ListedEntity} add_with={spec.add_with ?? []} title={page.label} subtitle={page.subtitle} /> };
+  // A link is picked from the records it points at, where the app lists them.
+  const links = Object.fromEntries(Object.entries(spec.fields).flatMap(([key, field]) => Object.values(app.entities).flatMap((each) => (field.type === "link" && !is_single(each) && each.table === field.to && offers_list(manifest, each) ? [[key, each]] : []))));
+  return { view: () => <RecordsPage links={links} entity={entity as ListedEntity} add_with={spec.add_with ?? []} {...(spec.calls ? { calls: spec.calls } : {})} has_history={!spec.part_of} title={page.label} subtitle={page.subtitle} /> };
 }
 
 export function manifest_pages(manifest: Manifest, app: ManifestApp): AppPages & { app: ManifestApp } {
   const tools = page_tools(manifest);
-  const { views: _views, shortcuts = {}, use_chrome, ...web } = (manifest.web ?? {}) as AnyWeb;
+  const { views: _views, page_parts = {}, shortcuts = {}, use_chrome, ...web } = (manifest.web ?? {}) as AnyWeb;
   const keys = Object.entries(shortcuts).map(([combination, shortcut]): Shortcut => {
     const { run, ...how } = typeof shortcut === "function" ? { run: shortcut } : shortcut;
     return { ...how, keys: combination, run: () => void run(tools) };
   });
+  const unknown = Object.keys(page_parts).find((id) => !Object.hasOwn(manifest.pages, id));
+  if (unknown !== undefined) throw new Error(`${manifest.name}'s web.page_parts names ${unknown}, which is none of its pages.`);
   return {
     ...web,
     app,
-    pages: Object.entries(manifest.pages).map(([id, page]): AppPage => ({ ...shown_by(manifest, app, id, page, tools), id, label: page.label, ...(page.icon ? { icon: page.icon } : {}), ...(page.in_sidebar === undefined ? {} : { in_sidebar: page.in_sidebar }) })),
+    // What the page says of itself wins over how what it shows usually sits.
+    pages: Object.entries(manifest.pages).map(([id, { shows: _shows, subtitle: _subtitle, ...page }]): AppPage => ({ ...shown_by(manifest, app, id, manifest.pages[id]!, tools), ...page, ...page_parts[id], id })),
     use_chrome: (parts): AppChrome => {
       use_shortcuts(keys);
       return use_chrome?.(parts) ?? {};
