@@ -296,11 +296,11 @@ lib.shell pkgs (lib.app_of ../.)
   };
 }
 
-// Every push to main builds the Android package once the tests pass, signed with the key x-app-android-key made.
+// Every push to main that ships something builds the Android package, signed with the key x-app-android-key made.
 const android_job = `
   android:
     needs: ci
-    if: github.event_name == 'push'
+    if: \${{ github.event_name == 'push' && !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -313,11 +313,11 @@ const android_job = `
           key-alias: \${{ secrets.ANDROID_KEY_ALIAS }}
 `;
 
-// Every push to main builds the desktop app's AppImage and Flatpak bundle once the tests pass.
+// Every push to main that ships something builds the desktop app's AppImage and Flatpak bundle.
 const linux_job = `
   linux:
     needs: ci
-    if: github.event_name == 'push'
+    if: \${{ github.event_name == 'push' && !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -331,6 +331,7 @@ function release_job(options: NewAppOptions): string {
   return `
   release:
     needs: [${needs.join(", ")}]
+    if: \${{ !cancelled() && ${needs.map((job) => `needs.${job}.result == 'success'`).join(" && ")} }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -344,25 +345,39 @@ function github_files(options: NewAppOptions): Record<string, string> {
     ".github/workflows/ci.yml": `name: CI
 
 on:
+  # A push of these alone ships nothing, so it starts nothing.
   push:
     branches: [main]
+    paths-ignore: [docs/**, tests/**, .github/**, nix/**, "**.md"]
   merge_group:
   pull_request:
     branches: [main]
   workflow_dispatch:
 
+# A push to a pull request cancels the run it replaces; a merge queue run or a release is never cancelled.
+concurrency:
+  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Checked once, in the merge queue; skipped on the pull request, which the ruleset takes as passed, and on the queue's push.
   ci:
+    if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.actor != 'github-merge-queue[bot]')
     runs-on: ubuntu-latest
     # The merge queue's run reads the pull request's title, to check it as it lands.
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      nix: \${{ steps.ci.outputs.nix }}
     steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-ci@main
+      - id: ci
+        uses: x-tech-laboratories/X-App/.github/actions/app-ci@main
 
   # Builds the deployed package${options.desktop ? " and the desktop app" : ""}, so a dependency bump that breaks either fails here.
   nix:
+    needs: ci
+    if: needs.ci.outputs.nix != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -374,6 +389,10 @@ ${options.android ? android_job : ""}${options.desktop ? linux_job : ""}${option
     ".github/workflows/dependabot-auto-merge.yml": `name: Dependabot auto-merge
 
 on: pull_request
+
+concurrency:
+  group: \${{ github.workflow }}-\${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 permissions:
   contents: write

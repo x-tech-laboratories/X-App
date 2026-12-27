@@ -26,3 +26,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # One pull request a week, so one round of CI.
+      actions:
+        patterns: ["*"]

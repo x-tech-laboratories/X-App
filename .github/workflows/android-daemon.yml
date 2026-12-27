@@ -5,27 +5,13 @@ name: Android daemon
 # job. Then on an emulator checks the runtime screen without the X-Tech Node runtime, and with its released APK that the
 # daemon starts in its own process, answers the page's calls on 127.0.0.1 with its token, and the app is drawn
 # (tests/android-daemon/run.sh).
+# The CI workflow calls it in the merge queue when a change touches what the daemon is made of (WATCH in ci.yml).
 on:
-  pull_request:
-    paths:
-      - android/**
-      - src/phone_daemon*.ts
-      - src/phone_bridge.ts
-      - src/app_android.ts
-      - src/app/web/app_page.tsx
-      - src/app/web/phone_runtime_screen.tsx
-      - src/app/web/phone_permissions.ts
-      - src/app/web/start_failed_screen.tsx
-      - src/app/phone_daemon_run.ts
-      - src/app/daemon.ts
-      - src/app/web/hosts.ts
-      - src/peer_node.ts
-      - tests/android-daemon/**
-      - .github/workflows/android-daemon.yml
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: android-daemon-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

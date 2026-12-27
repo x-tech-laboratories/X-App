@@ -10,7 +10,7 @@ runs:
   using: composite
   steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-    # A push that changes only docs, tests or CI ships nothing new, so it builds and publishes nothing.
+    # A push that changes only docs, tests, CI or Nix files ships nothing new, so it builds and publishes nothing.
     - id: ships
       shell: bash
       env:
@@ -18,7 +18,7 @@ runs:
       run: |
         ships="$("$GITHUB_ACTION_PATH/../app-release/ships.sh")"
         echo "ships=$ships" >> "$GITHUB_OUTPUT"
-        if [ "$ships" = false ]; then echo "::notice::Only docs, tests or CI changed since the latest release; nothing to build or publish."; fi
+        if [ "$ships" = false ]; then echo "::notice::Only docs, tests, CI or Nix files changed since the latest release; nothing to build or publish."; fi
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       if: steps.ships.outputs.ships == 'true'
       with:

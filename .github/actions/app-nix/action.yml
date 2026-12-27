@@ -1,5 +1,5 @@
 name: X-app Nix build
-description: Builds an X-app's Nix packages, so a dependency bump that breaks what gets deployed fails in CI.
+description: Builds an X-app's Nix packages, so a dependency bump that breaks what gets deployed fails in CI. A change that cannot affect them, such as one to docs or tests, a pull request before the merge queue and the push the queue makes build nothing.
 
 inputs:
   targets:
@@ -9,8 +9,13 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-    - uses: cachix/install-nix-action@v31
+    - if: github.event_name != 'pull_request'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - id: changed
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../app-ci/changed.sh"'
+    - if: steps.changed.outputs.nix == 'true'
+      uses: cachix/install-nix-action@v31
       # WPE WebKit is in no public cache and takes over an hour to build, so it comes from the caches nix-cache.yml fills.
       with:
         extra_nix_config: |
@@ -18,7 +23,11 @@ runs:
           download-attempts = 10
           extra-substituters = https://github.com/WPE-Node/wpe-node/releases/download/nix-cache https://github.com/${{ github.repository }}/releases/download/nix-cache
           extra-trusted-public-keys = wpe-node-1:pF0NnI4/p/bLlYNRqxS3brafH5XasCEh8PA/WUTjO7c= x-apps-2:kUrwnRenKvETykNXzrH0nsKULkydJltliI8Nv7AeK7U= x-apps-1:sM/jr7PzzcLe0V9ykoXdqWf4BqtVJq/mkWKa3osFdIY=
-    - run: nix build $TARGETS
+    - if: steps.changed.outputs.nix == 'true'
+      run: |
+        # Nothing a cache holds is compiled because its download failed.
+        "$GITHUB_ACTION_PATH/../../../scripts/fetch_nix_paths.sh" $TARGETS
+        nix build $TARGETS
       shell: bash
       env:
         TARGETS: ${{ inputs.targets }}

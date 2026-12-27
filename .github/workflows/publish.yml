@@ -5,6 +5,8 @@ name: Publish
 on:
   push:
     branches: [main]
+    # Only a release raises a version, so no other push starts a run.
+    paths: [package.json, packages/agent/package.json]
   workflow_dispatch:
 
 permissions:
@@ -61,8 +63,19 @@ jobs:
         run: node src/release_notes.ts publish 0.100.0
         env:
           GH_TOKEN: ${{ github.token }}
-      # Each app's flake lock follows each release at once, through the org's automation app, its daily run kept as a backstop.
-      - if: steps.version.outputs.new == 'true' && vars.X_APPS_BOT_ID != ''
+      # An app's flake input brings only X-App's Nix files, its code coming from npm, so a release that leaves them as they
+      # were starts nothing in the apps.
+      - if: steps.version.outputs.new == 'true'
+        id: nix
+        run: |
+          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2> /dev/null)" || previous=""
+          if [ -n "$previous" ] && git diff --quiet "$previous" HEAD -- flake.nix nix; then
+            echo "The Nix files are as $previous had them, so no app's flake lock needs an update." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Otherwise each app's flake lock follows at once, through the org's automation app, its weekly run kept as a backstop.
+      - if: steps.nix.outputs.changed == 'true' && vars.X_APPS_BOT_ID != ''
         id: bot
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
