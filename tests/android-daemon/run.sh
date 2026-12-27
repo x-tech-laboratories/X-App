@@ -9,6 +9,7 @@
 # 2. With the released runtime: the page starts the test app's own daemon (bundled by x-app-android), gets its port and
 #    token, reads /health, a request without the token is refused, the page's calls and event stream reach it through
 #    web_api, and render_app draws the app; the daemon runs in the :daemon process and has the app's own Java handler.
+#    Its sync node listens on the app's port and answers a connection from outside the phone.
 # 3. The daemon keeps answering after the app's own process ends.
 # 4. Opened again after the daemon was killed, with its daemon.json left behind: a new daemon answers and the app draws.
 # 5. Told to stop, Node's start returns and the :daemon process ends.
@@ -21,6 +22,8 @@ RUNTIME_APK=$2
 RES=$3
 APP=com.xtechlaboratories.xappdaemontest
 RUNTIME=com.xtechlaboratories.noderuntime
+# The test app's sync port, `ports.peer` in app/src/test_app.ts.
+PEER_PORT=27795
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "${RES}"
 SUMMARY="${RES}/summary.md"
@@ -186,6 +189,14 @@ adb forward tcp:18765 "tcp:${port}" > /dev/null
 health() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$@" http://127.0.0.1:18765/health; }
 record "health from the computer with the token" "200" "$(health -H "Authorization: Bearer ${token}")" must
 record "health from the computer without the token" "401" "$(health)" must
+# The sync node, which the daemon starts before it writes daemon.json: its own word, its log, and a libp2p greeting over the port.
+listening=$(curl -s -m 10 -X POST -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '[]' http://127.0.0.1:18765/api/peer_listening/get_peer_listening || echo "no answer")
+record "the sync node listens on the app's port" "/tcp/${PEER_PORT}/p2p/" "${listening}" must
+record "the sync node reports no error" '"error":""' "${listening}" must
+record_none "the daemon's log says it does not listen for sync" "$(app_file x-app-daemon-run/node.log | grep -F 'sync node is not listening')"
+adb forward tcp:18766 "tcp:${PEER_PORT}" > /dev/null
+greeting=$(timeout 10 bash -c 'exec 3<> /dev/tcp/127.0.0.1/18766 && printf "\x13/multistream/1.0.0\n" >&3 && head -c 20 <&3' | tail -c +2)
+record "the sync node answers a connection from the computer" "/multistream/1.0.0" "${greeting:-no answer}" must
 if [ -n "${main_pid}" ]; then sh_ kill "${main_pid}"; fi
 sleep 5
 record "daemon after the app's process ended" "200" "$(health -H "Authorization: Bearer ${token}") (daemon pid now $(sh_ pidof "${APP}:daemon"))" must

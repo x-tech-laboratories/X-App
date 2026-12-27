@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -228,4 +228,29 @@ describe("a daemon's node started again on one port in one process", () => {
       expect(held_by_this_process(port)).not.toContain("tcp");
     }
   }, 30_000);
+});
+
+describe("which sockets this process holds, read from /proc", () => {
+  // A /proc of one process holding port 27795 (6C93 in hex) on TCP and UDP; a folder in a table's place cannot be read, whoever runs the test.
+  function make_proc(unreadable: readonly string[]): string {
+    const proc = folder();
+    mkdirSync(join(proc, "self/fd"), { recursive: true });
+    symlinkSync("socket:[4242]", join(proc, "self/fd/20"));
+    mkdirSync(join(proc, "net"));
+    for (const table of ["tcp", "tcp6", "udp", "udp6"]) {
+      if (unreadable.includes(table)) mkdirSync(join(proc, "net", table));
+      else writeFileSync(join(proc, "net", table), `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000:6C93 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4242 1\n`);
+    }
+    return proc;
+  }
+
+  it("names the protocols it holds the port on", () => {
+    expect(held_by_this_process(27795, make_proc([]))).toEqual(["tcp", "udp"]);
+    expect(held_by_this_process(27796, make_proc([]))).toEqual([]);
+  });
+
+  it("holds nothing where /proc/net may not be read, as in an Android app, so the node goes on to bind", () => {
+    expect(held_by_this_process(27795, make_proc(["tcp", "tcp6", "udp", "udp6"]))).toEqual([]);
+    expect(held_by_this_process(27795, make_proc(["tcp", "tcp6"]))).toEqual(["udp"]);
+  });
 });

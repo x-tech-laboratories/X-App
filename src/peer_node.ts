@@ -102,7 +102,16 @@ async function check_port_free(host: string, port: number): Promise<void> {
   });
 }
 
-// Which of TCP and UDP this process itself still has bound on the port, read from /proc; none where /proc is missing.
+// A table of sockets under /proc/net, one line each; empty where it is missing or may not be read, as in an Android app.
+function read_socket_table(file: string): string[] {
+  try {
+    return readFileSync(file, "utf8").split("\n").slice(1);
+  } catch {
+    return [];
+  }
+}
+
+// Which of TCP and UDP this process itself still has bound on the port, read from /proc; none where /proc cannot tell.
 export function held_by_this_process(port: number, proc = "/proc"): ("tcp" | "udp")[] {
   let descriptors: string[];
   try {
@@ -122,7 +131,7 @@ export function held_by_this_process(port: number, proc = "/proc"): ("tcp" | "ud
   }
   const held: ("tcp" | "udp")[] = [];
   for (const protocol of ["tcp", "udp"] as const) {
-    const lines = [`${proc}/net/${protocol}`, `${proc}/net/${protocol}6`].flatMap((file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(1) : []));
+    const lines = [`${proc}/net/${protocol}`, `${proc}/net/${protocol}6`].flatMap(read_socket_table);
     // Each line: slot, local address:port in hex, remote address, state, queues, timers, uid, timeout, inode.
     const bound = lines.some((line) => {
       const fields = line.trim().split(/\s+/);
