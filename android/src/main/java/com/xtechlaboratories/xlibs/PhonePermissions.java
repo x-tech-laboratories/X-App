@@ -1,8 +1,6 @@
 package com.xtechlaboratories.xlibs;
 
-// The run-time permissions an app declares under plugins.XLibsPhoneDaemon.permissions: how each stands, for the page and
-// for the daemon, whose own process has no window to ask Android from. The page's process writes what a request taught
-// it to a file, which the daemon's process reads.
+// How the run-time permissions an app declares under plugins.XLibsPhoneDaemon.permissions stand, for the page and the daemon; the page's process keeps each refusal in a file, as the daemon's has no window to ask Android from.
 
 import android.app.Activity;
 import android.content.BroadcastReceiver;
