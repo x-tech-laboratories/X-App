@@ -36,6 +36,7 @@ import { hide_secrets, keep_secrets, type PluginKind, type PluginManifest, type 
 import { added_plugin_files, added_plugins_key, plugin_installs_table, plugin_installs_table_name, plugins_key } from "./plugin_installs_table.ts";
 import { permission_scopes_of, permissions_feature, type PermissionMethods } from "./permissions_feature.ts";
 import type { Grant, PermissionScopes } from "../permissions.ts";
+import { echo_stream, type DeviceStream } from "../device_streams.ts";
 import { command_migrations, command_owner, command_tables, type CommandContext, type CommandSpec } from "../command_requests.ts";
 import type { HostServices } from "./services.ts";
 import { check_widgets, type WidgetSpec } from "./widgets.ts";
@@ -105,6 +106,9 @@ function checked_table_access(app: string, tables: readonly SyncedTable[], scope
 // X-App's own command: the device answers with its name and its time, so every app has something to ask.
 const ping_command: AppCommand = { scope: "ping", handler: (_args, context) => ({ name: context.device_name, at: new Date().toISOString() }) };
 
+// Sends back what it is sent, so a stream between two devices can be tried in every app.
+const echo_command: AppCommand = { scope: "ping", stream: echo_stream };
+
 // Each command has a plain name, one owner, and a Commands scope the app or X-App declared.
 function checked_commands(app: string, sets: readonly Readonly<Record<string, AppCommand>>[], scopes: PermissionScopes): Readonly<Record<string, AppCommand>> {
   const merged: Record<string, AppCommand> = {};
@@ -112,7 +116,7 @@ function checked_commands(app: string, sets: readonly Readonly<Record<string, Ap
     for (const [name, command] of Object.entries(set)) {
       if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`${app}'s command ${name} needs a name of lower case letters, digits and underscores, starting with a letter.`);
       if (Object.hasOwn(merged, name)) throw new Error(`${app} offers the command ${name} twice; give one of them another name.`);
-      if (typeof command?.handler !== "function") throw new Error(`${app}'s command ${name} needs a handler.`);
+      if ((typeof command?.handler === "function") === (typeof command?.stream === "function")) throw new Error(`${app}'s command ${name} needs a handler, or a stream instead of one.`);
       if (command.scope !== undefined && !Object.hasOwn(scopes.commands ?? {}, command.scope)) throw new Error(`${app}'s command ${name} names the commands scope ${command.scope}, which no permission_scopes declares; declare it, such as permission_scopes: { commands: { ${command.scope}: {} } }.`);
       merged[name] = command;
     }
@@ -529,7 +533,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   const permission_feature = permissions_feature(permission_scopes);
 
   // Requests other devices make of this one and their results, which every app keeps, with X-App's own ping.
-  const command_feature: Feature = { id: command_owner, migrations: command_migrations, tables: command_tables, methods: {}, api: {}, catalogue: false, commands: { ping: ping_command } };
+  const command_feature: Feature = { id: command_owner, migrations: command_migrations, tables: command_tables, methods: {}, api: {}, catalogue: false, commands: { ping: ping_command, echo: echo_command } };
 
   // Which build answers: the page's own stamp until a daemon or server tells what it read at start (know_build).
   let build: BuildStamp = page_build_stamp() ?? unknown_stamp;
@@ -549,8 +553,12 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   // What sync needs to answer requests: each command's scope, and its handler run with the host's database and services.
   function sync_commands(host?: { database: () => SqlDatabase; services: () => HostServices }) {
     return {
-      scope_of: (command: string): string | undefined | null => (Object.hasOwn(commands, command) ? commands[command]!.scope : null),
-      ...(host ? { run: (command: string, args: unknown, context: CommandContext) => commands[command]!.handler(args, { ...context, ...host }) } : {}),
+      scope_of: (command: string): string | undefined | null => (Object.hasOwn(commands, command) && commands[command]!.handler ? commands[command]!.scope : null),
+      stream_scope_of: (command: string): string | undefined | null => (Object.hasOwn(commands, command) && commands[command]!.stream ? commands[command]!.scope : null),
+      ...(host ? {
+        run: (command: string, args: unknown, context: CommandContext) => commands[command]!.handler!(args, { ...context, ...host }),
+        run_stream: (command: string, stream: DeviceStream, args: unknown, context: CommandContext) => commands[command]!.stream!(stream, args, { ...context, ...host }),
+      } : {}),
     };
   }
   const histories = features.flatMap((feature) => feature.histories ?? []);

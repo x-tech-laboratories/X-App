@@ -60,6 +60,9 @@ none; X-Tasks starts its reminders and Pomodoro notices this way, on the desktop
   waits for its end, as the page's `ask_device` does (see [Permissions](../permissions.md), Commands); it resolves
   with the result and rejects with a `DeviceRequestError` naming why it was refused, failed or ran out. The other
   device checks this device's grants. Absent on a server that does not sync, so check it before use.
+- `open_stream(device, command, args?, { signal? })`: opens a live two-way stream to a command another device declares
+  as one (see [sync](./sync.md#a-live-stream-to-another-device)); rejects with a `DeviceStreamError` when it is refused
+  or the device cannot be reached now. Absent on a server that does not sync.
 - `device_id()`: this device's sync id, as other devices and the permission lists name it; empty while sync has not
   given it one, as on a server that does not sync.
 - `profile`, `device_name`, `declared_file`, `icon_path` and `window_in_front()` describe the host. On the server,

@@ -305,6 +305,7 @@ describe("an app's services asking another device", () => {
     await expect(ask(desktop.id, "count", 6, { wait: "1s" })).rejects.toMatchObject({ name: "DeviceRequestError", state: "ran_out", message: "No answer came before the request ran out." });
     await expect(ask("NOTADEVICE", "count")).rejects.toThrow("is not one of this device's devices");
     await expect(ask(desktop.id, "fly")).rejects.toThrow("There is no command fly.");
+    await expect(ask(desktop.id, "echo")).rejects.toThrow("echo is a stream; open it with open_stream.");
   });
 });
 
@@ -313,6 +314,8 @@ describe("declaring commands", () => {
     expect(() => define_app({ ...sample_app_options, commands: { lock: { scope: "lock", handler: () => null } } })).toThrow("names the commands scope lock");
     expect(() => define_app({ ...sample_app_options, commands: { Lock: { handler: () => null } } })).toThrow("needs a name of lower case letters");
     expect(() => define_app({ ...sample_app_options, commands: { ping: { handler: () => null } } })).toThrow("offers the command ping twice");
-    expect(Object.keys(define_app(sample_app_options).commands)).toEqual(["ping"]);
+    expect(Object.keys(define_app(sample_app_options).commands)).toEqual(["ping", "echo"]);
+    expect(() => define_app({ ...sample_app_options, commands: { lock: {} as never } })).toThrow("needs a handler, or a stream instead of one");
+    expect(() => define_app({ ...sample_app_options, commands: { lock: { handler: () => null, stream: () => null } as never } })).toThrow("needs a handler, or a stream instead of one");
   });
 });

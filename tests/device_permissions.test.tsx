@@ -70,6 +70,7 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     start_linking: answer, answer_link: answer, accept_link: answer, cancel_link: answer, list_found_devices: async () => [], rename_device: answer,
     invite_device: answer, answer_invite: answer, set_device_addresses: answer,
     ask_device: async () => { throw new Error("asks nothing"); }, get_request: async () => null,
+    open_stream: async () => ({ end: { state: "unreachable", reason: "opens nothing" } }), send_to_stream: async () => {}, receive_from_stream: async () => ({ parts: [] }), close_stream: async () => {}, cancel_stream: async () => {},
     ...overrides,
   };
 }

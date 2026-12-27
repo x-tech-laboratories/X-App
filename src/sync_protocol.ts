@@ -561,6 +561,61 @@ export interface RequestView {
   reason?: string;
 }
 
+// ── Streams ──────────────────────────────────────────────────────────────────
+
+// The largest message a stream carries, JSON or bytes; a file goes as several.
+export const longest_stream_message = 256 * 1024;
+
+// Why a stream did not open or did not last; lost is a dropped connection, closed one used after it was over.
+export type StreamFailure = "refused" | "unreachable" | "failed" | "cancelled" | "lost" | "closed";
+
+export class DeviceStreamError extends Error {
+  readonly state: StreamFailure;
+  constructor(state: StreamFailure, reason: string) {
+    super(reason);
+    this.name = "DeviceStreamError";
+    this.state = state;
+  }
+}
+
+// One end of a live stream between two devices, which a daemon (device_streams) and a page (web/device_stream) give with a signal.
+export interface DeviceStreamBase {
+  // Sends JSON, or bytes as a Uint8Array; resolves once the other end has room, so awaiting it keeps to a slow reader's pace.
+  send: (message: unknown) => Promise<void>;
+  // The next message, bytes as a Uint8Array, or undefined once the other end has nothing more; rejects when the stream failed.
+  receive: () => Promise<unknown>;
+  // How many messages have arrived and wait to be received.
+  readonly waiting: number;
+  // Nothing more from this end; what the other still sends can be received.
+  close: () => Promise<void>;
+  // Stops both ends now, dropping what is not received yet.
+  cancel: (reason?: string) => void;
+  // Resolves once the command finished, or rejects with why the stream ended.
+  closed: Promise<void>;
+  // Each message as receive gives it; leaving the loop early cancels the stream.
+  [Symbol.asyncIterator]: () => AsyncGenerator<unknown, void, undefined>;
+}
+
+// A message as it crosses between a page and its daemon, bytes in base64.
+export type StreamPart = { json: unknown } | { bytes: string };
+
+export interface StreamEnd {
+  state: StreamFailure;
+  reason: string;
+}
+
+// A page's stream under its id, or why it did not open.
+export type StreamOpened = { id: string; end?: undefined } | { id?: undefined; end: StreamEnd };
+
+// What arrived since the last read; no_more once the other end closed its side, and end once the stream is over.
+export interface StreamRead {
+  parts: StreamPart[];
+  no_more?: boolean;
+  end?: StreamEnd;
+}
+
+// ── A page's calls ───────────────────────────────────────────────────────────
+
 export interface SyncDeviceMethods {
   get_sync_status: () => SyncStatus;
   // A one-time code another device enters to pair with this one; refused when no other device can reach this one.
@@ -602,6 +657,20 @@ export interface SyncDeviceMethods {
   ask_device: (device: string, command: string, args?: unknown, wait?: string) => RequestView;
   // A request's state, with the opened result or reason on the device that asked; null for one not kept here.
   get_request: (id: string) => RequestView | null;
+  // Opens a stream to a command on another device, held by the page's own daemon; the page uses open_device_stream (web/device_stream).
+  open_stream: (device: string, command: string, args?: unknown) => Promise<StreamOpened>;
+  send_to_stream: (id: string, parts: StreamPart[]) => Promise<void>;
+  // Waits up to 20 seconds for something to arrive; 0 for most reads nothing and only says the page is still there.
+  receive_from_stream: (id: string, most?: number) => Promise<StreamRead>;
+  close_stream: (id: string) => Promise<void>;
+  cancel_stream: (id: string, reason?: string) => void;
+}
+
+// The calls of a page's streams, which change no data of the app's, so no other page is told of them.
+export const stream_method_names = ["open_stream", "send_to_stream", "receive_from_stream", "close_stream", "cancel_stream"] as const satisfies readonly (keyof SyncDeviceMethods)[];
+
+export function is_stream_call(method: string): boolean {
+  return (stream_method_names as readonly string[]).includes(method);
 }
 
 export const sync_device_method_names = [
@@ -626,6 +695,7 @@ export const sync_device_method_names = [
   "set_device_addresses",
   "ask_device",
   "get_request",
+  ...stream_method_names,
 ] as const satisfies readonly (keyof SyncDeviceMethods)[];
 
 // The same calls as the page makes them, each answered later, as a bridge's client gives them.

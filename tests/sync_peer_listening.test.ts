@@ -18,6 +18,7 @@ function setup(listen_fails: boolean | number = false, fixed_port?: number, extr
       peer_id: "12D3KooWTest",
       addresses: () => (port === null ? [] : [`/ip4/192.168.1.5/tcp/${port}/p2p/12D3KooWTest`, `/ip4/192.168.1.5/udp/${port}/webrtc-direct/certhash/uEiAbc/p2p/12D3KooWTest`]),
       fetch: vi.fn(async () => new Response("ok")),
+      open_wire: vi.fn(async () => { throw new Error("no wire"); }),
       stop: stopped,
     };
   });
@@ -109,7 +110,7 @@ describe("keep_listening_for_peers", () => {
     const file = join(mkdtempSync(join(tmpdir(), "x-libs-listening-")), "profile", "sync-listening.json");
     const start_node = vi.fn(async ({ port }: DaemonNodeOptions) => {
       if (port !== null) throw new Error(`port ${port} is still held by this process's earlier sync node, whose WebRTC-Direct socket is only freed when the process ends`);
-      return { peer_id: "12D3KooWTest", addresses: () => [], fetch: vi.fn(async () => new Response("ok")), stop: vi.fn(async () => {}) };
+      return { peer_id: "12D3KooWTest", addresses: () => [], fetch: vi.fn(async () => new Response("ok")), open_wire: vi.fn(async () => { throw new Error("no wire"); }), stop: vi.fn(async () => {}) };
     });
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const peer = { device: "ME", found_peer: vi.fn(), lost_peer: vi.fn() } as unknown as SyncPeer;
