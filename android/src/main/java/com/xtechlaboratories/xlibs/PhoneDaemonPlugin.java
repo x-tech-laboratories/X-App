@@ -189,10 +189,14 @@ public class PhoneDaemonPlugin extends Plugin {
     // The daemon
     // ========================================================================
 
+    // Whether this start of the app has asked to show notifications, as the page calls start several times.
+    private boolean asked_for_notifications;
+
     @PluginMethod
     public void start(PluginCall call) {
-        // Android 13 and later shows the service's notification only with leave, asked once here.
-        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+        // Android 13 and later shows the service's notification only with leave, asked for once each time the app starts.
+        if (Build.VERSION.SDK_INT >= 33 && !asked_for_notifications && getPermissionState("notifications") != PermissionState.GRANTED) {
+            asked_for_notifications = true;
             requestPermissionForAlias("notifications", call, "after_notifications");
             return;
         }
