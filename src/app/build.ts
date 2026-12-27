@@ -51,12 +51,27 @@ function write(app_folder: string, file: string, content: string | Buffer): void
 
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
+// ── NODE_ENV ─────────────────────────────────────────────────────────────────
+
+// Runs one call of Vite, which sets NODE_ENV for the whole process, and puts it back so that the next build or program does not take it over.
+export async function restoring_node_env<Result>(work: () => Promise<Result>): Promise<Result> {
+  const node_env = process.env.NODE_ENV;
+  try {
+    return await work();
+  } finally {
+    if (node_env === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = node_env;
+  }
+}
+
 // ── The facts ────────────────────────────────────────────────────────────────
 
 // What the manifest says, read by running it with every host's functions left out, or with only what another host leaves out.
 export async function read_manifest(app_folder: string, host: ManifestHost = "facts"): Promise<Manifest> {
   const { runnerImport } = await import("vite");
-  const { module } = await runnerImport<{ default?: Manifest }>(`/${manifest_file(app_folder)}?${host_query}=${host}`, { root: app_folder, configFile: false, logLevel: "warn", plugins: [manifest_split()] });
+  const { module } = await restoring_node_env(() =>
+    runnerImport<{ default?: Manifest }>(`/${manifest_file(app_folder)}?${host_query}=${host}`, { root: app_folder, configFile: false, logLevel: "warn", plugins: [manifest_split()] }),
+  );
   if (!module.default?.id) throw new Error(`${manifest_file(app_folder)} must export define_app({ … }) as its default.`);
   return module.default;
 }
