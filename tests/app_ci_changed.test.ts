@@ -28,7 +28,7 @@ function outputs(event: string, payload: object = {}, actor = "someone"): string
   writeFileSync(output, "");
   writeFileSync(event_path, JSON.stringify(payload));
   execFileSync("bash", [script], { cwd: folder, env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_ACTOR: actor, GITHUB_OUTPUT: output, GITHUB_EVENT_PATH: event_path } });
-  return readFileSync(output, "utf8").trim().replace("\n", " ");
+  return readFileSync(output, "utf8").trim().replaceAll("\n", " ");
 }
 
 // A pull request's checkout: its files merged into a main that moved on meanwhile.

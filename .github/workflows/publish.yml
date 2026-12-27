@@ -74,7 +74,7 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      # Otherwise each app's flake lock follows at once, through the org's automation app, its daily run kept as a backstop.
+      # Otherwise each app's flake lock follows at once, through the org's automation app, its weekly run kept as a backstop.
       - if: steps.nix.outputs.changed == 'true' && vars.X_APPS_BOT_ID != ''
         id: bot
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

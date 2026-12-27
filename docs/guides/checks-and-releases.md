@@ -174,7 +174,7 @@ The organisation's repositories share a small number of runners, so a job runs o
 - A new push to a pull request cancels the run it replaces. A merge queue run, a release or a publish is never cancelled.
 - X-App's own Publish workflow starts only when a `package.json` changed.
 - A release of X-App starts the apps' lock updates only when `flake.nix` or `nix/` changed since the release before, and an
-  app's lock moves its `x-app` input only then, as its code comes from npm. The daily lock update still brings nixpkgs and
+  app's lock moves its `x-app` input only then, as its code comes from npm. The weekly lock update still brings nixpkgs and
   the other inputs, in one pull request an app.
 
 ## Keeping up with X-App
