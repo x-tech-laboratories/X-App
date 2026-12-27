@@ -71,6 +71,8 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Nothing a cache holds is compiled because its download failed.
+          .x-app/scripts/fetch_nix_paths.sh "${targets[@]}" || { echo "skip=true" >> "$GITHUB_OUTPUT"; exit 1; }
           # Release downloads time out now and then, and Nix won't build what a substituter failed to
           # serve, so a failed build retries; finished paths stay in the store and aren't redone.
           for attempt in 1 2 3; do
