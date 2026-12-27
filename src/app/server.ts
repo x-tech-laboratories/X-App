@@ -53,7 +53,7 @@ import { create_sync_peer, sync_device_methods, type SyncPeer } from "../sync_pe
 import { apply_declared_sync, read_declared_sync, type DeclaredSync, type DeclaredSyncRecord } from "../sync_declared.ts";
 import { file_digest, watch_config } from "../config_watch.ts";
 import { announce_server, sign_in_address_of } from "../sync_peer_discovery.ts";
-import { data_change_of, type DataChange, type PeerListeningMethods } from "../sync_protocol.ts";
+import { data_change_of, is_stream_call, stream_method_names, type DataChange, type PeerListeningMethods } from "../sync_protocol.ts";
 import { keep_listening_for_peers, type PeerListeningControl } from "../sync_peer_listening.ts";
 import { route_of, type App, type HostKind } from "./define.ts";
 import { call_body_limit, call_path_of, mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
@@ -291,8 +291,8 @@ export const backup_tools: Record<"list_backups" | "create_backup" | "get_backup
 // Backup calls only the owner at the page may make, since a restored backup could undo what only the user may change.
 export const user_only_backup_calls: ReadonlySet<string> = new Set(["restore_backup", "remove_backup", "set_backup_schedule"]);
 
-// The device calls only the user at the page may make, as the permission writes are: asking another device and reading the answer.
-export const page_only_sync_calls: ReadonlySet<string> = new Set(["ask_device", "get_request"]);
+// The device calls only the user at the page may make, as the permission writes are: asking another device, reading the answer, and the streams it opens.
+export const page_only_sync_calls: ReadonlySet<string> = new Set(["ask_device", "get_request", ...stream_method_names]);
 
 // What a token needs for a backup call: reading the list is View, making one Use, and the rest, kept to the page, Manage.
 export function backup_grants(method: string): Grant[] {
@@ -448,7 +448,7 @@ export async function build_server(app: App, options: ServerOptions): Promise<Fa
       if (options.sync) {
         register_sync_peer_routes(api, options.sync);
         register_call_table(api, "/sync", sync_device_methods(options.sync), {
-          is_read_only: app.is_read_only,
+          is_read_only: (method) => is_stream_call(method) || app.is_read_only(method),
           refusal: (method, request) => (page_only_sync_calls.has(method) && request.viewer?.via !== "session" && request.viewer?.via !== "proxy" ? app.page_only.refusal : null),
         });
       }
@@ -700,6 +700,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     commands: app.sync_commands({ database: opened.database, services: () => services }),
     addresses: () => [...(listening?.addresses() ?? []), ...(config.sync_address ? [config.sync_address] : [])],
     peer_fetch: (address, path, init) => listening!.fetch(address, path, init),
+    peer_stream: (address, signal) => listening!.open_wire(address, signal),
     declared: () => declared,
     on_remote_change: () => {
       changes.announce_change();
@@ -772,7 +773,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
           changes.send(JSON.stringify(notice), { event: notice_event });
         },
         withdraw: (key) => changes.send(JSON.stringify(key), { event: notice_withdrawn_event }),
-        ...(sync ? { ask_device: services_ask_device(sync) } : {}),
+        ...(sync ? { ask_device: services_ask_device(sync), open_stream: sync.open_stream } : {}),
       })
     : no_services;
   if (app.plugin_kinds && files && plugins_folder) {

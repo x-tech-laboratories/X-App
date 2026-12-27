@@ -30,9 +30,10 @@ import { base64url } from "multiformats/bases/base64";
 import { sha256 } from "multiformats/hashes/sha2";
 
 import { make_web_ui_certificate } from "./web_ui_certificate.ts";
+import type { OpenWire } from "./device_streams.ts";
 import { is_phone_node } from "./phone_daemon_start.ts";
 
-import { serve_wire, wire_fetch, type WireAnswerer, type WireFetch } from "./peer_wire.ts";
+import { serve_wire, wire_fetch, wire_stream, type WireAnswerer, type WireFetch } from "./peer_wire.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -62,6 +63,8 @@ export interface DaemonNode {
   // Where other devices reach this one, each ending in its peer ID; none while it only reaches out.
   addresses: () => string[];
   fetch: WireFetch;
+  // Opens a stream's wire to a device at a multiaddr.
+  open_wire: OpenWire;
   stop: () => Promise<void>;
 }
 
@@ -208,6 +211,7 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     // A node kept to one interface, such as loopback in a test, tells others that interface's addresses as they are.
     addresses: () => node.getMultiaddrs().map((address) => address.toString()).filter((address) => options.host !== undefined || is_reachable_elsewhere(address)),
     fetch: wire_fetch(node, options.app),
+    open_wire: wire_stream(node, options.app),
     stop: async () => {
       await stop_serving();
       await node.stop();

@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 
 import { Bonjour } from "bonjour-service";
 
+import type { StreamWire } from "./device_streams.ts";
 import { start_daemon_node, type DaemonNode } from "./peer_node.ts";
 import type { SyncPeer } from "./sync_peer.ts";
 import type { PeerListening, PeerListeningMethods } from "./sync_protocol.ts";
@@ -127,6 +128,12 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
     return node.fetch(address, path, init);
   }
 
+  // Opens a stream's wire to a device at a multiaddr, for the sync peer, as fetch does its calls.
+  function open_wire(address: string, signal: AbortSignal): Promise<StreamWire> {
+    if (node === null) return Promise.reject(new Error("this computer's sync node is not running"));
+    return node.open_wire(address, signal);
+  }
+
   function get_peer_listening(): PeerListening {
     const saved = read_saved();
     return { ...saved, port_fixed: options.fixed_port !== undefined, ...(restarting ? { restarting } : {}), addresses: addresses(), peer_id: node?.peer_id ?? "", error };
@@ -153,5 +160,5 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
     },
   };
 
-  return { start: () => apply(options.wait_for_port_ms ?? 0), stop: close, addresses, fetch, methods };
+  return { start: () => apply(options.wait_for_port_ms ?? 0), stop: close, addresses, fetch, open_wire, methods };
 }

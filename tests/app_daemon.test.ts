@@ -102,6 +102,7 @@ describe("app daemon", { timeout: 30_000 }, () => {
     // Sync is on, so the services may ask another device; the sync peer's own checks still apply.
     expect(context!.ask_device).toEqual(expect.any(Function));
     await expect(context!.ask_device!("NOTADEVICE", "ping")).rejects.toThrow("is not one of this device's devices");
+    await expect(context!.open_stream!("NOTADEVICE", "echo")).rejects.toThrow("is not one of this device's devices");
 
     await daemon.shut_down();
 

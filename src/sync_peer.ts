@@ -9,7 +9,8 @@
 
 import type { SqlDatabase } from "./sql.ts";
 import type { AccessDomain, ApplyCheck, MaySee, RowVet, SecretGrant, SyncEngine } from "./sync_engine.ts";
-import { command_table_names, command_vet, forget_ended, has_command_tables, parties_of, read_request, requests_to_run, run_request, write_request, type CommandContext, type CommandKeys, type RequestView } from "./command_requests.ts";
+import { command_refusal, command_table_names, command_vet, forget_ended, has_command_tables, parties_of, read_request, record_run, requests_to_run, run_request, write_request, type CommandContext, type CommandKeys, type RequestView } from "./command_requests.ts";
+import { answer_wire, open_over, page_streams, stream_open_ms, DeviceStreamError, type Channel, type DeviceStream, type OpenWire, type StreamTimes, type StreamWire } from "./device_streams.ts";
 import { parse_duration } from "./durations.ts";
 import { hash_bytes, is_file_name, type FileReference, type SyncFilesOptions } from "./sync_files.ts";
 import {
@@ -95,6 +96,10 @@ export interface SyncPeerOptions {
   fetch?: typeof fetch;
   // Carries calls to a device at a libp2p multiaddr, such as a daemon's node (peer_wire); such addresses are skipped unless set.
   peer_fetch?: (address: string, path: string, init: RequestInit) => Promise<Response>;
+  // Opens a stream's wire to a device at a libp2p multiaddr, such as a daemon's node (peer_wire); no stream opens unless set.
+  peer_stream?: OpenWire;
+  // How often a quiet stream says it is there, how long until one counts as dropped, and how often its grant is checked.
+  stream_times?: StreamTimes & { recheck_ms?: number };
   local_check_ms?: number;
   full_sync_ms?: number;
   retry_after_failure_ms?: number;
@@ -123,7 +128,12 @@ export interface SyncPeerOptions {
   // The most changes one exchange carries each way; more go in the exchanges that follow.
   changes_per_call?: number;
   // The commands other devices may ask of this one: each one's scope (null for one the app lacks), and what runs it here, absent where it only asks.
-  commands?: { scope_of: (command: string) => string | undefined | null; run?: (command: string, args: unknown, context: CommandContext) => unknown };
+  commands?: {
+    scope_of: (command: string) => string | undefined | null;
+    run?: (command: string, args: unknown, context: CommandContext) => unknown;
+    stream_scope_of?: (command: string) => string | undefined | null;
+    run_stream?: (command: string, stream: DeviceStream, args: unknown, context: CommandContext) => unknown;
+  };
   // The devices a host without a page takes from its configuration: it links only with those, without comparing codes; null or unset links as before.
   declared?: () => DeclaredSync | null;
 }
@@ -727,6 +737,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     if (!has_command_tables(opened)) throw new Error("This app keeps no requests.");
     if (!find_peer(device)) throw new Error(`${device} is not one of this device's devices.`);
     const scope = options.commands?.scope_of(command);
+    if (scope === null && (options.commands?.stream_scope_of?.(command) ?? null) !== null) throw new Error(`${command} is a stream; open it with open_stream.`);
     if (scope === null || !options.commands) throw new Error(`There is no command ${command}.`);
     const wait_ms = wait === undefined ? undefined : parse_duration(wait, "wait") * 1000;
     const id = write_request(opened, command_keys(), { to: device, command, scope, args: args ?? null, scope_wait_ms: scope_wait_ms(scope), ...(wait_ms !== undefined ? { wait_ms } : {}) });
@@ -737,6 +748,12 @@ export function create_sync_peer(options: SyncPeerOptions) {
   function read_request_view(id: string): RequestView | null {
     const opened = database();
     return has_command_tables(opened) ? read_request(opened, command_keys(), id) : null;
+  }
+
+  // What a command is told: who asked, by this device's own list of devices, and which device this is.
+  function command_context(from: string): CommandContext {
+    const from_name = roster.find((peer) => peer.device === from)?.name || undefined;
+    return { from, ...(from_name === undefined ? {} : { from_name }), device: me, device_name: device_name() };
   }
 
   // Runs what arrived for this device, one at a time, answering each asker at once; a call while it runs goes again after.
@@ -758,10 +775,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
             list: has_permission_tables(opened) ? read_permission_list(opened) : [],
             scopes: engine.permission_scopes ?? base_permission_scopes,
             scope_of: options.commands!.scope_of,
-            run: (command, args, from) => {
-              const from_name = roster.find((peer) => peer.device === from)?.name || undefined;
-              return Promise.resolve(run(command, args, { from, ...(from_name === undefined ? {} : { from_name }), device: me, device_name: device_name() }));
-            },
+            run: (command, args, from) => Promise.resolve(run(command, args, command_context(from))),
           });
           options.on_remote_change?.();
           sync_toward(row.from_device);
@@ -771,6 +785,85 @@ export function create_sync_peer(options: SyncPeerOptions) {
       running_requests = null;
     });
     return running_requests;
+  }
+
+  // ── Streams ──────────────────────────────────────────────────────────────
+
+  // The streams open now, either way, with the other device of each, so a removed device or a stop ends them.
+  const open_streams = new Map<DeviceStream, string>();
+
+  function hold_stream(stream: DeviceStream, device: string): void {
+    open_streams.set(stream, device);
+    stream.signal.addEventListener("abort", () => open_streams.delete(stream), { once: true });
+  }
+
+  function end_streams(reason: string, device?: string): void {
+    for (const [stream, other] of open_streams) if (device === undefined || other === device) stream.cancel(reason);
+  }
+
+  // Opens a stream to a command on another device, over whichever of its libp2p addresses answers first; the device is asked now or not at all.
+  async function open_stream(device: string, command: string, args?: unknown, asked: { signal?: AbortSignal } = {}): Promise<DeviceStream> {
+    const peer = find_peer(device);
+    if (!peer) throw new Error(`${device} is not one of this device's devices.`);
+    const { scope_of, stream_scope_of } = options.commands ?? {};
+    if (!stream_scope_of || stream_scope_of(command) === null) throw new Error((scope_of?.(command) ?? null) === null && scope_of?.(command) !== undefined ? `There is no command ${command}.` : `${command} is not a stream; ask for it with ask_device.`);
+    const tried = addresses_of(peer);
+    const reachable = tried.filter(({ address }) => is_multiaddr(address));
+    if (tried.length === 0) throw new DeviceStreamError("unreachable", `${peer.name} cannot be reached; it reaches this device instead.`);
+    if (reachable.length === 0) throw new DeviceStreamError("unreachable", `${peer.name} is only reached over https, which carries no streams; let this device reach its sync port.`);
+    if (!options.peer_stream) throw new DeviceStreamError("unreachable", "This device has no libp2p node to open a stream with.");
+    let failure: unknown = null;
+    for (const { address, rank } of reachable) {
+      const timeout = AbortSignal.timeout(stream_open_ms);
+      const signal = asked.signal ? AbortSignal.any([timeout, asked.signal]) : timeout;
+      let channel: Channel;
+      try {
+        channel = await open_over(await options.peer_stream(address, signal), { me, secret_key: identity.secret_key }, peer, command, args, signal, options.stream_times);
+      } catch (error) {
+        if (asked.signal?.aborted) throw new DeviceStreamError("cancelled", "It was cancelled before it opened.");
+        if (error instanceof DeviceStreamError) throw error;
+        failure = timeout.aborted ? new Error("it did not answer in time") : error;
+        continue;
+      }
+      link_of(peer.device).reached = { address, rank };
+      hold_stream(channel, device);
+      // The caller's signal ends the stream too, for as long as it is open.
+      const stop = () => channel.cancel();
+      asked.signal?.addEventListener("abort", stop, { once: true });
+      channel.signal.addEventListener("abort", () => asked.signal?.removeEventListener("abort", stop), { once: true });
+      if (asked.signal?.aborted) stop();
+      return channel;
+    }
+    throw new DeviceStreamError("unreachable", `${peer.name} cannot be reached: ${describe_failure(failure)}`);
+  }
+
+  // Answers a stream another device opens here, once this device's own list allows its command.
+  async function answer_stream(wire: StreamWire): Promise<void> {
+    const run = options.commands?.run_stream;
+    try {
+      await answer_wire(wire, {
+        keys: { me, secret_key: identity.secret_key },
+        public_key_of: (device) => find_peer(device)?.public_key,
+        stale: (nonce, at) => stale_call(nonce, at),
+        refusal: (command, from) => {
+          if (!find_peer(from)) return "The device asking is not in this device's list of devices.";
+          if (!run) return "This device answers no streams.";
+          const opened = database();
+          return command_refusal({ list: has_permission_tables(opened) ? read_permission_list(opened) : [], scopes: engine.permission_scopes ?? base_permission_scopes, scope_of: options.commands!.stream_scope_of! }, command, from, Date.now());
+        },
+        run: async (command, stream, args, from) => {
+          hold_stream(stream, from);
+          await run!(command, stream, args, command_context(from));
+        },
+        record: (request, from_device, command, state, reason) => {
+          const opened = database();
+          if (has_command_tables(opened)) record_run(opened, { request, from_device, command, state, reason, at: Date.now() });
+        },
+        ...(options.stream_times?.recheck_ms !== undefined ? { recheck_ms: options.stream_times.recheck_ms } : {}),
+      }, options.stream_times);
+    } catch (error) {
+      wire.abort(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   // ── What files a peer may have ───────────────────────────────────────────
@@ -1769,6 +1862,16 @@ export function create_sync_peer(options: SyncPeerOptions) {
     for (const [nonce, expires_at] of seen_nonces) if (expires_at < now) seen_nonces.delete(nonce);
   }
 
+  // Why a call made at that time under that nonce is not taken: too old, ahead of this clock, or answered before; null for one taken now.
+  function stale_call(nonce: string, at: number): string | null {
+    const now = Date.now();
+    if (!(Math.abs(now - at) <= clock_skew_ms)) return "the call was meant for another device or another time; check both devices' clocks";
+    forget_old_nonces(now);
+    if (seen_nonces.has(nonce)) return "the call was already answered";
+    seen_nonces.set(nonce, now + 2 * clock_skew_ms);
+    return null;
+  }
+
   // Only a paired device's call is answered, or a pairing call from a device that sends its key; anything else is refused unopened.
   async function answer(request: PeerRequest): Promise<PeerReply> {
     const peer = find_peer(request.device);
@@ -1778,11 +1881,8 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const opened = open_sealed(request.body, key, identity.secret_key);
     const call_body = opened?.json as PeerCallBody | undefined;
     if (!opened || !call_body || !(call_body.call in handlers)) return { status: 400, body: "the call was not sealed for this device" };
-    const now = Date.now();
-    if (call_body.to !== me || Math.abs(now - Number(call_body.at)) > clock_skew_ms) return { status: 400, body: "the call was meant for another device or another time; check both devices' clocks" };
-    forget_old_nonces(now);
-    if (seen_nonces.has(opened.nonce)) return { status: 400, body: "the call was already answered" };
-    seen_nonces.set(opened.nonce, now + 2 * clock_skew_ms);
+    const stale = stale_call(opened.nonce, call_body.to === me ? Number(call_body.at) : NaN);
+    if (stale !== null) return { status: 400, body: stale };
     if (!peer && !unpaired_calls.has(call_body.call)) return { status: 403, body: "this device is not paired with that one" };
 
     let reply: PeerAnswerBody;
@@ -1820,6 +1920,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   // Starts waiting on each paired device that can be reached, and stops for removed ones.
   function refresh_links(): void {
+    for (const device of new Set(open_streams.values())) if (!find_peer(device)) end_streams("The devices are no longer linked.", device);
     if (!running) return;
     const reachable = new Set(active_peers().filter((peer) => addresses_of(peer).length > 0).map((peer) => peer.device));
     for (const [device, link] of links) {
@@ -1862,6 +1963,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   function stop(): void {
     running = false;
+    end_streams("The app closed on the other device.");
     for (const timer of timers) clearInterval(timer);
     timers = [];
     for (const link of links.values()) {
@@ -1872,7 +1974,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, ask_device, get_request: read_request_view, run_requests, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer };
+  return { device: me, start, stop, sync_now, ask_device, get_request: read_request_view, open_stream, answer_stream, run_requests, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -1899,5 +2001,6 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     set_device_addresses: peer.set_device_addresses,
     ask_device: peer.ask_device,
     get_request: peer.get_request,
+    ...page_streams(peer.open_stream),
   };
 }

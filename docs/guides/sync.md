@@ -90,6 +90,54 @@ the device that asked). `ask_and_follow` and `follow_request` (`web/requests`) f
 `use_request(client, id)` (`web/react/requests`) keeps a component's copy current. Every app has `ping`, which the
 Access dialog's Ping button asks. How the request travels and is checked: [Permissions](../permissions.md), Commands.
 
+## A live stream to another device
+
+Work that is a conversation rather than one answer, such as a pointer moved from another device or a file read in
+chunks, is a command declared with `stream` instead of `handler`, in the same place and under the same scopes:
+
+```ts
+define_app({
+  permission_scopes: { commands: { files: { sensitive: true, label: "Browse files" } } },
+  commands: {
+    read_file: {
+      scope: "files",
+      stream: async (stream, args) => {
+        for await (const chunk of createReadStream(allowed_path(args), { highWaterMark: 64 * 1024 })) await stream.send(chunk);
+      },
+    },
+  },
+});
+
+// In the services of the device that asks:
+const stream = await context.open_stream!(device, "read_file", { path: "notes.txt" });
+for await (const chunk of stream) await file.write(chunk as Uint8Array);
+```
+
+- `send(message)` takes JSON, or bytes as a `Uint8Array`, at most 256 KiB each, and resolves once the other end has
+  room. Await it: that is what keeps a fast sender from filling memory. `receive()` gives the next message, or
+  `undefined` once the other end has nothing more; a `for await` loop does the same.
+- `close()` says nothing more comes from this end, and what the other still sends can be read. The stream is over when
+  the command returns. `cancel(reason?)`, leaving the loop early, or the `signal` given to `open_stream` stops both ends
+  at once. `stream.signal` aborts once it is over, so a command that waits on something else can stop.
+- What goes wrong is a `DeviceStreamError` whose `state` says what: `refused` (with the other device's reason),
+  `unreachable`, `failed` (the command threw; its message), `cancelled`, `lost` (the connection dropped) or `closed`.
+- Nothing is queued: a device that is off is `unreachable` at once. Work that should wait for it is a request.
+- A connection that drops ends the stream. Open it again to go on; the app says where from, such as a file's offset.
+- Every app has the stream `echo`, which sends back what it is sent, to try a connection with.
+
+A page opens one through its own daemon, with the same methods:
+
+```ts
+import { open_device_stream } from "@x-tech-laboratories/x-app/web/device_stream";
+
+const stream = await open_device_stream(page().device!, device, "pointer");
+await stream.send({ dx: 4, dy: -2 });
+```
+
+Its messages go to the daemon in the page's ordinary calls and come back in reads the page holds open, so none is shown
+to other windows. The daemon lets a stream go a minute after it last heard from the page. How a stream is checked and
+sealed, and which connections carry one: [Permissions](../permissions.md), Streams.
+
 ## Synced files
 
 A picture or other large file does not belong in a row that syncs with every change. `synced_files` keeps such files
