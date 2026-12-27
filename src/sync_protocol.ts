@@ -566,8 +566,7 @@ export interface RequestView {
 // The largest message a stream carries, JSON or bytes; a file goes as several.
 export const longest_stream_message = 256 * 1024;
 
-// Why a stream did not open or did not last: the other device refused it, could not be reached, its command failed,
-// either end cancelled it, the connection dropped, or it was used after it was over.
+// Why a stream did not open or did not last; lost is a dropped connection, closed one used after it was over.
 export type StreamFailure = "refused" | "unreachable" | "failed" | "cancelled" | "lost" | "closed";
 
 export class DeviceStreamError extends Error {
@@ -579,8 +578,7 @@ export class DeviceStreamError extends Error {
   }
 }
 
-// One end of a live stream between two devices: JSON values and bytes, in order, both ways. A daemon (device_streams)
-// and a page (web/device_stream) each give it as DeviceStream, with the signal of the place it runs in.
+// One end of a live stream between two devices, which a daemon (device_streams) and a page (web/device_stream) give with a signal.
 export interface DeviceStreamBase {
   // Sends JSON, or bytes as a Uint8Array; resolves once the other end has room, so awaiting it keeps to a slow reader's pace.
   send: (message: unknown) => Promise<void>;

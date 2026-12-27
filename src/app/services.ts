@@ -69,8 +69,7 @@ export interface HostContext {
   withdraw: (key: string) => void;
   // Asks another device to run a command as the page's ask_device does; resolves with the result, absent without sync.
   ask_device?: AskDevice;
-  // Opens a live two-way stream to a command another device offers as one; rejects with a DeviceStreamError when it is
-  // refused or cannot be reached now, as nothing waits for it. Absent without sync.
+  // Opens a live stream to a command another device offers as one, now or with a DeviceStreamError; absent without sync.
   open_stream?: OpenStream;
 }
 

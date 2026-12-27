@@ -64,8 +64,7 @@ export function has_command_tables(database: SqlDatabase): boolean {
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 
-// One command an app offers other devices: its Commands scope (the ordinary part unless named) and what runs it, either
-// a handler that answers a request once, or a stream it holds open with the device that asked (see device_streams).
+// One command an app offers other devices: its Commands scope (the ordinary part unless named), and a handler answering a request or a stream held open.
 export type CommandSpec<Context = CommandContext> =
   | { scope?: string; handler: (args: unknown, context: Context) => unknown; stream?: undefined }
   // The stream is over once this returns, failed when it throws.

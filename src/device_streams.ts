@@ -445,8 +445,12 @@ export async function answer_wire(wire: StreamWire, answerer: StreamAnswerer, ti
 
   // A grant lowered, run out or taken away ends the streams it opened.
   const checking = setInterval(() => {
-    const now = answerer.refusal(command, from);
-    if (now !== null) channel.cancel(now);
+    try {
+      const now = answerer.refusal(command, from);
+      if (now !== null) channel.cancel(now);
+    } catch {
+      // The list cannot be read this moment, as while a restore swaps the database; the next look is a second away.
+    }
   }, answerer.recheck_ms ?? 1000);
   channel.signal.addEventListener("abort", () => clearInterval(checking), { once: true });
   answerer.record?.(id, from, command, "failed", "It stopped while it ran.");

@@ -127,8 +127,7 @@ export interface SyncPeerOptions {
   require_peer_schema?: boolean;
   // The most changes one exchange carries each way; more go in the exchanges that follow.
   changes_per_call?: number;
-  // The commands other devices may ask of this one: each one's scope (null for one the app lacks), and what runs it here,
-  // absent where it only asks; those opened as streams apart.
+  // The commands other devices may ask of this one: each one's scope (null for one the app lacks), and what runs it here, absent where it only asks.
   commands?: {
     scope_of: (command: string) => string | undefined | null;
     run?: (command: string, args: unknown, context: CommandContext) => unknown;
