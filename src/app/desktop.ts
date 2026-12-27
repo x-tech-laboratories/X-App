@@ -59,6 +59,8 @@ export interface ElectronLike {
     exit(code?: number): void;
     // Puts a count on the app's icon in docks and taskbars that draw one.
     setBadgeCount?(count: number): boolean;
+    // Names the desktop file the app is installed with, which docks find its icon by.
+    setDesktopName?(name: string): void;
   };
   BrowserWindow: (new (options: BrowserWindowOptionsLike) => DesktopWindow) & { getAllWindows(): DesktopWindow[] };
   dialog: {
@@ -162,6 +164,9 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   if (!is_own_profile) electron.app.setPath("userData", resolve(options.cwd ?? process.cwd(), own_profile));
   // Flatpak moves the config folder into its sandbox; the Flatpak may write ~/.config/<id>, so it keeps the profile the other builds use.
   else if (env.FLATPAK_ID) electron.app.setPath("userData", join(homedir(), ".config", app.id));
+
+  // A Flatpak's desktop file is named by the Flatpak's id, not by the app's name.
+  if (env.FLATPAK_ID) electron.app.setDesktopName?.(`${env.FLATPAK_ID}.desktop`);
 
   const profile = electron.app.getPath("userData");
   const database_path = join(profile, app.database_file);

@@ -605,6 +605,21 @@ describe("app desktop window", { timeout: 30_000 }, () => {
     expect(fake.electron.app.getPath("userData")).toBe(join(homedir(), ".config", sample_app.id));
   });
 
+  it("names a Flatpak's desktop file before the app is ready, with the user's profile or its own, and no other build's", () => {
+    const named_with = (env: Record<string, string>): string[] => {
+      const fake = fake_electron();
+      const calls: string[] = [];
+      fake.electron.app.setDesktopName = (name) => void calls.push(name);
+      fake.electron.app.whenReady = async () => void calls.push("ready");
+      run(fake, fake_daemon(), { env });
+      return calls;
+    };
+
+    expect(named_with({ FLATPAK_ID: "org.example.Sample" })).toEqual(["org.example.Sample.desktop", "ready"]);
+    expect(named_with({ FLATPAK_ID: "org.example.Sample", X_SAMPLE_USER_DATA: "dev-data" })).toEqual(["org.example.Sample.desktop", "ready"]);
+    expect(named_with({})).toEqual(["ready"]);
+  });
+
   it("brings the window forward on a second launch, but not on one that only starts the daemon", async () => {
     const fake = fake_electron();
     run(fake, fake_daemon());

@@ -44,6 +44,18 @@ describe("electron_builder_config", () => {
     expect(() => electron_builder_config({ ...options, link_scheme: "x-notes", launcher_actions: [{ label: "Odd", opens: "a b; rm" }] })).toThrow("not a route");
   });
 
+  it("gives the Flatpak's entry the class of its window, beside its actions, and leaves the AppImage's alone", () => {
+    const options = { id: "x-notes", name: "X-Notes", app_id: "com.xtechlaboratories.xnotes", comment: "Notes" };
+    const entry = { StartupWMClass: "com.xtechlaboratories.xnotes" };
+    const plain = electron_builder_config(options) as { appImage: object; flatpak: { desktop: object } };
+    const with_actions = electron_builder_config({ ...options, link_scheme: "x-notes", launcher_actions: [{ label: "Pad", opens: "pad" }] }) as { flatpak: { desktop: object } };
+
+    expect(plain.flatpak.desktop).toEqual({ entry });
+    expect(with_actions.flatpak.desktop).toEqual({ entry, desktopActions: { "1-pad": { Name: "Pad", Exec: "electron-wrapper x-notes://pad" } } });
+    expect(plain.appImage).toEqual({ artifactName: "x-notes-${arch}.AppImage" });
+    expect(JSON.stringify([with_actions, plain]).match(/StartupWMClass/g)).toHaveLength(2);
+  });
+
   it("leaves out links an app has none of, and files it under Utility unless told", () => {
     const config = electron_builder_config({ id: "x-sample", name: "X-Sample", app_id: "com.xtechlaboratories.xsample", comment: "A sample" });
 

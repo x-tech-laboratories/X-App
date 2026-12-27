@@ -33,7 +33,7 @@ export function electron_builder_config(options: ElectronBuilderOptions): Record
   const actions = options.link_scheme ? named_launcher_actions(options.launcher_actions ?? []) : [];
   // Each package starts the app by a program of its own, which electron-builder puts in the main entry only.
   const actions_run_by = (program: string): Record<string, unknown> =>
-    actions.length === 0 ? {} : { desktop: { desktopActions: Object.fromEntries(actions.map(({ id, label, opens }) => [id, { Name: label, Exec: `${program} ${options.link_scheme}://${opens}` }])) } };
+    actions.length === 0 ? {} : { desktopActions: Object.fromEntries(actions.map(({ id, label, opens }) => [id, { Name: label, Exec: `${program} ${options.link_scheme}://${opens}` }])) };
   return {
     appId: options.app_id,
     productName: options.name,
@@ -49,10 +49,11 @@ export function electron_builder_config(options: ElectronBuilderOptions): Record
       synopsis: options.comment,
       desktop: { entry: { Name: options.name, Comment: options.comment, Categories: `${categories.join(";")};`, ...(actions.length ? { Actions: `${actions.map(({ id }) => id).join(";")};` } : {}) } },
     },
-    appImage: { artifactName: `${options.id}-\${arch}.AppImage`, ...actions_run_by("AppRun --no-sandbox") },
+    appImage: { artifactName: `${options.id}-\${arch}.AppImage`, ...(actions.length ? { desktop: actions_run_by("AppRun --no-sandbox") } : {}) },
     flatpak: {
       artifactName: `${options.id}-\${arch}.flatpak`,
-      ...actions_run_by("electron-wrapper"),
+      // The window's class in a Flatpak is the Flatpak's id, which run_desktop names its desktop file by.
+      desktop: { entry: { StartupWMClass: options.app_id }, ...actions_run_by("electron-wrapper") },
       runtimeVersion: "25.08",
       baseVersion: "25.08",
       finishArgs: [
