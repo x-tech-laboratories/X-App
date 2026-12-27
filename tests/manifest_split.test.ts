@@ -1,7 +1,7 @@
 import { parseAst } from "vite";
 import { describe, expect, it } from "vitest";
 
-import { host_of, split_manifest, type ManifestHost } from "../src/config/manifest_split.ts";
+import { host_of, split_commands, split_manifest, type ManifestHost } from "../src/config/manifest_split.ts";
 
 const app = `import { hostname } from "node:os";
 import * as fs from "node:fs";
@@ -58,6 +58,19 @@ describe("split_manifest", () => {
     const code = 'import { daemon } from "./daemon.ts";\nimport { define_app } from "x-app";\nexport default define_app({ id: "x-notes", daemon });\n';
     expect(split("page", code)).not.toContain("./daemon.ts");
     expect(split("daemon", code)).toContain("./daemon.ts");
+  });
+
+  it("leaves out of the page what commands in a file of their own run", () => {
+    const code = `import { hostname } from "node:os";
+import { records } from "./records.ts";
+import { define_commands } from "x-app";
+export const commands = define_commands(records, (command) => ({ host: command({ does: "Names it.", run: () => hostname() }) }));
+`;
+    const page = split_commands(code, (text) => parseAst(text), "src/commands.ts");
+    expect(page).toContain('command({ does: "Names it.", "run": undefined })');
+    expect(page).toContain("./records.ts");
+    expect(page).not.toContain("node:os");
+    expect(split_commands("export const define_commands = 1;", (text) => parseAst(text), "src/other.ts")).toBeNull();
   });
 
   it("says when the page would run something only Node has", () => {

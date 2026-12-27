@@ -151,7 +151,8 @@ export function deck({ commands }: PageToolsOf<typeof records, typeof commands>)
 export default define_app({ …, records, commands, web: { views: { deck } } });
 ```
 
-Commands kept in another file are carried in the page's build too, though it never runs them.
+Write them with those functions: `define_commands` is how the page's build finds commands in another file and leaves
+out what they run.
 
 ## What the app still has
 

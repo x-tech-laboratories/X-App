@@ -19,9 +19,9 @@ import { names_of_manifest, type Manifest } from "./manifest.ts";
 
 // ── Configs ──────────────────────────────────────────────────────────────────
 
-function with_split(app_folder: string, config: InlineConfig): InlineConfig {
+function with_split(app_folder: string, config: InlineConfig, is_page = false): InlineConfig {
   // Vite would keep its cache in the entries' folder, which every build empties.
-  return { ...config, configFile: false, cacheDir: join(app_folder, "node_modules/.vite"), plugins: [...(config.plugins ?? []), manifest_split()] };
+  return { ...config, configFile: false, cacheDir: join(app_folder, "node_modules/.vite"), plugins: [...(config.plugins ?? []), manifest_split({ is_page })] };
 }
 
 function page_folders(app_folder: string, out: "web" | "android"): PageFolders {
@@ -30,7 +30,7 @@ function page_folders(app_folder: string, out: "web" | "android"): PageFolders {
 
 function web_config(app_folder: string, manifest: Manifest): InlineConfig {
   const config = web_vite_config({ port: manifest.ports.server }, page_folders(app_folder, "web"));
-  return with_split(app_folder, { ...config, server: { ...config.server, fs: { allow: [app_folder] } } });
+  return with_split(app_folder, { ...config, server: { ...config.server, fs: { allow: [app_folder] } } }, true);
 }
 
 // A script Node runs, built from the entries named, with the packages left to node_modules.
@@ -82,7 +82,7 @@ const builds: Readonly<Record<string, Command>> = {
   },
   android: async (app_folder, manifest) => {
     const { build } = await import("vite");
-    await build(with_split(app_folder, android_vite_config(page_folders(app_folder, "android"))));
+    await build(with_split(app_folder, android_vite_config(page_folders(app_folder, "android")), true));
     writeFileSync(join(app_folder, "capacitor.config.json"), `${JSON.stringify(capacitor_config(manifest), null, 2)}\n`);
     const daemon = await bundle_app_daemon(app_folder, join(app_folder, entries_folder, "daemon.js"), undefined, [manifest_split()]);
     for (const line of prepare_android(app_folder, run_capacitor, daemon, widgets_of_manifest(app_folder, manifest))) say(line);

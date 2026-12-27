@@ -68,22 +68,18 @@ function unwrapped(node: Node): Node {
   return node.type === "ParenthesizedExpression" ? unwrapped(node.expression as Node) : node;
 }
 
-// The object handed to define_app, whose parts are written out in it.
-function manifest_object(program: Node): Node | null {
-  let found: Node | null = null;
-  const look = (node: Node): void => {
-    if (found) return;
-    const [first] = node.type === "CallExpression" ? (node.arguments as Node[]) : [];
-    if (first && name_of(node.callee) === "define_app") found = unwrapped(first);
-    else children_of(node).forEach(look);
-  };
-  look(program);
-  return found;
+// What a call to the named function is handed, or null where the code has no such call.
+function given_to(program: Node, name: string): Node[] | null {
+  if (program.type === "CallExpression" && name_of(program.callee) === name) return (program.arguments as Node[]).map(unwrapped);
+  for (const child of children_of(program)) {
+    const given = given_to(child, name);
+    if (given) return given;
+  }
+  return null;
 }
 
-// The function of each command written out in the manifest.
-function command_functions(object: Node): Node[] {
-  const commands = properties_of(object).find((each) => name_of(each.key) === "commands");
+// The function of each command written out in the code.
+function command_functions(commands: Node | undefined): Node[] {
   const found: Node[] = [];
   const look = (node: Node): void => {
     const [first] = node.type === "CallExpression" ? (node.arguments as Node[]) : [];
@@ -92,7 +88,7 @@ function command_functions(object: Node): Node[] {
     if (run) found.push(run);
     else children_of(node).forEach(look);
   };
-  if (commands) look(commands.value as Node);
+  if (commands) look(commands);
   return found;
 }
 
@@ -153,16 +149,8 @@ function made(code: string, cuts: readonly Cut[]): string {
 
 export type ParseCode = (code: string) => unknown;
 
-// One host's copy of a manifest's code, or an error saying how the manifest must be written.
-export function split_manifest(code: string, host: ManifestHost, parse: ParseCode, file = "src/app.ts"): string {
-  const program = parse(code) as Node;
-  const object = manifest_object(program);
-  if (object?.type !== "ObjectExpression") throw new Error(`${file} needs define_app({ … }) with the app's object written out in it.`);
-  if ((object.properties as Node[]).some((each) => each.type !== "Property" || each.computed)) throw new Error(`${file}'s manifest names each of its parts itself: a spread or a computed name hides from the build what each host runs.`);
-
-  // ── The parts another host runs ──
-
-  const removed = [...properties_of(object).filter((each) => left_out[host].includes(name_of(each.key) ?? "")), ...(without_commands.includes(host) ? command_functions(object) : [])];
+// The code without the parts named, nor the imports and top-level code only they used.
+function code_without(code: string, removed: readonly Node[], is_page: boolean, parse: ParseCode, file: string): string {
   const cuts: Cut[] = removed.map((part) => ({ start: part.start, end: part.end, with: `${JSON.stringify(name_of(part.key))}: undefined` }));
 
   // ── What only they used ──
@@ -195,24 +183,44 @@ export function split_manifest(code: string, host: ManifestHost, parse: ParseCod
 
   // ── What a page cannot have ──
 
-  if (host === "page") {
+  if (is_page) {
     const own = (rest.body as Node[]).find((statement) => statement.type === "ImportDeclaration" && String((statement.source as Node).value).startsWith("node:") && !(imports.has(statement) && (statement.specifiers as Node[]).every(is_gone)));
     if (own) throw new Error(`${file} uses ${String((own.source as Node).value)} in a part the page runs too, and a browser has no such module. Use it under daemon, server or desktop, or in a command.`);
   }
   return made(first_code, second);
 }
 
+// One host's copy of a manifest's code, or an error saying how the manifest must be written.
+export function split_manifest(code: string, host: ManifestHost, parse: ParseCode, file = "src/app.ts"): string {
+  const program = parse(code) as Node;
+  const object = given_to(program, "define_app")?.[0];
+  if (object?.type !== "ObjectExpression") throw new Error(`${file} needs define_app({ … }) with the app's object written out in it.`);
+  if ((object.properties as Node[]).some((each) => each.type !== "Property" || each.computed)) throw new Error(`${file}'s manifest names each of its parts itself: a spread or a computed name hides from the build what each host runs.`);
+
+  const commands = properties_of(object).find((each) => name_of(each.key) === "commands")?.value as Node | undefined;
+  const removed = [...properties_of(object).filter((each) => left_out[host].includes(name_of(each.key) ?? "")), ...(without_commands.includes(host) ? command_functions(commands) : [])];
+  return code_without(code, removed, host === "page", parse, file);
+}
+
+// The page's copy of commands kept in a file of their own, or null for a file with none.
+export function split_commands(code: string, parse: ParseCode, file: string): string | null {
+  const given = given_to(parse(code) as Node, "define_commands");
+  return given && code_without(code, command_functions(given[1]), true, parse, file);
+}
+
 // ── The plugin ───────────────────────────────────────────────────────────────
 
-export function manifest_split(): Plugin {
+export function manifest_split({ is_page = false }: { is_page?: boolean } = {}): Plugin {
   return {
     name: "x-app-manifest-split",
     // After TypeScript and JSX have become JavaScript.
     enforce: "post",
     transform(code, id) {
       const host = host_of(id);
-      if (!host) return null;
-      return { code: split_manifest(code, host, (text) => this.parse(text), id.split("?")[0]), map: null };
+      const file = id.split("?")[0]!;
+      const parse: ParseCode = (text) => this.parse(text);
+      const split = host ? split_manifest(code, host, parse, file) : is_page && code.includes("define_commands") ? split_commands(code, parse, file) : null;
+      return split === null ? null : { code: split, map: null };
     },
   };
 }

@@ -22,7 +22,7 @@ export function desktop_manifest_config(app_folder: string = process.cwd()): Use
     preload: { ...preload, plugins: [...(preload?.plugins ?? []), manifest_split()] },
     renderer: {
       ...renderer,
-      plugins: [...(renderer?.plugins ?? []), manifest_split()],
+      plugins: [...(renderer?.plugins ?? []), manifest_split({ is_page: true })],
       // Vite would keep its cache in the entries' folder, which every build empties.
       cacheDir: join(app_folder, "node_modules/.vite"),
       server: { fs: { allow: [app_folder] } },
