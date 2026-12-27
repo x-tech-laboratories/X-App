@@ -69,6 +69,14 @@ function free_udp_port(): Promise<number> {
 // ============================================================================
 
 describe("app daemon", { timeout: 30_000 }, () => {
+  it("tells other devices it is a computer, or a phone where it runs on one", async () => {
+    const daemon = await start();
+    expect(await call_daemon(socket_path, "/api/device/get_sync_status", [])).toMatchObject({ kind: "computer" });
+    await daemon.shut_down();
+    await start({ device_kind: "phone" });
+    expect(await call_daemon(socket_path, "/api/device/get_sync_status", [])).toMatchObject({ kind: "phone" });
+  });
+
   it("answers the page's calls on its socket, as the server does", async () => {
     await start();
 

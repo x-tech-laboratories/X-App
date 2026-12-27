@@ -504,6 +504,17 @@ test("says in the dialog, in plain words, why linking at a typed address failed"
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 });
 
+test("a phone running the app's own daemon is told to type an address as a computer is, not to use a computer's code", async () => {
+  const device = device_with(() => ({ ...off, kind: "phone", addresses: ["/ip4/192.168.1.23/tcp/23928/p2p/12D3KooWPixel"] }));
+  render(<><SyncSettings device={device} link_scheme="x-test" /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  fireEvent.click(await screen.findByText("Enter an address instead"));
+  expect(screen.queryByText(/Add the port after a colon/)).not.toBeNull();
+  expect(screen.queryByText(/linked from its own code/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
 test("on a phone, a typed IP address no found device has says to scan the computer's code", async () => {
   const phone_text = "A phone can't reach a computer by its address alone. On that computer, open Link a device and scan its code.";
   const device = device_with(() => ({ ...off, kind: "phone" }), { start_linking: async () => Promise.reject(new Error(phone_text)) });

@@ -83,6 +83,8 @@ export interface SyncPeerOptions {
   device_name: string;
   // What sort of device this is, for the badge the others show: "computer", "phone" or "always_on".
   device_kind?: DeviceKind;
+  // Whether it dials typed addresses over TCP, as every daemon does; a phone's page only dials WebRTC-Direct, so a "phone" does not unless set.
+  dials_tcp?: boolean;
   // Files the rows name, such as covers, sent and fetched after each exchange of changes.
   files?: SyncFilesOptions<SqlDatabase>;
   // Where other devices can reach this one, such as "https://192.168.1.5:3920/"; none when it only reaches out.
@@ -1561,17 +1563,18 @@ export function create_sync_peer(options: SyncPeerOptions) {
   }
 
   // The addresses to try for one the user typed. A multiaddr is tried as it is. An IP address or name, with or without a
-  // port, is dialled over TCP by a device with a libp2p node, with no peer ID, which the handshake tells. A phone can
+  // port, is dialled over TCP by a device with a libp2p node, with no peer ID, which the handshake tells. A phone's page can
   // only dial WebRTC-Direct, which needs the daemon's certificate hash, so it takes the address of a device found on
   // the network at that IP address, or says to scan the computer's code. A device with no node, and an https address,
   // reach a desktop at its root and a server under /api/.
+  const dials_tcp = options.dials_tcp ?? options.device_kind !== "phone";
   function candidates_for(address: string): string[] {
     const text = address.trim();
     if (is_multiaddr(text)) return [text];
     const web = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
     if (!web && options.peer_fetch) {
       const entry = read_typed_address(text);
-      if (options.device_kind !== "phone") return [dial_address(text, options.sync_port ?? null)];
+      if (dials_tcp) return [dial_address(text, options.sync_port ?? null)];
       const found = [...strangers.values()].map((each) => each.address).filter((each) => each.includes("/webrtc-direct/") && address_host(each).toLowerCase() === entry.host);
       if (found.length > 0) return found;
       throw new Error(phone_needs_code_text);
@@ -1593,7 +1596,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
       }
     }
     // Nothing answered at an address the user typed: said with the address as typed, and what to check.
-    if (first_failure instanceof PeerOffline && !is_multiaddr(address) && options.peer_fetch && options.device_kind !== "phone") {
+    if (first_failure instanceof PeerOffline && !is_multiaddr(address) && options.peer_fetch && dials_tcp) {
       const port = /\/tcp\/(\d+)/.exec(candidates[0]!)?.[1];
       throw new PeerOffline(`Nothing answered at ${plain_address(candidates[0]!)}. Check that the app is open on that device, and that its firewall lets in TCP port ${port}.`);
     }

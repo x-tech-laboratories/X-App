@@ -9,6 +9,7 @@
 # 2. With the released runtime: the page starts the test app's own daemon (bundled by x-app-android), gets its port and
 #    token, reads /health, a request without the token is refused, the page's calls and event stream reach it through
 #    web_api, and render_app draws the app; the daemon runs in the :daemon process and has the app's own Java handler.
+#    It lists itself to other devices as a phone.
 # 3. The daemon keeps answering after the app's own process ends.
 # 4. Opened again after the daemon was killed, with its daemon.json left behind: a new daemon answers and the app draws.
 # 5. Told to stop, Node's start returns and the :daemon process ends.
@@ -186,6 +187,7 @@ adb forward tcp:18765 "tcp:${port}" > /dev/null
 health() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$@" http://127.0.0.1:18765/health; }
 record "health from the computer with the token" "200" "$(health -H "Authorization: Bearer ${token}")" must
 record "health from the computer without the token" "401" "$(health)" must
+record "other devices are told it is a phone" '"kind":"phone"' "$(curl -s -m 10 -X POST -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '[]' http://127.0.0.1:18765/api/device/get_sync_status || echo "no answer")" must
 if [ -n "${main_pid}" ]; then sh_ kill "${main_pid}"; fi
 sleep 5
 record "daemon after the app's process ended" "200" "$(health -H "Authorization: Bearer ${token}") (daemon pid now $(sh_ pidof "${APP}:daemon"))" must

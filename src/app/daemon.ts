@@ -23,7 +23,7 @@ import { register_error_replies, register_lenient_json_body } from "../server/re
 import { read_build_stamp } from "../build_stamp.ts";
 import { file_sync_storage } from "../sync_file_storage.ts";
 import { create_sync_peer, sync_device_methods } from "../sync_peer.ts";
-import { is_stream_call } from "../sync_protocol.ts";
+import { is_stream_call, type DeviceKind } from "../sync_protocol.ts";
 import { find_servers } from "../sync_peer_discovery.ts";
 import { keep_listening_for_peers } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
@@ -42,6 +42,8 @@ import { build_server, call_body_limit, data_change_text, open_app_database, reg
 export interface DaemonOptions {
   database_path: string;
   socket_path: string;
+  // What other devices list this one as; "computer" unless set, "phone" on a phone.
+  device_kind?: DeviceKind;
   // Runs once the daemon has stopped, such as to end the process.
   on_stopped: () => void;
   // How long it waits after its last window closed before it stops, when it is not to keep running in the background.
@@ -129,7 +131,8 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     storage: file_sync_storage({ file: join(profile, "sync-peers.json"), back_up_before_replace: opened.back_up }),
     ...(files ? { files: { store: files, referenced: app.synced_files!.referenced } } : {}),
     device_name: `${app.name} on ${hostname()}`,
-    device_kind: "computer",
+    device_kind: options.device_kind ?? "computer",
+    dials_tcp: true,
     sync_port: app.ports.peer,
     // Requests other devices make of this computer run here, with its database and services.
     commands: app.sync_commands({ database: opened.database, services: () => services }),

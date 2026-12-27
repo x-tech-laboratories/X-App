@@ -101,7 +101,8 @@ What X-App then does on the phone:
   starts at boot unless that is turned off. The daemon keeps the app's database in the app's data folder and runs
   whether or not a page is open (`app/phone_daemon_run`).
 - **Syncs from the daemon**: its sync node dials and listens on TCP, finds the app's other devices on the network and
-  is reached through a relay. WebRTC-Direct and UPnP are left out on the phone.
+  is reached through a relay. WebRTC-Direct and UPnP are left out on the phone. The other devices list it as a phone,
+  a tablet too, as devices know no kind of their own for one.
 - **Makes the page its interface**: the page keeps no data. It sends every call, file and event stream to the daemon
   over http on `127.0.0.1`, at a port the system picks, with a token made for that start in every request
   (`connect_phone_daemon`, `web_api` in `app/web/hosts`). A daemon that started again has a new token, and the page

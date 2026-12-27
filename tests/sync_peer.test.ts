@@ -696,6 +696,18 @@ describe("a device's name and kind", () => {
     expect(again.get_status().name).toBe("Kitchen tablet");
   });
 
+  it("tells the devices it is linked with when its kind changes, as a phone whose daemon called itself a computer", async () => {
+    const network = new Network();
+    const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { device_kind: "computer" });
+    const phone = device(network, "Phone", null, { device_kind: "computer" });
+    await phone.peer.pair_device(desktop.peer.create_pairing_code().code);
+    expect(desktop.peer.get_status().peers).toMatchObject([{ name: "Phone", kind: "computer" }]);
+
+    const updated = create_sync_peer({ app: "x-test", engine, database: () => phone.database, storage: phone.storage, device_name: "Phone", device_kind: "phone", fetch: network.fetch });
+    await updated.sync_now();
+    expect(desktop.peer.get_status().peers).toMatchObject([{ name: "Phone", kind: "phone" }]);
+  });
+
   it("drops a kind it does not know from another device's entry", async () => {
     const network = new Network();
     const desktop = device(network, "Desktop", "https://desktop.lan:3920/", { device_kind: "toaster" as never });
