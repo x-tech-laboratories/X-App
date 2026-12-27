@@ -285,8 +285,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // the data still names, so sync sends those and forgets the rest. The page shows one with file_src(name), and the
   // services keep them through context.files.
   synced_files?: { folder: string; referenced: (database: SqlDatabase) => (string | FileReference)[] };
-  // The kinds of plugins of its own the app takes, such as title catalogues and importers, beside the import and export
-  // plugins every app takes. Given, the app hands render_app their host as plugins: { host } for the Plugins page.
+  // The app's own plugin kinds, beside import and export; an app with any hands render_app their host as plugins: { host }.
   plugin_kinds?: readonly PluginKind[];
   // The import and export plugins the app ships, such as iCalendar for tasks; every app takes added ones too.
   transfer_plugins?: readonly TransferPlugin[];

@@ -32,8 +32,7 @@ export async function add_folder_plugins<Api extends PluginApi>(host: PluginHost
   }
 }
 
-// Lists on the page the added plugins that only have a server side, such as an export format, so they too are turned
-// off, set and removed there; they run beside the data, so here they do nothing.
+// Lists the added plugins that only have a server side, such as an export format, so the page can turn off and remove them.
 export async function add_server_side_plugins<Api extends PluginApi>(host: PluginHost<Api>, api: Pick<PageApi, "tables">): Promise<void> {
   const installs = api.tables?.[plugin_installs_table_name] as unknown as Partial<PluginInstallMethods> | undefined;
   if (!installs?.list_added_plugins) return;

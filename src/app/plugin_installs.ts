@@ -99,8 +99,7 @@ export async function with_plugin_installs(services: HostServices, options: Plug
   };
 }
 
-// Gives the app the import and export plugins in the host's plugins folder, their server side, and answers what every
-// plugin there says of itself; a broken one is left out.
+// Gives the app the folder's import and export plugins and answers every manifest there; a broken plugin is left out.
 export async function add_folder_transfer_plugins(app: { set_added_transfer_plugins: (plugins: readonly TransferPlugin[]) => Promise<void> }, folder: string | null, options: { reload?: boolean } = {}): Promise<PluginManifest[]> {
   if (!folder) return [];
   const loaded = await load_plugin_folder<TransferPluginApi>(folder, "server", options);
