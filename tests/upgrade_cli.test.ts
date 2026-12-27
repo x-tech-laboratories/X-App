@@ -79,7 +79,7 @@ describe("x-app-upgrade", () => {
 
   it("answers in JSON, and says when the app is on the latest", async () => {
     const json = JSON.parse((await run(["--from", "0.1.0", "--to", "0.2.0", "--json"])).out);
-    expect(json).toEqual({ from: "0.1.0", to: "0.2.0", releases: [{ version: "0.2.0", notes: { ...empty, deprecated: ["FoldTriangle, use FoldIcon"], fixed: ["tags keep their order"] } }] });
+    expect(json).toEqual({ from: "0.1.0", to: "0.2.0", releases: [{ version: "0.2.0", notes: { ...empty, deprecated: ["FoldTriangle, use FoldIcon"], fixed: ["tags keep their order"] } }], files: [] });
     expect((await run(["--from", "0.3.0"])).out).toBe("X-App 0.3.0 is the latest; nothing to update.\n");
     expect(format_upgrade("0.2.0", [{ version: "0.3.0", notes: empty }])).toContain("1 release.");
   });

@@ -75,10 +75,18 @@ export interface Change {
   lint?: () => Promise<LintFinding[]>;
   // Runs the tree checks on the whole checkout, the Application Standard's rules for its files and settings.
   tree?: () => Promise<LintFinding[]>;
+  // Compares the files X-App writes for an app with what it writes now; left out but for an app that is or was one object.
+  app_files?: () => Promise<AppFilesReport>;
   // The migrations the last release before the base shipped, and its tag; null where nothing was released.
   released_migrations?: { tag: string; paths: string[] } | null;
   // The pull request's title, which becomes the commit on main; left out where there is none, as in a merge queue.
   title?: string;
+}
+
+// The files X-App writes for an app that say something else: altered by the change itself, or only behind the X-App installed.
+export interface AppFilesReport {
+  by_hand: string[];
+  behind: string[];
 }
 
 // One finding of the linter: its rule, such as "import(extensions)", where, and whether it is an error or a warning.
@@ -600,6 +608,15 @@ export function check_lint(findings: readonly LintFinding[], before: LintBaselin
   return verdict(gate, failing);
 }
 
+// ── X-App's files ────────────────────────────────────────────────────────────
+
+// Fails on a file X-App writes that the change itself altered, and names one that is only behind, as after an X-App update.
+export function check_app_files(report: AppFilesReport): GateResult {
+  const altered = report.by_hand.map((path) => `${path} is not as X-App writes it for this app; run npx x-app files, and keep the app's own lines outside X-App's part`);
+  const behind = report.behind.map((path) => `${path} is not as the X-App installed writes it; npx x-app files writes it, or says why not`);
+  return verdict("files", [...altered, ...behind], altered.length > 0 ? "failed" : "warning");
+}
+
 // ── Registry ─────────────────────────────────────────────────────────────────
 
 export type ChangeCheck = (change: Change, options: ChangeCheckOptions) => GateResult | Promise<GateResult>;
@@ -637,6 +654,7 @@ export const builtin_checks: Record<string, ChangeCheck> = {
   title: (change, options) => check_title(change.title, options),
   descriptions: (change) => check_descriptions(change.files),
   tree: async (change) => (change.tree ? held_to_baseline(change, await change.tree(), "tree") : skipped("tree", "the change carries no checkout to read")),
+  files: async (change) => (change.app_files ? check_app_files(await change.app_files()) : { gate: "files", outcome: "skipped", findings: [] }),
 };
 
 export interface CheckRegistry {

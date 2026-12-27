@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The `x-app` command, which builds and runs an app that is one manifest (app/manifest): every target's build, the
-// development servers, the tests, the migrations, app.json and the seed. The app's package.json scripts call it by the
+// development servers, the tests, the migrations, app.json, the files X-App keeps and the seed. The app's package.json scripts call it by the
 // Application Standard's names.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 
 import type { InlineConfig } from "vite";
 
+import { run_files } from "../app_files.ts";
 import { bundle_app_daemon, prepare_android, run_capacitor } from "../app_android.ts";
 import { manifest_split } from "../config/manifest_split.ts";
 import { android_vite_config, web_vite_config, type PageFolders } from "../config/vite.ts";
@@ -143,6 +144,7 @@ const commands: Readonly<Record<string, Command>> = {
 const plain_commands: Readonly<Record<string, (app_folder: string, rest: readonly string[]) => Promise<void>>> = {
   config: async (app_folder) => void process.stdout.write(await server_config_text(app_folder)),
   test: run_tests,
+  files: async (app_folder, rest) => run_files(app_folder, rest, say),
 };
 
 export const usage = `Usage: x-app <command>
@@ -153,6 +155,7 @@ export const usage = `Usage: x-app <command>
   test [--coverage] [vitest options]         runs the app's tests and X-App's conformance checks of it
   config                                     prints the server's whole default config, which dev server runs with
   facts [--check]                            writes app.json, which Nix reads, or checks it is current
+  files [--check] [--replace <path>]         writes the workflows and other files X-App keeps, or checks they are current
   seed <file> [--reset]                      makes a development database with example data`;
 
 function named(table: Readonly<Record<string, Command>>, name: string, others: readonly string[] = []): Command {

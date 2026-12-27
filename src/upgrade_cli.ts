@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { files_behind } from "./app_files.ts";
 import { compare_versions, note_sections, parse_notes, section_titles, type NoteSection } from "./release_notes.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -54,16 +55,23 @@ export function releases_between(releases: readonly Release[], from: string, to:
 
 // ── Output ───────────────────────────────────────────────────────────────────
 
-export function format_upgrade(from: string, releases: readonly Release[]): string {
-  if (!releases.length) return `X-App ${from} is the latest; nothing to update.\n`;
+// What to do about the files X-App writes for a one-object app, given those that are behind the X-App installed.
+function files_section(behind: readonly string[]): string[] {
+  return behind.length ? ["", "## Files", "", "Run `npx x-app files` and commit what it writes. These are behind the X-App installed:", "", ...behind.map((path) => `- ${path}`)] : [];
+}
+
+// The notes of the releases, then the files behind; `behind` is null for an app that is not one object.
+export function format_upgrade(from: string, releases: readonly Release[], behind: readonly string[] | null = null): string {
+  if (!releases.length) return [`X-App ${from} is the latest; ${behind?.length ? "only files it writes are behind." : "nothing to update."}`, ...files_section(behind ?? []), ""].join("\n");
   const to = releases.at(-1)!.version;
   const lines = [`X-App ${from} → ${to}: ${releases.length} release${releases.length === 1 ? "" : "s"}.`, ""];
   lines.push("Update to the latest X-App, then work through these: fix what is Breaking, stop using what is Deprecated, adopt what is Added where the app could use it, and drop the app's own workarounds for what is Fixed.");
+  if (behind) lines.push("", "After the update, run `npx x-app files` in the same pull request: it writes the files X-App keeps for the app, such as its workflows.");
   for (const section of note_sections) {
     const items = releases.flatMap((release) => release.notes[section].map((line) => `- ${line} (${release.version})`));
     if (items.length) lines.push("", `## ${section_titles[section]}`, "", ...items);
   }
-  return `${lines.join("\n")}\n`;
+  return `${[...lines, ...files_section(behind ?? [])].join("\n")}\n`;
 }
 
 // ── Command ──────────────────────────────────────────────────────────────────
@@ -79,7 +87,8 @@ export interface UpgradeContext {
 const usage = `Usage: x-app-upgrade [--from <version>] [--to <version>] [--json]
 
 Prints what changed in X-App from the version installed here (or --from) to the latest (or --to), from X-App's GitHub
-releases: Breaking, Deprecated, Added, Fixed and Changed, each line with its version. GITHUB_TOKEN, where set, is sent.`;
+releases: Breaking, Deprecated, Added, Fixed and Changed, each line with its version. For an app that is one object it
+also names the files x-app files would write. GITHUB_TOKEN, where set, is sent.`;
 
 // Runs the command, answering the exit code: 0 when it printed, 2 when misused or when the releases could not be read.
 export async function run_upgrade_command(args: string[], context: UpgradeContext): Promise<number> {
@@ -101,7 +110,8 @@ export async function run_upgrade_command(args: string[], context: UpgradeContex
   }
   try {
     const releases = releases_between(await read_releases(context.fetch, context.env.GITHUB_TOKEN), from, values.to ?? null);
-    context.out.write(values.json ? `${JSON.stringify({ from, to: releases.at(-1)?.version ?? from, releases })}\n` : format_upgrade(from, releases));
+    const behind = files_behind(context.cwd);
+    context.out.write(values.json ? `${JSON.stringify({ from, to: releases.at(-1)?.version ?? from, releases, files: behind ?? [] })}\n` : format_upgrade(from, releases, behind));
     return 0;
   } catch (error) {
     context.err.write(`x-app-upgrade: ${error instanceof Error ? error.message : String(error)}\n`);

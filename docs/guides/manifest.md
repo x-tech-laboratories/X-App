@@ -177,6 +177,56 @@ X-App does the work of these files, and uses one the app has instead of its own:
 A picture the docs show, such as `docs/public/icon.svg`, stays in the repository: a site that mounts the docs fetches
 only their folder.
 
+## The files X-App writes
+
+GitHub, Nix and editors look for some files in the repository itself. `npx x-app files` writes them, from the same
+templates as `x-app-new`, the name and desktop package in `app.json`, and whether `package.json` has the scripts
+`build:desktop` and `build:android`. Run it after an update of X-App or a change to those, and commit what it writes.
+`npx x-app files --check` lists what differs and writes nothing.
+
+| File | What the app may add |
+| --- | --- |
+| `.github/workflows/ci.yml` | Inputs of `app-ci` and steps after it, steps of the `nix` job, and jobs |
+| `.github/dependabot.yml` | Packages to ignore, then entries for other folders |
+| `.gitignore` | Ignored paths |
+| `nix/flake.nix` | Inputs, and outputs laid over X-App's |
+| `AGENTS.md` | Anything above or below X-App's part |
+| `.oxlintrc.json` | Anything; it only has to extend X-App's preset |
+| `nix-cache.yml`, `nix-lock-update.yml`, `x-app-upgrade.yml`, `code-analysis.yml` and `dependabot-auto-merge.yml` in `.github/workflows/`, `tsconfig.json`, `LICENSE`, and `CLAUDE.md`, a link to `AGENTS.md` | Nothing |
+
+X-App rewrites only what is marked as its own. In the first five, comments mark X-App's parts and say what goes between
+them; everything outside a part stays as it is:
+
+```yaml
+      - id: ci
+        uses: x-tech-laboratories/X-App/.github/actions/app-ci@main
+        # ── The app's own inputs of app-ci and steps after it go below ──
+        with:
+          extra-checks: descriptions
+  # ── X-App's part, written by npx x-app files ──
+```
+
+The other five workflows are X-App's whole, which their first line says. Any workflow without that line is the app's own.
+What an app writes below a part can change what the job above it does, such as `continue-on-error: true` on the `ci` job:
+that is left to the app's own review, and no check looks for it.
+
+A desktop app's flake has WPE-Node as an input, for the package on the system's WebKit. A package of the app's own is one
+more output, such as
+`packages.x86_64-linux.agent = inputs.nixpkgs.legacyPackages.x86_64-linux.callPackage ./agent-package.nix { };`.
+
+The command shows, line by line, what it is about to change in a file, and deletes none. It keeps, names and fails on:
+
+- a file without its marks, or with some of them damaged, unless it holds the same lines as X-App's in any order. Ignored
+  paths, and an `AGENTS.md` without the shared sections, get X-App's part added instead, since nothing is lost by it;
+- a `LICENSE` or `tsconfig.json` that says something else, a lint config without the preset, and a `CLAUDE.md` that is no
+  link. These hold no mark.
+
+`npx x-app files --replace <path>` writes such a file anew, after showing the lines that go. Those the app needs go back
+outside X-App's parts by hand. In `.gitignore` and `AGENTS.md` it keeps the app's own paths and `##` sections. A `CLAUDE.md`
+is never replaced: move what it says into `AGENTS.md` and delete it.
+
+The [`files` check](./checks-and-releases.md#change-checks) holds a change to all this.
+
 ## The server's config
 
 `x-app dev server` runs on a database and a backups folder in `dev-data/server/`, with the keys of
@@ -198,11 +248,12 @@ what else a config takes. The file `<PREFIX>_CONFIG` names wins over it, and so 
 | `x-app test [--coverage]` | Runs the app's tests and X-App's checks of the app, with any of Vitest's own options and file names. |
 | `x-app config` | Prints the server's whole default config. |
 | `x-app db` | Writes a migration for what changed in the records. |
+| `x-app files [--check] [--replace <path>]` | Writes [the files X-App keeps](#the-files-x-app-writes), or lists those that differ. |
 | `x-app facts [--check]` | Writes `app.json`, or checks it is current. |
 | `x-app seed <file> [--reset]` | Makes a development database from `dev.seed`. |
 
-The entries and packagers' configs it writes are in `out/entries/`, made afresh by every run but those of `test` and
-`config`.
+The entries and packagers' configs it writes are in `out/entries/`, made afresh by every run but those of `test`,
+`config` and `files`.
 
 ## Moving an app onto it
 
@@ -220,3 +271,4 @@ are, then turning them into `records` and `commands` one at a time. The other op
 
 - `@x-tech-laboratories/x-app` (`app/manifest`): `define_app`, `define_records`, `define_commands`, `PageToolsOf`, `DaemonToolsOf`
 - `app/manifest_checks`: `manifest_findings`
+- `app_files`: `app_files`, `files_behind`
