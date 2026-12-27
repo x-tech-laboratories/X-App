@@ -31,6 +31,15 @@ test("a desktop-only app gets only the desktop icon", () => {
   expect(png_size(readFileSync(join(app, "resources", "icon.png")))).toEqual([512, 512]);
 });
 
+test("an app that is one manifest has its desktop icon drawn by its build, unless it keeps one", () => {
+  const app = app_with();
+  writeFileSync(join(app, "app.json"), "{}");
+
+  expect(write_app_icons(app)).toEqual([]);
+  writeFileSync(join(app, "resources", "icon.png"), "old");
+  expect(write_app_icons(app)).toEqual([join(app, "resources", "icon.png")]);
+});
+
 test("an Android app gets every launcher density and an adaptive icon, with Capacitor's own drawables gone", () => {
   const app = app_with("android/app/src/main/res/drawable-v24", "src/web/public");
   const res = join(app, "android/app/src/main/res");

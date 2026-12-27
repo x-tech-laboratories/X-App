@@ -1,5 +1,5 @@
 name: X-app CI
-description: In the merge queue, builds an X-app, runs X-App's change checks (advisories and the pull request's title included), checks its coverage against the floor committed in vitest.config.ts, and lints it, as the Application Standard asks. A change that cannot affect the build, tests or lint, such as one to docs, runs only the change checks. A pull request before the queue, and the push the queue makes, run nothing.
+description: In the merge queue, builds an X-app, runs X-App's change checks (advisories and the pull request's title included), checks its coverage against the floor committed in package.json or its vitest config, and lints it, as the Application Standard asks. A change that cannot affect the build, tests or lint, such as one to docs, runs only the change checks. A pull request before the queue, and the push the queue makes, run nothing.
 
 inputs:
   extra-checks:

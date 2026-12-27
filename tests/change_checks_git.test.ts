@@ -1,13 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { create_check_registry } from "../src/change_checks.ts";
 import { default_checks, format_results, options_from_manifest, run_check_command, title_of_event } from "../src/change_checks_cli.ts";
 import { read_released_migrations, audit_folder, installed_licence, read_advisories, read_change, run_lint, read_changed_files, read_commits, repository_of_remote } from "../src/change_checks_git.ts";
+import { app_tree, manifest as app_manifest, one_object } from "./helpers/app_tree.ts";
 
 // A repository with one commit holding a.ts, a package.json and a vitest config.
 function make_repository(): { folder: string; base: string; git: (...args: string[]) => string } {
@@ -181,6 +182,48 @@ exit 1
     const err = capture();
     expect(await run_check_command(["--write-baseline"], { cwd: folder, env: {}, out: capture(), err })).toBe(2);
     expect(err.text()).toContain("oxlint gave no report");
+  });
+
+  it("holds an app that is one object to its coverage floor and, without a baseline, to an empty one", async () => {
+    const { folder, git } = make_repository();
+    const lay_out = (floor: number | undefined, files: Record<string, string | null> = {}) => {
+      const tree = app_tree({ ...one_object, "package.json": JSON.stringify({ ...app_manifest, "x-app-check": { coverage_floor: floor } }), ".gitignore": "node_modules\n", ...files });
+      for (const path of tree.paths) {
+        mkdirSync(dirname(join(folder, path)), { recursive: true });
+        writeFileSync(join(folder, path), tree.read(path)!);
+      }
+      git("add", ".");
+      git("commit", "-q", "-m", "feat: a step");
+      return git("rev-parse", "HEAD");
+    };
+    const check = async (base: string, ...checks: string[]) => {
+      const out = capture();
+      const exit_code = await run_check_command(["--base", base, ...checks], { cwd: folder, env: {}, out, err: capture() });
+      return { exit_code, text: out.text() };
+    };
+    mkdirSync(join(folder, "node_modules/.bin"), { recursive: true });
+    writeFileSync(join(folder, "node_modules/.bin/oxlint"), "#!/bin/sh\necho '{\"diagnostics\":[]}'\n");
+    chmodSync(join(folder, "node_modules/.bin/oxlint"), 0o755);
+
+    const earlier = git("rev-parse", "HEAD");
+    git("rm", "-q", "vitest.config.ts");
+    const first = lay_out(90);
+    expect((await read_change(folder, earlier)).one_object).toEqual({ before: false, after: true });
+    expect((await read_change(folder, first, { working_tree: true })).one_object).toEqual({ before: true, after: true });
+    const out = capture();
+    expect(await run_check_command(["--write-baseline"], { cwd: folder, env: {}, out, err: capture() })).toBe(0);
+    expect(out.text()).toContain("Nothing was found");
+    expect(existsSync(join(folder, "config/conformance-baseline.json"))).toBe(false);
+    expect((await check(earlier, "coverage", "lint", "tree")).exit_code).toBe(0);
+
+    lay_out(80, { "src/app.css": ".page { color: #222; }\n" });
+    const lowered = await check(first, "coverage", "tree");
+    expect(lowered.exit_code).toBe(1);
+    expect(lowered.text).toContain("the lines floor went from 90 to 80");
+    expect(lowered.text).toContain("src/app.css has 1 style/tokens-only finding where the baseline allows 0");
+
+    lay_out(undefined);
+    expect((await check(earlier, "coverage")).text).toContain("the vitest config was deleted; move its floor to coverage_floor");
   });
 
   it("reads the repository from a GitHub remote over ssh or https", () => {

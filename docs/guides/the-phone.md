@@ -330,8 +330,8 @@ it. A repository's own secrets of the same names win over the organization's.
 
 ## Icons
 
-`npm run icons` runs `x-app-icons` (`app_icons`), which draws every icon from `resources/icon.svg`: the desktop's
-`resources/icon.png`, the Android launcher icons, adaptive ones included, when the app has an Android project, and the
+`x-app-icons` (`app_icons`) draws every icon from `resources/icon.svg`: the desktop's `resources/icon.png`, but for an app
+that is one object, whose desktop build draws it, the Android launcher icons, adaptive ones included, when the app has an Android project, and the
 page's icons when it has a `src/web/public` folder. No size is drawn by hand.
 
 The Application Standard's rules for the Android app are on its

@@ -374,7 +374,7 @@ and `state_name` for a server whose data folder has an older name.
 | Key | What it says |
 | --- | --- |
 | `security` | `images_from`, other sites the page may show pictures from, such as `["https:"]`; and `headers`, the server's own [headers](./the-server.md) where that is not enough. |
-| `dev` | `seed`, a function that fills a new development database, given `commands` and `database`. |
+| `dev` | `seed`, a function that fills a new development database, given `commands` and `database`; and `server_config`, the server's config keys beside its database and backups folder, which [`x-app dev server`](./manifest.md#the-servers-config) runs with. |
 
 ## Other options
 

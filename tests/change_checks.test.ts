@@ -232,6 +232,26 @@ describe("the coverage check", () => {
     expect(check_coverage(null, config(60)).outcome).toBe("passed");
     expect(check_coverage(null, null).outcome).toBe("skipped");
   });
+
+  it("holds the floor in package.json where there is no vitest config, and across a move from one to the other", () => {
+    const floor = (coverage_floor?: unknown) => JSON.stringify({ "x-app-check": { coverage_floor } });
+    const moved = (before: string | null, after: string | null, old_config: string | null = null, new_config: string | null = null) => check_coverage(old_config, new_config, { before, after });
+
+    expect(moved(floor(60), floor(61)).outcome).toBe("passed");
+    expect(moved(floor(60), floor({ lines: 60, statements: 60, functions: 60, branches: 55 })).findings).toEqual(["the branches floor went from 60 to 55"]);
+    expect(moved(floor(60), floor()).findings).toEqual(["coverage_floor was taken out of package.json"]);
+    expect(moved(floor(), floor(50), config(60)).findings).toEqual(["the lines floor went from 60 to 50"]);
+    expect(moved(floor(), floor(60), config(60)).outcome).toBe("passed");
+    expect(moved(floor(70), floor(70), null, config(60)).outcome).toBe("failed");
+    expect(moved(floor(), floor(0)).outcome).toBe("passed");
+    expect(() => moved(floor(60), floor("60"))).toThrow("must be a percentage");
+  });
+
+  it("names coverage_floor to an app that is one object and holds no floor", () => {
+    const none = { before: "{}", after: "{}" };
+    expect(check_coverage(config(60), null, none, true).findings).toEqual(['the vitest config was deleted; move its floor to coverage_floor under "x-app-check" in package.json']);
+    expect(check_coverage(null, null, none, true)).toEqual({ gate: "coverage", outcome: "skipped", findings: ['package.json has no coverage_floor under "x-app-check"; npm run coverage writes one'] });
+  });
 });
 
 describe("the dependencies check", () => {
@@ -459,6 +479,16 @@ describe("the lint check", () => {
     expect(check_lint([error], {}, {}).findings).toEqual(["src/page.tsx:4 breaks react(no-danger), which no baseline excuses"]);
     expect(check_lint([error], null, null).outcome).toBe("failed");
     expect(check_lint(findings, null, null)).toEqual({ gate: "lint", outcome: "skipped", findings: ["there is no config/conformance-baseline.json; write one with x-app-check --write-baseline"] });
+  });
+
+  it("takes no baseline as an empty one in an app that is one object, and only there", async () => {
+    const run = async (before: boolean, after: boolean, baseline: string | null = null) => (await create_check_registry().run(["lint", "tree"], change_of({ lint: async () => findings, tree: async () => findings, one_object: { before, after }, lint_baseline: { before: null, after: baseline } }))).map((each) => each.outcome);
+    const held = format_lint_baseline(count_lint(findings), count_lint(findings));
+
+    expect(await run(false, false)).toEqual(["skipped", "skipped"]);
+    expect(await run(true, true)).toEqual(["failed", "failed"]);
+    expect(await run(true, true, held)).toEqual(["failed", "failed"]);
+    expect(await run(false, true, held)).toEqual(["passed", "passed"]);
   });
 
   it("runs from the registry with the change's linter, or is skipped without one", async () => {

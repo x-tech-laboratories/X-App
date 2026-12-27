@@ -1,44 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { check_lint, count_lint, create_check_registry, format_lint_baseline, parse_lint_baseline, type Change, type LintFinding } from "../src/change_checks.ts";
-import { is_x_app, tree_findings, type Tree } from "../src/tree_checks.ts";
-
-const gpl = "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n";
-const icon = '<svg viewBox="0 0 64 64"><title>X-Notes</title><path d="M63 32 47.5 58.847 16.5 58.847 1 32 16.5 5.153 47.5 5.153Z"/></svg>';
-const manifest = {
-  type: "module",
-  license: "GPL-3.0-or-later",
-  engines: { node: ">=24" },
-  scripts: Object.fromEntries(["dev:server", "dev:web", "build", "start", "test", "coverage", "lint"].map((name) => [name, "x"])),
-  dependencies: { "@x-tech-laboratories/x-app": "^0.210.0" },
-};
-
-// An app laid out as the standard asks, with any file replaced or added.
-function app_tree(files: Record<string, string | null> = {}): Tree {
-  const all: Record<string, string | null> = {
-    "package.json": JSON.stringify(manifest),
-    LICENSE: gpl,
-    "README.md": "# X-Notes\n\n![The notes, newest first](docs/public/assets/screenshots/notes.png)\n",
-    "docs/index.md": "![The notes, newest first](/assets/screenshots/notes.png)\n",
-    "docs/public/assets/screenshots/notes.png": "",
-    "tsconfig.json": JSON.stringify({ references: [{ path: "config/tsconfig.web.json" }] }),
-    "config.example.json": "{}",
-    "src/app.ts": "",
-    "src/server/main.ts": "",
-    "src/web/main.tsx": "",
-    "src/web/app.css": ".page { color: var(--text, #222); }\n",
-    "tests/app.test.ts": "",
-    "nix/flake.nix": "",
-    "nix/shell.nix": "",
-    "resources/icon.svg": icon,
-    ".github/workflows/ci.yml": "on: [push, pull_request, merge_group]\nconcurrency:\n  cancel-in-progress: true\nif: github.event_name != 'pull_request'\npermissions:\n  contents: read\n  pull-requests: read\nuses: x-tech-laboratories/X-App/.github/actions/app-ci@main\nuses: x-tech-laboratories/X-App/.github/actions/app-nix@main\n",
-    ".github/workflows/dependabot-auto-merge.yml": "",
-    ".github/dependabot.yml": 'cooldown:\n  exclude: ["@x-tech-laboratories/*"]\n',
-    ...files,
-  };
-  const present = Object.entries(all).filter(([, text]) => text !== null);
-  return { paths: present.map(([path]) => path), read: (path) => present.find(([each]) => each === path)?.[1] ?? null };
-}
+import { is_x_app, tree_findings } from "../src/tree_checks.ts";
+import { app_tree, manifest, one_object } from "./helpers/app_tree.ts";
 
 const rules = (findings: LintFinding[]) => findings.map((each) => `${each.rule} ${each.file}${each.line > 1 ? `:${each.line}` : ""}`);
 
@@ -72,8 +36,9 @@ describe("tree checks", () => {
   });
 
   it("take an app that is one object, with no entry point of its own", () => {
-    const one_object = { "app.json": "{}", "src/server/main.ts": null, "src/web/main.tsx": null, "tsconfig.json": '{"extends":"@x-tech-laboratories/x-app/config/tsconfig/app.json"}' };
     expect(tree_findings(app_tree(one_object))).toEqual([]);
+    expect(tree_findings(app_tree({ ...one_object, "config.example.json": null, "nix/shell.nix": null, "tests/app.test.ts": null }))).toEqual([]);
+    expect(rules(tree_findings(app_tree({ "config.example.json": null, "nix/shell.nix": null, "tests/app.test.ts": null })))).toEqual(["layout/files nix/shell.nix", "layout/files config.example.json", "layout/files tests/"]);
     const in_tsx = app_tree({ ...one_object, "src/app.ts": null, "src/app.tsx": "" });
     expect(is_x_app(in_tsx)).toBe(true);
     expect(tree_findings(in_tsx)).toEqual([]);

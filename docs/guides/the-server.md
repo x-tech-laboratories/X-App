@@ -61,6 +61,8 @@ An app with work of its own beside its calls passes `services`, and one with RES
 { "database": "dev-data/server/notes.db", "backups_folder": "dev-data/server/backups" }
 ```
 
+`npx x-app config` prints the whole default config of an app that is one object.
+
 From these it:
 
 - opens the database, brings it up to date and keeps backing it up;

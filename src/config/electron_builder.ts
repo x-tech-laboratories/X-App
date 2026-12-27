@@ -20,6 +20,8 @@ export interface ElectronBuilderOptions {
   link_scheme?: string;
   // The pages offered on a right click of the app's icon, for an app with links.
   launcher_actions?: readonly LauncherAction[];
+  // The icon's PNG in the app's folder; resources/icon.png unless given.
+  icon?: string;
   // Who the packages are by.
   copyright?: string;
   // What else the Flatpak may reach, such as "--system-talk-name=org.bluez" or "--socket=pulseaudio".
@@ -45,7 +47,7 @@ export function electron_builder_config(options: ElectronBuilderOptions): Record
     linux: {
       target: ["AppImage", "flatpak"],
       category: categories[0],
-      icon: "resources/icon.png",
+      icon: options.icon ?? "resources/icon.png",
       synopsis: options.comment,
       desktop: { entry: { Name: options.name, Comment: options.comment, Categories: `${categories.join(";")};`, ...(actions.length ? { Actions: `${actions.map(({ id }) => id).join(";")};` } : {}) } },
     },

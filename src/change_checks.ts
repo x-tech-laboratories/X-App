@@ -69,6 +69,8 @@ export interface Change {
   advisories?: () => Promise<AdvisoryReports>;
   // The lint baseline, config/conformance-baseline.json, before and after the change.
   lint_baseline?: BeforeAndAfter;
+  // Whether the repository was, and is, an app that is one object, for which no baseline is an empty one.
+  one_object?: { before: boolean; after: boolean };
   // Runs the repository's linter on the checkout; left out where it has none.
   lint?: () => Promise<LintFinding[]>;
   // Runs the tree checks on the whole checkout, the Application Standard's rules for its files and settings.
@@ -386,12 +388,22 @@ export function check_x_app(files: readonly ChangedFile[], is_wrapping: boolean,
 
 // ── Coverage ─────────────────────────────────────────────────────────────────
 
-const threshold_keys = ["lines", "statements", "functions", "branches"];
+export const coverage_measures = ["lines", "statements", "functions", "branches"];
+
+// The floor package.json holds as coverage_floor under "x-app-check", one number for every measure or one for each; null where it holds none.
+export function read_coverage_floor(package_json: string | null): Record<string, number> | null {
+  const floor = package_json === null ? undefined : (JSON.parse(package_json) as { "x-app-check"?: { coverage_floor?: unknown } | null })["x-app-check"]?.coverage_floor;
+  if (floor === undefined) return null;
+  const is_percent = (value: unknown): value is number => typeof value === "number" && value >= 0 && value <= 100;
+  if (is_percent(floor)) return Object.fromEntries(coverage_measures.map((measure) => [measure, floor]));
+  if (typeof floor === "object" && floor !== null && Object.entries(floor).every(([measure, value]) => coverage_measures.includes(measure) && is_percent(value))) return floor as Record<string, number>;
+  throw new Error(`coverage_floor in package.json must be a percentage, or one for each of ${coverage_measures.join(", ")}`);
+}
 
 // The coverage floor's numbers in a vitest config's text.
 export function read_thresholds(config: string): Record<string, number> {
   const found: Record<string, number> = {};
-  for (const key of threshold_keys) {
+  for (const key of coverage_measures) {
     const value = new RegExp(`\\b${key}\\s*:\\s*(\\d+(?:\\.\\d+)?)`).exec(config)?.[1];
     if (value !== undefined) found[key] = Number(value);
   }
@@ -406,15 +418,19 @@ function coverage_excludes(config: string): string[] {
     .filter(Boolean);
 }
 
-// A coverage floor lowered, or code newly left out of coverage, between the vitest config before and after.
-export function check_coverage(before: string | null, after: string | null): GateResult {
-  if (after === null) return before === null ? skipped("coverage", "the repository has no config/vitest.config.ts or vitest.config.ts") : { gate: "coverage", outcome: "failed", findings: ["the vitest config was deleted"] };
-  if (before === null) return passed("coverage");
-  const old_floor = read_thresholds(before);
-  const new_floor = read_thresholds(after);
-  const findings = threshold_keys.filter((key) => old_floor[key] !== undefined && (new_floor[key] ?? 0) < old_floor[key]!).map((key) => `the ${key} floor went from ${old_floor[key]} to ${new_floor[key] ?? "nothing"}`);
-  const old_excludes = coverage_excludes(before);
-  for (const entry of coverage_excludes(after).filter((each) => !old_excludes.includes(each))) findings.push(`${entry} was newly left out of coverage`);
+// A coverage floor lowered, or code newly left out of coverage, the floor being the vitest config's or, without one, package.json's coverage_floor.
+export function check_coverage(before: string | null, after: string | null, package_json: BeforeAndAfter = { before: null, after: null }, is_one_object = false): GateResult {
+  const old_floor = before === null ? read_coverage_floor(package_json.before) : read_thresholds(before);
+  const new_floor = after === null ? read_coverage_floor(package_json.after) : read_thresholds(after);
+  if (new_floor === null) {
+    if (before !== null) return { gate: "coverage", outcome: "failed", findings: [`the vitest config was deleted${is_one_object ? '; move its floor to coverage_floor under "x-app-check" in package.json' : ""}`] };
+    if (old_floor === null) return skipped("coverage", is_one_object ? 'package.json has no coverage_floor under "x-app-check"; npm run coverage writes one' : "the repository has no config/vitest.config.ts or vitest.config.ts");
+    return { gate: "coverage", outcome: "failed", findings: ["coverage_floor was taken out of package.json"] };
+  }
+  if (old_floor === null) return passed("coverage");
+  const findings = coverage_measures.filter((key) => old_floor[key] !== undefined && (new_floor[key] ?? 0) < old_floor[key]!).map((key) => `the ${key} floor went from ${old_floor[key]} to ${new_floor[key] ?? "nothing"}`);
+  const old_excludes = coverage_excludes(before ?? "");
+  for (const entry of coverage_excludes(after ?? "").filter((each) => !old_excludes.includes(each))) findings.push(`${entry} was newly left out of coverage`);
   return verdict("coverage", findings);
 }
 
@@ -599,22 +615,28 @@ export function brings_rules(change: Change): boolean {
   return version(change.package_json.before) !== version(change.package_json.after);
 }
 
+// A finding check held to a section of the baseline, which a one-object app without the file has empty.
+function held_to_baseline(change: Change, findings: readonly LintFinding[], section: BaselineSection): GateResult {
+  const baseline = (side: "before" | "after") => parse_lint_baseline(change.lint_baseline?.[side] ?? null, section) ?? (change.one_object?.[side] ? {} : null);
+  return check_lint(findings, baseline("before"), baseline("after"), section, brings_rules(change));
+}
+
 // The checks X-App carries, by name.
 export const builtin_checks: Record<string, ChangeCheck> = {
   commits: (change, options) => check_commits(change.commits, needs_trailer(change.repository, options), options),
   secrets: (change) => check_secrets(change.files, change.texts, change.commits),
   leftovers: (change) => check_leftovers(change.files),
   comments: (change) => check_comments(change.files),
-  coverage: (change) => check_coverage(change.vitest_config.before, change.vitest_config.after),
+  coverage: (change) => check_coverage(change.vitest_config.before, change.vitest_config.after, change.package_json, change.one_object?.after),
   "x-app": (change, options) => check_x_app(change.files, is_wrapping_repository(change.repository, options), options),
   dependencies: (change, options) => check_dependencies(parse_manifest(change.package_json.before), parse_manifest(change.package_json.after), (name) => change.licences[name] ?? null, options),
   advisories: async (change) => (change.advisories ? check_advisories(await change.advisories()) : skipped("advisories", "the change carries no way to read advisories")),
-  lint: async (change) => (change.lint ? check_lint(await change.lint(), parse_lint_baseline(change.lint_baseline?.before ?? null), parse_lint_baseline(change.lint_baseline?.after ?? null), "lint", brings_rules(change)) : skipped("lint", "the repository has no oxlint installed")),
+  lint: async (change) => (change.lint ? held_to_baseline(change, await change.lint(), "lint") : skipped("lint", "the repository has no oxlint installed")),
   migrations: (change) => check_migrations(change.files, change.released_migrations),
   tests: (change) => check_tests(change.files, change.commits, change.title),
   title: (change, options) => check_title(change.title, options),
   descriptions: (change) => check_descriptions(change.files),
-  tree: async (change) => (change.tree ? check_lint(await change.tree(), parse_lint_baseline(change.lint_baseline?.before ?? null, "tree"), parse_lint_baseline(change.lint_baseline?.after ?? null, "tree"), "tree", brings_rules(change)) : skipped("tree", "the change carries no checkout to read")),
+  tree: async (change) => (change.tree ? held_to_baseline(change, await change.tree(), "tree") : skipped("tree", "the change carries no checkout to read")),
 };
 
 export interface CheckRegistry {

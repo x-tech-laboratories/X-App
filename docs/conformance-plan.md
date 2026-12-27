@@ -74,7 +74,7 @@ Five mechanisms, one report:
 | Lint | `npm run lint` in `app-ci` | one file's syntax tree | `config/oxlint.json` preset and `dist/oxlint_plugin.js` in X-App; an app's `.oxlintrc.json` extends the preset |
 | Tree checks | `x-app-check --tree` in `app-ci` | the whole checkout: files, `package.json`, configs, workflows, icon, CSS, README, `nix/` | new checks in `change_checks` |
 | Diff checks | `x-app-check` on pull requests in `app-ci` | what a change added or removed, against the base | the existing checks plus new ones |
-| Conformance suite | `npm test` | the app's `define_app`, run on a seeded store, its pages rendered in jsdom | `@x-tech-laboratories/x-app/conformance`; `tests/conformance.test.ts` in each app, written by `x-app-new` |
+| Conformance suite | `npm test` | the app's `define_app`, run on a seeded store, its pages rendered in jsdom | `@x-tech-laboratories/x-app/conformance`; run by `x-app test`, or from `tests/conformance.test.ts` in an app not yet one object |
 | Org audit | a scheduled workflow | each repository's settings through the GitHub API, and code shared between apps | a script and workflow in X-App |
 
 Rules have ids of the form `<section>/<rule>`, such as `code/relative-import-extension` or `items/link-scheme`, and
@@ -133,7 +133,7 @@ enforced, ➖ not yet.
 | --- | --- | --- | --- | --- |
 | `stack/versions` | Node 24, TypeScript 7, React 19, Vite 8, Fastify 5 | T | `engines` and the ranges in `package.json` | ✅ |
 | `stack/dev-dependencies` | vitest, coverage-v8, oxlint, typescript; jsdom and Testing Library with widgets | T | `devDependencies`, the latter when `tests/**/*.test.tsx` exist | ➖ |
-| `layout/files` | the reference layout | T | `src/app.ts` with `define_app`, `src/server/main.ts`, `src/web/{index.html,main.tsx,app.css}`, `tests/`, `docs/`, `nix/{app.nix,flake.nix,flake.lock,shell.nix}`, `config.example.json`; desktop adds `src/daemon|main|preload` and `config/electron.vite.config.ts`; Android adds `capacitor.config.json`, `config/vite.android.config.ts` and an ignored `android/` | ✅ |
+| `layout/files` | the reference layout | T | an app that is one object: `app.json`, `src/app.ts`, `nix/flake.nix`, `README.md`; any other: `src/app.ts` with `define_app`, `src/server/main.ts`, `src/web/{index.html,main.tsx,app.css}`, `tests/`, `docs/`, `nix/{app.nix,flake.nix,flake.lock,shell.nix}`, `config.example.json`; desktop adds `src/daemon|main|preload` and `config/electron.vite.config.ts`; Android adds `capacitor.config.json`, `config/vite.android.config.ts` and an ignored `android/` | ✅ |
 | `layout/config-folder` | tool configs live in `config/` | T | no `vite.config.*`, `vitest.config.*`, `electron.vite.config.*` or `tsconfig.*.json` at the root; root `tsconfig.json` holds `references` only | ✅ |
 | `layout/scripts` | script names and commands | T | `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage`, `lint`, and `db:generate` where there is a Drizzle schema, each with the standard command | ✅ |
 | `layout/nix-matches-app` | — (one fact in two places) | T | `nix/app.nix`'s `port`, `sync_port`, `env_prefix`, `database_file` and `name` equal `define_app`'s; read by evaluating `app.ts` in the conformance suite, or by `nix eval` | ➖ |

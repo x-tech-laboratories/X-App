@@ -94,11 +94,10 @@ function package_json(names: Names, options: NewAppOptions): string {
     ...(options.android ? { "build:android": "tsc && x-app build android" } : {}),
     start: "NODE_ENV=production node out/server/server.js",
     typecheck: "tsc",
-    test: "vitest run --config config/vitest.config.ts",
-    coverage: "vitest run --coverage --config config/vitest.config.ts",
+    test: "x-app test",
+    coverage: "x-app test --coverage",
     lint: "oxlint",
     "hash-password": "node out/server/hash_password.js",
-    icons: "x-app-icons",
     facts: "x-app facts",
     "db:generate": "x-app db",
     seed: "x-app seed",
@@ -240,31 +239,9 @@ const notes_migration_files: Record<string, string> = {
   [`migrations/${notes_start.name}/snapshot.json`]: json(notes_snapshot),
 };
 
-function config_files(names: Names, options: NewAppOptions): Record<string, string> {
+function config_files(options: NewAppOptions): Record<string, string> {
   return {
     "tsconfig.json": json({ extends: "@x-tech-laboratories/x-app/config/tsconfig/app.json" }),
-    "config/vitest.config.ts": `// X-App's test preset, with this app's coverage floor, which only rises.
-
-import { defineConfig, mergeConfig } from "vitest/config";
-import { vitest_config } from "@x-tech-laboratories/x-app/config/vitest";
-
-export default mergeConfig(
-  vitest_config(),
-  defineConfig({
-    test: {
-      coverage: {
-        thresholds: {
-          lines: 0,
-          statements: 0,
-          functions: 0,
-          branches: 0,
-        },
-      },
-    },
-  }),
-);
-`,
-    "config.example.json": json({ database: `dev-data/server/${names.short}.db`, backups_folder: "dev-data/server/backups" }),
     // The Android project is Capacitor's template that x-app-android makes and keeps up to date, so it is not kept.
     ".gitignore": [".claude/", "node_modules", "out/", "dist/", "result", "result-*", "*.tsbuildinfo", "dev-data/", "coverage/", ...(options.android ? ["android/", "capacitor.config.json"] : []), ""].join("\n"),
   };
@@ -282,16 +259,6 @@ function nix_files(names: Names): Record<string, string> {
 
   outputs = inputs: inputs.x-app.lib.app_flake inputs ../.;
 }
-`,
-    "nix/shell.nix": `# The flake's dev shell for nix-shell, with X-App's lib at the version flake.lock pins.
-{ pkgs ? import <nixpkgs> { } }:
-
-let
-  pinned = (builtins.fromJSON (builtins.readFile ./flake.lock)).nodes.x-app.locked;
-  x_app = builtins.fetchTarball "https://github.com/\${pinned.owner}/\${pinned.repo}/archive/\${pinned.rev}.tar.gz";
-  lib = import "\${x_app}/nix/lib.nix";
-in
-lib.shell pkgs (lib.app_of ../.)
 `,
   };
 }
@@ -498,9 +465,9 @@ through the server, on the [X-App](https://github.com/x-tech-laboratories/X-App)
 ## Development
 
 \`\`\`
-nix-shell nix/shell.nix   # or nix develop ./nix
+nix develop ./nix         # Node and the tools
 npm install
-npm run dev:server        # the server, against config.example.json
+npm run dev:server        # the server, on a database in dev-data/ (npx x-app config prints its config)
 npm run dev:web           # the page, in a browser${options.desktop ? "\nnpm run dev               # the desktop app" : ""}
 npm test
 \`\`\`
@@ -526,18 +493,6 @@ const oxlintrc_json = `{
 }
 `;
 
-// X-App's conformance checks on the app's own description, which find nothing in an app that meets the standard.
-const conformance_test_ts = `import { expect, it } from "vitest";
-
-import { manifest_findings } from "@x-tech-laboratories/x-app/app/manifest_checks";
-
-import app from "../src/app.ts";
-
-it("follows the Application Standard", async () => {
-  expect(await manifest_findings(app)).toEqual([]);
-});
-`;
-
 // Every file the app starts with, by path.
 export function new_app_files(options: NewAppOptions): Record<string, string> {
   const names = names_of(options.name);
@@ -548,9 +503,7 @@ export function new_app_files(options: NewAppOptions): Record<string, string> {
     ...notes_migration_files,
     "resources/icon.svg": icon_svg,
     ".oxlintrc.json": oxlintrc_json,
-    "config/conformance-baseline.json": '{\n  "lint": {}\n}\n',
-    "tests/conformance.test.ts": conformance_test_ts,
-    ...config_files(names, options),
+    ...config_files(options),
     ...nix_files(names),
     ...github_files(options),
     ...doc_files(names, options),
@@ -605,7 +558,6 @@ if (import.meta.main) {
     console.info(`Wrote ${options.name} into ${folder}. Next:
   cd ${folder} && git init && npm install
   nix flake lock ./nix
-  npm run icons
   npm test`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

@@ -9,15 +9,19 @@ sidebar:
 
 An app's tests run on Vitest with X-App's preset, which sets where tests live, the time zone and how coverage is
 measured. Because an app is a declaration, most of its tests make its own calls on a database in memory, and one test
-file runs X-App's checks of the Application Standard against the app's description.
+runs X-App's checks of the Application Standard against the app's description.
 
 The Application Standard's rules for tests, coverage and CI are on its
 [delivery page](https://x-tech-laboratories.github.io/standards/application/delivery/).
 
-## What the app writes
+## Running them
 
-`x-app-new` writes three test files: `config/vitest.config.ts`, `tests/app.test.ts` and `tests/conformance.test.ts`.
-The config is the preset with the app's own coverage floor merged in:
+`npm test` runs `x-app test`, and `npm run coverage` runs `x-app test --coverage`. Both take Vitest's own options and file
+names, such as `npx x-app test tests/notes.test.ts`. The command runs the tests in `tests/` on X-App's preset, and adds
+[X-App's checks of the app](#the-conformance-checks) as a test, so an app needs neither a test config nor a first test.
+
+An app with a `config/vitest.config.ts` runs on that instead. So does an app that is not yet one object, whose scripts
+call `vitest run --config config/vitest.config.ts`. It is the preset with the app's coverage floor merged in:
 
 ```ts
 import { defineConfig, mergeConfig } from "vitest/config";
@@ -40,8 +44,6 @@ export default mergeConfig(
 );
 ```
 
-`npm test` runs `vitest run --config config/vitest.config.ts`, and `npm run coverage` runs the same with `--coverage`.
-
 ## What the preset does
 
 `vitest_config()`:
@@ -50,18 +52,32 @@ export default mergeConfig(
 - sets `TZ` to `UTC`, so every run reads local dates in the same time zone;
 - runs X-App's base page through Vite, because it imports Halon's stylesheets, which only Vite can load;
 - measures coverage of `src/**/*.{ts,tsx}` with the v8 provider and reports it to the terminal only;
-- raises the floor by itself through `autoUpdate`.
+- raises the floor of an app's own config by itself through `autoUpdate`.
+
+## The coverage floor
+
+`coverage_floor`, under the `"x-app-check"` key in `package.json`, is the least the tests may cover, in percent. One number
+holds for lines, statements, functions and branches alike; `{ "lines": 97, "branches": 88 }` gives each its own:
+
+```json
+"x-app-check": { "coverage_floor": 99 }
+```
+
+An app that has none starts at 0, and its first `npm run coverage` writes one. An app with a config of its own keeps the
+floor there, in `coverage.thresholds`. An app that drops its config moves the floor into `package.json` in the same change.
 
 The floor rises only when a run beats it by two points, and then to one below the whole percent the run reached
 (`coverage_ratchet(reached, floor)`). So coverage that moves a few tenths between runs never changes the floor.
-`npm run coverage` writes a raised floor into `config/vitest.config.ts`; commit it with the change. In CI, the
+One number follows the measure that is covered least. `npm run coverage` writes a raised floor into `package.json`, or into
+the app's own config. Commit it with the change. Options such as `--maxWorkers=2` change nothing about that. A run narrowed to
+some of the tests or the code, by file names, `-t`, `--shard` or `--coverage.exclude`, leaves the floor in `package.json` as it is and says so. In CI, the
 `app-ci` action fails when that run changed a file, and the `coverage` change check fails a change that lowers the
 floor or leaves code newly out of coverage (see [Checks and releases](./checks-and-releases.md)).
 
 ## Testing calls
 
 A call is tested on a database in memory, opened with the app's schema and bound to the app's calls, as the page would
-make them. This is the test `x-app-new` writes for its example notes feature:
+make them. This is one for an app on the older `define_app`, with a notes feature:
 
 ```ts
 import { DatabaseSync } from "node:sqlite";
@@ -88,7 +104,11 @@ describe("notes", () => {
 
 ## The conformance checks
 
-`tests/conformance.test.ts` runs X-App's checks on the app's own `define_app` and expects no findings:
+`x-app test` runs `manifest_findings(app)` from `app/manifest_checks` on an app that is one object, and expects no
+findings. It makes every check below on a store `dev.seed` filled, and checks the migrations against the records and
+`app.json` against the manifest. An app with a `tests/conformance.test.ts` of its own runs that instead.
+
+An app not yet one object makes the checks itself:
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -126,8 +146,8 @@ the description alone:
 row is a `data/read-only-naming` finding.
 
 `item_findings(app)` is the third check. It wants the item calls every app answers for other apps, and checks the items
-and texts they give on the store against the standard's item shape (`items/calls`). `x-app-new`'s example app has no
-item calls yet, so its test file leaves this check out; an app adds it once it answers for its items.
+and texts they give on the store against the standard's item shape (`items/calls`). An app
+adds it to its test file once it answers for its items.
 
 ## Tests on a seeded store
 
@@ -167,7 +187,7 @@ A test that draws a widget is a `tests/<name>.test.tsx` whose first line names i
 when it is missing (`x-app/jsdom-pragma`). It imports `web/react/test_stubs` for its side effects: jsdom draws no
 native popover or modal dialog and lays nothing out, so the stubs stand in for `showPopover`, `hidePopover`,
 `showModal`, `close`, `matchMedia`, `scrollTo`, `ResizeObserver` and the text boxes a rich text field asks for.
-`x-app-new` installs `jsdom`, `@testing-library/react` and `@testing-library/dom`.
+The app installs `jsdom`, `@testing-library/react` and `@testing-library/dom`.
 
 ```tsx
 // @vitest-environment jsdom

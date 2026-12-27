@@ -4,13 +4,31 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { UserConfig } from "electron-vite";
+import type { Plugin } from "vite";
 
+import { render_png } from "../app_icons.ts";
+import { built_icon } from "../config/built_icon.ts";
 import { desktop_vite_config } from "../config/electron_vite.ts";
 import { manifest_split } from "../config/manifest_split.ts";
-import { entries_folder, public_folder } from "./build.ts";
+import { entries_folder, own_desktop_icon, public_folder } from "./build.ts";
+
+// ── The icon ─────────────────────────────────────────────────────────────────
+
+// Draws resources/icon.svg beside the window's code, for the tray, the notices and the packages.
+export function desktop_icon(app_folder: string): Plugin {
+  return {
+    name: "x-app-desktop-icon",
+    generateBundle() {
+      const drawing = join(app_folder, "resources/icon.svg");
+      if (existsSync(join(app_folder, own_desktop_icon)) || !existsSync(drawing)) return;
+      this.emitFile({ type: "asset", fileName: built_icon, source: render_png(readFileSync(drawing, "utf8"), 512) });
+    },
+  };
+}
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
@@ -18,7 +36,7 @@ export function desktop_manifest_config(app_folder: string = process.cwd()): Use
   const entry = (name: string): string => join(app_folder, entries_folder, name);
   const { main, preload, renderer } = desktop_vite_config({ daemon: entry("daemon.js"), entries: { main: entry("window.js"), preload: entry("preload.js"), page: entry("page"), public_folder: public_folder(app_folder) } });
   return {
-    main: { ...main, plugins: [...(main?.plugins ?? []), manifest_split()] },
+    main: { ...main, plugins: [...(main?.plugins ?? []), manifest_split(), desktop_icon(app_folder)] },
     preload: { ...preload, plugins: [...(preload?.plugins ?? []), manifest_split()] },
     renderer: {
       ...renderer,

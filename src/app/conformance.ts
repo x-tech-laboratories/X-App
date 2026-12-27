@@ -2,7 +2,7 @@
 // another service's key are marked secret and stay out of an export, every call says what it does, the item links are
 // x-<app>:// and the sync port is in range; and, on a store filled by the app's seed, calls named as reads change nothing
 // and the item calls answer in the standard's shape.
-// An app runs them from tests/conformance.test.ts, as x-app-new writes it, and expects no findings.
+// x-app test makes them of an app that is one object; any other runs them from tests/conformance.test.ts and expects no findings.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 

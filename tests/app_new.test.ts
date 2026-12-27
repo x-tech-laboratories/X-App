@@ -26,7 +26,7 @@ describe("x-app-new", () => {
     const files = new_app_files(options);
     const manifest = JSON.parse(files["package.json"]!) as { name: string; license: string; dependencies: Record<string, string>; scripts: Record<string, string>; overrides: Record<string, unknown> };
 
-    expect(Object.keys(files)).toEqual(expect.arrayContaining(["src/app.ts", "app.json", "tests/conformance.test.ts", "tsconfig.json", "config/vitest.config.ts", "nix/flake.nix", "nix/shell.nix", ".github/workflows/ci.yml", "LICENSE"]));
+    expect(Object.keys(files)).toEqual(expect.arrayContaining(["src/app.ts", "app.json", "tsconfig.json", "nix/flake.nix", ".github/workflows/ci.yml", "LICENSE"]));
     expect(Object.keys(files).filter((path) => path.startsWith("src/"))).toEqual(["src/app.ts"]);
     expect(manifest).toMatchObject({ name: "x-media-notes", license: "GPL-3.0-or-later" });
     expect(manifest.dependencies["@x-tech-laboratories/x-app"]).toMatch(/^\^\d+\.\d+\.\d+$/);
@@ -43,8 +43,8 @@ describe("x-app-new", () => {
     expect(files["AGENTS.md"]).toContain("[Halon](https://github.com/x-tech-laboratories/Halon)");
     expect(files["AGENTS.md"]).toContain("wherever\n  X-Media-Notes could use it");
     expect(JSON.parse(files[".oxlintrc.json"]!)).toEqual({ extends: ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"] });
-    expect(JSON.parse(files["config/conformance-baseline.json"]!)).toEqual({ lint: {} });
-    expect(files["tests/conformance.test.ts"]).toContain("expect(await manifest_findings(app)).toEqual([]);");
+    expect(Object.keys(files).filter((path) => /^(?:config|tests)\/|^config\.example\.json$|shell\.nix$|icon\.png$/.test(path))).toEqual([]);
+    expect(manifest.scripts).toMatchObject({ test: "x-app test", coverage: "x-app test --coverage" });
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-android@main");
     expect(files[".github/workflows/ci.yml"]).toContain("release: push");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-linux@main");

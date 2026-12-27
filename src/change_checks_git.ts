@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { run_program } from "./agent/programs.ts";
-import { tree_findings } from "./tree_checks.ts";
+import { is_one_object_app, tree_findings, type Tree } from "./tree_checks.ts";
 import { new_dependencies, advisories_of, migration_file, lint_baseline_path, type Advisory, type LintFinding, type AdvisoryReports, type BeforeAndAfter, type Change, type ChangedFile, type Commit, type Manifest } from "./change_checks.ts";
 
 // ── Git ──────────────────────────────────────────────────────────────────────
@@ -200,10 +200,20 @@ export async function read_released_migrations(folder: string, base: string): Pr
 
 // ── Tree ─────────────────────────────────────────────────────────────────────
 
-// The tree checks' findings on the checkout's tracked files as they are on disk.
-export async function run_tree(folder: string): Promise<LintFinding[]> {
+// The checkout's tracked files as they are on disk.
+export async function read_tree(folder: string): Promise<Tree> {
   const paths = (await git(["ls-files"], folder)).split("\n").filter(Boolean);
-  return tree_findings({ paths, read: (path) => file_on_disk(folder, path) });
+  return { paths, read: (path) => file_on_disk(folder, path) };
+}
+
+export async function run_tree(folder: string): Promise<LintFinding[]> {
+  return tree_findings(await read_tree(folder));
+}
+
+// Whether the repository was an app that is one object at a commit.
+async function was_one_object(folder: string, commit: string, package_json: string | null): Promise<boolean> {
+  const paths = (await git(["ls-tree", "-r", "--name-only", commit], folder)).split("\n").filter(Boolean);
+  return is_one_object_app({ paths, read: (path) => (path === "package.json" ? package_json : null) });
 }
 
 // The whole change since the base, as the change checks take it, with the base resolved to its commit.
@@ -223,6 +233,7 @@ export async function read_change(folder: string, base: string, options: ReadCha
     licences: Object.fromEntries(added.map((name) => [name, installed_licence(folder, name)])),
     ...(existsSync(join(folder, "package-lock.json")) ? { advisories: () => read_advisories(folder, base) } : {}),
     lint_baseline: { before: await file_at(folder, base, lint_baseline_path), after: await after(lint_baseline_path) },
+    one_object: { before: await was_one_object(folder, base, package_json.before), after: working_tree ? is_one_object_app(await read_tree(folder)) : await was_one_object(folder, "HEAD", package_json.after) },
     ...(existsSync(join(folder, "node_modules", ".bin", "oxlint")) ? { lint: () => run_lint(folder) } : {}),
     tree: () => run_tree(folder),
     released_migrations: await read_released_migrations(folder, base),

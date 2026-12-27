@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 
 import { render_png } from "../app_icons.ts";
 import type { PhoneDaemonConfig } from "../app_android.ts";
+import { built_icon } from "../config/built_icon.ts";
 import { electron_builder_config } from "../config/electron_builder.ts";
 import { named_launcher_actions } from "../config/launcher_actions.ts";
 import { host_query, manifest_split, type ManifestHost } from "../config/manifest_split.ts";
@@ -24,6 +25,10 @@ import type { WidgetSpec } from "./widgets.ts";
 export const entries_folder = "out/entries";
 export const facts_file = "app.json";
 export const migrations_folder = "migrations";
+// The server config an app may keep, which wins over the one X-App makes of its manifest.
+export const own_server_config = "config.example.json";
+// The desktop icon an app may keep, which wins over the one the build draws beside the window's code.
+export const own_desktop_icon = "resources/icon.png";
 
 // The app's manifest, src/app.ts, or src/app.tsx for one that writes its views in it.
 export function manifest_file(app_folder: string): string {
@@ -48,10 +53,10 @@ const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
 // ── The facts ────────────────────────────────────────────────────────────────
 
-// What the manifest says, read by running it with every host's functions left out.
-export async function read_manifest(app_folder: string): Promise<Manifest> {
+// What the manifest says, read by running it with every host's functions left out, or with only what another host leaves out.
+export async function read_manifest(app_folder: string, host: ManifestHost = "facts"): Promise<Manifest> {
   const { runnerImport } = await import("vite");
-  const { module } = await runnerImport<{ default?: Manifest }>(`/${manifest_file(app_folder)}?${host_query}=facts`, { root: app_folder, configFile: false, logLevel: "warn", plugins: [manifest_split()] });
+  const { module } = await runnerImport<{ default?: Manifest }>(`/${manifest_file(app_folder)}?${host_query}=${host}`, { root: app_folder, configFile: false, logLevel: "warn", plugins: [manifest_split()] });
   if (!module.default?.id) throw new Error(`${manifest_file(app_folder)} must export define_app({ … }) as its default.`);
   return module.default;
 }
@@ -88,6 +93,26 @@ export function are_facts_current(app_folder: string, manifest: Manifest): boole
   return existsSync(path) && readFileSync(path, "utf8") === facts_text(manifest);
 }
 
+// ── The server's config ──────────────────────────────────────────────────────
+
+// The whole default config of the app's server, on a database and backups folder of its own in dev-data/.
+export function default_server_config(manifest: Manifest): Record<string, unknown> {
+  return { database: `dev-data/server/${names_of_manifest(manifest).database_file}`, backups_folder: "dev-data/server/backups", ...manifest.dev?.server_config };
+}
+
+export async function server_config_text(app_folder: string): Promise<string> {
+  const own = join(app_folder, own_server_config);
+  return existsSync(own) ? readFileSync(own, "utf8") : json(default_server_config(await read_manifest(app_folder, "seed")));
+}
+
+// The config x-app dev server runs with, apart from out/entries, which any other command makes afresh while it runs.
+export async function write_server_config(app_folder: string): Promise<string> {
+  if (existsSync(join(app_folder, own_server_config))) return own_server_config;
+  const file = "out/dev/server_config.json";
+  write(app_folder, file, await server_config_text(app_folder));
+  return file;
+}
+
 // ── Entries ──────────────────────────────────────────────────────────────────
 
 const x_app = "@x-tech-laboratories/x-app";
@@ -113,7 +138,7 @@ function page_html(manifest: Manifest): string {
 }
 
 // Each entry by its file in out/entries, all of them the same few lines round the one manifest.
-export function entry_files(manifest: Manifest, manifest_path: string, has_styles = false): Record<string, string> {
+export function entry_files(manifest: Manifest, manifest_path: string, has_styles = false, has_own_icon = false): Record<string, string> {
   const names = names_of_manifest(manifest);
   const start = (host: ManifestHost, up: string, imports: readonly string[]): string =>
     [
@@ -149,7 +174,7 @@ export function entry_files(manifest: Manifest, manifest_path: string, has_style
     ].join("\n"),
     "drizzle.config.ts": `export default ${JSON.stringify({ dialect: "sqlite", schema: "./out/schema/schema.js", out: `./${migrations_folder}` })};\n`,
     "electron.vite.config.js": `import { desktop_manifest_config } from "${x_app}/app/desktop_config";\n\nexport default desktop_manifest_config();\n`,
-    "electron-builder.json": json(electron_builder_config({ id: manifest.id, name: manifest.name, app_id: names.app_id, comment: manifest.description, link_scheme: names.link_scheme, launcher_actions: launcher_actions_of_manifest(manifest), ...(manifest.package?.categories ? { categories: manifest.package.categories } : {}), ...(manifest.package?.flatpak_permissions ? { flatpak_permissions: manifest.package.flatpak_permissions } : {}) })),
+    "electron-builder.json": json(electron_builder_config({ id: manifest.id, name: manifest.name, app_id: names.app_id, comment: manifest.description, link_scheme: names.link_scheme, launcher_actions: launcher_actions_of_manifest(manifest), icon: has_own_icon ? own_desktop_icon : `out/main/${built_icon}`, ...(manifest.package?.categories ? { categories: manifest.package.categories } : {}), ...(manifest.package?.flatpak_permissions ? { flatpak_permissions: manifest.package.flatpak_permissions } : {}) })),
     "page/index.html": page_html(manifest),
     "page/main.js": `${start("page", "../../../", [...(has_styles ? ['import "../../../src/app.css";'] : []), `import { render_app } from "${x_app}/app/web/app_page";`, `import { manifest_pages } from "${x_app}/app/web/manifest_page";`])}void render_app(manifest_pages(manifest, app));\n`,
   };
@@ -187,7 +212,7 @@ export function public_folder(app_folder: string): string {
 
 export function write_entries(app_folder: string, manifest: Manifest): void {
   rmSync(join(app_folder, entries_folder), { recursive: true, force: true });
-  for (const [file, content] of Object.entries(entry_files(manifest, manifest_file(app_folder), existsSync(join(app_folder, "src/app.css"))))) write(app_folder, join(entries_folder, file), content);
+  for (const [file, content] of Object.entries(entry_files(manifest, manifest_file(app_folder), existsSync(join(app_folder, "src/app.css")), existsSync(join(app_folder, own_desktop_icon))))) write(app_folder, join(entries_folder, file), content);
   write(app_folder, join(entries_folder, "parts.js"), parts_file(app_version(app_folder), migrations_of(app_folder)));
   const icon = join(app_folder, "resources/icon.svg");
   if (existsSync(icon)) {
