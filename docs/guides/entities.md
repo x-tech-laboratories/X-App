@@ -6,8 +6,9 @@ sidebar:
 ---
 
 An app keeps its data in one SQLite database, the same on the server, the desktop daemon and the phone. It describes
-each table once: as plain SQL migrations, or as an entity, a record described as data from which X-App makes the
-table, its calls and their descriptions. Drizzle adds typed queries on top for an app that wants them.
+each table once, as an entity: a record described as data, from which X-App makes the table, its migrations, its calls
+and their descriptions. A table that is no record of its own, such as one that joins two others, is a Drizzle table. An
+app writes no SQL by hand, apart from a migration that only moves data; what neither can express is added to X-App.
 
 ## The connection
 
@@ -22,43 +23,28 @@ host. `sql` also gives:
 - `tidy_database(database)`: refreshes the query planner's statistics and rewrites the file smaller once a tenth of it
   is empty. The base app runs it on opening, after a restore and daily.
 
-## Tables written as SQL
-
-The feature `x-app-new` writes keeps its table as a migration and names it as synced:
-
-```ts
-migrations: ["CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL)"],
-tables: [{ name: "notes", key_columns: ["id"] }],
-```
-
-A later change is a new step at the end of the list. A released step is never edited: devices that already ran it will
-not run it again. Sync compares the steps each device has run and refuses to trade changes until both have run the
-same ones.
-
 ## An entity
 
-`define_entity` describes one kind of record. The same notes table as an entity:
+`define_entity` describes one kind of record. The feature `x-app-new` writes keeps its notes this way, in
+`src/shared/notes/schema.ts`:
 
 ```ts
-import { define_entity, item_text_fields } from "@x-tech-laboratories/x-app/entity";
+import { define_entity } from "@x-tech-laboratories/x-app/entity";
+import { drizzle_table } from "@x-tech-laboratories/x-app/entity_drizzle";
 
 export const note_entity = define_entity({
   name: "note",
   plural: "notes",
   label: "Note",
   table: "notes",
-  fields: {
-    title: { type: "text", required: true, title: true, hint: "The note's title." },
-  },
+  fields: { title: { type: "text", required: true, title: true, hint: "The note's title." } },
   add_with: ["title"],
   order: "title",
-  history: true,
 });
-```
 
-Its `create_sql` makes the same table the example feature already made, `notes` with `id TEXT PRIMARY KEY` and
-`title TEXT NOT NULL`, so the entity adopts that table as it is. `schema_problems(database)` lists any difference between the
-live table and the entity; none means they match.
+// The table drizzle-kit writes the migrations from; `npm run db:generate` after a change to the fields above.
+export const notes = drizzle_table(note_entity);
+```
 
 From the description it gives:
 
@@ -70,18 +56,19 @@ From the description it gives:
 - **Its history** with `history: true`, as `history`, keeping every version of each record.
 - `label_of(key)`, `title_of(row)` and `plural_label` for showing records.
 
-A feature is then put together from those parts:
+A feature is then put together from those parts, with the migrations made from the entity ([below](#migrations)):
 
 ```ts
 export const notes_feature = define_feature({
   id: "notes",
-  migrations: ["CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL)"],
+  migrations: migrations.map((migration) => migration.statements),
   tables: [note_entity.synced_table],
-  histories: note_entity.history ? [note_entity.history] : [],
   methods: note_entity.methods,
   api: note_entity.api,
 });
 ```
+
+With `history: true` the feature also takes `histories: [note_entity.history!]`.
 
 ### Fields
 
@@ -114,13 +101,21 @@ An app or a feature that keeps a single record, such as a scratchpad, describes 
 the whole feature: the table, `get_<name>()`, `update_<name>(changes)`, the history calls and the item calls.
 
 ```ts
-export const pad_feature = single_entity_feature({
-  name: "pad",
-  label: "Pad",
+// schema.ts
+export const pad = {
   table: "pads",
   fields: { text: { type: "markdown", hint: "What is written on the pad, as Markdown." } },
+} as const;
+
+export const pads = drizzle_table(pad);
+
+// pad.ts
+export const pad_feature = single_entity_feature({
+  ...pad,
+  name: "pad",
+  label: "Pad",
   text_field: "text",
-  migrations: ["CREATE TABLE pads (id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '')"],
+  migrations: migrations.map((migration) => migration.statements),
   link_scheme: "x-pad",
 });
 ```
@@ -130,11 +125,31 @@ syncs over a filled one; until then `get_` gives each field's default, and no fi
 `text_page` from `app/web/text_page` ([Pages](./pages.md#a-page-that-is-one-text)), and its `entity` is what a
 [widget](./pages.md#widgets-for-sidebars-home-screens-and-glass) shows.
 
-### Adding a field
+## Migrations
 
-`entity_migration(before, after)` writes the step that adds new fields, as `ALTER TABLE ... ADD COLUMN`. It is run at
-development time and its output committed as a new step, like a hand-written one. A removed, renamed or retyped field,
-or a new `NOT NULL` field with no default, is refused: that step is written by hand.
+drizzle-kit writes an app's migrations from its `schema.ts` files, and they are committed with the change that made
+them. After changing an entity's fields, run:
+
+```sh
+npm run db:generate
+```
+
+For each feature with a `drizzle.config.ts` it writes what changed as a new folder under `migrations/`, holding the SQL
+and a snapshot of the tables, and `x-app-bundle-migrations` turns the folders into the `migrations/index.ts` that the
+server, the desktop app and the phone's page all import. Run with nothing changed, it writes nothing, which shows that
+the entity and its migrations match.
+
+- A released migration is never edited: devices that already ran it will not run it again. Sync compares the steps each
+  device has run and refuses to trade changes until both have run the same ones.
+- A new `required` field, or a link or date that is not `nullable`, needs a value for the records already there: give it
+  a `default`, or make it `nullable`.
+- A migration that only moves data is written by hand, in the file `drizzle-kit generate --custom --config
+  src/shared/<feature>/drizzle.config.ts` makes for it. `x-app-bundle-migrations` then bundles it.
+- `schema_problems(database)` lists any difference between a live table and its entity.
+
+An app whose released steps are SQL in its code keeps them as they are and puts the generated ones after them, or, when
+drizzle-kit's first migration makes the very same tables, puts that in the first step's place: devices that ran the old
+step count it as run.
 
 ## Typed queries with Drizzle
 
@@ -143,8 +158,8 @@ operators so the app never imports Drizzle itself. `drizzle_of(database)` gives 
 synchronously so they share its transactions and sync triggers. `synced_tables(tables, options)` reads the sync list
 from the tables' primary keys.
 
-`entity_drizzle` keeps one definition per table: `drizzle_table(entity)` is the entity's table for Drizzle, each field
-the same column as the entity's SQL. From X-Fitness:
+`drizzle_table(entity)` is the entity's table for these queries too, each field the same column as the entity's SQL, so
+there is one definition per table. Indexes go in `extra`. From X-Fitness:
 
 ```ts
 import { index } from "@x-tech-laboratories/x-app/drizzle";
@@ -153,9 +168,8 @@ import { drizzle_table } from "@x-tech-laboratories/x-app/entity_drizzle";
 export const body_photos = drizzle_table(body_photo_entity, { extra: (table) => [index("body_photos_by_date").on(table.date)] });
 ```
 
-A `link` with `on_delete: "cascade"` names its target column in `references`. drizzle-kit writes the migrations from
-these tables; `x-app-bundle-migrations <folder>` turns its migration folders into an `index.ts`, and
-`migrate_drizzle(database, owner, migrations)` runs them.
+A `link` with `on_delete: "cascade"` names its target column in `references`.
+Outside a feature, `migrate_drizzle(database, owner, migrations)` runs a bundled list of migrations.
 
 ## Ids every device can make
 

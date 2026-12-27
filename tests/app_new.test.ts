@@ -1,10 +1,13 @@
 import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { names_of, new_app_files, new_app_links, parse_new_app_args, write_new_app, type NewAppOptions } from "../src/app_new.ts";
+import { define_entity } from "../src/entity.ts";
+import type { SqlDatabase } from "../src/sql.ts";
 
 const folders: string[] = [];
 
@@ -56,6 +59,20 @@ describe("x-app-new", () => {
     expect(manifest.overrides).toMatchObject({ tar: expect.any(String) });
     expect(files[".gitignore"]).toContain("android/");
     expect(files["README.md"]).toContain("obtainium://add/https://github.com/x-tech-laboratories/X-Media-Notes\"");
+  });
+
+  it("declares its notes once and ships the migration made from them, with no SQL of its own", () => {
+    const files = new_app_files(options);
+    const database = new DatabaseSync(":memory:");
+    const note = define_entity({ name: "note", plural: "notes", label: "Note", table: "notes", fields: { title: { type: "text", required: true, title: true, hint: "The note's title." } }, add_with: ["title"], order: "title" });
+    const migration = Object.keys(files).find((path) => path.endsWith("/migration.sql"))!;
+    database.exec(files[migration]!);
+
+    expect(note.schema_problems(database as unknown as SqlDatabase)).toEqual([]);
+    expect(files["src/shared/notes/migrations/index.ts"]).toContain("CREATE TABLE `notes`");
+    expect(files["src/shared/notes/schema.ts"]).toContain("drizzle_table(note_entity)");
+    expect(files["src/shared/notes/store.ts"]).not.toMatch(/CREATE TABLE|SELECT|INSERT|prepare\(/);
+    expect(JSON.parse(files["package.json"]!)).toMatchObject({ scripts: { "db:generate": expect.stringContaining("drizzle-kit generate") }, devDependencies: { "drizzle-kit": expect.any(String) } });
   });
 
   it("leaves out what a web-only app has no use for", () => {
