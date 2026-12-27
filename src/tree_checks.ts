@@ -1,5 +1,5 @@
 // The Application Standard's rules for a repository's files and settings, read from the whole checkout rather than a
-// change: package.json, the layout and config folder, the CI and Dependabot workflows, the tracking files, the icon and
+// change: package.json, the layout and config folder, the CI and Dependabot workflows, the tracking files, the icon, the screenshots and
 // the page's CSS. Each finding names its rule from X-App's conformance plan, so `x-app-check`'s `tree` check holds them
 // to the repository's baseline and the Standards Matrix can be read from them.
 
@@ -31,9 +31,9 @@ function manifest_of(tree: Tree): Manifest | null {
   }
 }
 
-// Whether the checkout is an app on X-App's base, which the layout, CI, icon and style rules are for.
+// Whether the checkout is an app on X-App's base, by any of its entry files, which the layout, CI, icon and style rules are for.
 export function is_x_app(tree: Tree): boolean {
-  return tree.paths.includes("src/app.ts") && Boolean(manifest_of(tree)?.dependencies?.["@x-tech-laboratories/x-app"]);
+  return app_files.some((path) => path.startsWith("src/") && tree.paths.includes(path)) && Boolean(manifest_of(tree)?.dependencies?.["@x-tech-laboratories/x-app"]);
 }
 
 // ── Rules ────────────────────────────────────────────────────────────────────
@@ -101,6 +101,37 @@ function icon_findings(tree: Tree): LintFinding[] {
   return findings;
 }
 
+const screenshots_folder = "docs/public/assets/screenshots/";
+const picture = /!\[([^\]]*)\]\(<?([^)\s>]+)[^)]*\)|<img\b[^>]*>/g;
+
+// The screenshots a page shows, each with its line, its path in the checkout and the words saying what is on it.
+function screenshots_in(text: string): { line: number; path: string; words: string }[] {
+  return text.split("\n").flatMap((line, index) =>
+    [...line.matchAll(picture)].flatMap((match) => {
+      const attribute = (name: string) => new RegExp(`\\b${name}=["']([^"']*)["']`).exec(match[0])?.[1] ?? "";
+      const name = /(?:^|\/)assets\/screenshots\/([^?#]+)/.exec(match[2] ?? attribute("src"))?.[1];
+      return name ? [{ line: index + 1, path: screenshots_folder + name, words: (match[1] ?? attribute("alt")).trim() }] : [];
+    }),
+  );
+}
+
+// The README and the docs each show the app in use, every screenshot in its folder and described.
+function screenshot_findings(tree: Tree): LintFinding[] {
+  const findings: LintFinding[] = [];
+  const pages = tree.paths.filter((path) => path.startsWith("docs/") && /\.mdx?$/.test(path));
+  for (const [place, paths] of [["README.md", ["README.md"]], ["docs/", pages]] as const) {
+    let shown = 0;
+    for (const path of paths) {
+      for (const screenshot of screenshots_in(tree.read(path) ?? "")) {
+        if (tree.paths.includes(screenshot.path) && screenshot.words) shown += 1;
+        else findings.push(finding("docs/screenshots", path, screenshot.line));
+      }
+    }
+    if (!shown) findings.push(finding("docs/screenshots", place));
+  }
+  return findings;
+}
+
 const raw_colour = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|hsl)a?\(/;
 const shadow = /\bbox-shadow\s*:(?!\s*none\b)/;
 const circle = /\bborder-radius\s*:\s*(?:50%|\d{3,}px)/;
@@ -140,6 +171,7 @@ export function tree_findings(tree: Tree): LintFinding[] {
     ...workflow_findings(tree, app),
     ...tracking_findings(tree),
     ...(app ? icon_findings(tree) : []),
+    ...(app ? screenshot_findings(tree) : []),
     ...(app ? style_findings(tree) : []),
   ];
 }

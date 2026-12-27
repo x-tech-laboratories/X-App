@@ -18,7 +18,9 @@ function app_tree(files: Record<string, string | null> = {}): Tree {
   const all: Record<string, string | null> = {
     "package.json": JSON.stringify(manifest),
     LICENSE: gpl,
-    "README.md": "# X-Notes",
+    "README.md": "# X-Notes\n\n![The notes, newest first](docs/public/assets/screenshots/notes.png)\n",
+    "docs/index.md": "![The notes, newest first](/assets/screenshots/notes.png)\n",
+    "docs/public/assets/screenshots/notes.png": "",
     "tsconfig.json": JSON.stringify({ references: [{ path: "config/tsconfig.web.json" }] }),
     "config.example.json": "{}",
     "src/app.ts": "",
@@ -91,6 +93,17 @@ describe("tree checks", () => {
     expect(rules(tree_findings(app_tree({ "resources/icon.svg": null })))).toEqual(["brand/icon resources/icon.svg"]);
   });
 
+  it("find a README and docs that do not show the app in use", () => {
+    expect(rules(tree_findings(app_tree({ "README.md": "# X-Notes\n![Build](https://example.org/badge.svg)", "docs/index.md": null })))).toEqual(["docs/screenshots README.md", "docs/screenshots docs/"]);
+    const shown = { "README.md": '<img width="300" src="docs/public/assets/screenshots/notes.png" alt="The notes">', "docs/index.md": "# Notes", "docs/user/index.mdx": "| ![The notes](../public/assets/screenshots/notes.png) |" };
+    expect(tree_findings(app_tree(shown))).toEqual([]);
+  });
+
+  it("find a screenshot that is gone or says nothing of what it shows", () => {
+    const docs = "![The notes](/assets/screenshots/notes.png)\n\n![](/assets/screenshots/notes.png)\n![Settings](/assets/screenshots/settings.png)";
+    expect(rules(tree_findings(app_tree({ "docs/index.md": docs })))).toEqual(["docs/screenshots docs/index.md:3", "docs/screenshots docs/index.md:4"]);
+  });
+
   it("find raw colours, shadows and circles in the page's CSS, but not in comments or var() fallbacks", () => {
     const css = [".a { color: #ff0000; }", ".b { background: rgba(0, 0, 0, 0.5); }", ".c { box-shadow: 0 1px 2px var(--shadow); }", ".d { box-shadow: none; }", ".e { border-radius: 50%; }", ".f { border-radius: 9999px; }", "/* #fff in a comment */", "/* a comment", "   over #000 lines */ .g { color: var(--text, #000); }", ".h { border-radius: var(--radius-default); }"].join("\n");
     expect(rules(tree_findings(app_tree({ "src/web/app.css": css })))).toEqual([
@@ -102,8 +115,14 @@ describe("tree checks", () => {
     ]);
   });
 
+  it("hold an app without its src/app.ts to every app rule", () => {
+    const app = app_tree({ "src/app.ts": null, "docs/index.md": "# X-Notes\n" });
+    expect(is_x_app(app)).toBe(true);
+    expect(rules(tree_findings(app))).toEqual(["layout/files src/app.ts", "docs/screenshots docs/"]);
+  });
+
   it("hold a library to the rules for any repository only", () => {
-    const library = app_tree({ "src/app.ts": null, "src/web/app.css": ".a { color: #f00; }", "resources/icon.svg": null, ".github/workflows/ci.yml": null });
+    const library = app_tree({ "src/app.ts": null, "src/server/main.ts": null, "src/web/main.tsx": null, "src/web/app.css": ".a { color: #f00; }", "resources/icon.svg": null, ".github/workflows/ci.yml": null });
     expect(is_x_app(library)).toBe(false);
     expect(tree_findings(library)).toEqual([]);
   });
