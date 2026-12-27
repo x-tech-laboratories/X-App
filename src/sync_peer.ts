@@ -1872,7 +1872,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, ask_device, get_request: read_request_view, run_requests, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer };
+  return { device: me, start, stop, sync_now, ask_device, get_request: read_request_view, run_requests, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer, is_known: (device: string): boolean => find_peer(device) !== undefined };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.

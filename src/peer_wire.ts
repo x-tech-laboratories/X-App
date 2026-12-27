@@ -32,6 +32,8 @@ interface WireAnswerHead {
 export interface WireAnswerer {
   hello: () => PeerHello;
   answer: (request: PeerRequest) => Promise<PeerReply>;
+  // Whether the device is one of this device's own, so its calls may be large; every caller is a stranger unless set.
+  is_known?: (device: string) => boolean;
 }
 
 // Sends one call to a peer at a multiaddr and answers what came back as a fetch Response, so the sync peer reads it as before.
@@ -41,6 +43,10 @@ export type WireFetch = (address: string, path: string, init: RequestInit) => Pr
 
 // A file sent with a call can be large; this matches the https listener's body limit.
 const longest_frame_bytes = 256 * 1024 * 1024;
+// lpStream holds 4 MiB unread unless told, less than one long frame, so it is given room for that frame and the short head beside it.
+const frame_limits = { maxDataLength: longest_frame_bytes, maxBufferSize: longest_frame_bytes + 1024 * 1024 };
+// The most taken from a caller this device does not know, whose calls (hello, pairing and linking) are all short.
+const most_from_a_stranger = 4 * 1024 * 1024;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -56,12 +62,21 @@ export function sync_wire_protocol(app: string): string {
 export async function serve_wire(node: Libp2p, app: string, answerer: WireAnswerer): Promise<() => Promise<void>> {
   const protocol = sync_wire_protocol(app);
   await node.handle(protocol, async (stream) => {
-    const frames = lpStream(stream, { maxDataLength: longest_frame_bytes });
+    const frames = lpStream(stream, { ...frame_limits });
+    let received = 0;
+    let most = most_from_a_stranger;
+    stream.addEventListener("message", (event) => {
+      received += event.data.byteLength;
+      if (received > most) stream.abort(new Error("the call is too long for a device that is not linked"));
+    });
     let reply: { status: number; content_type: string; body: Uint8Array };
     try {
       const head = JSON.parse(decoder.decode((await frames.read()).subarray())) as WireHead;
+      const caller = head.headers[peer_device_header];
+      if (typeof caller === "string" && answerer.is_known?.(caller)) most = Infinity;
       const body = (await frames.read()).subarray();
       reply = await answer_call(answerer, head, body);
+      if (reply.body.length > longest_frame_bytes) reply = text_reply(413, "the answer is over 256 MiB, the most one call carries");
     } catch (error) {
       reply = text_reply(400, error instanceof Error ? error.message : String(error));
     }
@@ -100,6 +115,8 @@ export function wire_fetch(node: Libp2p, app: string): WireFetch {
   const protocol = sync_wire_protocol(app);
   return async (address, path, init) => {
     const signal = init.signal ?? undefined;
+    const sent = body_bytes(init.body);
+    if (sent.length > longest_frame_bytes) throw new Error("a call to another device carries at most 256 MiB");
     // An address with no peer ID, such as "/ip4/192.168.1.5/tcp/23928" a user typed, is dialled as it is: Noise tells
     // whose node answered during the handshake, and the answer says so, for the caller to keep the whole address.
     const options = { ...(signal ? { signal } : {}), runOnLimitedConnection: true };
@@ -108,10 +125,10 @@ export function wire_fetch(node: Libp2p, app: string): WireFetch {
     const connection = bare ? await node.dial(target, options) : null;
     const stream = connection ? await connection.newStream(protocol, options) : await node.dialProtocol(target, protocol, options);
     try {
-      const frames = lpStream(stream, { maxDataLength: longest_frame_bytes });
+      const frames = lpStream(stream, { ...frame_limits });
       const head: WireHead = { method: init.method ?? "GET", path, headers: plain_headers(init.headers) };
       await frames.write(encoder.encode(JSON.stringify(head)), signal ? { signal } : {});
-      await frames.write(body_bytes(init.body), signal ? { signal } : {});
+      await frames.write(sent, signal ? { signal } : {});
       const answer = JSON.parse(decoder.decode((await frames.read(signal ? { signal } : {})).subarray())) as WireAnswerHead;
       const body = (await frames.read(signal ? { signal } : {})).subarray();
       const headers: Record<string, string> = { "content-type": answer.content_type, ...(connection ? { [wire_peer_header]: connection.remotePeer.toString() } : {}) };
