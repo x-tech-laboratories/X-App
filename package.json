@@ -22,6 +22,7 @@
     "android/src/main/"
   ],
   "bin": {
+    "x-app": "dist/app/cli.js",
     "x-app-android": "dist/app_android.js",
     "x-app-android-key": "dist/app_android_key.js",
     "x-app-bundle-migrations": "dist/drizzle_migrations.js",
@@ -32,6 +33,10 @@
     "x-app-upgrade": "dist/upgrade_cli.js"
   },
   "exports": {
+    ".": {
+      "types": "./dist/app/manifest.d.ts",
+      "default": "./dist/app/manifest.js"
+    },
     "./config/tsconfig/*": "./config/tsconfig/*",
     "./*": {
       "types": "./dist/*.d.ts",

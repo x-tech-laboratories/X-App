@@ -736,3 +736,25 @@ database from Java: a phone that keeps its own copy keeps it inside the page's s
 tick while the app is closed: two pages at once would each save the whole database over the other's, and an app that
 wants this runs its daemon. Writing text over the home screen in a sheet: since Android lets no widget hold a text
 field, something must open for it anyway, and the app does as well.
+
+## An app is one object, and X-App supplies its entry points
+
+Decided 2026-12-26 (the user's choice). An app is one `define_app` object, its manifest: who it is, its records,
+commands, pages and widgets, and its own functions under where they run (`daemon`, `server`, `web`, `desktop`) and what
+runs them (a schedule, an event, a key). X-App writes the entry points and build configs from it at each build. A whole
+app can be one file, and splitting it is for the reader alone. See [the guide](guides/manifest.md).
+
+Each host's build takes the other hosts' parts out of the object, then what only they used, so the parts have to be
+written out in it. `app.json` repeats the names and ports for Nix, which reads no TypeScript, and a build refuses one
+that is out of date.
+
+**Why.** Each app held about 20 files, some 200 lines, that only called X-App with its own name and port, and those
+names were written again in up to seven files. Work beside the data was a function the app wrote to start, time, watch
+and stop its own jobs.
+
+**Ruled out.** Finding parts by their file's name, such as `src/daemon.ts`: the split would then carry meaning, and a
+small app could not be one file. Keeping `define_app` and only supplying the entry points: jobs and events would stay
+hand-written. Node running the server from `.ts` files as before: it cannot run a manifest that holds React views, so
+the server is built like the rest. Typing a command's arguments with no `command(…)` round it: TypeScript does not work
+out what `run` is given from the same object's `takes`. Reading the names from `package.json`: the manifest would no
+longer say everything about the app.

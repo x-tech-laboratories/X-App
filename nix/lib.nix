@@ -17,6 +17,8 @@
 # revision, such as self.rev or self.dirtyRev or null, is the commit the app's About section shows.
 # sources, such as [ "src/core" "src/monitors" ], are more folders the server runs from beside src/server and
 # src/shared, and programs, such as { x-monitor-agent = "src/agent/main.ts"; }, are more commands the package runs.
+# An app that is one manifest says all this in it instead: app_of ../. reads the app.json X-App's build wrote from it, and
+# app_flake gives the flake's outputs whole.
 # native_modules, such as [ "usocket" ], are npm packages with native code: built for Node in the server and WPE-Node
 # packages and for Electron's own Node in the desktop package.
 let
@@ -114,18 +116,68 @@ let
         export GRADLE_OPTS="-Dorg.gradle.project.android.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/${build_tools}/aapt2 -Dorg.gradle.project.xAppNdkVersion=${ndk_version}"
       '';
     };
+
+  # An app that is one manifest, whose build writes the server into out/server with its entries.
+  is_manifest = app: app.is_manifest or false;
 in
-{
+rec {
+  # ── An app that is one manifest ────────────────────────────────────────────
+
+  # What the other functions take of the app in the folder, from its app.json.
+  app_of =
+    src: builtins.fromJSON (builtins.readFile (src + "/app.json")) // { inherit src; is_manifest = true; };
+
+  # A flake's outputs for the app in the folder, from its inputs: self, nixpkgs and, for the system's WebKit, wpe-node.
+  app_flake =
+    inputs@{ self, nixpkgs, ... }:
+    src:
+    let
+      app = app_of src // {
+        revision = self.rev or self.dirtyRev or null;
+      };
+      each_system = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+    in
+    {
+      packages = each_system (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = package pkgs app;
+        }
+        // nixpkgs.lib.optionalAttrs (app.desktop or true) {
+          desktop = desktop_package pkgs app;
+        }
+        // nixpkgs.lib.optionalAttrs ((app.desktop or true) && pkgs.stdenv.hostPlatform.isLinux && inputs ? wpe-node) {
+          wpe-node = wpe_node_package inputs.wpe-node pkgs app;
+        }
+      );
+      devShells = each_system (system: {
+        default = shell nixpkgs.legacyPackages.${system} app;
+        android = android_shell nixpkgs system;
+        android-emulator = android_emulator_shell nixpkgs system app;
+      });
+      nixosModules.default = module self app;
+    };
+
   # ── Server ─────────────────────────────────────────────────────────────────
 
-  # The web server, run from its .ts files by Node; the app lives in lib/<name>, since Node will not run .ts files
-  # from under a node_modules folder.
+  # The web server, from out/server or its .ts files, in lib/<name> since Node runs no .ts from under node_modules.
   package =
     pkgs: app:
     let
       inherit (pkgs) lib;
       nodejs = pkgs.nodejs_24;
       has = path: builtins.pathExists (app.src + "/${path}");
+      server_file = if is_manifest app then "out/server/server.js" else "src/server/main.ts";
+      password_file =
+        if is_manifest app then "out/server/hash_password.js" else "src/server/hash_password.ts";
       shared_sources = builtins.filter has (
         [
           "src/app.ts"
@@ -162,16 +214,21 @@ in
         mkdir -p $out/lib/${app.name}/src $out/lib/${app.name}/out
         cp -r package.json node_modules $out/lib/${app.name}/
         cp -r out/web $out/lib/${app.name}/out/
-        cp -r ${lib.concatStringsSep " " shared_sources} $out/lib/${app.name}/src/
+        ${
+          if is_manifest app then
+            "cp -r out/server $out/lib/${app.name}/out/"
+          else
+            "cp -r ${lib.concatStringsSep " " shared_sources} $out/lib/${app.name}/src/"
+        }
 
         makeWrapper ${lib.getExe nodejs} $out/bin/${app.name} \
-          --add-flags "--disable-warning=ExperimentalWarning $out/lib/${app.name}/src/server/main.ts" \
+          --add-flags "--disable-warning=ExperimentalWarning $out/lib/${app.name}/${server_file}" \
           --set-default NODE_ENV production
       ''
-      + lib.optionalString (has "src/server/hash_password.ts") ''
+      + lib.optionalString (is_manifest app || has password_file) ''
 
         makeWrapper ${lib.getExe nodejs} $out/bin/${app.name}-hash-password \
-          --add-flags "--disable-warning=ExperimentalWarning $out/lib/${app.name}/src/server/hash_password.ts"
+          --add-flags "--disable-warning=ExperimentalWarning $out/lib/${app.name}/${password_file}"
       ''
       + lib.concatStrings (
         lib.mapAttrsToList (command: script: ''
@@ -690,7 +747,8 @@ in
       };
       sdk =
         (android_pkgs.androidenv.composeAndroidPackages (android_sdk_options // sdk_options)).androidsdk;
-      app_id = (builtins.fromJSON (builtins.readFile (app.src + "/capacitor.config.json"))).appId;
+      app_id =
+        app.app_id or (builtins.fromJSON (builtins.readFile (app.src + "/capacitor.config.json"))).appId;
       emulator = android_pkgs.writeShellApplication {
         name = "${app.name}-emulator";
         runtimeInputs = [ sdk ];

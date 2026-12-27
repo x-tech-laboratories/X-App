@@ -1,0 +1,229 @@
+import { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { conformance_findings, item_findings, read_only_findings } from "../src/app/conformance.ts";
+import { define_app, type Manifest } from "../src/app/manifest.ts";
+import { build_app, call_tools, host_routes, host_services, next_run } from "../src/app/manifest_app.ts";
+import type { HostContext, HostServices } from "../src/app/services.ts";
+
+const migrations = [
+  {
+    name: "1_start",
+    statements: [
+      "CREATE TABLE tasks (id text PRIMARY KEY NOT NULL, title text NOT NULL, done integer DEFAULT 0 NOT NULL, notes text DEFAULT '' NOT NULL)",
+      "CREATE TABLE pads (id text PRIMARY KEY NOT NULL, text text DEFAULT '' NOT NULL)",
+    ],
+  },
+];
+
+const make = (more: Partial<Manifest> = {}): Manifest => ({
+  ...define_app({
+    id: "x-notes",
+    name: "X-Notes",
+    description: "Notes and tasks",
+    summary: "Serves X-Notes as a web app and syncs its devices.",
+    instructions: "X-Notes holds tasks and one pad.",
+    data_name: "notes and tasks",
+    ports: { server: 7800, sync: 27801, mcp: 3920 },
+    server_example: "https://notes.example.org",
+    records: {
+      task: { label: "Task", add_with: ["title"], body: "notes", order: "title", fields: { title: { type: "text", required: true, title: true, hint: "Its title." }, done: { type: "boolean", hint: "Whether it is done." }, notes: { type: "markdown", hint: "Notes on it." } } },
+      pad: { label: "Pad", single: true, body: "text", fields: { text: { type: "markdown", hint: "What it says.", placeholder: "Write anything" } } },
+    },
+    commands: (command) => ({
+      finish_task: command({ does: "Marks a task done.", takes: { note: { type: "text", hint: "What to add.", optional: true }, id: "text" }, run: ({ records }, { id, note }) => (records.task.update(id, { done: true, ...(note ? { notes: note } : {}) }), id) }),
+      get_task_count: command({ does: "Counts the tasks.", run: ({ records }) => records.task.list().length }),
+    }),
+    pages: { tasks: { label: "Tasks", shows: "task" } },
+    widgets: { pad: { name: "Pad", shows: "pad", sizes: ["fill"], places: ["sidebar"] } },
+    security: { images_from: ["https:"] },
+    dev: { seed: ({ commands }) => void commands.finish_task({ id: commands.add_task("Water the plants") }) },
+  }),
+  ...more,
+});
+
+type Calls = Record<string, (...args: unknown[]) => unknown>;
+
+function opened(manifest: Manifest) {
+  const app = build_app(manifest, { version: "1.2.3", migrations });
+  const database = new DatabaseSync(":memory:");
+  app.open_store(database);
+  return { app, database, calls: app.bind_methods(() => database, () => undefined) as unknown as Calls };
+}
+
+// The daemon's side: every write is told to the services as a host does.
+async function hosted(manifest: Manifest, kind: HostContext["kind"] = "desktop") {
+  const { app, database } = opened(manifest);
+  const errors: string[] = [];
+  let services: HostServices | null = null;
+  const changed = (): void => services?.after_change?.(null);
+  const context = { kind, database: () => database, announce: changed, notify: vi.fn(), withdraw: vi.fn() } as unknown as HostContext;
+  services = await host_services(manifest, app, (message) => errors.push(message))(context);
+  return { app, database, context, services, errors, calls: app.bind_methods(() => database, changed) as unknown as Calls };
+}
+
+const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+describe("build_app", () => {
+  it("works out every name from the id", () => {
+    const { app } = opened(make());
+    expect(app).toMatchObject({ id: "x-notes", env_prefix: "X_NOTES", version: "1.2.3", database_file: "notes.db", link_scheme: "x-notes", phone: "daemon", ports: { server: 7800, peer: 27801 }, local_mcp: { default_port: 3920 } });
+  });
+
+  it("keeps an older app's own names", () => {
+    const { app } = opened(make({ env_prefix: "NOTES", database_file: "old.db", link_scheme: "notes", migrations_owner: "library" }));
+    expect(app).toMatchObject({ env_prefix: "NOTES", database_file: "old.db", link_scheme: "notes" });
+    expect(app.features.some((feature) => feature.id === "library")).toBe(true);
+  });
+
+  it("gives each record its table and its calls", () => {
+    const { app, database, calls } = opened(make());
+    const id = calls.add_task!("Wash up");
+    calls.update_task!(id, { notes: "With hot water" });
+    calls.update_pad!({ text: "Milk" });
+    expect(calls.list_tasks!()).toEqual([{ id, title: "Wash up", done: 0, notes: "With hot water" }]);
+    expect(calls.get_pad!()).toEqual({ id: "pad", text: "Milk" });
+    expect(app.schema_problems(database)).toEqual([]);
+  });
+
+  it("keeps one history and one set of item calls over every record", async () => {
+    const { calls } = opened(make());
+    const id = calls.add_task!("Wash up");
+    calls.update_pad!({ text: "Wash the car" });
+    expect((calls.list_recent_changes!(10) as { kind: string; item_name: string }[]).map((change) => [change.kind, change.item_name]).toSorted()).toEqual([["pad", "Pad"], ["task", "Wash up"]]);
+    expect(((await calls.search_items!("wash")) as { kind: string; link: string }[]).map((item) => item.link).toSorted()).toEqual(["x-notes://pad/pad", `x-notes://task/${id as string}`]);
+    expect(await calls.list_item_kinds!()).toHaveLength(2);
+  });
+
+  it("runs a command from the page, by name in the API and with its arguments in the API's order", () => {
+    const manifest = make();
+    const { app, calls } = opened(manifest);
+    const id = calls.add_task!("Wash up") as string;
+    expect(call_tools(manifest, calls).commands.finish_task!({ id })).toBe(id);
+    calls.finish_task!(id, "By hand");
+    expect(calls.get_task!(id)).toMatchObject({ done: 1, notes: "By hand" });
+    expect(calls.get_task_count!()).toBe(1);
+    expect((app.api_spec as Record<string, unknown>).finish_task).toEqual({ description: "Marks a task done.", params: [{ name: "id", schema: { type: "string" } }, { name: "note", schema: { type: "string", description: "What to add." }, optional: true }] });
+  });
+
+  it("refuses a command named as a record's call, and one whose function a build left out", () => {
+    expect(() => opened(make({ commands: () => ({ add_task: { does: "Adds.", run: () => 1 } }) }))).toThrow("command add_task has the name of a call");
+    const { calls } = opened(make({ commands: () => ({ finish: { does: "Finishes." } as never }) }));
+    expect(() => calls.finish!()).toThrow("finish runs in X-Notes's daemon, not here.");
+  });
+
+  it("shows a record in a widget, empty as its field says", () => {
+    expect(opened(make()).app.widgets).toEqual([expect.objectContaining({ id: "pad", shows: expect.objectContaining({ empty: "Write anything", entity: expect.objectContaining({ name: "pad" }) }) })]);
+    expect(() => opened(make({ widgets: { pad: { name: "Pad", shows: "nothing", sizes: ["fill"], places: ["sidebar"] } } }))).toThrow("which is none of its records");
+  });
+
+  it("passes the Application Standard's checks", async () => {
+    const manifest = make();
+    const { app } = opened(manifest);
+    const seed = (calls: unknown): void => manifest.dev!.seed!({ ...call_tools(manifest, calls as Calls), database: null as never });
+    expect(conformance_findings(app)).toEqual([]);
+    expect(await read_only_findings(app, { seed })).toEqual([]);
+    expect(await item_findings(app, { seed })).toEqual([]);
+  });
+});
+
+describe("events", () => {
+  it("tells of a record added, changed and removed by anyone, in order", async () => {
+    const heard: unknown[] = [];
+    const { calls, services } = await hosted(make({ daemon: { on: { "task.changed": (_tools: unknown, task: { title: string }) => heard.push(task.title), "task.removed": (_tools: unknown, id: string) => heard.push(id) } as never } }));
+    const id = calls.add_task!("Wash up");
+    calls.update_task!(id, { title: "Dry up" });
+    calls.update_pad!({ text: "Nobody listens to this" });
+    calls.remove_task!(id);
+    await settled();
+    expect(heard).toEqual(["Wash up", "Dry up", id]);
+    await services.stop();
+  });
+
+  it("lets a handler write, and is told of that too, without going round for ever", async () => {
+    const heard: number[] = [];
+    const on = { "task.changed": ({ commands }: { commands: Calls }, task: { id: string; done: number }) => { heard.push(task.done); commands.finish_task!({ id: task.id }); } };
+    const { calls, services, errors } = await hosted(make({ daemon: { on: on as never } }));
+    calls.add_task!("Wash up");
+    await settled();
+    await services.stop();
+    expect(heard).toEqual([0, 1]);
+    expect(errors).toEqual([]);
+  });
+
+  it("says which function failed and carries on", async () => {
+    const { calls, services, errors } = await hosted(make({ daemon: { on: { "task.changed": () => { throw new Error("no network"); } } } }));
+    calls.add_task!("Wash up");
+    await services.stop();
+    expect(errors).toEqual(["x-notes task.changed: no network"]);
+  });
+});
+
+describe("services", () => {
+  it("starts daemon's everywhere and server's in the web server alone, and stops the last started first", async () => {
+    const log: string[] = [];
+    const service = (name: string) => () => { log.push(name); return () => log.push(`stop ${name}`); };
+    const parts = { daemon: { services: { player: service("player"), index: service("index") } }, server: { services: { hooks: service("hooks") } } };
+    await (await hosted(make(parts))).services.stop();
+    expect(log).toEqual(["player", "index", "stop index", "stop player"]);
+    log.length = 0;
+    await (await hosted(make(parts), "server")).services.stop();
+    expect(log).toEqual(["player", "index", "hooks", "stop hooks", "stop index", "stop player"]);
+  });
+
+  it("gives the web server one set of routes", () => {
+    const routes = { register: () => undefined };
+    expect(host_routes(make({ daemon: { routes } }), "server")).toBe(routes);
+    expect(host_routes(make({ server: { routes } }), "desktop")).toBeUndefined();
+    expect(() => host_routes(make({ daemon: { routes }, server: { routes } }), "server")).toThrow("under both daemon and server");
+  });
+});
+
+describe("schedules", () => {
+  beforeEach(() => vi.useFakeTimers({ now: new Date(2026, 0, 1, 2, 50) }));
+  afterEach(() => vi.useRealTimers());
+
+  const run_with = async (schedule: Record<string, unknown>) => hosted(make({ daemon: { schedules: { tidy: schedule as never } } }));
+
+  it("runs one with every as the daemon starts and then that often, until it stops", async () => {
+    const run = vi.fn();
+    const { services } = await run_with({ every: "15m", run });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(run).toHaveBeenCalledTimes(3);
+    await services.stop();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it("runs a cron one only at its time", async () => {
+    const run = vi.fn();
+    const { services } = await run_with({ cron: "0 3 * * *", run });
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    await services.stop();
+  });
+
+  it("never runs one twice at once, and carries on after a failure", async () => {
+    let finish = (): void => undefined;
+    const run = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const { services } = await run_with({ every: "1m", run });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    finish();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(2);
+    await services.stop();
+  });
+
+  it("refuses one that says no time, two, or no time at all between runs", () => {
+    expect(() => next_run("tidy", {}, 0)).toThrow("needs either every or cron");
+    expect(() => next_run("tidy", { every: "1m", cron: "0 3 * * *" }, 0)).toThrow("needs either every or cron");
+    expect(() => next_run("tidy", { every: "0s" }, 0)).toThrow("at least a second");
+  });
+});
+

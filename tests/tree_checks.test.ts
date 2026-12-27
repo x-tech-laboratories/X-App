@@ -71,6 +71,15 @@ describe("tree checks", () => {
     expect(rules(tree_findings(app_tree({ "tsconfig.json": "{" })))).toEqual(["layout/config-folder tsconfig.json"]);
   });
 
+  it("take an app that is one object, with no entry point of its own", () => {
+    const one_object = { "app.json": "{}", "src/server/main.ts": null, "src/web/main.tsx": null, "tsconfig.json": '{"extends":"@x-tech-laboratories/x-app/config/tsconfig/app.json"}' };
+    expect(tree_findings(app_tree(one_object))).toEqual([]);
+    const in_tsx = app_tree({ ...one_object, "src/app.ts": null, "src/app.tsx": "" });
+    expect(is_x_app(in_tsx)).toBe(true);
+    expect(tree_findings(in_tsx)).toEqual([]);
+    expect(rules(tree_findings(app_tree({ ...one_object, "tsconfig.json": '{"extends":"./other.json"}' })))).toEqual(["layout/config-folder tsconfig.json"]);
+  });
+
   it("find CI and Dependabot set up otherwise than X-App's actions", () => {
     expect(rules(tree_findings(app_tree({ ".github/workflows/ci.yml": "on: [push]\n", ".github/dependabot.yml": null, ".github/workflows/dependabot-auto-merge.yml": null })))).toEqual([
       "ci/workflow .github/workflows/ci.yml#merge_group",

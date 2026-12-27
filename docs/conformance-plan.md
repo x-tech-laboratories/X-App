@@ -123,7 +123,7 @@ enforced, ➖ not yet.
 | `shared/wrapped-imports` | an app never imports a library X-App wraps | L, D | `no-restricted-imports`: `drizzle-orm`, `@tiptap/*`, `@tanstack/react-table`; existing `x-app` check on the diff | ✅ diff (not run) |
 | `shared/rejected-libraries` | rejected: tinykeys, hotkeys-js, electron-window-state, dnd-kit, pragmatic-drag-and-drop, CRDT libraries | L, T | `no-restricted-imports`, and the same names refused as dependencies | ✅ |
 | `shared/no-own-copies` | an app keeps no copy of an X-App piece | O | clone detection across apps and X-App (token hashes of functions over a size floor); a clone is a finding naming both files | ➖ |
-| `shared/entry-points` | entry points are one line each into X-App | T | `src/server/main.ts`, `src/daemon`, `src/main`, `src/preload`, `src/web/main.tsx` each call `run_*`/`render_app` and hold no more than a few statements | ➖ |
+| `shared/one-object` | an app is one `define_app` object and has no entry points or build configs of its own | T | `src/app.ts` or `src/app.tsx` and `app.json` are there and `src/{server,daemon,main,preload}` are not; an app not yet moved holds one-line entries | ➖ |
 | `shared/version-ranges` | caret ranges of X-App and Halon; one copy of React and Fastify | T | `package.json` ranges; `package-lock.json` holds one `react` and one `fastify` | ➖ |
 | `shared/format-helpers` | durations, sizes and times through X-App | L | `no-restricted-imports` of `pretty-bytes`, `parse-duration`, `dayjs`; `no-restricted-properties` on `toLocaleDateString` and friends in `src/web` (warning) | ➖ |
 

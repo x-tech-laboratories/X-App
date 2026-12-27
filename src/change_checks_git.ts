@@ -54,7 +54,7 @@ export async function read_changed_files(folder: string, base: string, working_t
     const [code = "M", ...paths] = line.split("\t");
     const path = paths.at(-1)!;
     const status = status_of[code.charAt(0)] ?? "modified";
-    files.set(path, { path, status, added: [], ...(status === "renamed" && paths.length > 1 ? { from: paths[0]! } : {}) });
+    files.set(path, { path, status, added: [], ...(status === "renamed" && paths.length > 1 ? { from: paths[0]!, is_same: code === "R100" } : {}) });
   }
 
   let current: ChangedFile | undefined;

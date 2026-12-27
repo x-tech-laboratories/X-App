@@ -5,6 +5,9 @@ sidebar:
   order: 2
 ---
 
+A new app is [one object](./manifest.md), with no entry points and no features of its own to write. This guide is for an
+app still on the older `define_app` of `app/define`, and for the options the two share.
+
 An X-app describes itself once, with `define_app`, and X-App runs it everywhere from that one object: the web server,
 the desktop daemon and window, and the phone. The app writes its features, each a set of tables, migrations and calls,
 and its pages. X-App brings the rest: the database and its upgrades, sync, settings, backups, import and export, the
@@ -50,7 +53,7 @@ run_preload(app, { contextBridge, ipcRenderer });                               
 void render_app({ app, pages });                                                // src/web/main.tsx
 ```
 
-`x-app-new` writes all of these; see [A new app](./new-app.md).
+Moving onto one object takes all five away; see [An app as one object](./manifest.md#moving-an-app-onto-it).
 
 ## A feature
 
@@ -121,7 +124,7 @@ returns.
 
 Each of these has a guide of its own:
 
-- [A new app](./new-app.md): what `x-app-new` writes, the scripts and the config presets.
+- [A new app](./new-app.md): what `x-app-new` writes and the scripts.
 - [Entities and tables](./entities.md): the tables, their migrations, and records described as data.
 - [Calls and the API](./calls.md): describing calls and how other programs reach them.
 - [Settings](./settings.md): settings, device-only and secret ones, and their rows on the Settings page.

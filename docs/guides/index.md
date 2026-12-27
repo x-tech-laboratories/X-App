@@ -10,7 +10,8 @@ The guides below cover building an app with X-App, from a new app to keeping it 
 ## Start
 
 - [A new app](./new-app.md): What x-app-new writes, the scripts it sets up, the config presets and the development database.
-- [Declaring an app](./define-app.md): define_app and define_feature, what an app declares and what X-App runs from it.
+- [An app as one object](./manifest.md): The manifest, an app's records, commands, pages, widgets and functions in one define_app object, and what X-App makes from it.
+- [Declaring an app](./define-app.md): define_app and define_feature, for an app not yet one object, and the options both share.
 
 ## What the app stores
 

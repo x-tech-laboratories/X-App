@@ -273,6 +273,13 @@ describe("the migrations check", () => {
     expect(check_migrations([{ ...changed("src/shared/notes/migrations/20260102_start/migration.sql", [], "renamed"), from: path }], released).findings).toEqual([`moves ${path}, which v1.2.0 released; add a new migration instead`]);
   });
 
+  it("passes a released migration moved as it is, and fails one renamed or edited on the way", () => {
+    const moved = { ...changed("migrations/20260101_start/migration.sql", [], "renamed"), from: path };
+    expect(check_migrations([{ ...moved, is_same: true }], released).outcome).toBe("passed");
+    expect(check_migrations([moved], released).outcome).toBe("failed");
+    expect(check_migrations([{ ...moved, path: "migrations/20260102_start/migration.sql", is_same: true }], released).outcome).toBe("failed");
+  });
+
   it("passes a new migration and one not yet released, and skips a repository with no release", () => {
     expect(check_migrations([changed("src/shared/notes/migrations/20260201_more/migration.sql", ["CREATE TABLE b (id);"], "added"), changed("src/shared/notes/migrations/20260115_unreleased/migration.sql", ["x"])], released).outcome).toBe("passed");
     expect(check_migrations([changed(path, ["x"])], null).outcome).toBe("skipped");

@@ -731,6 +731,12 @@ export function create_sync_engine(options: SyncEngineOptions) {
     return { tables: [...new Set([...stamped, ...unstamped])], up_to_seq: last_seq };
   }
 
+  // The rows stamped after the cursor, added, changed or removed, in the order they were last written.
+  function changed_rows_since(database: SqlDatabase, cursor: number): { table: string; row_key: string }[] {
+    const rows = database.prepare("SELECT table_name, row_key FROM sync_cells WHERE seq > ? GROUP BY table_name, row_key ORDER BY max(seq)").all(cursor) as { table_name: string; row_key: string }[];
+    return rows.map(({ table_name, row_key }) => ({ table: table_name, row_key }));
+  }
+
   function read_row(database: SqlDatabase, table: Table, row_key: string): Record<string, unknown> | undefined {
     return database.prepare(`SELECT * FROM "${table.name}" AS row WHERE ${key_sql(table, "row")} = ? AND ${filter_sql(table, "row")}`).get(row_key) as
       | Record<string, unknown>
@@ -1319,6 +1325,7 @@ export function create_sync_engine(options: SyncEngineOptions) {
     collect_changes_since,
     collect_changes_page,
     changed_tables_since,
+    changed_rows_since,
     collect_snapshot,
     apply_changes,
     claim_everything,

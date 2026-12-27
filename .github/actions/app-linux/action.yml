@@ -1,5 +1,5 @@
 name: X-app Linux packages
-description: Builds an X-app's desktop app as an AppImage and a Flatpak bundle with electron-builder, from config/electron-builder.mjs on X-App's electron_builder_config preset, and keeps them as the run's artifact, named linux, for app-release to publish.
+description: Builds an X-app's desktop app as an AppImage and a Flatpak bundle with electron-builder, from config/electron-builder.mjs on X-App's electron_builder_config preset or, for an app that is one manifest, from the config its build wrote, and keeps them as the run's artifact, named linux, for app-release to publish.
 
 inputs:
   config:
@@ -43,7 +43,10 @@ runs:
       shell: bash
       env:
         CONFIG: ${{ inputs.config }}
-      run: npx electron-builder --linux --publish never --config "$CONFIG"
+      run: |
+        # An app that is one manifest has no config of its own; build:desktop wrote it.
+        [ -f "$CONFIG" ] || CONFIG=out/entries/electron-builder.json
+        npx electron-builder --linux --publish never --config "$CONFIG"
     - uses: actions/upload-artifact@v4
       if: steps.ships.outputs.ships == 'true'
       with:
