@@ -33,7 +33,7 @@ jobs:
         run: .github/actions/app-ci/changed.sh
         env:
           # What the phone's daemon is made of, for the android job.
-          WATCH: ^(android/|src/phone_daemon[^/]*[.]ts$|src/(phone_bridge|app_android|peer_node)[.]ts$|src/app/(phone_daemon_run|daemon)[.]ts$|src/app/web/(app_page|phone_runtime_screen|start_failed_screen)[.]tsx$|src/app/web/(phone_permissions|hosts)[.]ts$|tests/android-daemon/|[.]github/workflows/android-daemon[.]yml$)
+          WATCH: ^(android/|src/phone_daemon[^/]*[.]ts$|src/(phone_bridge|app_android|peer_node)[.]ts$|src/app/(phone_daemon_run|phone_page_data|daemon)[.]ts$|src/app/web/(app_page|phone_runtime_screen|start_failed_screen)[.]tsx$|src/app/web/(phone_permissions|page_data_move|hosts)[.]ts$|tests/android-daemon/|[.]github/workflows/android-daemon[.]yml$)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24

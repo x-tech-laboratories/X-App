@@ -120,8 +120,23 @@ What X-App then does on the phone:
 On every host, a start that fails for any other reason, or an error that stops the page from being drawn, shows a
 screen with the reason and Try again, which loads the page again (`StartFailedScreen`), never an empty page.
 
-Data a page kept before the app opted in is not moved into the daemon. An app with no daemon file of its own gets
-X-App's small test entry (`phone_daemon_entry`), which only answers `GET /health` and `POST /stop`.
+An app with no daemon file of its own gets X-App's small test entry (`phone_daemon_entry`), which only answers
+`GET /health` and `POST /stop`.
+
+### Data an older version kept in the page
+
+An app that kept its phone data in the page moves it to the daemon by itself, on the first start after the update
+that gives it one. The app writes nothing for this. Before the page draws, X-App (`app/web/page_data_move`,
+`app/phone_page_data`):
+
+1. sends the page's database, its keys and its paired devices to the daemon, which checks that it can bring the
+   database up to date;
+2. keeps a copy among the backups;
+3. starts the daemon again on that database, and removes the page's copy once the daemon says it is in place.
+
+The synced files, such as covers, follow while the app is in use. A daemon that already holds data of its own keeps
+it, and a message says the phone's older data is under Settings, Backups. When any of it fails, the page keeps
+everything, a message gives the reason, and the next start tries again.
 
 ### Reaching Android from the daemon
 

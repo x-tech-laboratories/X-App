@@ -17,6 +17,7 @@
 # 6. A daemon that cannot start: the page says so with the reason and Try again, which works once the cause is gone.
 # 7. The contacts permission, asked for by the page: each answer in Android's dialog, a grant while the app's settings are
 #    open and a revoke, seen by the page and by the daemon.
+# 8. Data an older version kept in the page: a new daemon takes it over, starts again on it, and the app draws it.
 # Every step also fails on an uncaught error in the page's console or a crash of the app.
 set -uo pipefail
 
@@ -207,7 +208,13 @@ record "bridge: unknown handler refused" '"missing":{"error":' "${bridge}" must
 record "bridge: the state of an undeclared permission refused" '"undeclared":{"error":"the app does not declare android.permission.READ_SMS' "${bridge}" must
 record "bridge: event from Java reached the daemon" '"event":{"n":1}' "${bridge}" must
 record "bridge: notice shown" '"notice":true' "${bridge}" must
-record "the notice is in Android's list" "Bridge check" "$(sh_ dumpsys notification --noredact | grep -o 'Bridge check' | head -n1 || echo "not found")" must
+# Android lists a notice a moment after it was posted.
+for _ in $(seq 15); do
+  listed=$(sh_ dumpsys notification --noredact | grep -o 'Bridge check' | head -n1)
+  if [ -n "${listed}" ]; then break; fi
+  sleep 1
+done
+record "the notice is in Android's list" "Bridge check" "${listed:-not found}" must
 app_file x-app-daemon-run/last_exit.json > "${RES}/2-last-exit.json" 2> /dev/null
 app_file x-app-daemon-run/node.log > "${RES}/2-node.log" 2> /dev/null
 if [ -s "${RES}/2-node.log" ]; then echo "== Node's output:"; cat "${RES}/2-node.log"; fi
@@ -306,5 +313,20 @@ sleep 3
 open_app
 check_page 7-revoked "revoked again" "Contacts: denied" 120
 check_daemon_permission "the daemon after the revoke" "\"now\":{\"android.permission.ACCESS_NETWORK_STATE\":\"granted\",\"${CONTACTS}\":\"denied"
+
+# ── 8. Data an older version kept in the page ────────────────────────────────
+
+page_text --click "Keep in the page" > /dev/null
+check_page 8-in-page "a note is kept in the page's own storage" "Kept a note in the page." 60
+adb shell am force-stop "${APP}"
+sleep 2
+# The daemon as it is on the first start after such an update, with nothing of its own.
+adb shell "rm -r /data/data/${APP}/files/x-app-data"
+open_app
+check_page 8-taken-over "the app draws the note the page had kept" "Note: kept in the page" 180
+record "the daemon says where the page's data went" '"taken":"in_use"' "$(app_file x-app-data/page-data.json || echo "no page-data.json")" must
+record "a copy is among the backups" "notes-" "$(sh_ ls "/data/data/${APP}/files/x-app-data/backups" 2> /dev/null || echo "none")" must
+open_app
+check_page 8-again "the next start draws it again" "Note: kept in the page" 180
 
 finish

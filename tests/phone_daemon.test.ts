@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { check_phone_daemon, connect_phone_daemon, daemon_fetch, phone_daemon_words, runtime_action, type PhoneDaemonHandshake, type PhoneDaemonPlugin } from "../src/phone_daemon.ts";
+import { check_phone_daemon, connect_phone_daemon, daemon_fetch, phone_daemon_words, restart_phone_daemon, runtime_action, type PhoneDaemonHandshake, type PhoneDaemonPlugin } from "../src/phone_daemon.ts";
 import { has_token, start_options, start_phone_daemon_entry, type PhoneDaemonEntry } from "../src/phone_daemon_entry.ts";
 
 const token = "a".repeat(64);
@@ -36,6 +36,17 @@ function fake_plugin(port: number, started: unknown[] = []): PhoneDaemonPlugin {
     addListener: async () => ({ remove: async () => undefined }),
   };
 }
+
+describe("restart_phone_daemon", () => {
+  it("starts it again once it has stopped, and says when it does not stop", async () => {
+    const said: string[] = [];
+    let running_for = 2;
+    const plugin: PhoneDaemonPlugin = { ...fake_plugin(1), stop: async () => void said.push("stop"), get_state: async () => ({ running: running_for-- > 0, start_at_boot: true }), start: async () => void said.push(`start ${running_for}`) };
+    expect((await restart_phone_daemon({ plugin })).handshake.port).toBe(1);
+    expect(said).toEqual(["stop", "start -1"]);
+    await expect(restart_phone_daemon({ plugin: fake_plugin(1), wait_ms: 0 })).rejects.toThrow("did not stop");
+  });
+});
 
 describe("the daemon entry", () => {
   it("listens on 127.0.0.1 only and writes its port where the service reads it", async () => {
