@@ -39,6 +39,7 @@ import type { Grant, PermissionScopes } from "../permissions.ts";
 import { echo_stream, type DeviceStream } from "../device_streams.ts";
 import { command_migrations, command_owner, command_tables, type CommandContext, type CommandSpec } from "../command_requests.ts";
 import type { HostServices } from "./services.ts";
+import { icon_count_switch } from "./icon_count.ts";
 import { check_widgets, type WidgetSpec } from "./widgets.ts";
 import { page_build_stamp, unknown_stamp, type About, type BuildStamp } from "./about.ts";
 import { desktop_method_names, host_ability_method_names, type DataChange, type DesktopMethods, type DesktopSettingSpec, type HostAbilityMethods } from "./protocol.ts";
@@ -282,6 +283,8 @@ export interface AppOptions<Features extends readonly Feature[]> {
   link_scheme?: string;
   // The widgets it offers a desktop's sidebar, a phone's lock and home screens and Glass; X-App draws one that shows an entity, render_app's widget_views the others.
   widgets?: readonly WidgetSpec[];
+  // The call whose answer is the count on the app's icon, such as "get_due_count": one of the app's own that only reads, needs no argument and answers a number.
+  icon_count?: string;
   // The desktop app's own MCP endpoint on 127.0.0.1 for AI clients on the same computer, off until turned on in
   // Settings, on its own default port so several apps can run at once.
   local_mcp?: { default_port: number };
@@ -658,6 +661,12 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     if (unknown.length > 0) throw new Error(`${options.name}'s token scope ${id} names ${unknown.join(", ")}, which the app has no call for.`);
   }
 
+  const { icon_count } = options;
+  if (icon_count !== undefined && !(Object.hasOwn(all_methods, icon_count) && is_read_only(icon_count))) throw new Error(`${options.name}'s icon_count names ${icon_count}, which is not one of the app's calls that only read, such as get_due_count.`);
+  const count_params = icon_count === undefined ? [] : ((api_spec as Partial<Record<string, MethodSpec>>)[icon_count]?.params ?? []);
+  const needed = count_params.filter((param) => !param.optional).map((param) => param.name);
+  if (needed.length > 0) throw new Error(`${options.name}'s icon_count names ${icon_count}, which cannot be called without ${needed.join(", ")}.`);
+
   const page_only: PageOnlyCalls = page_only_calls(api_spec, { rule: settings_store.is_user_only_call, ...(options.page_only_refusal ? { refusal: options.page_only_refusal } : {}) });
 
   // The calls run on the database given as the caller given, telling on_change after each write so the other pages
@@ -827,6 +836,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
 
   return {
     ...options,
+    ...(icon_count === undefined ? {} : { desktop_settings: { ...icon_count_switch, ...options.desktop_settings } }),
     features,
     // The app's permission scopes with X-App's own.
     permission_scopes,

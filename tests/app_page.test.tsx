@@ -6,11 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppView, render_app } from "../src/app/web/app_page.tsx";
 import type { AppPages } from "../src/app/web/settings_page.tsx";
-import { set_page_api } from "../src/app/web/page.ts";
+import { page, set_page_api } from "../src/app/web/page.ts";
 import type { PageApi } from "../src/app/protocol.ts";
 import { HomeIcon } from "../src/web/react/icons.tsx";
 import { define_app } from "../src/app/define.ts";
-import { sample_app, sample_app_options, sample_app_with_tables } from "./app/sample_app.ts";
+import { sample_app, sample_app_options, sample_app_with_count, sample_app_with_tables } from "./app/sample_app.ts";
 
 afterEach(() => {
   cleanup();
@@ -46,6 +46,17 @@ function browser_page(me: object | null): void {
   set_page_api({ host: "web", calls, device: null, backups: null, on_change: () => () => undefined });
 }
 
+const counted_pages: AppPages = { ...pages, app: sample_app_with_count };
+
+// A browser that can put a count on an icon, in an installed page's window or an ordinary tab.
+function badge_page(is_installed: boolean) {
+  const set_badge = vi.fn(async (_count: number) => undefined);
+  const clear_badge = vi.fn(async () => undefined);
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { setAppBadge: set_badge, clearAppBadge: clear_badge }));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: is_installed && query.includes("display-mode: standalone"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  return { set_badge, clear_badge };
+}
+
 const admin = { via: "session", read_only: false, totp_enabled: false, source: "declared", has_password: true };
 
 // ============================================================================
@@ -53,6 +64,56 @@ const admin = { via: "session", read_only: false, totp_enabled: false, source: "
 // ============================================================================
 
 describe("app page", () => {
+  it("puts the app's count on an installed web page's icon, again after a change, and on no other host", async () => {
+    const { set_badge, clear_badge } = badge_page(true);
+    let due = 2;
+    const get_note_count = vi.fn(async () => due);
+    const with_count = { ...calls, get_note_count, add_note: async () => undefined } as unknown as PageApi["calls"];
+    set_page_api({ host: "desktop", calls: with_count, device: null, backups: null, on_change: () => () => undefined });
+    render(<AppView pages={counted_pages} />);
+    await screen.findByText("Every note");
+    expect(get_note_count).not.toHaveBeenCalled();
+    cleanup();
+
+    browser_page(admin);
+    set_page_api({ host: "web", calls: with_count, device: null, backups: null, on_change: () => () => undefined });
+    render(<AppView pages={counted_pages} />);
+    await waitFor(() => expect(set_badge).toHaveBeenLastCalledWith(2));
+    due = 0;
+    await act(async () => void (await (page().calls as unknown as { add_note: () => Promise<void> }).add_note()));
+    await waitFor(() => expect(clear_badge).toHaveBeenCalled());
+  });
+
+  it("asks for no count in an ordinary browser tab", async () => {
+    const { set_badge, clear_badge } = badge_page(false);
+    const get_note_count = vi.fn(async () => 2);
+    browser_page(admin);
+    set_page_api({ host: "web", calls: { ...calls, get_note_count } as unknown as PageApi["calls"], device: null, backups: null, on_change: () => () => undefined });
+    render(<AppView pages={counted_pages} />);
+    await screen.findByText("Every note");
+    expect(get_note_count).not.toHaveBeenCalled();
+    cleanup();
+
+    browser_page(null);
+    render(<AppView pages={counted_pages} />);
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(set_badge).not.toHaveBeenCalled();
+    expect(clear_badge).not.toHaveBeenCalled();
+  });
+
+  it("takes an earlier visit's count off an installed page's icon while signed out, only for an app with a count", async () => {
+    const { clear_badge } = badge_page(true);
+    browser_page(null);
+    render(<AppView pages={pages} />);
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(clear_badge).not.toHaveBeenCalled();
+    cleanup();
+
+    render(<AppView pages={counted_pages} />);
+    await screen.findByRole("button", { name: "Sign in" });
+    await waitFor(() => expect(clear_badge).toHaveBeenCalledOnce());
+  });
+
   it("opens on the first page in the Shell, its sections in the sidebar and its name in the title", async () => {
     device_page();
 

@@ -37,6 +37,7 @@ import { no_server_text, server_headers, server_url } from "./server_fetch.ts";
 import { folder_file_store } from "../node_file_store.ts";
 import { put_file } from "../sync_files.ts";
 import { read_plugin_file } from "../plugin_folder.ts";
+import { icon_count_setting, keep_icon_count } from "./icon_count.ts";
 import { create_widget_windows, widgets_argument, type WidgetPortLike, type WidgetsWanted, type WidgetWindowLike } from "./widget_windows.ts";
 import { file_scheme_of, host_ability_method_names, notice_event, read_desktop_settings, notice_is_on, notice_withdrawn_event, type AppNotice, type DaemonStatus, type DesktopMethods, type DesktopSettings } from "./protocol.ts";
 
@@ -56,6 +57,8 @@ export interface ElectronLike {
     whenReady(): Promise<unknown>;
     on(event: "will-quit" | "window-all-closed", listener: () => void): unknown;
     exit(code?: number): void;
+    // Puts a count on the app's icon in docks and taskbars that draw one.
+    setBadgeCount?(count: number): boolean;
   };
   BrowserWindow: (new (options: BrowserWindowOptionsLike) => DesktopWindow) & { getAllWindows(): DesktopWindow[] };
   dialog: {
@@ -249,7 +252,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     on_change: (change) => {
       app.bridges.events.emit(windows(), "changed", change);
       void apply_window_settings().catch(() => undefined);
-      void tray?.refresh();
+      refresh_counts();
     },
     on_sync_status: (status) => app.bridges.events.emit(windows(), "sync_status", status),
     // The app's own events, such as a reply as it is written, go to every window by name.
@@ -259,6 +262,8 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       app.bridges.events.emit(windows(), "app_event", { event, data: data === "" ? null : JSON.parse(data) });
     },
     on_switch: () => {
+      // The other daemon's count is not this one's, even while this one does not answer.
+      void icon_count?.start_over();
       for (const window of windows()) window.webContents.reload();
     },
   });
@@ -332,6 +337,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
   async function apply_window_settings(): Promise<void> {
     const settings = await get_desktop_settings();
     tray?.set_shown(settings.show_tray_icon);
+    icon_count?.set_shown(settings[icon_count_setting] === true);
     // A portal has no daemon to start at login.
     if (!is_own_profile || portal) return;
     write_autostart(
@@ -429,7 +435,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     const result = await call(method.includes("/") ? method : `call/${method}`, args);
     if (!app.is_read_only(method.slice(method.lastIndexOf("/") + 1))) {
       app.bridges.events.emit(windows(), "changed", null);
-      void tray?.refresh();
+      refresh_counts();
     }
     return result;
   }
@@ -454,6 +460,15 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         })
       : null;
 
+  const count_call = app.icon_count;
+  const icon_count = count_call === undefined ? null : keep_icon_count({ name: count_call, read: () => call(`call/${count_call}`), show: (count) => electron.app.setBadgeCount?.(count) });
+
+  // What shows outside the windows, read again once the data changed.
+  function refresh_counts(): void {
+    void tray?.refresh();
+    void icon_count?.refresh();
+  }
+
   // ── Bridges ──────────────────────────────────────────────────────────
 
   // Only the app's own page may call in, never a site a link led to.
@@ -471,7 +486,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
         name,
         async (...args: unknown[]) => {
           const result = await forward(...args);
-          if (!app.is_read_only(name)) void tray?.refresh();
+          if (!app.is_read_only(name)) refresh_counts();
           return result;
         },
       ]),
@@ -600,6 +615,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     electron.app.on("will-quit", () => {
       router.stop();
       tray?.stop();
+      icon_count?.stop();
       unwatchFile(certificates_file, trust_certificates);
     });
 
