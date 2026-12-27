@@ -128,6 +128,18 @@ export async function connect_phone_daemon({ plugin = phone_daemon_plugin, fetch
   return daemon_fetch(handshake, send);
 }
 
+// Ends the daemon's process and starts it anew, such as for it to open another database.
+export async function restart_phone_daemon(options: ConnectOptions = {}): Promise<PhoneDaemonConnection> {
+  const { plugin = phone_daemon_plugin, wait_ms = 60_000 } = options;
+  await plugin.stop();
+  const until = Date.now() + wait_ms;
+  while ((await plugin.get_state()).running) {
+    if (Date.now() >= until) throw new Error("the daemon did not stop");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return connect_phone_daemon(options);
+}
+
 export async function read_daemon_health(connection: PhoneDaemonConnection): Promise<PhoneDaemonHealth> {
   const reply = await connection.fetch("/health");
   if (!reply.ok) throw new Error(`the daemon answered ${reply.status}`);

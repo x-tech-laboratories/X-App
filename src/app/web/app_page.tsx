@@ -434,6 +434,12 @@ async function start_phone_daemon(app: App, root: HTMLElement): Promise<PhoneDae
   return start_phone_daemon_answered({ name: app.name, root, foreground: CapacitorApp });
 }
 
+// An older version of the app may have kept its data in this page, which the daemon takes over before anything is read.
+async function take_page_data(app: App) {
+  const [{ take_over_page_data }, { connect_phone_daemon, restart_phone_daemon }] = await Promise.all([import("./page_data_move.ts"), import("../../phone_daemon.ts")]);
+  return take_over_page_data(app, { connection: await connect_phone_daemon({ title: app.name }), restart: () => restart_phone_daemon({ title: app.name }) });
+}
+
 // A phone reaches the app's outside sites with Android's own HTTP, whether it keeps its own copy or works elsewhere.
 async function phone_outside(app: App): Promise<Pick<PageApi, "outside_fetch">> {
   if (!app.outside) return {};
@@ -458,6 +464,7 @@ async function start_app(given: AppPages & { app: App }, root: HTMLElement): Pro
   follow_host_theme();
   // An app whose daemon runs on the phone needs the Node runtime before anything else, then starts the daemon.
   const phone_daemon = is_android() && pages.app.phone === "daemon" ? await start_phone_daemon(pages.app, root) : undefined;
+  const after_drawing = phone_daemon ? await take_page_data(pages.app) : undefined;
   const api = await host_api(pages.app, pages);
   if (phone_daemon) api.phone_daemon = phone_daemon;
   // A browser takes the look its server pins before anything draws, the sign-in page included.
@@ -482,4 +489,5 @@ async function start_app(given: AppPages & { app: App }, root: HTMLElement): Pro
     await start_home_screen(pages.app, { lifecycle: CapacitorApp });
   }
   draw_app(root, pages.app.name, <AppView pages={pages} />);
+  await after_drawing?.(api.put_file);
 }

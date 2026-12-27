@@ -18,6 +18,7 @@ import type { PhoneDaemonHealth } from "../phone_daemon_protocol.ts";
 import type { DeviceKind } from "../sync_protocol.ts";
 import type { App } from "./define.ts";
 import type { HomeWidgetsApp } from "./home_widgets.ts";
+import { keep_page_data, place_page_data, type PageData } from "./phone_page_data.ts";
 import type { AppNotice } from "./protocol.ts";
 import type { AppRoutes, StartServices } from "./services.ts";
 
@@ -39,6 +40,30 @@ const cors = {
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
 };
 
+// What the page asks to hand over the data an older version kept in it: GET /page_data says where that went, or null; POST /page_data/part adds { offset, base64 }; POST /page_data/take takes it all, with the page's keys.
+async function answer_page_data(page_data: PageData, incoming: IncomingMessage, answer: ServerResponse): Promise<void> {
+  const reply = (status: number, body: unknown): void => void answer.writeHead(status, { ...cors, "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(body));
+  try {
+    const chunks: Buffer[] = [];
+    for await (const chunk of incoming) chunks.push(chunk as Buffer);
+    const body = chunks.length > 0 ? (JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>) : {};
+    if (incoming.method === "GET" && incoming.url === "/page_data") return reply(200, { taken: page_data.taken() });
+    if (incoming.method === "POST" && incoming.url === "/page_data/part") {
+      page_data.add_part(Number(body.offset), Buffer.from(String(body.base64), "base64"));
+      return reply(200, {});
+    }
+    if (incoming.method === "POST" && incoming.url === "/page_data/take") {
+      const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+      const peers = text(body.peers);
+      const peer_key = text(body.peer_key);
+      return reply(200, { taken: page_data.take({ ...(peers === undefined ? {} : { peers }), ...(peer_key === undefined ? {} : { peer_key }) }) });
+    }
+    reply(404, { error: "no such call" });
+  } catch (error) {
+    reply(500, { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 export interface TokenFront {
   server: Server;
   port: number;
@@ -46,7 +71,7 @@ export interface TokenFront {
 }
 
 // Passes each request carrying the token on to the socket without it, streaming the answer so events flow.
-export function start_token_front(options: { token: string; socket_path: string; port_file?: string; port?: number; health?: () => PhoneDaemonHealth }): Promise<TokenFront> {
+export function start_token_front(options: { token: string; socket_path: string; port_file?: string; port?: number; health?: () => PhoneDaemonHealth; page_data?: PageData }): Promise<TokenFront> {
   if (options.token.length < 32) throw new Error("the daemon's token is missing or too short");
   const server = createServer((incoming: IncomingMessage, answer: ServerResponse) => {
     if (incoming.method === "OPTIONS") return void answer.writeHead(204, cors).end();
@@ -57,6 +82,7 @@ export function start_token_front(options: { token: string; socket_path: string;
     if (options.health && incoming.method === "GET" && incoming.url === "/health") {
       return void answer.writeHead(200, { ...cors, "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(options.health()));
     }
+    if (options.page_data && incoming.url?.startsWith("/page_data")) return void answer_page_data(options.page_data, incoming, answer);
     const { authorization: _token, host: _host, ...headers } = incoming.headers;
     const outgoing = request({ socketPath: options.socket_path, method: incoming.method, path: incoming.url, headers }, (reply) => {
       answer.writeHead(reply.statusCode ?? 502, { ...reply.headers, ...cors });
@@ -140,6 +166,8 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
       void front?.close();
       setTimeout(() => process.exit(0), 5000).unref();
     };
+    // What an older version kept in its page, taken since the last start.
+    place_page_data(app, paths.database_path);
     const daemon = await options.start(app, { ...paths, keep_running: true, device_kind: "phone", on_stopped, ...(bridge ? phone_notices(bridge, app.id) : {}), ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
     if (!daemon) {
       console.error(`${app.id} daemon: another daemon already answers on ${paths.socket_path}`);
@@ -147,7 +175,7 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
     }
     const started = Date.now();
     const health = (): PhoneDaemonHealth => ({ app_id: given.app_id, pid: process.pid, versions: { ...process.versions }, sqlite: { version: process.versions.sqlite ?? "", file: paths.database_path }, uptime_ms: Date.now() - started });
-    front = await start_token_front({ token: given.token, socket_path: paths.socket_path, health, ...(given.port_file ? { port_file: given.port_file } : {}) });
+    front = await start_token_front({ token: given.token, socket_path: paths.socket_path, health, page_data: keep_page_data(app, paths.database_path), ...(given.port_file ? { port_file: given.port_file } : {}) });
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void daemon.shut_down());
     if (bridge) stop_widgets = await start_phone_widgets(app, bridge, paths.socket_path);
   } catch (error) {

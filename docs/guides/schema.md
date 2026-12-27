@@ -349,7 +349,7 @@ What a page says with a function goes in `web.page_parts`, by the page's id, so 
 | Key | What it says | Default |
 | --- | --- | --- |
 | `app_id` | Android's application id. | `com.xtechlaboratories.<id without hyphens>` |
-| `min_runtime_version` | The oldest X-Tech Node runtime it runs on. | Any |
+| `min_runtime_version` | The oldest X-Tech Node runtime it runs on, by its version code. | 14 |
 | `handlers` | The app's own Java handlers for the daemon's bridge. | None |
 | `permissions` | Android permissions it asks for. | None |
 | `components` | Components added to Android's manifest. | None |
@@ -420,6 +420,8 @@ data already on people's devices:
 - **History.** `history_name` keeps the versions a device holds. Versions kept by `item_history_feature`, or by an
   entity with `history: true`, are read as they are. An app that shaped its versions itself with `create_history` keeps
   that feature.
+- **The phone.** Data an older version kept in its page moves to the daemon by itself; see
+  [The phone](./the-phone.md#data-an-older-version-kept-in-the-page).
 - **Older layouts.** `upgrade_layout` is `{ needed, run }`, each given the open database. The database is backed up
   first. This is also where settings an older version kept elsewhere are moved.
 
