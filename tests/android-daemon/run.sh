@@ -18,6 +18,7 @@
 # 7. The contacts permission, asked for by the page: each answer in Android's dialog, a grant while the app's settings are
 #    open and a revoke, seen by the page and by the daemon.
 # 8. Data an older version kept in the page: a new daemon takes it over, starts again on it, and the app draws it.
+# 9. The notification question refused: it comes once, and the app draws with its daemon running.
 # Every step also fails on an uncaught error in the page's console or a crash of the app.
 set -uo pipefail
 
@@ -328,5 +329,19 @@ record "the daemon says where the page's data went" '"taken":"in_use"' "$(app_fi
 record "a copy is among the backups" "notes-" "$(sh_ ls "/data/data/${APP}/files/x-app-data/backups" 2> /dev/null || echo "none")" must
 open_app
 check_page 8-again "the next start draws it again" "Note: kept in the page" 180
+
+# ── 9. Notifications refused ─────────────────────────────────────────────────
+
+NOTIFICATIONS=android.permission.POST_NOTIFICATIONS
+adb shell am force-stop "${APP}"
+adb shell pm revoke "${APP}" "${NOTIFICATIONS}"
+# As on a phone that was never asked.
+adb shell pm clear-permission-flags "${APP}" "${NOTIFICATIONS}" user-set user-fixed
+sleep 3
+open_app
+record "Android asks to show notifications" "asked" "$(tap "${DIALOG}/permission_deny_button" 120 > /dev/null && echo asked || echo "no question")" must
+# A second question would hold the page back, so the app would not be drawn.
+check_page 9-refused "refused once, the app draws with its daemon running" "Note: kept in the page" 180
+record_none "Android's question is on the screen again" "$(sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -F GrantPermissionsActivity | head -n1)"
 
 finish

@@ -55,7 +55,7 @@ export interface PhoneDaemonPlugin {
   runtime_state: () => Promise<NodeRuntimeState>;
   // "needs_permission" once it opened the setting that lets the app install apps; "confirming" once Android asks the user to confirm the install. The runtime's release on GitHub unless a url is given.
   install_runtime: (options?: { url?: string }) => Promise<{ result: "needs_permission" | "confirming" }>;
-  // Starts the daemon, or updates its notification and settings when it runs; start_at_boot is on unless turned off.
+  // Starts the daemon, or updates its notification and settings when it runs; start_at_boot is on unless turned off. The first call since the app opened asks to show notifications where that is not allowed yet, and the daemon starts whatever the answer.
   start: (options: { title?: string; text?: string; start_at_boot?: boolean }) => Promise<void>;
   stop: () => Promise<void>;
   // last_exit is how it ended since its last start, unless it ended its whole process; log is the end of what it wrote since then.

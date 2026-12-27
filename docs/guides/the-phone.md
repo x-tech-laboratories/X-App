@@ -104,8 +104,10 @@ What X-App then does on the phone:
   from GitHub and hands it to Android's installer; when the user has not yet let the app install apps, it opens that
   setting first. The runtime is checked again each time the app comes back to the front.
 - **Starts the daemon** in a foreground service in a process of its own, which keeps running after the app closes and
-  starts at boot unless that is turned off. The daemon keeps the app's database in the app's data folder and runs
-  whether or not a page is open (`app/phone_daemon_run`).
+  starts at boot unless that is turned off. Android 13 and later asks whether the app may show notifications, at most
+  once each time the app opens; the daemon starts whatever the answer, its notification hidden when refused. The
+  daemon keeps the app's database in the app's data folder and runs whether or not a page is open
+  (`app/phone_daemon_run`).
 - **Syncs from the daemon**: its sync node dials and listens on TCP, finds the app's other devices on the network and
   is reached through a relay. WebRTC-Direct and UPnP are left out on the phone. The other devices list it as a phone,
   a tablet too, as devices know no kind of their own for one.
