@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bridge_fetch_text, load_plugin_modules, rewrite_imports, share_modules } from "../src/web/plugin_imports.ts";
 
 const shared_library = { greet: (name: string) => `hello ${name}`, default: { kind: "library" } };
@@ -53,5 +53,20 @@ describe("plugin imports", () => {
     expect(plugins.map((plugin) => plugin.id)).toEqual(["x.hello"]);
     await expect(fetch_text("app-plugins://folder/gone.js")).rejects.toThrow("app-plugins://folder/gone.js is not in the plugins folder.");
     await expect(fetch_text("https://elsewhere.test/x.js")).rejects.toThrow("not in the plugins folder");
+  });
+});
+
+describe("a page whose Content-Security-Policy refuses WebAssembly", () => {
+  it("still finds a plugin's imports", async () => {
+    const compile = vi.spyOn(WebAssembly, "compile").mockRejectedValue(new Error("refused"));
+    const module = vi.spyOn(WebAssembly, "Module").mockImplementation(() => { throw new Error("refused"); });
+    vi.resetModules();
+    try {
+      const fresh = await import("../src/web/plugin_imports.ts");
+      expect(await fresh.rewrite_imports('import { a } from "./a.js"; export default a;', "https://example.org/plugins/x/web.js")).toContain('"https://example.org/plugins/x/a.js"');
+    } finally {
+      compile.mockRestore();
+      module.mockRestore();
+    }
   });
 });

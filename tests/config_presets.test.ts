@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { capacitor_stand_in, has_package } from "../src/config/capacitor.ts";
 import { desktop_vite_config } from "../src/config/electron_vite.ts";
-import { android_content_policy, android_vite_config, has_side_effects, react_chunk, web_vite_config } from "../src/config/vite.ts";
+import { allow_plugin_scripts, android_content_policy, android_vite_config, has_side_effects, react_chunk, web_vite_config, with_plugin_scripts } from "../src/config/vite.ts";
 import { coverage_ratchet, vitest_config } from "../src/config/vitest.ts";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -60,6 +60,15 @@ describe("vite presets", () => {
     expect(has_package(process.cwd(), "@capacitor/core")).toBe(true);
     expect((capacitor_stand_in(process.cwd()).resolveId as (source: string) => string | null)("@capacitor/core")).toBeNull();
     expect((web_vite_config({ port: 7740 }).plugins as Plugin[]).map((plugin) => plugin.name)).toContain("x-app-capacitor-stand-in");
+  });
+
+  it("lets every page import the plugins its owner adds, keeping the rest of its policy", () => {
+    expect(with_plugin_scripts("default-src 'self'; img-src https:")).toBe("default-src 'self'; img-src https:; script-src 'self' data:");
+    expect(with_plugin_scripts("script-src 'self' 'unsafe-eval'; img-src data:")).toBe("script-src 'self' 'unsafe-eval' data:; img-src data:");
+    expect(with_plugin_scripts("script-src 'self' data:")).toBe("script-src 'self' data:");
+    const page = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'" />';
+    expect((allow_plugin_scripts().transformIndexHtml as (html: string) => string)(page)).toBe('<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\' data:" />');
+    for (const plugins of [web_vite_config({ port: 7740 }).plugins, desktop_vite_config().renderer?.plugins]) expect((plugins as Plugin[]).map((plugin) => plugin.name)).toContain("x-app-plugin-scripts");
   });
 
   it("builds the phone's page into out/android with a content policy that lets SQLite and sync run", () => {

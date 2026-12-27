@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 
 import { define_app } from "../src/app/define.ts";
-import { conformance_findings, item_findings, item_problems, item_text_problems, read_only_findings, sample_value, store_contents, identity_findings, secrets_in_export, undescribed_calls, unmarked_secret_settings } from "../src/app/conformance.ts";
+import { conformance_findings, item_findings, item_problems, item_text_problems, read_only_findings, sample_value, store_contents, identity_findings, plugins_page_findings, secrets_in_export, undescribed_calls, unmarked_secret_settings } from "../src/app/conformance.ts";
 import { shown } from "../src/settings.ts";
 import { item_calls, type ItemFields, type ItemSource } from "../src/items.ts";
 import type { SqlDatabase } from "../src/sql.ts";
@@ -13,6 +13,16 @@ describe("conformance", () => {
   it("finds nothing in an app that meets the checks", () => {
     expect(conformance_findings(sample_app)).toEqual([]);
     expect(conformance_findings(sample_app_with_tables)).toEqual([]);
+  });
+
+  it("asks an app with plugins of its own for a Plugins page, which every other app has from render_app", () => {
+    const own = define_app({ ...sample_app_options, plugin_kinds: [{ id: "catalog", label: "Catalogues" }] });
+    const pages = [{ id: "notes" }];
+    expect(plugins_page_findings(sample_app, { pages })).toEqual([]);
+    expect(conformance_findings(own).map((each) => each.rule)).toEqual(["plugins/page"]);
+    expect(conformance_findings(own, { pages })[0]!.message).toContain("no Plugins page");
+    expect(conformance_findings(own, { pages, plugins: { host: {} } })).toEqual([]);
+    expect(conformance_findings(own, { pages: [...pages, { id: "plugins" }] })).toEqual([]);
   });
 
   it("finds settings named or drawn like a credential that are not marked secret", () => {

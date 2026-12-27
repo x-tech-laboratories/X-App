@@ -68,9 +68,24 @@ export function identity_findings(app: App): ConformanceFinding[] {
   return findings;
 }
 
-// Every finding for an app, in the order of the checks above.
-export function conformance_findings(app: App): ConformanceFinding[] {
-  return [...unmarked_secret_settings(app), ...secrets_in_export(app), ...undescribed_calls(app), ...identity_findings(app)];
+// What render_app is given, as far as the checks read it.
+export interface CheckedPages {
+  pages: readonly { id: string }[];
+  plugins?: unknown;
+}
+
+// Every app has a Plugins page: render_app gives it, but an app with plugins of its own has to hand it their host.
+export function plugins_page_findings(app: Pick<App, "has_own_plugins">, pages?: CheckedPages): ConformanceFinding[] {
+  if (!app.has_own_plugins || pages?.plugins || pages?.pages.some((page) => page.id === "plugins")) return [];
+  const message = pages
+    ? "the app has plugins of its own but no Plugins page; give render_app their host as plugins: { host }"
+    : "the app has plugins of its own; give conformance_findings what render_app is given, so its Plugins page is checked";
+  return [{ rule: "plugins/page", message }];
+}
+
+// Every finding for an app, in the order of the checks above; an app with plugins of its own gives its pages too.
+export function conformance_findings(app: App, pages?: CheckedPages): ConformanceFinding[] {
+  return [...unmarked_secret_settings(app), ...secrets_in_export(app), ...undescribed_calls(app), ...identity_findings(app), ...plugins_page_findings(app, pages)];
 }
 
 // ── Seeded runs ──────────────────────────────────────────────────────────────

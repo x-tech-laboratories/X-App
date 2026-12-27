@@ -230,6 +230,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
             kind: "desktop",
             services: services_now,
             files,
+            plugins_folder: join(profile, "plugins"),
             ...(options.routes ? { routes: options.routes } : {}),
             https,
           }),
@@ -351,9 +352,11 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
         changes.announce_change();
       },
       emit: (event, data) => changes.send(JSON.stringify(data), { event }),
+      load: (reload) => add_folder_transfer_plugins(app, join(profile, "plugins"), { reload }),
     });
+  } else {
+    await add_folder_transfer_plugins(app, join(profile, "plugins"));
   }
-  await add_folder_transfer_plugins(app, join(profile, "plugins"));
   // Devices signed in from elsewhere follow the restored data too.
   opened.on_restore({ before: () => services.before_restore?.(), after: async () => {
     await services.after_restore?.();

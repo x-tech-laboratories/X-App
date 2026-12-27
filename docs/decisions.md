@@ -536,7 +536,7 @@ at once; the first visit shows the usual loading state, and refreshes add rows q
 
 ## One Plugins page in every app
 
-Every app with plugins gets X-App's Plugins page: all its plugins in one table, searched and grouped by the kinds the app
+Every app has X-App's Plugins page: all its plugins in one table, searched and grouped by the kinds the app
 takes (such as title catalogues and importers), each with its kind, where it came from (Built in or Added), version,
 state and on switch. A plugin opens in a dialog with its description, its settings and, when it was added, Remove.
 Plugins are fully encapsulated: their settings and controls live in the plugin, not scattered over the app's pages,
@@ -651,7 +651,8 @@ Decided 2026-12-19 (the user's choice, [#581](https://github.com/x-tech-laborato
 `ImportFormat`, the same contract JSON and CSV meet, and X-App runs it beside the data on the server, the desktop daemon
 and the phone, so the calls, MCP and Settings all reach its format. An app ships its subject's formats as built-in
 plugins (`define_app({ transfer_plugins })`); anyone adds another on the Plugins page. So every app now takes plugins:
-the plugins setting, the plugin_installs table and synced files for added zips come with no `plugin_kinds`.
+the plugins setting, the plugin_installs table and synced files for added zips come with no `plugin_kinds`, and since
+2026-12-26 `render_app` adds the Plugins page too, which until then showed only in an app that passed it a host.
 
 **Why.** "Nothing is locked in" asks that leaving be practical, which needs formats other programs read. As a framework
 guarantee no app has to be asked for it, and a missing format is a plugin anyone can write.

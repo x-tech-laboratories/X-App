@@ -174,7 +174,11 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     ...(app.synced_files ? { file_src: async (name: string) => (address ? blob_url(send, `api/files/${encodeURIComponent(name)}`) : `api/files/${encodeURIComponent(name)}`), put_file: (bytes: Uint8Array) => upload_synced_file(send, "api/files", bytes) } : {}),
     // The browser's own sign-in goes with the element's request, so the path plays as it is, from the page's base.
     media_src: async (path: string) => (address ? blob_url(send, path.replace(/^\//, "")) : path.replace(/^\//, "")),
-    plugin_base: "api/plugins/",
+    // At an address, the plugins' web files are read with the token, as a desktop window reads them through its bridge.
+    ...(address ? { plugin_base: desktop_plugin_base, read_plugin_file: async (path: string) => {
+      const reply = await send(`api/plugins/${path}`);
+      return reply.ok ? reply.text() : "";
+    } } : { plugin_base: "api/plugins/" }),
     // The server's own routes, with the browser's sign-in.
     fetch: send,
     ...(app.outside ? { outside_fetch: web_outside_fetch() } : {}),

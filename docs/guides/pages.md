@@ -63,7 +63,7 @@ data. Then it draws:
 - Settings, with each page's own settings and the base app's sections (sync, backups, import and export, the daemon);
 - in a browser, the sign-in page first; on the desktop, a notice with Start it when the daemon does not answer;
 - the window's title, `<page> · <app>`;
-- a Plugins page after the app's own, when the app passes `plugins`.
+- a Plugins page after the app's own, in every app; one with plugins of its own passes their host as `plugins`.
 
 The sidebar's width can be dragged on wide screens and is remembered on the device (`default_sidebar_width`: 248 pixels,
 from 180 to 480). On a phone the sidebar becomes a menu.

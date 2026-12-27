@@ -37,8 +37,8 @@ export interface TransferFormats {
 export interface TransferPluginHost {
   // Every running plugin's formats for the catalogue, those the records turn off left out, by format id.
   formats: (catalogue: string, records: PluginRecords) => Promise<TransferFormats>;
-  // Adds plugins, such as those loaded from the host's plugins folder, as added ones.
-  add: (plugins: readonly TransferPlugin[]) => Promise<void>;
+  // Takes these as the added plugins, such as those loaded from the host's plugins folder, in place of the ones before.
+  set_added: (plugins: readonly TransferPlugin[]) => Promise<void>;
 }
 
 // A host of the app's built-in import and export plugins, started at once; reserved ids such as json are refused.
@@ -59,7 +59,8 @@ export function transfer_plugin_host(app: { id: string; version: string }, built
       await ready;
       return { exports: pick<ExportFormat>("export_format", catalogue, records), imports: pick<ImportFormat>("import_format", catalogue, records) };
     },
-    add: (plugins) => (ready = ready.then(async () => {
+    set_added: (plugins) => (ready = ready.then(async () => {
+      for (const { manifest, source } of host.list()) if (source === "added") await host.remove(manifest.id);
       for (const plugin of plugins) await host.add(plugin, "added").catch((error: unknown) => on_error(plugin.id, error));
     })),
   };

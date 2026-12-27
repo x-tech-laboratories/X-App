@@ -170,7 +170,7 @@ describe("the base server's hardening", () => {
     expect((await server!.inject({ method: "GET", url: "/api/th%69ngs", headers: credentials(viewer) })).statusCode).toBe(400);
     expect((await server!.inject({ method: "GET", url: "/api/address", headers: { ...credentials(viewer), "x-forwarded-for": "203.0.113.7" }, remoteAddress: "127.0.0.1" })).body).toBe("203.0.113.7");
     const answer = await server!.inject({ method: "GET", url: "/api/things", headers: credentials(viewer) });
-    expect(answer.headers["content-security-policy"]).toContain("script-src 'self'");
+    expect(answer.headers["content-security-policy"]).toContain("script-src 'self' data:");
     expect(answer.headers["x-frame-options"]).toBe("DENY");
     const bad = await server!.inject({ method: "POST", url: "/api/things/a/poke", headers: { cookie: admin, "content-type": "application/json" }, payload: "{hard" });
     expect(bad.statusCode).toBe(400);

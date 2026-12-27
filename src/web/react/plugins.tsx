@@ -10,6 +10,7 @@ import { StateBadge, type Tone } from "./badges.tsx";
 import { CommitInput, Select, Switch } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { PageHeading, SettingRow, SettingsGroup } from "./layout.tsx";
+import { Empty } from "./states.tsx";
 import { DataTable, type TableColumn } from "./table.tsx";
 import { describe_keys, use_shortcuts } from "./shortcuts.ts";
 
@@ -202,10 +203,10 @@ export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_
       label: "Plugin",
       id: "name",
       cell: (status) => (
-        <>
+        <div>
           <strong>{status.manifest.name}</strong>
           {status.manifest.description && <div className="muted small">{status.manifest.description}</div>}
-        </>
+        </div>
       ),
       text: (status) => `${status.manifest.name} ${status.manifest.description ?? ""}`,
       sort: (status) => status.manifest.name.toLocaleLowerCase(),
@@ -230,7 +231,8 @@ export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_
     <>
       <PageHeading title="Plugins" actions={<>{tools}{on_add && <button type="button" onClick={() => set_adding(true)}>Add plugin…</button>}</>} />
       {adding && on_add && <AddPluginDialog on_add={on_add} on_close={() => set_adding(false)} />}
-      <DataTable
+      {statuses.length === 0 && <Empty title="No plugins yet" hint={on_add && "Add plugin… takes a plugin's .zip file or web address."} />}
+      {statuses.length > 0 && <DataTable
         caption="Plugins"
         columns={columns}
         rows={statuses}
@@ -238,7 +240,7 @@ export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_
         search
         group_by={kinds.size > 0 ? "kind" : undefined}
         on_row_click={(status) => set_open_id(status.manifest.id)}
-      />
+      />}
       {open && (
         <Dialog
           title={open.manifest.name}
