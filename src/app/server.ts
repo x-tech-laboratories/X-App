@@ -31,7 +31,7 @@ import { register_open_cors } from "../server/cors.ts";
 import { is_loopback, read_server_config } from "../server/config.ts";
 import { register_canonical_paths } from "../server/canonical_paths.ts";
 import { read_channels, type Channel } from "../server/notify/channels.ts";
-import { register_security_headers } from "../server/security_headers.ts";
+import { register_security_headers, type SecurityHeadersOptions } from "../server/security_headers.ts";
 import { EventStream } from "../server/events.ts";
 import { regexp_matches } from "../filter_sql.ts";
 import { register_mcp_route } from "../server/mcp.ts";
@@ -308,12 +308,18 @@ export function device_grants(method: string, is_read_only: (method: string) => 
 // Paths a token reaches with nothing more than signing in: what the page needs to start, and MCP, which checks each tool.
 const token_open_paths = new Set(["/api/theme", "/api/openapi.json", "/api/host/get_host_abilities", "/api/auth/info", "/api/mcp"]);
 
+// Every app takes added plugins, whose web sides the page imports from data: URLs, so its policy allows them.
+function with_plugin_scripts(options: SecurityHeadersOptions): SecurityHeadersOptions {
+  if (options.content_security_policy === null) return options;
+  return { ...options, content_security_policy: { "script-src": ["'self'", "data:"], ...options.content_security_policy } };
+}
+
 export async function build_server(app: App, options: ServerOptions): Promise<FastifyInstance> {
   // A reverse proxy on this machine passes on the visitor's address and whether they came over https.
   const server = fastify({ forceCloseConnections: true, trustProxy: ["127.0.0.1", "::1"], ...(options.https ? { https: options.https } : {}) } as FastifyServerOptions);
   // A path the router would read differently from how it is spelled is refused before sign-in or any route sees it.
   register_canonical_paths(server);
-  if (app.security_headers) register_security_headers(server, app.security_headers === true ? {} : app.security_headers);
+  if (app.security_headers) register_security_headers(server, with_plugin_scripts(app.security_headers === true ? {} : app.security_headers));
   // A body that is not JSON is refused before any route takes it for no arguments.
   register_lenient_json_body(server, { refuse_bad_json: "text" });
   register_error_replies(server);
@@ -778,9 +784,11 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
         changes.announce_change();
       },
       emit: (event, data) => changes.send(JSON.stringify(data), { event }),
+      load: (reload) => add_folder_transfer_plugins(app, plugins_folder, { reload }),
     });
+  } else {
+    await add_folder_transfer_plugins(app, plugins_folder);
   }
-  await add_folder_transfer_plugins(app, plugins_folder);
   opened.on_restore({ before: () => services.before_restore?.(), after: () => services.after_restore?.() });
   // A host that takes its devices from its config says its own device id, which those devices check when they link.
   console.info(`${app.name} is serving ${address}/${sync && declared !== null ? `; its device id is ${sync.device}` : ""}`);

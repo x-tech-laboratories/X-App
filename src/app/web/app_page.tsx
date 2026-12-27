@@ -30,7 +30,7 @@ import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { DaemonStatus, PageApi } from "../protocol.ts";
 import type { PhoneDaemonCheck } from "../../phone_daemon_protocol.ts";
 import { EntityWidgetView } from "./entity_widget.tsx";
-import { add_folder_plugins } from "./folder_plugins.ts";
+import { default_plugin_host, start_page_plugins } from "./folder_plugins.ts";
 import { draw_app, show_start_failure } from "./start_failed_screen.tsx";
 import { desktop_api, is_android, is_desktop, web_api } from "./hosts.ts";
 import { apply_density, read_density } from "./density.tsx";
@@ -281,11 +281,13 @@ function SignedInBrowserApp({ pages }: { pages: AppPages }) {
   const signed_in_as = account.state === "signed_in" ? "owner" : null;
   useEffect(() => {
     if (signed_in_as === null || reach_read === signed_in_as) return;
-    void (page().reread_abilities?.() ?? Promise.resolve({})).then((reach) => {
+    void (page().reread_abilities?.() ?? Promise.resolve({})).then(async (reach) => {
       set_page_reach(reach);
+      // The server gives the plugins and their settings only once signed in.
+      if (pages.plugins) await start_page_plugins(pages.plugins.host, page()).catch((error: unknown) => console.error("The plugins could not start", error));
       set_reach_read(signed_in_as);
     });
-  }, [signed_in_as, reach_read]);
+  }, [signed_in_as, reach_read, pages.plugins]);
   if (account.state === "checking") return null;
   if (signed_in_as !== null && reach_read !== signed_in_as && page().reread_abilities) return null;
   if (account.state === "signed_out") return <SignInForm client={accounts} title={pages.app.name} icon={pages.brand_icon ?? "icon.svg"} on_signed_in={refresh} />;
@@ -358,7 +360,7 @@ export function AppView({ pages }: { pages: AppPages }) {
   return page().host === "web" ? <BrowserApp pages={all} /> : <DeviceApp pages={all} />;
 }
 
-// An app with plugins gets X-App's Plugins page after its own pages.
+// X-App's Plugins page after the app's own pages, from the app's host or render_app's default one.
 export function with_plugins_page(pages: AppPages): AppPages {
   if (!pages.plugins || pages.pages.some((each) => each.id === "plugins")) return pages;
   const plugins = pages.plugins;
@@ -377,10 +379,12 @@ function base64_of(bytes: Uint8Array): string {
 function AppPluginsPage(props: PluginsPageProps<any>) {
   const installs = page().tables?.[plugin_installs_table_name] as unknown as Partial<PluginInstallMethods> | undefined;
   useEffect(() => page().on_event?.(plugins_changed_event, () => window.location.reload()), []);
+  // This page loads again by itself too, since its event stream may be between two connections as the change is told.
+  const then_reload = (work: Promise<unknown>): Promise<void> => work.then(() => window.location.reload());
   const on_add = props.on_add ?? (installs?.add_plugin_file && installs.add_plugin_from_url
-    ? { file: (bytes: Uint8Array, name: string) => installs.add_plugin_file!(name, base64_of(bytes)), url: (url: string) => installs.add_plugin_from_url!(url) }
+    ? { file: (bytes: Uint8Array, name: string) => then_reload(installs.add_plugin_file!(name, base64_of(bytes))), url: (url: string) => then_reload(installs.add_plugin_from_url!(url)) }
     : undefined);
-  const on_remove = props.on_remove ?? (installs?.remove_added_plugin ? (status: { manifest: { id: string } }) => installs.remove_added_plugin!(status.manifest.id) : undefined);
+  const on_remove = props.on_remove ?? (installs?.remove_added_plugin ? (status: { manifest: { id: string } }) => then_reload(installs.remove_added_plugin!(status.manifest.id)) : undefined);
   // A plugin's own controls take the app's settings, as a settings section's do, unless the app gives their props.
   const settings = use_settings();
   const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
@@ -436,7 +440,8 @@ export async function render_app(pages: AppPages & { app: App }, root: HTMLEleme
   }
 }
 
-async function start_app(pages: AppPages & { app: App }, root: HTMLElement): Promise<void> {
+async function start_app(given: AppPages & { app: App }, root: HTMLElement): Promise<void> {
+  const pages = given.plugins || given.app.has_own_plugins ? given : { ...given, plugins: { host: await default_plugin_host(given.app) } };
   // The rows' height this device keeps, set before anything draws.
   apply_density(read_density(pages.app.id));
   // An app whose daemon runs on the phone needs the Node runtime before anything else, then starts the daemon.
@@ -454,11 +459,8 @@ async function start_app(pages: AppPages & { app: App }, root: HTMLElement): Pro
   }
   if (api.reread_abilities) Object.assign(api, await api.reread_abilities());
   set_page_api(api);
-  // The app's plugins, with those in the plugins folder, start before its pages draw, since pages ask for what they provide.
-  if (pages.plugins) {
-    await add_folder_plugins(pages.plugins.host, api);
-    await pages.plugins.host.start().catch((error: unknown) => console.error("The plugins could not start", error));
-  }
+  // The app's plugins start before its pages draw, since pages ask for what they provide; a browser starts them once signed in.
+  if (pages.plugins && api.host !== "web") await start_page_plugins(pages.plugins.host, api);
   // A link the desktop app was opened with, or a tray row, opens its page.
   api.on_event?.("open", (route) => {
     if (typeof route === "string" && route.startsWith("#/")) location.hash = route;

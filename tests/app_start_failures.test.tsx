@@ -70,3 +70,19 @@ describe("a start that fails", () => {
     expect(screen.getByText("the daemon is not listening")).toBeTruthy();
   });
 });
+
+describe("the Plugins page", () => {
+  it("is in every app with nothing declared, after its own pages", async () => {
+    await act(() => render_app({ ...pages, app }, root));
+    const rows = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(rows.indexOf("Plugins")).toBe(rows.indexOf("Notes") + 1);
+    window.location.hash = "#/plugins";
+    expect(await screen.findByText("No plugins yet")).toBeTruthy();
+    window.location.hash = "";
+  });
+
+  it("is left to an app that has plugins of its own", async () => {
+    await act(() => render_app({ ...pages, app: { ...app, has_own_plugins: true } }, root));
+    expect(screen.queryByRole("link", { name: "Plugins" })).toBeNull();
+  });
+});

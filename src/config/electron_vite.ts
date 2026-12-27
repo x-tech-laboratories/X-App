@@ -9,6 +9,7 @@ import { externalizeDepsPlugin, type UserConfig } from "electron-vite";
 
 import { build_stamp_plugin } from "./build_stamp.ts";
 import { capacitor_stand_in } from "./capacitor.ts";
+import { allow_plugin_scripts } from "./vite.ts";
 
 // ── Desktop ──────────────────────────────────────────────────────────────────
 
@@ -30,7 +31,7 @@ export function desktop_vite_config(options: DesktopViteOptions = {}): UserConfi
     },
     renderer: {
       root: resolve("src/web"),
-      plugins: [react(), capacitor_stand_in(), build_stamp_plugin()],
+      plugins: [react(), capacitor_stand_in(), allow_plugin_scripts(), build_stamp_plugin()],
       build: { rollupOptions: { input: { index: resolve("src/web/index.html") } } },
     },
   };

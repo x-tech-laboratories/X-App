@@ -6,7 +6,7 @@ import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import { define_app } from "../src/app/define.ts";
-import { with_plugin_installs } from "../src/app/plugin_installs.ts";
+import { add_folder_transfer_plugins, with_plugin_installs } from "../src/app/plugin_installs.ts";
 import { added_plugins_key, plugin_installs_table_name, plugins_changed_event, type PluginInstallMethods } from "../src/app/plugin_installs_table.ts";
 import { no_services } from "../src/app/services.ts";
 import { folder_file_store } from "../src/node_file_store.ts";
@@ -91,6 +91,32 @@ describe("plugin installs on a host", () => {
     await methods.remove_added_plugin(added.id);
     expect(existsSync(join(root, "plugins", folder_name_of(added.id)))).toBe(false);
     expect(await methods.list_added_plugins()).toEqual([]);
+  });
+
+  it("puts an added export plugin to use at once, says what it is, and drops its format once removed", async () => {
+    const { root, files } = setup();
+    const database = new DatabaseSync(":memory:");
+    const app = define_app(sample_app_options);
+    app.open_store(database);
+    const api = app.bind_methods(() => database, () => undefined);
+    const formats = async () => (await api.list_transfer_formats())[0]!.exports.map((format) => format.id);
+    const folder = join(root, "plugins");
+    const services = await with_plugin_installs(no_services, { database: () => database, files, folder, wrote: () => undefined, emit: () => undefined, load: (reload) => add_folder_transfer_plugins(app, folder, { reload }) });
+    const methods = services.tables![plugin_installs_table_name]!.methods as PluginInstallMethods;
+    const zip = (version: string, format: string) => Buffer.from(zipSync({
+      "package.json": strToU8(JSON.stringify({ name: "x-sample.upper", version, type: "module", "x-plugin": { server: "server.js" } })),
+      "server.js": strToU8(`export default { id: "x-sample.upper", name: "Upper case", version: "${version}", kind: "export", start(context) { context.provide("export_format", "${format}", { catalogue: "notes", label: "Upper", extension: "txt", media_type: "text/plain", write: () => "" }); } };`),
+    })).toString("base64");
+
+    await methods.add_plugin_file("upper.zip", zip("1.0.0", "upper"));
+    expect(await formats()).toEqual(["json", "csv", "upper"]);
+    expect((await methods.list_added_plugins())[0]!.manifest).toEqual({ id: "x-sample.upper", name: "Upper case", version: "1.0.0", kind: "export" });
+
+    await methods.add_plugin_file("upper.zip", zip("1.0.10", "upper_two"));
+    expect(await formats()).toEqual(["json", "csv", "upper_two"]);
+
+    await methods.remove_added_plugin("x-sample.upper");
+    expect(await formats()).toEqual(["json", "csv"]);
   });
 
   it("unpacks a plugin another device added once sync brings its setting and zip", async () => {

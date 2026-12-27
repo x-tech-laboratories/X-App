@@ -6,6 +6,7 @@
 
 import { load_plugin_folder } from "../plugin_folder.ts";
 import { plugin_installer } from "../plugin_install.ts";
+import type { PluginManifest } from "../plugins.ts";
 import type { TransferPlugin, TransferPluginApi } from "../transfer_plugins.ts";
 import { read_setting, write_setting } from "../settings.ts";
 import type { SqlDatabase } from "../sql.ts";
@@ -24,6 +25,8 @@ export interface PluginInstallsOptions {
   wrote: () => void;
   emit: (event: string, data: unknown) => void;
   fetch_bytes?: (url: string) => Promise<Uint8Array>;
+  // Loads the folder's server sides, afresh after a change, and gives what each says of itself.
+  load?: (reload: boolean) => Promise<PluginManifest[]>;
 }
 
 function bytes_of(base64: string): Uint8Array {
@@ -43,33 +46,43 @@ export async function with_plugin_installs(services: HostServices, options: Plug
     },
     ...(options.fetch_bytes ? { fetch_bytes: options.fetch_bytes } : {}),
   });
-  const changed = (): void => {
+  let manifests = new Map<string, PluginManifest>();
+  const load = async (reload: boolean): Promise<void> => {
+    manifests = new Map(((await options.load?.(reload)) ?? []).map((manifest) => [manifest.id, manifest]));
+  };
+  // Loaded before the pages hear of it, so what they ask for next is already there.
+  const changed = async (): Promise<void> => {
+    await load(true);
     services.plugins_changed?.();
     options.emit(plugins_changed_event, null);
   };
   const level = async (): Promise<void> => {
     try {
-      if (await installer.materialise()) changed();
+      if (await installer.materialise()) await changed();
     } catch (error) {
       console.error(`plugins: ${(error as Error).message}`);
     }
   };
+  await load(false);
   await level();
   const methods: PluginInstallMethods = {
-    list_added_plugins: async () => Object.values(await installer.list()),
+    list_added_plugins: async () => Object.values(await installer.list()).map((plugin) => {
+      const manifest = manifests.get(plugin.id);
+      return manifest ? { ...plugin, manifest } : plugin;
+    }),
     add_plugin_from_url: async (url) => {
       const added = await installer.add_url(url);
-      changed();
+      await changed();
       return added;
     },
     add_plugin_file: async (_name, base64) => {
       const added = await installer.add_bytes(bytes_of(base64));
-      changed();
+      await changed();
       return added;
     },
     remove_added_plugin: async (id) => {
       await installer.remove(id);
-      changed();
+      await changed();
     },
   };
   return {
@@ -86,10 +99,11 @@ export async function with_plugin_installs(services: HostServices, options: Plug
   };
 }
 
-// The import and export plugins in the host's plugins folder, their server side, added to the app's; a broken one is left out.
-export async function add_folder_transfer_plugins(app: { add_transfer_plugins: (plugins: readonly TransferPlugin[]) => Promise<void> }, folder: string | null): Promise<void> {
-  if (!folder) return;
-  const loaded = await load_plugin_folder<TransferPluginApi>(folder, "server");
+// Gives the app the folder's import and export plugins and answers every manifest there; a broken plugin is left out.
+export async function add_folder_transfer_plugins(app: { set_added_transfer_plugins: (plugins: readonly TransferPlugin[]) => Promise<void> }, folder: string | null, options: { reload?: boolean } = {}): Promise<PluginManifest[]> {
+  if (!folder) return [];
+  const loaded = await load_plugin_folder<TransferPluginApi>(folder, "server", options);
   for (const problem of loaded.problems) console.error(`plugin ${problem.name}: ${problem.problem}`);
-  await app.add_transfer_plugins(loaded.plugins.filter((plugin) => plugin.kind === "import" || plugin.kind === "export"));
+  await app.set_added_transfer_plugins(loaded.plugins.filter((plugin) => plugin.kind === "import" || plugin.kind === "export"));
+  return loaded.plugins.map(({ start: _start, stop: _stop, ...manifest }) => manifest);
 }

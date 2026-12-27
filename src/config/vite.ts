@@ -23,6 +23,22 @@ export function has_side_effects(id: string): boolean {
   return !/[\\/]node_modules[\\/]semver[\\/]/.test(id);
 }
 
+// Added plugins' web sides are imported from data: URLs, so every app's page allows them, whatever its own policy says.
+export function with_plugin_scripts(policy: string): string {
+  const directives = policy.split(";").map((each) => each.trim()).filter(Boolean);
+  const at = directives.findIndex((each) => each.split(/\s+/)[0] === "script-src");
+  if (at < 0) return [...directives, "script-src 'self' data:"].join("; ");
+  if (!directives[at]!.split(/\s+/).includes("data:")) directives[at] += " data:";
+  return directives.join("; ");
+}
+
+export function allow_plugin_scripts(): Plugin {
+  return {
+    name: "x-app-plugin-scripts",
+    transformIndexHtml: (html) => html.replace(/(http-equiv="Content-Security-Policy" content=")([^"]*)/, (_all, start: string, policy: string) => start + with_plugin_scripts(policy)),
+  };
+}
+
 // The page for a browser, with relative paths so a proxy can serve it under a folder; the dev page reaches the API
 // through the separately running server.
 export function web_vite_config({ port }: WebViteOptions): UserConfig {
@@ -30,7 +46,7 @@ export function web_vite_config({ port }: WebViteOptions): UserConfig {
   return {
     root: "src/web",
     base: "./",
-    plugins: [react(), capacitor_stand_in(), build_stamp_plugin()],
+    plugins: [react(), capacitor_stand_in(), allow_plugin_scripts(), build_stamp_plugin()],
     build: {
       outDir: "../../out/web",
       emptyOutDir: true,
@@ -45,7 +61,7 @@ export function web_vite_config({ port }: WebViteOptions): UserConfig {
 
 // The phone runs SQLite as WebAssembly and syncs with a server elsewhere, which the browser page's policy forbids.
 export const android_content_policy =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https: http:";
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https: http:";
 
 function set_content_policy(): Plugin {
   return {

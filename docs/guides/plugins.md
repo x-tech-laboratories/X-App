@@ -46,6 +46,10 @@ X-App runs it beside the data on every host and lists its format after JSON's an
 section and in the `list_transfer_formats` call; an import goes through the same preview, choice and backup as JSON's.
 An id of a built-in format (`json`, `csv`) is refused.
 
+`render_app` gives every app the Plugins page, with these plugins and the added ones in it, and Add plugin…. An app that
+declares `plugin_kinds`, `plugin_manifests` or a `plugins` setting has plugins of its own and gives the page their host,
+as below.
+
 ## An app's own plugins
 
 An app that takes plugins of its own says once, in its shared types, what they may reach, and names their kinds in
@@ -120,7 +124,8 @@ or the desktop profile's.
   modules the page shares with `share_modules`, such as React, at the page's own copies. A desktop window reads them
   through `bridge_fetch_text` over the desktop app's `read_plugin_file`, from the plugins folder of the daemon it works on. `render_app` does all this for an app's own host.
 
-A web entry is imported from a `data:` URL, so the page's Content-Security-Policy has to allow `data:` scripts. Added
+A web entry is imported from a `data:` URL, which X-App's build presets and `security_headers` allow in every app's
+Content-Security-Policy. Added
 and folder plugins run with the app's full rights and are not sandboxed.
 
 ## Modules
