@@ -27,18 +27,19 @@ export function page_tools(manifest: Manifest): Tools {
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 
-function view_of(manifest: Manifest, app: ManifestApp, id: string, page: PageSpec<string>, tools: Tools): AppPage["view"] {
+// What the page shows, and how it sits in the window where that is not as any page does.
+function shown_by(manifest: Manifest, app: ManifestApp, id: string, page: PageSpec<string>, tools: Tools): Pick<AppPage, "view" | "view_key" | "contained"> {
   const own = (manifest.web as AnyWeb | undefined)?.views?.[page.shows];
-  if (own) return (parts) => own(tools, parts);
-  if (page.shows === "history") return () => <HistoryView {...(page.label === "History" ? {} : { title: page.label })} {...(page.subtitle ? { subtitle: page.subtitle } : {})} />;
+  if (own) return { view: (parts) => own(tools, parts) };
+  if (page.shows === "history") return { view: () => <HistoryView {...(page.label === "History" ? {} : { title: page.label })} {...(page.subtitle ? { subtitle: page.subtitle } : {})} /> };
   const entity = app.entities[page.shows];
   if (!entity) throw new Error(`${manifest.name}'s page ${id} shows ${page.shows}, which is none of its records or views.`);
   const spec = manifest.records![page.shows]!;
   if (is_single(entity)) {
     const placeholder = spec.fields[entity.text_field]!.placeholder;
-    return text_page({ name: entity.name, label: page.label, field: entity.text_field, ...(placeholder ? { placeholder } : {}) }).view;
+    return text_page({ name: entity.name, label: page.label, field: entity.text_field, ...(placeholder ? { placeholder } : {}) });
   }
-  return () => <RecordsPage entity={entity as ListedEntity} add_with={spec.add_with ?? []} title={page.label} subtitle={page.subtitle} />;
+  return { view: () => <RecordsPage entity={entity as ListedEntity} add_with={spec.add_with ?? []} title={page.label} subtitle={page.subtitle} /> };
 }
 
 export function manifest_pages(manifest: Manifest, app: ManifestApp): AppPages & { app: ManifestApp } {
@@ -51,7 +52,7 @@ export function manifest_pages(manifest: Manifest, app: ManifestApp): AppPages &
   return {
     ...web,
     app,
-    pages: Object.entries(manifest.pages).map(([id, page]): AppPage => ({ id, label: page.label, view: view_of(manifest, app, id, page, tools), ...(page.icon ? { icon: page.icon } : {}), ...(page.in_sidebar === undefined ? {} : { in_sidebar: page.in_sidebar }) })),
+    pages: Object.entries(manifest.pages).map(([id, page]): AppPage => ({ ...shown_by(manifest, app, id, page, tools), id, label: page.label, ...(page.icon ? { icon: page.icon } : {}), ...(page.in_sidebar === undefined ? {} : { in_sidebar: page.in_sidebar }) })),
     use_chrome: (parts): AppChrome => {
       use_shortcuts(keys);
       return use_chrome?.(parts) ?? {};
