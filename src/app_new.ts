@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { named_launcher_actions } from "./config/launcher_actions.ts";
 import type { DrizzleMigration } from "./drizzle.ts";
 
 // ── Options ──────────────────────────────────────────────────────────────────
@@ -209,6 +210,7 @@ function app_json(names: Names, options: NewAppOptions): string {
     sync_port: sync_port_of(options.port),
     database_file: `${names.short}.db`,
     sync_example: `https://${names.short}.example.org/api/`,
+    launcher_actions: named_launcher_actions([{ label: "Notes", opens: "notes" }, { label: "History", opens: "history" }]),
     ...(options.desktop ? {} : { desktop: false }),
   });
 }
