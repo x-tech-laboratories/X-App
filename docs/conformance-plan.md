@@ -165,7 +165,7 @@ critical severity, and report the rest (the owner's choice of 2026-12-16).
 | --- | --- | --- | --- | --- |
 | `security/dependency-advisories` | — (owner's rule, 2026-12-16) | D | the `advisories` check: `npm audit` at the base and now; fails on an advisory the change adds, at any severity, and on a high or critical one in production dependencies; warns on the rest | ✅ |
 | `security/advisory-follow-up` | — (owner's rule) | O | a weekly audit opens a `security` issue for each advisory left, and Dependabot security updates send the fixes | ➖ |
-| `security/code-scanning` | — (owner's rule) | O | CodeQL for JavaScript, TypeScript and Actions on every repository, its results required by "Protect main" | ➖ |
+| `security/code-scanning` | — (owner's rule) | O | every repository runs CodeQL once a week through `code-analysis.yml`, never on a pull request; its default setup is off, and no ruleset requires code scanning results | ➖ |
 | `security/secret-scanning` | secrets never in the repo | O, D | GitHub secret scanning with push protection; the `secrets` diff check | ✅ diff |
 | `security/dangerous-code` | — (owner's rule) | L | `no-eval`, `no-implied-eval`, `no-new-func`, `no-script-url`, `react/no-danger`, `react/jsx-no-target-blank` and `react/jsx-no-script-url` as errors in the preset (`x-app/no-insecure-tls` comes with the plugin) | ✅ |
 
