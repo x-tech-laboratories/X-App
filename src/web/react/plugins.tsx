@@ -189,9 +189,7 @@ function AddPluginDialog({ on_add, on_close }: { on_add: NonNullable<PluginsPage
   );
 }
 
-// Every plugin the app has in one table, searchable and grouped by kind, each with its kind, where it came from, its
-// version and state and an on switch; a plugin opens in a dialog with its description, settings and Remove. It has no
-// heading of its own, since the settings section it sits in names it.
+// Every plugin in one searchable table grouped by kind, each opening in a dialog, with no heading as its settings section names it.
 export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_add, panel }: PluginsPageProps<Api>) {
   const statuses = use_plugins(host);
   const [open_id, set_open_id] = useState<string | null>(null);

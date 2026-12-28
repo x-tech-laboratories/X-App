@@ -383,9 +383,14 @@ function section_anchor(id: string): string {
   return `settings-${id}`;
 }
 
-// Every setting under its category's heading, with an outline beside them that jumps to a section and marks the one being read;
-// opened_at names a section to bring into view, by its id, and a new object brings it into view again.
-export function SettingsPage({ categories, opened_at }: { categories: SettingsCategory[]; opened_at?: { section: string } | undefined }) {
+interface SettingsPageProps {
+  categories: SettingsCategory[];
+  // The id of a section to bring into view; a new object brings it into view again.
+  opened_at?: { section: string } | undefined;
+}
+
+// Every setting under its category's heading, with an outline beside them that jumps to a section and marks the one being read.
+export function SettingsPage({ categories, opened_at }: SettingsPageProps) {
   const jump = useMemo(() => opened_at && { target: section_anchor(opened_at.section) }, [opened_at]);
   // A folded section named by the address opens.
   useEffect(() => {

@@ -25,8 +25,7 @@ interface OutlineProps {
   class_name?: string;
   // Puts the section jumped to in the address, for a page that does not keep its own route in the hash.
   update_hash?: boolean;
-  // A section to show without a click, such as the one the address names, kept in view while what is around it loads and
-  // until the reader does something; a new object shows it again, and a target that is not there does nothing.
+  // A section kept in view until the reader does something, such as the one the address names; a new object shows it again.
   opened_at?: { target: string } | undefined;
 }
 
@@ -41,7 +40,9 @@ const READER_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const
 
 export function Outline({ groups, label, class_name = "outline", update_hash = false, opened_at }: OutlineProps) {
   const targets = groups.flatMap((group) => group.items.map((item) => item.target));
-  const [current_target, set_current_target] = useState<string | undefined>(targets[0]);
+  // The section marked, or nothing for the first one.
+  const [marked_target, set_marked_target] = useState<string>();
+  const current_target = marked_target ?? targets[0];
   const outline = useRef<HTMLElement>(null);
   const is_jumping = useRef(false);
   const jump_timer = useRef<number>(undefined);
@@ -63,7 +64,7 @@ export function Outline({ groups, label, class_name = "outline", update_hash = f
         const element = document.getElementById(target);
         if (element && element.getBoundingClientRect().top <= top) reached = target;
       }
-      set_current_target(is_at_end ? targets.at(-1) : reached);
+      set_marked_target(is_at_end ? targets.at(-1) : reached);
     }
 
     function end_jump(): void {
@@ -86,8 +87,8 @@ export function Outline({ groups, label, class_name = "outline", update_hash = f
     const show = (): void => {
       const section = document.getElementById(target);
       // The page is at its top then, where the first section is.
-      if (!section) return set_current_target(targets[0]);
-      set_current_target(target);
+      if (!section) return set_marked_target(undefined);
+      set_marked_target(target);
       section.scrollIntoView?.({ block: "start" });
     };
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(show);
@@ -114,7 +115,7 @@ export function Outline({ groups, label, class_name = "outline", update_hash = f
 
   function jump_to(target: string): void {
     let_go.current?.();
-    set_current_target(target);
+    set_marked_target(target);
     is_jumping.current = true;
     window.clearTimeout(jump_timer.current);
     jump_timer.current = window.setTimeout(() => (is_jumping.current = false), JUMP_TIMEOUT_MS);

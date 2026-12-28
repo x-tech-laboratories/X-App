@@ -17,14 +17,13 @@ function base64_of(bytes: Uint8Array): string {
   return btoa(text);
 }
 
-// Add plugin… and Remove show where the host answers them, and the page loads again once a host's plugins changed,
-// whether here or on another device.
+// The table with Add plugin… and Remove where the host answers them, loading the page again once its plugins changed on any device.
 export function PluginsSection({ plugins, settings }: { plugins: PluginsPageProps<any>; settings: PageSettingsProps }) {
   const installs = page().tables?.[plugin_installs_table_name] as unknown as Partial<PluginInstallMethods> | undefined;
   useEffect(() => page().on_event?.(plugins_changed_event, () => window.location.reload()), []);
-  // This page loads again by itself too, since its event stream may be between two connections as the change is told; the
-  // address names this section first, so the page comes back to it whichever reload is first.
+  // This page loads again by itself too, since its event stream may be between two connections as the change is told.
   const then_reload = (work: () => Promise<unknown>): Promise<void> => {
+    // Named before the work, so the page comes back to this section whichever reload is first.
     history.replaceState(history.state, "", `#/settings/${plugins_section_id}`);
     return work().then(() => window.location.reload());
   };

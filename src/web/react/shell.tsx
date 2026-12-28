@@ -429,8 +429,14 @@ export function Shell({
       set_menu_open(false);
       menu_button.current?.focus();
     };
+    // Every change of the address closes the menu, one that stays in the view or names the place already shown included.
+    const address_changed = () => set_menu_open(false);
     document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
+    window.addEventListener("hashchange", address_changed);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("hashchange", address_changed);
+    };
   }, [menu_open]);
 
   const [pane_width, change_pane_width] = use_pane_width(side_pane?.width);
@@ -483,15 +489,6 @@ export function Shell({
       <button className="icon" onClick={close_pane} aria-label={close_label} title={close_label}>×</button>
     </header>
   );
-
-  // Every change of the address closes the menu, one that stays in the view or names the place already shown included.
-  const close_menu = useRef(() => set_menu_open(false));
-  close_menu.current = () => set_menu_open(false);
-  useEffect(() => {
-    const address_changed = (): void => close_menu.current();
-    window.addEventListener("hashchange", address_changed);
-    return () => window.removeEventListener("hashchange", address_changed);
-  }, []);
 
   // A new view closes the menu and takes focus, which tells a screen reader the page changed, but not on the first load.
   useEffect(() => {
