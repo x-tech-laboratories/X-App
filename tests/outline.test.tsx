@@ -43,11 +43,11 @@ describe("outline", () => {
     section.remove();
   });
 
-  it("marks the section below what covers the window's top as the one being read", () => {
-    document.documentElement.style.scrollPaddingTop = "49px";
+  it("marks the section that stopped at its scroll margin as the one being read", () => {
     const sections = ["setup", "run"].map((id, index) => {
       const section = document.createElement("h3");
       section.id = id;
+      section.style.scrollMarginTop = "61px";
       section.getBoundingClientRect = () => new DOMRect(0, index * 61, 100, 20);
       return section;
     });
@@ -59,7 +59,6 @@ describe("outline", () => {
 
     expect(screen.getByRole("link", { name: "Run it" }).getAttribute("aria-current")).toBe("location");
     Reflect.deleteProperty(document, "scrollingElement");
-    document.documentElement.style.removeProperty("scroll-padding-top");
     for (const section of sections) section.remove();
   });
 

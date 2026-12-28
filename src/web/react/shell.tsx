@@ -408,11 +408,11 @@ export function Shell({
     document.body.classList.toggle("contained", contained);
   }, [logged_out, menu_open, status_bar !== undefined, contained]);
 
-  // A heading jumped to stops below the top bar, which stays over the page as the window scrolls.
+  // How much of the page's top the top bar covers as the window scrolls, for what is jumped to there; nothing where only main scrolls.
   useEffect(() => {
-    document.documentElement.style.scrollPaddingTop = "var(--top-bar-height)";
-    return () => void document.documentElement.style.removeProperty("scroll-padding-top");
-  }, []);
+    document.body.style.setProperty("--covered-height", contained ? "0px" : "var(--top-bar-height)");
+    return () => void document.body.style.removeProperty("--covered-height");
+  }, [contained]);
 
   // The width also reaches the top bar through the body, so the brand above the sidebar lines up with it.
   useEffect(() => {

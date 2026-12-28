@@ -122,6 +122,7 @@ describe("settings page", () => {
     expect(screen.getByRole("link", { name: "Views" }).getAttribute("aria-current")).toBe("location");
     expect(screen.getByRole("heading", { level: 2, name: "Data" }).className).toBe("settings-category-heading");
     expect(screen.getByText("Backups body").closest(".settings-section")!.id).toBe("settings-backups");
+    expect(document.getElementById("settings-backups")!.style.scrollMarginTop).toContain("--covered-height");
   });
 
   test("marks the section clicked in the outline", () => {

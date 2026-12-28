@@ -53,16 +53,17 @@ export function Outline({ groups, label, class_name = "outline", update_hash = f
     // The section being read is the last one whose heading has reached the top of the outline, or the last one once scrolled to the end.
     function follow_scroll(event: Event): void {
       if (is_jumping.current || let_go.current || !outline.current || outline.current.contains(event.target as Node)) return;
-      // A jump stops below what stays over the top of the window, such as the top bar, even where the outline goes under it.
-      const covered = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-      const top = Math.max(outline.current.getBoundingClientRect().top, covered) + CURRENT_SECTION_SLACK_PX;
+      const top = outline.current.getBoundingClientRect().top;
       const scroller = event.target instanceof Element ? event.target : document.scrollingElement;
       const is_at_end = scroller !== null && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
 
       let reached = targets[0];
       for (const target of targets) {
         const element = document.getElementById(target);
-        if (element && element.getBoundingClientRect().top <= top) reached = target;
+        if (!element) continue;
+        // A jump stops the section at its scroll margin, below a top bar that the outline itself may go under.
+        const stop = Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 0;
+        if (element.getBoundingClientRect().top <= Math.max(top, stop) + CURRENT_SECTION_SLACK_PX) reached = target;
       }
       set_marked_target(is_at_end ? targets.at(-1) : reached);
     }

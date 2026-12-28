@@ -383,6 +383,9 @@ function section_anchor(id: string): string {
   return `settings-${id}`;
 }
 
+// A section jumped to stops below what the Shell's top bar covers.
+const section_style = { scrollMarginTop: "calc(var(--covered-height, 0px) + var(--space-5))" };
+
 interface SettingsPageProps {
   categories: SettingsCategory[];
   // The id of a section to bring into view; a new object brings it into view again.
@@ -409,7 +412,7 @@ export function SettingsPage({ categories, opened_at }: SettingsPageProps) {
             <section key={category.heading} className="settings-category">
               <h2 className="settings-category-heading">{category.heading}</h2>
               {category.sections.map((section) => (
-                <div key={section.id} id={section_anchor(section.id)} className="settings-section">
+                <div key={section.id} id={section_anchor(section.id)} className="settings-section" style={section_style}>
                   {section.folded ? (
                     <FormGroup summary={<h3 className="settings-heading" style={{ margin: 0 }}>{section.heading}</h3>}>
                       <div className="form-sections">
