@@ -43,6 +43,25 @@ describe("outline", () => {
     section.remove();
   });
 
+  it("marks the section that stopped at its scroll margin as the one being read", () => {
+    const sections = ["setup", "run"].map((id, index) => {
+      const section = document.createElement("h3");
+      section.id = id;
+      section.style.scrollMarginTop = "61px";
+      section.getBoundingClientRect = () => new DOMRect(0, index * 61, 100, 20);
+      return section;
+    });
+    document.body.append(...sections);
+    render(<Outline groups={groups} label="On this page" />);
+    Object.defineProperty(document, "scrollingElement", { value: { scrollTop: 0, clientHeight: 900, scrollHeight: 5000 }, configurable: true });
+
+    fireEvent.scroll(document);
+
+    expect(screen.getByRole("link", { name: "Run it" }).getAttribute("aria-current")).toBe("location");
+    Reflect.deleteProperty(document, "scrollingElement");
+    for (const section of sections) section.remove();
+  });
+
   it("takes its parts' classes from the class it is given", () => {
     render(<Outline groups={groups} label="Settings sections" class_name="settings-outline" />);
 

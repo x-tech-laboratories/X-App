@@ -3,13 +3,14 @@
 // react-error-boundary, chosen because React still catches render errors only in a class, which this library does not write.
 
 import { Fragment, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ErrorBoundary } from "react-error-boundary";
 import type { PluginApi, PluginHost, PluginState, PluginStatus, SettingField, SettingValue } from "../../plugins.ts";
 import type { MenuItem } from "../menus.ts";
 import { StateBadge, type Tone } from "./badges.tsx";
 import { CommitInput, Select, Switch } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
-import { PageHeading, SettingRow, SettingsGroup } from "./layout.tsx";
+import { SettingRow, SettingsGroup } from "./layout.tsx";
 import { Empty } from "./states.tsx";
 import { DataTable, type TableColumn } from "./table.tsx";
 import { describe_keys, use_shortcuts } from "./shortcuts.ts";
@@ -128,7 +129,7 @@ function SettingControl({ field, value, on_change }: { field: SettingField; valu
   }
 }
 
-// ── Plugins page ─────────────────────────────────────────────────────────────
+// ── Plugins table ────────────────────────────────────────────────────────────
 
 const SOURCE_LABELS: Record<PluginStatus["source"], string> = { built_in: "Built in", added: "Added" };
 
@@ -136,7 +137,7 @@ export interface PluginsPageProps<Api extends PluginApi> {
   host: PluginHost<Api>;
   // Removes an added plugin; Remove shows only when it is given.
   on_remove?: (status: PluginStatus) => void | Promise<void>;
-  // Buttons beside the heading.
+  // Buttons beside the search box.
   tools?: ReactNode;
   // Adds a plugin from a picked zip or a web address; given, Add plugin… opens a dialog offering what is given.
   on_add?: { file?: (bytes: Uint8Array, name: string) => Promise<unknown>; url?: (url: string) => Promise<unknown> };
@@ -188,8 +189,7 @@ function AddPluginDialog({ on_add, on_close }: { on_add: NonNullable<PluginsPage
   );
 }
 
-// Every plugin the app has in one table, searchable and grouped by kind, each with its kind, where it came from, its
-// version and state and an on switch; a plugin opens in a dialog with its description, settings and Remove.
+// Every plugin in one searchable table grouped by kind, each opening in a dialog, with no heading as its settings section names it.
 export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_add, panel }: PluginsPageProps<Api>) {
   const statuses = use_plugins(host);
   const [open_id, set_open_id] = useState<string | null>(null);
@@ -227,21 +227,24 @@ export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_
     },
   ];
   const open = statuses.find((status) => status.manifest.id === open_id);
+  const buttons = <>{tools}{on_add && <button type="button" onClick={() => set_adding(true)}>Add plugin…</button>}</>;
   return (
-    <>
-      <PageHeading title="Plugins" actions={<>{tools}{on_add && <button type="button" onClick={() => set_adding(true)}>Add plugin…</button>}</>} />
-      {adding && on_add && <AddPluginDialog on_add={on_add} on_close={() => set_adding(false)} />}
+    <div>
+      {adding && on_add && createPortal(<AddPluginDialog on_add={on_add} on_close={() => set_adding(false)} />, document.body)}
       {statuses.length === 0 && <Empty title="No plugins yet" hint={on_add && "Add plugin… takes a plugin's .zip file or web address."} />}
+      {statuses.length === 0 && <div className="inline-row" style={{ justifyContent: "center" }}>{buttons}</div>}
       {statuses.length > 0 && <DataTable
         caption="Plugins"
         columns={columns}
         rows={statuses}
         row_key={(status) => status.manifest.id}
         search
+        tools={buttons}
         group_by={kinds.size > 0 ? "kind" : undefined}
         on_row_click={(status) => set_open_id(status.manifest.id)}
       />}
-      {open && (
+      {/* Outside the section's card, which would draw a dialog's own cards as part of itself. */}
+      {open && createPortal(
         <Dialog
           title={open.manifest.name}
           subtitle={`${kind_of(open)} · ${SOURCE_LABELS[open.source]} · ${open.manifest.version} · ${open.manifest.id}`}
@@ -266,8 +269,9 @@ export function PluginsPage<Api extends PluginApi>({ host, on_remove, tools, on_
             </SettingsGroup>
           )}
           {panel && <PluginSlot host={host as never} name={panel.slot as never} plugin_id={open.manifest.id} props={(panel.props ?? {}) as never} />}
-        </Dialog>
+        </Dialog>,
+        document.body,
       )}
-    </>
+    </div>
   );
 }

@@ -835,3 +835,26 @@ from each repository, so in an app that is one object `x-app files` writes them,
 **Ruled out.** Failing on any file that differs: every X-App release that changes a template would block every app's
 updates. Additions as settings in `package.json`: each kind would need a setting of its own, and YAML inside JSON. Merging
 parsed YAML: it loses the comments, and cannot tell a line X-App dropped from one the app added.
+
+## Plugins are a section of Settings, and every settings section has an address
+
+Decided 2026-12-28 (that Plugins sit in Settings and the sync button opens the Sync section is the user's choice). Replaces,
+in [One Plugins page in every app](#one-plugins-page-in-every-app) and
+[Every app takes import and export plugins](#every-app-takes-import-and-export-plugins), the Plugins page and its row in the
+sidebar. What the page held is unchanged: the table, Add plugin…, Remove and each plugin's dialog.
+
+- `render_app` draws the section in every app, from the app's own host or a default one. An app that draws its plugins
+  itself, on a page or in a settings section with the id `plugins`, keeps its own and gets no second one.
+- `#/settings/<section id>`, such as `#/settings/sync`, opens Settings with that section in view, and an id that is not
+  there just opens Settings. The sidebar's sync button goes to Sync that way, and `#/plugins` opens the Plugins section.
+- The section is held in view until the reader scrolls, clicks or types.
+- The Shell sets `--covered-height` to the top bar's height, or to nothing where only the page scrolls, and a settings
+  section's scroll margin adds it.
+
+**Why.** Plugins and Sync both need a section opened from outside Settings, so one address serves both. Settings loads in
+pieces, so a single jump lands in the wrong place once the sections above have grown. The top bar stays over the window as
+it scrolls and hid the heading of a section jumped to.
+
+**Ruled out.** A flag for sync alone. Taking the section out of the address once shown: a reload, such as the one after
+adding a plugin, would lose the place. `scroll-padding-top` on the page's root: the top bar lies in the padded area, so
+typing in its search or moving focus there scrolled the page.

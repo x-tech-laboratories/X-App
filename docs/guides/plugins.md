@@ -8,7 +8,7 @@ sidebar:
 # Plugins
 
 A plugin adds to an app without changing its code: an export format, a video source, a part of a page. X-App holds the
-plugin host, the manifest, the Plugins page, adding a plugin from a .zip or a web address, and loading plugins from a
+plugin host, the manifest, the Plugins section of Settings, adding a plugin from a .zip or a web address, and loading plugins from a
 folder, so an app writes only what its plugins may reach. The README's "Plugins" section is the map of the whole host.
 
 The Application Standard's
@@ -46,9 +46,9 @@ X-App runs it beside the data on every host and lists its format after JSON's an
 section and in the `list_transfer_formats` call; an import goes through the same preview, choice and backup as JSON's.
 An id of a built-in format (`json`, `csv`) is refused.
 
-`render_app` gives every app the Plugins page, with these plugins and the added ones in it, and Add plugin…. An app that
-declares `plugin_kinds`, `plugin_manifests` or a `plugins` setting has plugins of its own and gives the page their host,
-as below.
+`render_app` gives every app's Settings a Plugins section, with these plugins and the added ones in it, and Add plugin…;
+`#/plugins` and `#/settings/plugins` open it. An app that declares `plugin_kinds`, `plugin_manifests` or a `plugins`
+setting has plugins of its own and gives the section their host, as below.
 
 ## An app's own plugins
 
@@ -92,13 +92,13 @@ taken back when it stops, is turned off or fails to start.
 - With `page_plugin_storage()`, keeps on and off and every plugin's settings in the synced `plugins` setting, so every
   device agrees. A text field marked `secret` is drawn hidden and hidden from what other programs read.
 - Given `plugins: { host: plugin_host }` in the app's pages, `render_app` adds the web side of every plugin in the
-  host's plugins folder, starts the host before the pages draw, and adds a Plugins page after the app's own pages:
-  every plugin in one table, grouped by kind, each opening in a dialog with its settings, Off/On switch and, for an
-  added one, Remove. `panel: { slot }` draws what each plugin puts in that slot in its dialog, such as a sign-in.
+  host's plugins folder, starts the host before the pages draw, and draws Settings' Plugins section: every plugin in
+  one table, grouped by kind, each opening in a dialog with its settings, Off/On switch and, for an added one, Remove.
+  `panel: { slot }` draws what each plugin puts in that slot in its dialog, such as a sign-in.
 
 ## Adding a plugin
 
-The owner adds a plugin on the Plugins page from a .zip of its folder or an https address (`plugin_install`). The zip
+The owner adds a plugin under Settings, Plugins from a .zip of its folder or an https address (`plugin_install`). The zip
 is checked for a `package.json` with `x-plugin` entries and paths that stay inside it, kept as a synced file named by
 its hash, and listed in the synced `added_plugins` setting.
 
@@ -131,6 +131,6 @@ and folder plugins run with the app's full rights and are not sandboxed.
 ## Modules
 
 - `plugins`, `transfer_plugins`, `catalogues` (`ExportFormat`, `ImportFormat`)
-- `web/react/plugins`, `app/web/page` (`page_plugin_storage`), `app/web/folder_plugins`
+- `web/react/plugins`, `app/web/plugins_section`, `app/web/page` (`page_plugin_storage`), `app/web/folder_plugins`
 - `plugin_install`, `app/plugin_installs`, `app/plugin_installs_table`
 - `plugin_folder`, `server/plugin_files`, `web/plugin_imports`

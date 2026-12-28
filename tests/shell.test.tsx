@@ -236,11 +236,20 @@ describe("shell top bar", () => {
     expect(on_menu_open_change).toHaveBeenLastCalledWith(false);
   });
 
+  it("says how much its top bar covers without padding the page's scrolling, which focus in the bar would move", () => {
+    render(<Shell brand="X-Test" theme={theme_choice("x-test-theme")} user="ada">Page</Shell>);
+    expect(document.body.style.getPropertyValue("--covered-height")).toBe("var(--top-bar-height)");
+    expect(document.documentElement.style.getPropertyValue("scroll-padding-top")).toBe("");
+    cleanup();
+    expect(document.body.style.getPropertyValue("--covered-height")).toBe("");
+  });
+
   it("heads the sidebar with the brand and keeps the window still when asked", () => {
     render(<Shell brand="X-Test" sidebar={<button>My Day</button>} brand_in_sidebar contained theme={theme_choice("x-test-theme")} user="ada">Page</Shell>);
 
     expect(screen.getByRole("link", { name: "X-Test" }).className).toBe("sidebar-brand");
     expect(document.querySelector(".topbar .brand")).toBeNull();
+    expect(document.body.style.getPropertyValue("--covered-height")).toBe("0px");
     expect(document.body.classList.contains("contained")).toBe(true);
   });
 });

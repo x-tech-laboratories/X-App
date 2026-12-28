@@ -311,7 +311,7 @@ Every one of these functions is given:
 | `general_settings` | The app's own sections under Settings, General. |
 | `settings_categories` | Settings categories of the app's own. |
 | `brand_icon` | The icon the sidebar and sign-in show; `icon.svg` unless set. |
-| `plugins` | The app's [plugins](./plugins.md) host, for a Plugins page. |
+| `plugins` | The app's [plugins](./plugins.md) host, for the Plugins section of Settings. |
 | `remote_access_reach` | What other devices can do once let connect, for the switch's hint. |
 | `exports_secrets` | Offers "Include keys and tokens" when settings are exported. |
 | `history_hint` | What the History setting's hint says is kept. |

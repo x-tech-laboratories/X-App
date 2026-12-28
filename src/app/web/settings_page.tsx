@@ -29,6 +29,7 @@ import { TransferRows, use_transfer_formats } from "./catalogue_rows.tsx";
 import type { StartPhoneServices } from "./android.ts";
 import type { BackupFolder, DataPaths, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
 import { DensityRow } from "./density.tsx";
+import { plugins_section_id, PluginsSection } from "./plugins_section.tsx";
 import { AboutRows, about_text } from "./about_section.tsx";
 import type { About } from "../about.ts";
 import { calls, data_watch, page, use_settings } from "./page.ts";
@@ -105,7 +106,7 @@ export interface AppPages {
   widget_views?: Readonly<Record<string, (placement: WidgetPlacement) => React.ReactNode>>;
   // What links such as x-tasks://task/add?title=… may add, by the kind they name; the user is asked each time.
   link_adds?: Readonly<Record<string, LinkAdd>>;
-  // The app's plugins: given, a Plugins page joins the sidebar after the app's own pages, drawn by X-App from the host.
+  // The app's plugins: given, Settings has a Plugins section, drawn by X-App from the host.
   // oxlint-disable-next-line no-explicit-any -- each app types its host by its own plugin API.
   plugins?: PluginsPageProps<any>;
   general_settings?: (props: PageSettingsProps) => SettingsSection[];
@@ -306,6 +307,10 @@ function storage_category(pages: AppPages, is_admin: boolean, catalogues: readon
       <SettingsFile app_id={app.id} secrets={pages.exports_secrets === true} />
     </>
   ) });
+  // Left out while the app draws its plugins itself, as a page or a settings section.
+  if (pages.plugins && !taken.has(plugins_section_id) && !pages.pages.some((each) => each.id === plugins_section_id)) {
+    sections.push({ id: plugins_section_id, heading: "Plugins", hint: `Extend ${name}, such as with more import and export formats; the same on every device you use.`, content: <PluginsSection plugins={pages.plugins} settings={props} /> });
+  }
   if (backups && (!on_server || is_admin)) {
     const hint = backup_folder ? `This device's ${data_name}, kept in a folder of the phone's storage.` : on_server ? `The server's ${data_name}, kept in its data folder.` : `This device's ${data_name}, kept beside its database.`;
     // This computer's backups folder opens in the file manager.
@@ -365,7 +370,15 @@ export function merge_categories(categories: SettingsCategory[]): SettingsCatego
   return [...merged.values()];
 }
 
-export function SettingsView({ pages }: { pages: AppPages }) {
+// Opens Settings with one of its sections in view, such as "sync", also when its address is the one already shown.
+export function open_settings_section(id: string): void {
+  const address = `#/settings/${encodeURIComponent(id)}`;
+  if (location.hash === address) window.dispatchEvent(new HashChangeEvent("hashchange"));
+  else location.hash = address;
+}
+
+// opened_at names the section the address asks for, by its id; one that is not there leaves the page at its top.
+export function SettingsView({ pages, opened_at }: { pages: AppPages; opened_at?: { section: string } | undefined }) {
   const settings = use_settings();
   const catalogues = use_transfer_formats();
   const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
@@ -389,7 +402,7 @@ export function SettingsView({ pages }: { pages: AppPages }) {
               .filter((category) => category.sections.length > 0),
           ];
           const taken = new Set(own.flatMap((category) => category.sections.map((section) => section.id)));
-          return <SettingsPage categories={merge_categories([...own, ...storage_category(pages, page().admin !== false, catalogues, props, taken)])} />;
+          return <SettingsPage categories={merge_categories([...own, ...storage_category(pages, page().admin !== false, catalogues, props, taken)])} opened_at={opened_at} />;
         }}
       </Loaded>
     </>

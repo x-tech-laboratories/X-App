@@ -44,7 +44,7 @@ function calls() {
 // ============================================================================
 
 describe("import and export plugins", () => {
-  it("are kinds every app takes, with the Plugins page's setting and table", () => {
+  it("are kinds every app takes, with the Plugins section's setting and table", () => {
     expect(app.plugin_kinds.map((kind) => kind.id)).toEqual(["export", "import"]);
     expect(app.host_tables).toHaveProperty("plugin_installs");
     expect(app.settings_store.specs).toHaveProperty("plugins");
@@ -73,7 +73,7 @@ describe("import and export plugins", () => {
     expect(api.list_notes().map((note) => note.title)).toEqual(["Eggs", "Oat milk"]);
   });
 
-  it("leave their formats out once turned off on the Plugins page", async () => {
+  it("leave their formats out once turned off in the Plugins section", async () => {
     const api = calls();
     api.set_setting("plugins", { "x-sample.lines": { enabled: false } });
     expect((await api.list_transfer_formats())[0]!.exports.map((format) => format.id)).toEqual(["json", "csv"]);

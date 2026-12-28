@@ -38,11 +38,11 @@ export interface PluginManifest {
   // Whether it starts before anyone turns it on; it does by default.
   enabled_by_default?: boolean;
   settings?: SettingField[];
-  // Which of the app's plugin kinds it is, by the kind's id, such as "title_catalog"; the Plugins page groups by it.
+  // Which of the app's plugin kinds it is, by the kind's id, such as "title_catalog"; the Plugins section groups by it.
   kind?: string;
 }
 
-// One kind of plugin an app takes, such as a title catalogue or an importer, named for the Plugins page.
+// One kind of plugin an app takes, such as a title catalogue or an importer, named for the Plugins section.
 export interface PluginKind {
   id: string;
   label: string;
@@ -151,7 +151,7 @@ export interface PluginHostOptions<Api extends PluginApi> {
   storage?: PluginStorage;
   // Told when a plugin fails to start or stop, or one of its hooks throws.
   on_error?: (plugin_id: string, error: unknown) => void;
-  // The kinds of plugin the app takes, for the Plugins page.
+  // The kinds of plugin the app takes, for the Plugins section.
   kinds?: PluginKind[];
 }
 

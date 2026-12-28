@@ -177,13 +177,13 @@ Group, Columns), with Sort standing in for the headings.
 
 ## Plugins
 
-- **One Plugins page** in every app, drawn by X-App after the app's own pages: one table of every plugin,
+- **One Plugins section** in every app's Settings, drawn by X-App, and no Plugins row in the sidebar: one table of every plugin,
   searched and grouped by the kinds the app declares, with its kind, source (Built in or Added), version, state and On
   switch, and Add plugin… (a `.zip` file or an https web address) among its tools.
 - **A plugin opens in a dialog**, not a side pane: its details, On switch, settings and, when added, Remove, closed with
   Done.
 - **Encapsulated**: a plugin's settings and controls live only in its dialog, never on the app's own pages or in
-  Settings.
+  another settings section.
 - **Types, not instances**: where users make many things of one type (X-Monitor's checks), the type is the plugin and the
   things are items on the app's own page.
 

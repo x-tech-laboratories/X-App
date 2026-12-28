@@ -138,8 +138,8 @@ the description alone:
 - `api/spec-described`: a call with no description in its API spec;
 - `items/link-scheme`: a link scheme other than the app's id;
 - `sync/peer-port`: a sync port outside 10000 to 32767;
-- `plugins/page`: an app with plugins of its own whose Plugins page is missing. It passes what it gives `render_app` as
-  the second argument, `conformance_findings(app, app_pages)`; every other app has the page from `render_app`.
+- `plugins/page`: an app with plugins of its own whose Plugins section is missing. It passes what it gives `render_app` as
+  the second argument, `conformance_findings(app, app_pages)`; every other app has the section from `render_app`.
 
 `read_only_findings(app)` opens a store in memory and makes every call named as a read (`list_`, `get_`, `search_`,
 `lookup_` and `export_`) twice, with small and with ordinary arguments drawn from its API spec. A call that changes a

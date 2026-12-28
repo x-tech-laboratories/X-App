@@ -167,7 +167,7 @@ const src = await page().file_src!(name);     // where an <img> shows it from; "
 
 On the server and the desktop daemon the files sit in a folder beside the database, served at `/api/files/<name>` to
 those signed in; the desktop window shows them through its own scheme, and the phone keeps them in IndexedDB. The
-app's services keep them through `context.files`. Plugins added on the Plugins page travel the same way, so every app
+app's services keep them through `context.files`. Plugins added under Settings travel the same way, so every app
 has synced files, in a `files` folder unless it names its own.
 
 ## The app's choices

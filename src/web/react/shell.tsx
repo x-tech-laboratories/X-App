@@ -408,6 +408,12 @@ export function Shell({
     document.body.classList.toggle("contained", contained);
   }, [logged_out, menu_open, status_bar !== undefined, contained]);
 
+  // How much of the page's top the top bar covers as the window scrolls, for what is jumped to there; nothing where only main scrolls.
+  useEffect(() => {
+    document.body.style.setProperty("--covered-height", contained ? "0px" : "var(--top-bar-height)");
+    return () => void document.body.style.removeProperty("--covered-height");
+  }, [contained]);
+
   // The width also reaches the top bar through the body, so the brand above the sidebar lines up with it.
   useEffect(() => {
     if (width === undefined) return;
@@ -423,8 +429,14 @@ export function Shell({
       set_menu_open(false);
       menu_button.current?.focus();
     };
+    // Every change of the address closes the menu, one that stays in the view or names the place already shown included.
+    const address_changed = () => set_menu_open(false);
     document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
+    window.addEventListener("hashchange", address_changed);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("hashchange", address_changed);
+    };
   }, [menu_open]);
 
   const [pane_width, change_pane_width] = use_pane_width(side_pane?.width);

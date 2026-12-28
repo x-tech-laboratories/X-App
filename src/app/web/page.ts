@@ -69,7 +69,7 @@ interface SettingCalls {
 }
 
 // The page's plugin host keeps on/off and each plugin's settings in the app's synced plugins setting, so every device
-// agrees; render_app starts a host given as the Plugins page's once these calls can be made.
+// agrees; render_app starts a host given as the Plugins section's once these calls can be made.
 export function page_plugin_storage(): PluginStorage {
   return setting_plugin_storage(
     async () => ((await (calls() as unknown as SettingCalls).get_settings()) as Record<string, unknown>)[plugins_key],

@@ -74,12 +74,12 @@ export interface CheckedPages {
   plugins?: unknown;
 }
 
-// Every app has a Plugins page: render_app gives it, but an app with plugins of its own has to hand it their host.
+// An app with plugins of its own hands render_app their host for Settings, or draws them on a page with the id "plugins".
 export function plugins_page_findings(app: Pick<App, "has_own_plugins">, pages?: CheckedPages): ConformanceFinding[] {
   if (!app.has_own_plugins || pages?.plugins || pages?.pages.some((page) => page.id === "plugins")) return [];
   const message = pages
-    ? "the app has plugins of its own but no Plugins page; give render_app their host as plugins: { host }"
-    : "the app has plugins of its own; give conformance_findings what render_app is given, so its Plugins page is checked";
+    ? "the app has plugins of its own but no Plugins section in Settings; give render_app their host as plugins: { host }"
+    : "the app has plugins of its own; give conformance_findings what render_app is given, so its Plugins section is checked";
   return [{ rule: "plugins/page", message }];
 }
 

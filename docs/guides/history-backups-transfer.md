@@ -126,7 +126,7 @@ Import and export section draws all of it, with the settings file beside the cat
 ### Formats of the app's subject
 
 A format another program reads, such as iCalendar for tasks, is an import or export plugin, never code in the app.
-The app ships its own in `transfer_plugins`; anyone can add others on the Plugins page. From X-Tasks:
+The app ships its own in `transfer_plugins`; anyone can add others under Settings, Plugins. From X-Tasks:
 
 ```ts
 import { define_transfer_plugin } from "@x-tech-laboratories/x-app/transfer_plugins";
@@ -157,7 +157,7 @@ An export format's `write(tables, context)` turns the catalogue's rows into a fi
 at `import_format`) gives `extensions` and `read(file, context)`, which turns a file into rows; `context.kept()` is a
 copy of the rows kept now, so it can match another program's records by name and reuse the ids kept here. A format
 never touches the database. Its formats follow JSON's and CSV's in `list_transfer_formats`, `export_catalogue` and the
-import calls; one turned off on the Plugins page is left out, and the ids `json` and `csv` are refused.
+import calls; one turned off under Settings, Plugins is left out, and the ids `json` and `csv` are refused.
 
 `csv` (`parse_csv`, `csv_records`, `tsv_records`, `write_csv`, `write_csv_records`) and `zip` (`zip_text_files`,
 `unzip_text_files`, `is_zip`) are there for formats that need them.
