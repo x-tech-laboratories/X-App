@@ -191,6 +191,8 @@ small number of runners, so in the queue too a job runs only when what it checks
 - CodeQL's security and quality queries run once a week and by hand, through X-App's `code-analysis.yml`, never on a push.
   The alerts go to code scanning, and each run keeps one issue, "Code analysis findings", up to date and closes it once
   nothing is left. Of a security finding the issue names only the rule, as the alerts are private and the issue is not.
+  A repository with issues turned off gets no issue, and the run's summary says so. The workflows, TypeScript, JavaScript,
+  Java, Kotlin, C, C++ and Python are scanned.
 - `.github/actions/app-ci/changed.sh` works out what changed. What it cannot work out, such as a manual run, is checked in
   full. A push to `main` from outside the queue is too.
 - The `nix` job waits for `ci`, so a change whose tests fail builds no packages. It is skipped by its `if`, never by
