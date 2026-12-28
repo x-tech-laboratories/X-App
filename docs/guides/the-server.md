@@ -131,6 +131,12 @@ An install has one owner. The page draws the sign-in form and Your account by it
   and `_USERNAME_CLAIM`) add an OpenID Connect button (`server/oidc`, code flow with PKCE). It signs in only the name
   the accounts file gives the owner (`admin` for a bare hash, or the config's `admin_name`).
   `<PREFIX>_PASSWORD_SIGN_IN=off` leaves single sign-on alone.
+- **After signing in** the page shows the address it was opened at, such as a widget's. A password never leaves the
+  page. For single sign-on the tab keeps what follows `#` in its `sessionStorage` until it is back, also after a refused
+  or cancelled try, so tabs do not mix up their addresses and no link or server answer can choose where it ends. The
+  kept address is dropped after a password sign-in, when Back shows the form again, and after 10 minutes, as long as the
+  server keeps a sign-in waiting. Leaving the provider for the app's bare address within those 10 minutes still opens
+  the kept one. A single sign-on opened in a new tab ends at the app's first page.
 - **A reverse proxy's sign-in**: `proxy_user_header` names the header a proxy that already signed the owner in sets,
   believed only from `trusted_proxies`.
 - **Devices**: a desktop or phone app asks to be signed in and shows a code; the owner approves it on the server's page

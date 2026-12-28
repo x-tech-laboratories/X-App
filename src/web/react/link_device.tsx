@@ -10,12 +10,13 @@ import { toast } from "./toasts.tsx";
 const kept_code_key = "x-app-link-device";
 
 // Keeps the code a link to `#/link-device?code=…` carries, so it survives signing in, and clears it from the address.
-export function keep_link_code(where: Pick<Location, "hash"> = location, storage: Pick<Storage, "setItem"> = sessionStorage): void {
+export function keep_link_code(where: Pick<Location, "hash"> = location, storage?: Pick<Storage, "setItem">): void {
   const match = /^#\/link-device\?(.*)$/.exec(where.hash);
   const code = match ? new URLSearchParams(match[1]).get("code") : null;
   if (!code) return;
   try {
-    storage.setItem(kept_code_key, code);
+    // Read in here, since a browser that refuses the page its storage throws at the name itself.
+    (storage ?? sessionStorage).setItem(kept_code_key, code);
   } catch {
     // A browser that keeps nothing for the page asks again after the sign-in.
   }
@@ -34,12 +35,13 @@ async function answer_of(response: Response): Promise<unknown> {
 }
 
 // Placed once the user is signed in; asks them to approve the device waiting with the kept code, if any.
-export function DeviceLinkPrompt({ api_prefix = "/api", storage = sessionStorage }: { api_prefix?: string; storage?: Pick<Storage, "getItem" | "removeItem"> }) {
+export function DeviceLinkPrompt({ api_prefix = "/api", storage }: { api_prefix?: string; storage?: Pick<Storage, "getItem" | "removeItem"> }) {
   useEffect(() => {
     let code: string | null = null;
     try {
-      code = storage.getItem(kept_code_key);
-      storage.removeItem(kept_code_key);
+      const kept = storage ?? sessionStorage;
+      code = kept.getItem(kept_code_key);
+      kept.removeItem(kept_code_key);
     } catch {
       return;
     }

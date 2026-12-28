@@ -9,6 +9,7 @@ import { Toasts } from "../src/web/react/toasts.tsx";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
 });
@@ -21,6 +22,21 @@ test("keeps the code a link carries through the sign-in, and clears it from the 
 
   const elsewhere = { hash: "#/settings" };
   keep_link_code(elsewhere, sessionStorage);
+  expect(elsewhere.hash).toBe("#/settings");
+});
+
+test("a browser that refuses the page its storage still starts, without the code", () => {
+  vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+    throw new DOMException("The operation is insecure.", "SecurityError");
+  });
+  const where = { hash: "#/link-device?code=K7QM-4XPD" };
+  const elsewhere = { hash: "#/settings" };
+
+  keep_link_code(where);
+  keep_link_code(elsewhere);
+  render(<DeviceLinkPrompt />);
+
+  expect(where.hash).toBe("#/");
   expect(elsewhere.hash).toBe("#/settings");
 });
 

@@ -17,7 +17,7 @@ import { NoDaemon, use_daemon_answering } from "../../web/react/daemon_settings.
 import { PageHeading } from "../../web/react/layout.tsx";
 import { Shell, use_route, type ShellSection, type ShellView } from "../../web/react/shell.tsx";
 import { DeviceLinkPrompt, keep_link_code } from "../../web/react/link_device.tsx";
-import { SignInForm, use_account } from "../../web/react/sign_in.tsx";
+import { restore_return_address, SignInForm, use_account } from "../../web/react/sign_in.tsx";
 import { Dialogs } from "../../web/react/dialog.tsx";
 import { ContextMenus } from "../../web/react/menus.tsx";
 import { Toasts } from "../../web/react/toasts.tsx";
@@ -452,6 +452,8 @@ async function start_app(given: AppPages & { app: App }, root: HTMLElement): Pro
   if (phone_daemon) api.phone_daemon = phone_daemon;
   // A browser takes the look its server pins before anything draws, the sign-in page included.
   if (api.host === "web") {
+    // Before the link code, which leaves the address looking like a return from single sign-on.
+    restore_return_address();
     // A device signing in from the browser sends the user here with its code, which waits through the sign-in.
     keep_link_code();
     const server_theme = await read_theme_of_server();

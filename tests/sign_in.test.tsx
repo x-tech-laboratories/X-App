@@ -2,14 +2,19 @@
 import "../src/web/react/test_stubs.ts";
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { create_accounts_client, type Me } from "../src/web/accounts.ts";
 import { AccountView } from "../src/web/react/accounts.tsx";
 import { Dialogs } from "../src/web/react/dialog.tsx";
-import { SignInForm, use_account } from "../src/web/react/sign_in.tsx";
+import { restore_return_address, SignInForm, use_account } from "../src/web/react/sign_in.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  sessionStorage.clear();
+  history.replaceState(null, "", "/");
+});
 
 const me: Me = { via: "session", read_only: false, totp_enabled: false, source: "declared", has_password: true };
 
@@ -84,6 +89,156 @@ test("with password sign-in off the form offers single sign-on alone", async () 
   expect(screen.queryByLabelText("Password")).toBeNull();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });
+
+// ── Return address ───────────────────────────────────────────────────────────
+
+const widget_address = "#/widget/pad?place=sidebar&size=fill";
+const return_address_key = "x-app-sign-in-return";
+
+const keep = (address: string) => sessionStorage.setItem(return_address_key, JSON.stringify({ address, kept_at: Date.now() }));
+const kept_address = () => (JSON.parse(sessionStorage.getItem(return_address_key) ?? "{}") as { address?: string }).address;
+
+const open_at = (address: string) => history.replaceState(null, "", address);
+
+// Opens the page at an address and clicks the form's single sign-on link, with a key held if given, answering the link.
+async function leave_for_single_sign_on(address: string, held_key: MouseEventInit = {}): Promise<HTMLElement> {
+  open_at(address);
+  const client = create_accounts_client({
+    fetch: server({
+      "/api/auth/info": () => json({ app_name: "X-Test", oidc: { label: "Example ID", start: "/api/auth/oidc/start" } }),
+      "/api/login": () => new Response(null, { status: 204 }),
+    }),
+  });
+  render(<SignInForm client={client} title="X-Test" on_signed_in={() => {}} />);
+  const link = await screen.findByRole("link", { name: "Sign in with Example ID" });
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link, held_key);
+  return link;
+}
+
+test("single sign-on returns to the address it started from, once", async () => {
+  const link = await leave_for_single_sign_on(widget_address);
+  expect(link.getAttribute("href")).toBe("/api/auth/oidc/start?remember=0");
+
+  open_at("/");
+  restore_return_address();
+  expect(location.hash).toBe(widget_address);
+
+  open_at("/");
+  restore_return_address();
+  expect(location.hash).toBe("");
+});
+
+test("a failed single sign-on keeps the address and its error, and the next try leaves the error out", async () => {
+  await leave_for_single_sign_on(widget_address);
+  cleanup();
+
+  open_at("/#/?sign_in_error=The%20provider%20refused%20%26%20stopped");
+  restore_return_address();
+  expect(location.hash).toBe("#/widget/pad?sign_in_error=The+provider+refused+%26+stopped&place=sidebar&size=fill");
+
+  await leave_for_single_sign_on(location.hash);
+  expect(screen.getByRole("alert").textContent).toBe("The provider refused & stopped");
+  expect(kept_address()).toBe(widget_address);
+});
+
+test("a password after a failed single sign-on keeps the address too", async () => {
+  await leave_for_single_sign_on("#/settings?sign_in_error=Cancelled");
+
+  fill("secret");
+  submit();
+
+  await waitFor(() => expect(location.hash).toBe("#/settings"));
+});
+
+test("a refusal shows at an address with a second, unencoded question mark", async () => {
+  await leave_for_single_sign_on("#/pad/add?text=What?");
+  cleanup();
+
+  open_at("/#/?sign_in_error=Cancelled");
+  restore_return_address();
+  await leave_for_single_sign_on(location.hash);
+
+  expect(screen.getByRole("alert").textContent).toBe("Cancelled");
+  expect(kept_address()).toBe("#/pad/add?text=What%3F");
+});
+
+test("a password sign-in forgets the address of a single sign-on given up", async () => {
+  await leave_for_single_sign_on(widget_address);
+  expect(kept_address()).toBe(widget_address);
+
+  fill("secret");
+  submit();
+
+  await waitFor(() => expect(sessionStorage.getItem(return_address_key)).toBeNull());
+});
+
+test("going back to the form forgets the address, and showing the page the first time does not", async () => {
+  await leave_for_single_sign_on(widget_address);
+
+  fireEvent(window, new PageTransitionEvent("pageshow", { persisted: false }));
+  expect(kept_address()).toBe(widget_address);
+
+  fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(sessionStorage.getItem(return_address_key)).toBeNull();
+});
+
+test.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }])("a click that leaves this page open keeps no address: %j", async (held_key) => {
+  await leave_for_single_sign_on(widget_address, held_key);
+
+  expect(sessionStorage.getItem(return_address_key)).toBeNull();
+});
+
+test.each([[9, widget_address], [10, ""]])("after %i minutes the bare address opens %j", (minutes, opened) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  keep(widget_address);
+  vi.setSystemTime(Date.now() + minutes * 60 * 1000);
+
+  restore_return_address();
+
+  expect(location.hash).toBe(opened);
+  expect(sessionStorage.getItem(return_address_key)).toBeNull();
+});
+
+test.each(["#/settings", "null", "{}", '{"address":"#/settings"}'])("a kept entry of another shape is ignored: %j", (entry) => {
+  sessionStorage.setItem(return_address_key, entry);
+
+  restore_return_address();
+
+  expect(location.hash).toBe("");
+});
+
+test("an address opened by hand wins over a kept one, which is forgotten", async () => {
+  await leave_for_single_sign_on(widget_address);
+
+  open_at("/#/settings");
+  restore_return_address();
+
+  expect(location.hash).toBe("#/settings");
+  expect(sessionStorage.getItem(return_address_key)).toBeNull();
+});
+
+test.each([
+  "https://evil.example/", "//evil.example", "/\\evil.example", "\\\\evil.example", "/%2Fevil.example", "%2F%2Fevil.example",
+  "\t//evil.example", "/\n/evil.example", "javascript:alert(1)", "/elsewhere", "", "#", "#evil",
+])("a kept address outside the app is refused: %j", (address) => {
+  keep(address);
+
+  restore_return_address();
+
+  expect(location.href).toBe(`${location.origin}/`);
+});
+
+test.each(["#//evil.example", "#/\\evil.example", "#/\n//evil.example", "#/https://evil.example"])("what follows # stays on the page whatever it holds: %j", (address) => {
+  keep(address);
+
+  restore_return_address();
+
+  expect(`${location.origin}${location.pathname}`).toBe(`${location.origin}/`);
+  expect(location.hash.startsWith("#/")).toBe(true);
+});
+
+// ── Account ──────────────────────────────────────────────────────────────────
 
 function AccountProbe({ client }: { client: ReturnType<typeof create_accounts_client> }) {
   const { account } = use_account(client);

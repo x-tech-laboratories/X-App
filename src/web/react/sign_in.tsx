@@ -2,7 +2,7 @@
 // for, "Keep me signed in" and single sign-on), and how the page is signed in, lost whenever a request anywhere
 // throws LoginNeeded. It pairs with server/account_sign_in through web/accounts.
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { SignInRefused, type AccountsClient, type Me, type SignInInfo } from "../accounts.ts";
 import { describe_call_error } from "../errors.ts";
 import { current_route } from "../router.ts";
@@ -52,6 +52,69 @@ export function use_account(client: AccountsClient): UseAccount {
   return { account, refresh, sign_out };
 }
 
+// ── Return address ───────────────────────────────────────────────────────────
+
+const return_address_key = "x-app-sign-in-return";
+// As long as the server keeps a single sign-on waiting (server/oidc).
+const return_address_lifetime_in_milliseconds = 10 * 60 * 1000;
+
+// The page's address in the app, such as "#/settings", without an error single sign-on sent back in it.
+function address_in_app(): string {
+  const [path, ...search] = location.hash.split("?");
+  const query = new URLSearchParams(search.join("?"));
+  if (!query.has("sign_in_error")) return location.hash;
+  query.delete("sign_in_error");
+  return query.size > 0 ? `${path}?${query}` : path;
+}
+
+// Keeps the page's address in this tab while single sign-on leaves the page, since the server never sees what follows "#".
+function keep_return_address(): void {
+  try {
+    sessionStorage.setItem(return_address_key, JSON.stringify({ address: address_in_app(), kept_at: Date.now() }));
+  } catch {
+    // In a browser that keeps nothing for the page, signing in ends at the app's first page.
+  }
+}
+
+// Drops the kept address once the single sign-on it was kept for is given up.
+function forget_return_address(): void {
+  try {
+    sessionStorage.removeItem(return_address_key);
+  } catch {
+    // A browser that keeps nothing for the page has nothing to drop.
+  }
+}
+
+// The kept address, given once, or null when there is none or it is too old.
+function take_return_address(): string | null {
+  try {
+    const kept = sessionStorage.getItem(return_address_key);
+    sessionStorage.removeItem(return_address_key);
+    if (kept === null) return null;
+    const { address, kept_at } = JSON.parse(kept) as { address: string; kept_at: number };
+    return Date.now() - kept_at < return_address_lifetime_in_milliseconds ? address : null;
+  } catch {
+    return null;
+  }
+}
+
+// Puts the kept address back once single sign-on returns to the app's first page, along with the error it may bring.
+export function restore_return_address(): void {
+  const address = take_return_address();
+  const is_back_from_sign_in = ["", "#/"].includes(address_in_app());
+  // Only an address after "#" is put back, which cannot lead off the page.
+  if (!is_back_from_sign_in || !address?.startsWith("#/")) return;
+  const error = current_route().query.get("sign_in_error");
+  if (error === null) {
+    history.replaceState(null, "", address);
+    return;
+  }
+  const [path, ...search] = address.split("?");
+  // The error comes first, since a route's query is read only up to a second "?".
+  const query = [new URLSearchParams({ sign_in_error: error }).toString(), ...(search.length > 0 ? [search.join("?")] : [])].join("&");
+  history.replaceState(null, "", `${path}?${query}`);
+}
+
 // ── Form ─────────────────────────────────────────────────────────────────────
 
 interface SignInFormProps {
@@ -83,13 +146,29 @@ export function SignInForm({ client, title, icon, on_signed_in }: SignInFormProp
     if (asks_code) code.current?.focus();
   }, [asks_code]);
 
+  // The browser's Back button can show this page again as it was left, with the single sign-on given up.
+  useEffect(() => {
+    const shown_again = (event: PageTransitionEvent) => {
+      if (event.persisted) forget_return_address();
+    };
+    window.addEventListener("pageshow", shown_again);
+    return () => window.removeEventListener("pageshow", shown_again);
+  }, []);
+
+  const leave_for_single_sign_on = (event: MouseEvent<HTMLAnchorElement>) => {
+    // A click with one of these keys opens another tab or window, or saves the link, and this page stays.
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    keep_return_address();
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     set_busy(true);
     set_message("");
     try {
       await client.sign_in({ password: password.current!.value, code: asks_code ? code.current!.value : undefined, remember });
-      if (location.hash.includes("sign_in_error=")) history.replaceState(null, "", location.pathname + "#/");
+      forget_return_address();
+      if (location.hash.includes("sign_in_error=")) history.replaceState(null, "", address_in_app());
       await on_signed_in();
     } catch (error) {
       // The server asks for the second factor only once the password is right.
@@ -125,7 +204,7 @@ export function SignInForm({ client, title, icon, on_signed_in }: SignInFormProp
       <p className="tone-bad" role="alert">{message}</p>
       {info?.oidc && <>
         {passwords && <p className="muted small">or</p>}
-        <a className={passwords ? "button" : "button accent solid"} href={`${info.oidc.start}?remember=${remember ? 1 : 0}`}>{`Sign in with ${info.oidc.label}`}</a>
+        <a className={passwords ? "button" : "button accent solid"} href={`${info.oidc.start}?remember=${remember ? 1 : 0}`} onClick={leave_for_single_sign_on}>{`Sign in with ${info.oidc.label}`}</a>
       </>}
     </form>
   );
