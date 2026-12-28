@@ -417,6 +417,46 @@ describe("app page", () => {
 });
 
 // ============================================================================
+// Address after signing in
+// ============================================================================
+
+describe("the address a browser's page starts at", () => {
+  const kept_address = "#/trash?from=sidebar";
+  let root: HTMLElement;
+
+  // Starts the signed-out page at an address, in a tab that kept another one for its single sign-on.
+  async function start_at(address: string) {
+    history.replaceState(null, "", address);
+    sessionStorage.setItem("x-app-sign-in-return", JSON.stringify({ address: kept_address, kept_at: Date.now() }));
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response("{}", { status: path.endsWith("/me") ? 401 : 200 })));
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} onerror = null; onmessage = null; });
+    root = document.createElement("div");
+    document.body.append(root);
+    await act(() => render_app({ ...pages, app: define_app({ ...sample_app_options, sync: false }) as unknown as typeof sample_app }, root));
+    expect(await within(root).findByLabelText("Password")).toBeTruthy();
+  }
+
+  afterEach(() => {
+    root.remove();
+    sessionStorage.clear();
+    history.replaceState(null, "", "/");
+  });
+
+  it("is the one single sign-on started from", async () => {
+    await start_at("/");
+
+    expect(location.hash).toBe(kept_address);
+  });
+
+  it("is the first page for a device's link, whatever an earlier single sign-on kept", async () => {
+    await start_at("/#/link-device?code=K7QM-4XPD");
+
+    expect(location.hash).toBe("#/");
+    expect(sessionStorage.getItem("x-app-link-device")).toBe("K7QM-4XPD");
+  });
+});
+
+// ============================================================================
 // Theme and sidebar width
 // ============================================================================
 
