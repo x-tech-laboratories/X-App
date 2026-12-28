@@ -151,7 +151,14 @@ that brings new rules in, by changing the lint config or the X-App version, may 
   It downloads from WPE-Node's and the app's own binary cache, so `./nix#wpe-node` does not build WebKit.
   `scripts/fetch_nix_paths.sh` first downloads every path a cache holds, with retries. It fails the job only when a
   package that takes over an hour to build (WebKit, GStreamer, Electron, Node) is still missing; any other path whose
-  download failed is left for the build. The Nix cache build does the same.
+  download failed is left for the build. WebKit and GStreamer also count as missing when a cache gives no answer about
+  them. The Nix cache build does the same.
+- The reusable `nix-cache.yml` workflow builds an app's packages and publishes them to its cache. A plan, download or
+  GitHub call that fails on the network is tried again after growing pauses (`scripts/retries.sh`); a build that fails for
+  any other reason fails at once. When downloads still fail, `scripts/build_nix_packages.sh` leaves the app's own cache out,
+  so Nix builds the small packages only that cache holds. It does not use Nix's `--fallback`, which could compile WebKit.
+  When that second build would compile WebKit it does not run; what the first one finished is published, and the job fails.
+  Publishing uploads only the archives the release lacks, so running it again after it stopped half-way is safe.
 - `app-android` and `app-linux`, on a push to `main` that ships something: the APK, and the AppImage and Flatpak bundle.
 - `app-release`: publishes the push as the latest GitHub release, `v<version>.<run>`, with those packages and notes
   made from the Conventional Commits since the previous release. A release with an APK ends its notes with a link that

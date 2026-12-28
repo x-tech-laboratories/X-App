@@ -28,6 +28,11 @@ on:
 permissions:
   contents: write
 
+# Pauses of 30, 60, 90 and 120 seconds between the tries of a download, to outlast a few bad minutes.
+env:
+  RETRY_TRIES: 5
+  RETRY_PAUSE: 30
+
 jobs:
   build:
     strategy:
@@ -51,6 +56,7 @@ jobs:
             accept-flake-config = true
             connect-timeout = 60
             download-attempts = 10
+            stalled-download-timeout = 60
             extra-substituters = https://github.com/WPE-Node/wpe-node/releases/download/nix-cache https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
             extra-trusted-public-keys = wpe-node-1:pF0NnI4/p/bLlYNRqxS3brafH5XasCEh8PA/WUTjO7c= x-apps-2:kUrwnRenKvETykNXzrH0nsKULkydJltliI8Nv7AeK7U= x-apps-1:sM/jr7PzzcLe0V9ykoXdqWf4BqtVJq/mkWKa3osFdIY=
       - name: Build
@@ -59,33 +65,8 @@ jobs:
           FLAKE: ${{ inputs.flake }}
           PACKAGES: ${{ inputs.packages }}
           SYSTEM: ${{ matrix.system }}
-        run: |
-          targets=()
-          for package in ${PACKAGES:-$(nix eval --json "./$FLAKE#packages.$SYSTEM" --apply builtins.attrNames | jq -r '.[]')}; do
-            targets+=("./$FLAKE#packages.$SYSTEM.$package")
-          done
-          echo "targets=${targets[*]}" >> "$GITHUB_OUTPUT"
-          plan=$(nix build --dry-run "${targets[@]}" 2>&1) || { echo "$plan"; exit 1; }
-          if ! grep -q "will be built" <<< "$plan"; then
-            echo "Everything is in a cache already."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Nothing a cache holds is compiled because its download failed.
-          .x-app/scripts/fetch_nix_paths.sh "${targets[@]}" || { echo "skip=true" >> "$GITHUB_OUTPUT"; exit 1; }
-          # Release downloads time out now and then, and Nix won't build what a substituter failed to
-          # serve, so a failed build retries; finished paths stay in the store and aren't redone.
-          for attempt in 1 2 3; do
-            status=0
-            nix build -L --keep-going --no-link "${targets[@]}" > build.log 2>&1 || status=$?
-            if [ "$status" -eq 0 ] || ! grep -q "no substituter that can build it" build.log; then break; fi
-            echo "Attempt $attempt hit a failed download; retrying."
-          done
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-          if [ "$status" -ne 0 ]; then
-            grep -E "error:|FAILED|failed with exit code" build.log | head -60 || true
-            tail -n 60 build.log
-          fi
+          APP_CACHE: https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
+        run: .x-app/scripts/build_nix_packages.sh $PACKAGES
       # A GitHub artifact outage must not fail a build that published.
       - name: Keep the build log
         if: always() && steps.build.outputs.skip != 'true'
@@ -136,11 +117,18 @@ jobs:
           PACKAGES: ${{ inputs.packages }}
           TAG: ${{ inputs.tag }}
         run: |
+          . .x-app/scripts/retries.sh
           targets=()
           for system in x86_64-linux aarch64-linux; do
-            for package in ${PACKAGES:-$(nix eval --json "./$FLAKE#packages.$system" --apply builtins.attrNames | jq -r '.[]')}; do
+            answer=$PACKAGES
+            [ -n "$answer" ] || with_retries nix eval --raw "./$FLAKE#packages.$system" --apply 'packages: toString (builtins.attrNames packages)' || { cat "$log"; exit 1; }
+            for package in $answer; do
               targets+=("./$FLAKE#packages.$system.$package")
             done
           done
           if ! gh release view "$TAG" >/dev/null 2>&1; then echo "No cache release yet."; exit 0; fi
-          .x-app/scripts/prune_nix_cache.sh "$TAG" "${targets[@]}"
+          status=0
+          with_retries .x-app/scripts/prune_nix_cache.sh "$TAG" "${targets[@]}" || status=$?
+          echo "$answer"
+          cat "$log"
+          exit "$status"
