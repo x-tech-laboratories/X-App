@@ -25,6 +25,9 @@ interface OutlineProps {
   class_name?: string;
   // Puts the section jumped to in the address, for a page that does not keep its own route in the hash.
   update_hash?: boolean;
+  // A section to show without a click, such as the one the address names, kept in view while what is around it loads and
+  // until the reader does something; a new object shows it again, and a target that is not there does nothing.
+  opened_at?: { target: string } | undefined;
 }
 
 // How far below the top of the outline a section's heading may sit and still count as the one being read.
@@ -33,19 +36,25 @@ const CURRENT_SECTION_SLACK_PX = 48;
 // How long a jump from the outline may take before the outline follows scrolling again.
 const JUMP_TIMEOUT_MS = 1000;
 
-export function Outline({ groups, label, class_name = "outline", update_hash = false }: OutlineProps) {
+// What a reader does that may scroll the page, after which it stays where they put it.
+const READER_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+export function Outline({ groups, label, class_name = "outline", update_hash = false, opened_at }: OutlineProps) {
   const targets = groups.flatMap((group) => group.items.map((item) => item.target));
   const [current_target, set_current_target] = useState<string | undefined>(targets[0]);
   const outline = useRef<HTMLElement>(null);
   const is_jumping = useRef(false);
   const jump_timer = useRef<number>(undefined);
   const targets_key = targets.join(" ");
+  const let_go = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     // The section being read is the last one whose heading has reached the top of the outline, or the last one once scrolled to the end.
     function follow_scroll(event: Event): void {
-      if (is_jumping.current || !outline.current || outline.current.contains(event.target as Node)) return;
-      const top = outline.current.getBoundingClientRect().top + CURRENT_SECTION_SLACK_PX;
+      if (is_jumping.current || let_go.current || !outline.current || outline.current.contains(event.target as Node)) return;
+      // A jump stops below what stays over the top of the window, such as the top bar, even where the outline goes under it.
+      const covered = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      const top = Math.max(outline.current.getBoundingClientRect().top, covered) + CURRENT_SECTION_SLACK_PX;
       const scroller = event.target instanceof Element ? event.target : document.scrollingElement;
       const is_at_end = scroller !== null && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
 
@@ -70,6 +79,30 @@ export function Outline({ groups, label, class_name = "outline", update_hash = f
     };
   }, [targets_key]);
 
+  // The section is shown again whenever the page's sections change size, as they do while they load.
+  useEffect(() => {
+    if (!opened_at) return;
+    const { target } = opened_at;
+    const show = (): void => {
+      const section = document.getElementById(target);
+      // The page is at its top then, where the first section is.
+      if (!section) return set_current_target(targets[0]);
+      set_current_target(target);
+      section.scrollIntoView?.({ block: "start" });
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(show);
+    const stop = (): void => {
+      observer?.disconnect();
+      for (const event of READER_EVENTS) window.removeEventListener(event, stop, { capture: true });
+      let_go.current = null;
+    };
+    for (const event of READER_EVENTS) window.addEventListener(event, stop, { capture: true, passive: true });
+    let_go.current = stop;
+    show();
+    if (outline.current?.parentElement) observer?.observe(outline.current.parentElement);
+    return stop;
+  }, [opened_at]);
+
   // An outline taller than the window scrolls itself to keep the current section's link in view.
   useEffect(() => {
     const nav = outline.current;
@@ -80,6 +113,7 @@ export function Outline({ groups, label, class_name = "outline", update_hash = f
   }, [current_target]);
 
   function jump_to(target: string): void {
+    let_go.current?.();
     set_current_target(target);
     is_jumping.current = true;
     window.clearTimeout(jump_timer.current);

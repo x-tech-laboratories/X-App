@@ -1522,7 +1522,8 @@ export function DataTable<Row extends RowData>(props: DataTableProps<Row>) {
       <div
         ref={wrap}
         className={cx("table-wrap", props.virtual && "virtual", props.single_line && "single-line", form && "form-table", props.wrap_class)}
-        style={props.virtual ? { overflowY: "auto" } : undefined}
+        // Positioned, so its hidden caption scrolls with it: hung off the body it makes a window that keeps still scroll.
+        style={{ position: "relative", ...(props.virtual ? { overflowY: "auto" } : {}) }}
         onScroll={line_height === undefined ? undefined : measure}
       >
         <table className={fill_last ? "responsive fill-last-column" : "responsive"} style={fills_by_fixed ? { tableLayout: "fixed" } : undefined}>

@@ -408,6 +408,12 @@ export function Shell({
     document.body.classList.toggle("contained", contained);
   }, [logged_out, menu_open, status_bar !== undefined, contained]);
 
+  // A heading jumped to stops below the top bar, which stays over the page as the window scrolls.
+  useEffect(() => {
+    document.documentElement.style.scrollPaddingTop = "var(--top-bar-height)";
+    return () => void document.documentElement.style.removeProperty("scroll-padding-top");
+  }, []);
+
   // The width also reaches the top bar through the body, so the brand above the sidebar lines up with it.
   useEffect(() => {
     if (width === undefined) return;
@@ -477,6 +483,15 @@ export function Shell({
       <button className="icon" onClick={close_pane} aria-label={close_label} title={close_label}>×</button>
     </header>
   );
+
+  // Every change of the address closes the menu, one that stays in the view or names the place already shown included.
+  const close_menu = useRef(() => set_menu_open(false));
+  close_menu.current = () => set_menu_open(false);
+  useEffect(() => {
+    const address_changed = (): void => close_menu.current();
+    window.addEventListener("hashchange", address_changed);
+    return () => window.removeEventListener("hashchange", address_changed);
+  }, []);
 
   // A new view closes the menu and takes focus, which tells a screen reader the page changed, but not on the first load.
   useEffect(() => {

@@ -241,6 +241,7 @@ describe("shell top bar", () => {
 
     expect(screen.getByRole("link", { name: "X-Test" }).className).toBe("sidebar-brand");
     expect(document.querySelector(".topbar .brand")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("scroll-padding-top")).toBe("var(--top-bar-height)");
     expect(document.body.classList.contains("contained")).toBe(true);
   });
 });

@@ -85,7 +85,12 @@ and `on_change` (work done on the page beside the save).
 
 The Settings page groups the sections: General first (Appearance, then `render_app`'s `general_settings`), then the
 app's `settings_categories`, then one category per page with settings, then X-App's own sections where they apply,
-such as Sync, History (for an app that keeps one), Backups, Import and export, Notifications and the desktop app's.
+such as Sync, History (for an app that keeps one), Import and export, Plugins, Backups, Notifications and the desktop
+app's.
+
+Each section has an address made of its id: `#/settings/sync` opens Settings with Sync in view, opening it if it is folded.
+A link uses it as its `href`; a button calls `open_settings_section("sync")` from `app/web/settings_page`, which also
+shows the section again when its address is the one already open. An id that is not there just opens Settings.
 
 ## Reading settings
 

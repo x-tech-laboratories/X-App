@@ -3,12 +3,11 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { PluginsPage, type PluginsPageProps } from "../../web/react/plugins.tsx";
-import { plugin_installs_table_name, plugins_changed_event, type PluginInstallMethods } from "../plugin_installs_table.ts";
 import "@x-tech-laboratories/halon/halon-tokens.css";
 import "@x-tech-laboratories/halon/halon.css";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
+import type { Route } from "../../web/router.ts";
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
 import { AccountView } from "../../web/react/accounts.tsx";
 import type { PermissionScopes } from "../../permissions.ts";
@@ -40,7 +39,8 @@ import { apply_density, read_density } from "./density.tsx";
 import { calls, data_watch, page, set_page_api, set_page_reach, use_data, use_settings } from "./page.ts";
 import { PageDashboardsProvider, PageDashboardsView, type PageDashboard } from "./page_dashboards.tsx";
 import type { AccountPrefsClient } from "../../web/react/account_prefs.ts";
-import { SettingsView, type AppPage, type AppPages, type AppSubpage } from "./settings_page.tsx";
+import { plugins_section_id } from "./plugins_section.tsx";
+import { open_settings_section, SettingsView, type AppPage, type AppPages, type AppSubpage } from "./settings_page.tsx";
 
 export type { AppChrome, AppPage, AppPages, AppSubpage, PageSettingsProps } from "./settings_page.tsx";
 export type { PageDashboard } from "./page_dashboards.tsx";
@@ -66,7 +66,7 @@ function AccountPage({ account, scopes, data_name }: { account: Account; scopes:
 function SidebarFoot({ on_open_shortcuts }: { on_open_shortcuts: () => void }) {
   const { device, host } = page();
   return <>
-    {device && <SyncButton device={device} subscribe={(listener) => data_watch.subscribe(listener)} on_open_settings={() => (window.location.hash = "/settings")} />}
+    {device && <SyncButton device={device} subscribe={(listener) => data_watch.subscribe(listener)} on_open_settings={() => open_settings_section("sync")} />}
     {host !== "android" && <ShortcutsRow on_open={on_open_shortcuts} />}
   </>;
 }
@@ -195,10 +195,18 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   </>;
 }
 
+// The route's parts, "#/plugins" read as Settings' Plugins section unless the app has a page of its own by that id.
+function parts_shown(pages: AppPages, { parts }: Route): string[] {
+  const is_plugins = parts[0] === plugins_section_id && !pages.pages.some((each) => each.id === plugins_section_id);
+  return is_plugins ? ["settings", plugins_section_id] : parts;
+}
+
 function RoutedPages({ pages, account, default_page }: { pages: AppPages; account: Account | null; default_page: string }) {
   const { app } = pages;
   const route = use_route();
-  const [section = default_page, ...rest] = route.parts;
+  // Made anew for every change of the address, so naming the same settings section again shows it again.
+  const parts = useMemo(() => parts_shown(pages, route), [pages, route]);
+  const [section = default_page, ...rest] = parts;
   const shown = pages.pages.find((candidate) => candidate.id === section);
   const is_account = account !== null && section === "account";
   // A page with pages of its own shows the one the route names, or its first; with only one it is the page itself.
@@ -212,8 +220,10 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
   const named = subpage ?? item;
   const own_title = shown?.title?.(rest) ?? null;
   const label = own_title ?? (shown ? (named ? `${named.label} · ${shown.label}` : shown.label) : is_account ? "Your account" : "Settings");
-  const view_key = shown?.view_key ? [section, shown.view_key(rest)].join("/") : route.parts.join("/");
-  const chrome = pages.use_chrome?.(route.parts) ?? {};
+  const is_settings = !shown && section === "settings";
+  const view_key = shown?.view_key ? [section, shown.view_key(rest)].join("/") : parts.join("/");
+  const opened_at = useMemo(() => (is_settings && parts[1] ? { section: parts[1] } : undefined), [parts, is_settings]);
+  const chrome = pages.use_chrome?.(parts) ?? {};
   const theme = use_theme(app);
   const shortcuts = use_shortcuts_window();
 
@@ -234,8 +244,9 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
   });
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
   const own_view = shown ? with_dashboards(shown, rest, app.id, account ? accounts : null) : null;
-  const view = shown ? own_view : is_account ? <AccountPage account={account} scopes={app.permission_scopes} data_name={app.data_name} /> : <SettingsView pages={pages} />;
-  const framed = <Fragment key={view_key}>{view}</Fragment>;
+  const view = shown ? own_view : is_account ? <AccountPage account={account} scopes={app.permission_scopes} data_name={app.data_name} /> : <SettingsView pages={pages} opened_at={opened_at} />;
+  // Settings stays drawn while its address goes from one of its sections to another or to its top.
+  const framed = <Fragment key={is_settings ? section : view_key}>{view}</Fragment>;
   if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}{shortcuts.window}</>;
   return <>
     <Shell
@@ -371,40 +382,7 @@ function DeviceApp({ pages }: { pages: AppPages }) {
 }
 
 export function AppView({ pages }: { pages: AppPages }) {
-  const all = with_plugins_page(pages);
-  return page().host === "web" ? <BrowserApp pages={all} /> : <DeviceApp pages={all} />;
-}
-
-// X-App's Plugins page after the app's own pages, from the app's host or render_app's default one.
-export function with_plugins_page(pages: AppPages): AppPages {
-  if (!pages.plugins || pages.pages.some((each) => each.id === "plugins")) return pages;
-  const plugins = pages.plugins;
-  return { ...pages, pages: [...pages.pages, { id: "plugins", label: "Plugins", view: () => <AppPluginsPage {...plugins} /> }] };
-}
-
-// A zip's bytes as base64, a piece at a time so a large one does not overflow the call's arguments.
-function base64_of(bytes: Uint8Array): string {
-  let text = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return btoa(text);
-}
-
-// The Plugins page with Add plugin… and Remove through the host's plugin_installs table, where the host answers it,
-// and loaded again once a host's plugins changed, whether here or on another device.
-function AppPluginsPage(props: PluginsPageProps<any>) {
-  const installs = page().tables?.[plugin_installs_table_name] as unknown as Partial<PluginInstallMethods> | undefined;
-  useEffect(() => page().on_event?.(plugins_changed_event, () => window.location.reload()), []);
-  // This page loads again by itself too, since its event stream may be between two connections as the change is told.
-  const then_reload = (work: Promise<unknown>): Promise<void> => work.then(() => window.location.reload());
-  const on_add = props.on_add ?? (installs?.add_plugin_file && installs.add_plugin_from_url
-    ? { file: (bytes: Uint8Array, name: string) => then_reload(installs.add_plugin_file!(name, base64_of(bytes))), url: (url: string) => then_reload(installs.add_plugin_from_url!(url)) }
-    : undefined);
-  const on_remove = props.on_remove ?? (installs?.remove_added_plugin ? (status: { manifest: { id: string } }) => then_reload(installs.remove_added_plugin!(status.manifest.id)) : undefined);
-  // A plugin's own controls take the app's settings, as a settings section's do, unless the app gives their props.
-  const settings = use_settings();
-  const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
-  const panel = props.panel && { ...props.panel, props: props.panel.props ?? { settings: settings.data ?? {}, set_setting } };
-  return <PluginsPage {...props} {...(on_add ? { on_add } : {})} {...(on_remove ? { on_remove } : {})} {...(panel ? { panel } : {})} />;
+  return page().host === "web" ? <BrowserApp pages={pages} /> : <DeviceApp pages={pages} />;
 }
 
 // ── Start ────────────────────────────────────────────────────────────────────

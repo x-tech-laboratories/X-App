@@ -15,12 +15,12 @@ describe("conformance", () => {
     expect(conformance_findings(sample_app_with_tables)).toEqual([]);
   });
 
-  it("asks an app with plugins of its own for a Plugins page, which every other app has from render_app", () => {
+  it("asks an app with plugins of its own for their host, or a page that draws them, which no other app needs", () => {
     const own = define_app({ ...sample_app_options, plugin_kinds: [{ id: "catalog", label: "Catalogues" }] });
     const pages = [{ id: "notes" }];
     expect(plugins_page_findings(sample_app, { pages })).toEqual([]);
     expect(conformance_findings(own).map((each) => each.rule)).toEqual(["plugins/page"]);
-    expect(conformance_findings(own, { pages })[0]!.message).toContain("no Plugins page");
+    expect(conformance_findings(own, { pages })[0]!.message).toContain("no Plugins section in Settings");
     expect(conformance_findings(own, { pages, plugins: { host: {} } })).toEqual([]);
     expect(conformance_findings(own, { pages: [...pages, { id: "plugins" }] })).toEqual([]);
   });

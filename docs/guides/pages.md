@@ -60,10 +60,11 @@ data. Then it draws:
 - a hash route per page, `#/notes`, opened from the sidebar, a link or the desktop app's tray; an empty route opens
   the first page, or `default_page`;
 - the sidebar's foot: Sync on a device that syncs, then the theme, Your account (in a browser) and Settings;
-- Settings, with each page's own settings and the base app's sections (sync, backups, import and export, the daemon);
+- Settings, with each page's own settings and the base app's sections (sync, import and export, plugins, backups, the
+  daemon); `#/settings/sync` opens it with that section in view;
 - in a browser, the sign-in page first; on the desktop, a notice with Start it when the daemon does not answer;
 - the window's title, `<page> · <app>`;
-- a Plugins page after the app's own, in every app; one with plugins of its own passes their host as `plugins`.
+- a Plugins section in Settings, in every app; one with plugins of its own passes their host as `plugins`.
 
 The sidebar's width can be dragged on wide screens and is remembered on the device (`default_sidebar_width`: 248 pixels,
 from 180 to 480). On a phone the sidebar becomes a menu.

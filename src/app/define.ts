@@ -847,7 +847,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     know_build: (stamp: BuildStamp): void => void (build = stamp),
     catalogues,
     plugin_kinds,
-    // The import and export plugins the app ships, for its Plugins page to list.
+    // The import and export plugins the app ships, for its Plugins section to list.
     transfer_plugins: options.transfer_plugins ?? [],
     // Whether the app has plugins or a plugins setting of its own, so it gives its page the host of them itself.
     has_own_plugins: Boolean(options.plugin_kinds?.length || options.plugin_manifests?.length || declares(plugins_key)),

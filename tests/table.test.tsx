@@ -771,6 +771,11 @@ describe("table virtual rows", () => {
 });
 
 describe("the control row", () => {
+  it("holds its hidden caption, so a window that keeps still never scrolls to it", () => {
+    render(<DataTable caption="Tasks" columns={columns} rows={tasks} />);
+    expect(screen.getByText("Tasks", { selector: "caption" }).closest<HTMLElement>(".table-wrap")!.style.position).toBe("relative");
+  });
+
   it("acts on the data at the left and changes how it shows at the right, and leaves out with toolbar false", () => {
     const { rerender } = render(<DataTable caption="Tasks" columns={columns} rows={tasks} tools={<button type="button">Clear done</button>} view_tools={<button type="button">Grid</button>} on_add={() => {}} add_label="Add task" />);
     const bar = screen.getByRole("toolbar", { name: "Tasks tools" });

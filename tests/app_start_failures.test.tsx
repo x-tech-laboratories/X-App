@@ -71,18 +71,23 @@ describe("a start that fails", () => {
   });
 });
 
-describe("the Plugins page", () => {
-  it("is in every app with nothing declared, after its own pages", async () => {
-    await act(() => render_app({ ...pages, app }, root));
-    const rows = screen.getAllByRole("link").map((link) => link.textContent);
-    expect(rows.indexOf("Plugins")).toBe(rows.indexOf("Notes") + 1);
-    window.location.hash = "#/plugins";
-    expect(await screen.findByText("No plugins yet")).toBeTruthy();
+describe("the Plugins section of Settings", () => {
+  afterEach(() => {
     window.location.hash = "";
   });
 
+  it("is in every app with nothing declared, and is no row of the sidebar", async () => {
+    window.location.hash = "#/plugins";
+    await act(() => render_app({ ...pages, app }, root));
+    expect(await screen.findByText("No plugins yet")).toBeTruthy();
+    expect(document.title).toBe(`Settings · ${app.name}`);
+    expect(screen.getByRole("link", { name: "Plugins" }).closest(".settings-outline")).toBeTruthy();
+  });
+
   it("is left to an app that has plugins of its own", async () => {
+    window.location.hash = "#/settings";
     await act(() => render_app({ ...pages, app: { ...app, has_own_plugins: true } }, root));
+    expect(await screen.findByRole("link", { name: "Appearance" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Plugins" })).toBeNull();
   });
 });

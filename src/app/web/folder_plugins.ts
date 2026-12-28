@@ -48,7 +48,7 @@ export async function add_server_side_plugins<Api extends PluginApi>(host: Plugi
 
 // ── Host ─────────────────────────────────────────────────────────────────────
 
-// The host behind the Plugins page of an app with no plugins of its own: its import and export plugins and added ones.
+// The host behind the Plugins section of an app with no plugins of its own: its import and export plugins and added ones.
 export async function default_plugin_host(app: Pick<App, "id" | "version" | "plugin_kinds" | "transfer_plugins">): Promise<PluginHost> {
   const host = create_plugin_host({ app: { id: app.id, version: app.version }, kinds: [...app.plugin_kinds], storage: page_plugin_storage() });
   // Their formats run beside the data, so the page only lists them.

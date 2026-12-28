@@ -1,6 +1,6 @@
 // The pieces a page is laid out with: the page heading, panels and groups of them, facts, tiles, cards, tabs, breadcrumbs, toolbars, steppers, settings pages and rows, and list row buttons.
 
-import { createContext, Fragment, useContext, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { Badge, type Tone } from "./badges.tsx";
 import { format_count } from "../format.ts";
 import { Outline } from "./outline.tsx";
@@ -383,8 +383,14 @@ function section_anchor(id: string): string {
   return `settings-${id}`;
 }
 
-// Every setting under its category's heading, with an outline beside them that jumps to a section and marks the one being read.
-export function SettingsPage({ categories }: { categories: SettingsCategory[] }) {
+// Every setting under its category's heading, with an outline beside them that jumps to a section and marks the one being read;
+// opened_at names a section to bring into view, by its id, and a new object brings it into view again.
+export function SettingsPage({ categories, opened_at }: { categories: SettingsCategory[]; opened_at?: { section: string } | undefined }) {
+  const jump = useMemo(() => opened_at && { target: section_anchor(opened_at.section) }, [opened_at]);
+  // A folded section named by the address opens.
+  useEffect(() => {
+    if (jump) document.getElementById(jump.target)?.querySelector(":scope > details")?.setAttribute("open", "");
+  }, [jump]);
   const outline = categories.map((category) => ({
     heading: category.heading,
     items: category.sections.map((section) => ({ target: section_anchor(section.id), label: section.heading })),
@@ -392,7 +398,7 @@ export function SettingsPage({ categories }: { categories: SettingsCategory[] })
   return (
     <div className="settings-page">
       <div className="settings-layout">
-        <Outline groups={outline} label="Settings sections" class_name="settings-outline" />
+        <Outline groups={outline} label="Settings sections" class_name="settings-outline" opened_at={jump} />
         <div className="settings-sections">
           {categories.map((category) => (
             <section key={category.heading} className="settings-category">
