@@ -1,7 +1,7 @@
 # CodeQL's security and quality queries over the calling repository, in one job. The alerts go to code scanning, and the
-# findings into one issue, "Code analysis findings", edited in place by each run and closed by one that finds nothing. The
-# repositories are public and their alerts are not, so of a security finding the issue names only the rule. Each repository
-# calls this on a schedule from its own workflow, never on a push:
+# findings into one issue, "Code analysis findings", edited in place by each run and closed by one that finds nothing. A
+# repository with issues turned off gets none. The repositories are public and their alerts are not, so of a security
+# finding the issue names only the rule. Each repository calls this on a schedule from its own workflow, never on a push:
 #
 #   jobs:
 #     analysis:
@@ -37,7 +37,8 @@ jobs:
           names=$(gh api "repos/$GITHUB_REPOSITORY/languages" --jq '["actions", (keys[] |
             if . == "TypeScript" or . == "JavaScript" then "javascript-typescript"
             elif . == "Java" or . == "Kotlin" then "java-kotlin"
-            elif . == "C" or . == "C++" then "c-cpp" else empty end)] | unique | join(",")')
+            elif . == "C" or . == "C++" then "c-cpp"
+            elif . == "Python" then "python" else empty end)] | unique | join(",")')
           echo "names=$names" | tee -a "$GITHUB_OUTPUT"
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -105,6 +106,10 @@ jobs:
           COUNT: ${{ steps.findings.outputs.count }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          if [ "$(gh api "repos/$GH_REPO" --jq .has_issues)" = false ]; then
+            echo "This repository has issues turned off, so the findings are kept in no issue." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           title="Code analysis findings"
           open=$(gh issue list --state open --label code-analysis --limit 100 --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ "$COUNT" = 0 ]; then
