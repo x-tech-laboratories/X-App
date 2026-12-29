@@ -1,5 +1,5 @@
 // The web sides of the plugins in the host's plugins folder, added ones included, loaded into the app's page host:
-// the server's in a browser and the profile's on the desktop; a phone has none.
+// the server's in a browser, the profile's on the desktop and the synced zips on a phone.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 

@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { strToU8, zipSync } from "fflate";
 
 import { android_api, type PhoneLifecycle } from "../src/app/web/android.ts";
+import { add_folder_plugins } from "../src/app/web/folder_plugins.ts";
+import { base64_of_bytes } from "../src/app/outside_fetch.ts";
+import { plugin_installs_table_name, plugins_changed_event, type PluginInstallMethods } from "../src/app/plugin_installs_table.ts";
 import type { BackupFolderPlugin } from "../src/phone_backups.ts";
+import { create_plugin_host } from "../src/plugins.ts";
 import type { FileStore } from "../src/web/sqlite_wasm.ts";
 import { define_app } from "../src/app/define.ts";
 import { sample_app, sample_app_options } from "./app/sample_app.ts";
@@ -168,5 +173,32 @@ describe("phone host", { timeout: 30_000 }, () => {
 
     expect(await api.backups!.get_backup_schedule()).toEqual({ automatic: false, to_keep: 2 });
     expect(storage.has("x-sample-backup-schedule")).toBe(false);
+  });
+
+  it("loads added plugin zips from synced files through plugin_base and read_plugin_file", async () => {
+    const synced = { ...memory_files(), has: async (name: string) => synced.saved.has(name) };
+    const api = await android_api(sample_app, { files: memory_files(), synced_files: synced, folder: fake_folder(), lifecycle: fake_lifecycle() });
+    const installs = api.tables?.[plugin_installs_table_name] as unknown as PluginInstallMethods;
+    const on_changed = vi.fn();
+    api.on_event?.(plugins_changed_event, on_changed);
+
+    const zip = zipSync({
+      "package.json": strToU8(JSON.stringify({ name: "sample.extra", display_name: "Extra", version: "1.2.3", type: "module", "x-plugin": { web: "dist/web.js" } })),
+      "dist/web.js": strToU8('export default { id: "sample.extra", name: "Extra", version: "1.2.3", start: (ctx) => ctx.provide("greet", "extra", "hi") };'),
+    });
+
+    const added = await installs.add_plugin_file("extra.zip", base64_of_bytes(zip));
+    expect(added).toMatchObject({ id: "sample.extra", name: "Extra", version: "1.2.3" });
+    expect(on_changed).toHaveBeenCalledTimes(1);
+    expect(await installs.list_added_plugins()).toHaveLength(1);
+
+    const host = create_plugin_host<{ providers: { greet: string } }>({ app: { id: sample_app.id, version: sample_app.version } });
+    expect(await add_folder_plugins(host, api)).toBe(1);
+    await host.start();
+    expect(host.provider("greet", "extra")?.value).toBe("hi");
+
+    await installs.remove_added_plugin("sample.extra");
+    expect(await installs.list_added_plugins()).toEqual([]);
+    expect(JSON.parse(await api.read_plugin_file!("index.json"))).toEqual({ entries: [], problems: [] });
   });
 });
