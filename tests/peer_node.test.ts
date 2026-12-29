@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { held_by_this_process, read_or_make_node_key, start_daemon_node, type DaemonNode } from "../src/peer_node.ts";
 import { is_peer_address, peer_id_of } from "../src/peer_wire.ts";
@@ -188,6 +188,18 @@ describe("a daemon's WebRTC-Direct certificate", () => {
     expect(before).toBeTruthy();
     expect(hash_of(again)).toBe(before);
     expect(statSync(`${key_file}.webrtc.json`).mode & 0o777).toBe(0o600);
+  }, 30_000);
+});
+
+describe("a daemon's node whose WebRTC transport does not load though its native addon does", () => {
+  it("fails to start rather than running without WebRTC-Direct", async () => {
+    vi.doMock("@libp2p/webrtc", () => { throw new Error("the transport is damaged"); });
+    const options = { app: "x-test", key_file: join(folder(), "key"), port: 0, host: "127.0.0.1", answerer: { hello: () => ({ app: "x-test", device: "D", public_key: "K", name: "D" }), answer: async () => ({ status: 200, body: "" }) }, local_discovery: false, open_router_port: false };
+
+    const failure = await start_daemon_node(options).then((node) => (nodes.push(node), null), (error: Error) => error);
+    vi.doUnmock("@libp2p/webrtc");
+
+    expect(String(failure?.cause ?? failure)).toContain("the transport is damaged");
   }, 30_000);
 });
 
