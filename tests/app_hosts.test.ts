@@ -293,6 +293,44 @@ describe("web host", () => {
     vi.useRealTimers();
   });
 
+  it("shows a change made between signing in and the first greeting of a stream refused while signed out", async () => {
+    vi.useFakeTimers();
+    FakeEventSource.made = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const on_change = vi.fn();
+
+    web_api(sample_app).on_change(on_change);
+    const refused = FakeEventSource.made[0]!;
+    refused.readyState = FakeEventSource.CLOSED;
+    refused.emit("error");
+    vi.advanceTimersByTime(5000);
+    FakeEventSource.made[1]!.emit("hello", "client-1");
+
+    expect(on_change.mock.calls).toEqual([[null]]);
+    vi.useRealTimers();
+  });
+
+  it("opens a refused stream again as soon as the viewer signed in, once", async () => {
+    vi.useFakeTimers();
+    FakeEventSource.made = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ admin: true, tables: [] }), { status: 200 })));
+
+    const api = web_api(sample_app);
+    await api.reread_abilities!();
+    expect(FakeEventSource.made).toHaveLength(1);
+    const refused = FakeEventSource.made[0]!;
+    refused.readyState = FakeEventSource.CLOSED;
+    refused.emit("error");
+    await api.reread_abilities!();
+    expect(FakeEventSource.made).toHaveLength(2);
+    await api.reread_abilities!();
+    vi.advanceTimersByTime(5000);
+
+    expect(FakeEventSource.made).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
   it("shows the app's synced files and plugins from the server's routes", async () => {
     vi.stubGlobal("EventSource", FakeEventSource);
     const with_files = define_app({ ...sample_app_options, synced_files: { folder: "covers", referenced: () => [] } });

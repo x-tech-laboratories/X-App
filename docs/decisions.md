@@ -858,3 +858,19 @@ it scrolls and hid the heading of a section jumped to.
 **Ruled out.** A flag for sync alone. Taking the section out of the address once shown: a reload, such as the one after
 adding a plugin, would lose the place. `scroll-padding-top` on the page's root: the top bar lies in the padded area, so
 typing in its search or moving focus there scrolled the page.
+
+## A self-saving field knows how old the text it is given is
+
+Decided 2026-12-29 ([#865](https://github.com/x-tech-laboratories/X-App/issues/865)). A resource says when its data was last
+known to be current (`current_at`), and `use_autosave` ignores a text older than its own last save.
+
+- That moment is when the load landed. If the resource heard of a change while loading, or follows no watch, it is when the
+  load began, since the data may lack that change.
+- An app that gives no `value_at` keeps the field as it was: any loaded text is taken while nothing is unsaved.
+
+**Why.** Typing on top of an older text that came back saved it again, and what had been saved in between was lost from the
+field.
+
+**Ruled out.** Dropping every load during which a change was heard: on a page that hears of changes more often than its server
+answers, nothing would ever show. Comparing only when the load began: the load after a save begins a moment before the field
+knows that save is done, so a change made elsewhere that it brings could be ignored for good.

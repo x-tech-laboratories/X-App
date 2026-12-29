@@ -74,11 +74,17 @@ const reconnect_delay_ms = 5000;
 // The app's own events the page listens for, by name, each with its listeners.
 type NamedListeners = Map<string, Set<(data: unknown) => void>>;
 
-// A greeting after the first means the stream reconnected and may have missed changes, so the page reloads too.
+interface FollowedChanges {
+  // Listens for one of the app's own events on the stream as it is now and after every reconnect.
+  listen_for: (event: string) => void;
+  // Tries a refused stream again now rather than after the wait, such as once the viewer signed in.
+  retry_now: () => void;
+}
+
+// A greeting after the first, or after a refused try, means changes may have been missed, so the page reloads too.
 // The stream is closed as the page is left, and opened again when the browser shows the kept page once more.
-// Returns how to listen for one of the app's own events on the stream as it is now and after every reconnect.
-function follow_changes(on_change: (change: DataChange | null) => void, on_client_id: (client_id: string) => void, named: NamedListeners, open_events: () => EventSource = () => new EventSource(events_path)): (event: string) => void {
-  let has_connected = false;
+function follow_changes(on_change: (change: DataChange | null) => void, on_client_id: (client_id: string) => void, named: NamedListeners, open_events: () => EventSource = () => new EventSource(events_path)): FollowedChanges {
+  let may_have_missed = false;
   let current: EventSource | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const listen = (events: EventSource, event: string): void =>
@@ -95,27 +101,39 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
     for (const event of named.keys()) listen(events, event);
     events.addEventListener("hello", (event) => {
       on_client_id((event as MessageEvent<string>).data);
-      if (has_connected) on_change(null);
-      has_connected = true;
+      if (may_have_missed) on_change(null);
+      may_have_missed = true;
     });
     events.addEventListener("changed", (message) => on_change(data_change_of((message as MessageEvent<string>).data)));
     // The browser retries a dropped stream by itself but gives up on a refused one, so the page tries again later.
     events.addEventListener("error", () => {
       // 2 is EventSource.CLOSED, written out since a stream read by fetch runs where EventSource is not defined.
-      if (events.readyState === 2) retry = setTimeout(connect, reconnect_delay_ms);
+      if (events.readyState !== 2) return;
+      may_have_missed = true;
+      retry = setTimeout(retry_now, reconnect_delay_ms);
     });
+  };
+  const retry_now = (): void => {
+    if (retry === undefined) return;
+    clearTimeout(retry);
+    retry = undefined;
+    connect();
   };
   open_while_page_is_used(() => {
     connect();
     return () => {
       clearTimeout(retry);
+      retry = undefined;
       current?.close();
       // Changes are missed from here on, even by a page left before its first greeting.
-      has_connected = true;
+      may_have_missed = true;
     };
   });
-  return (event) => {
-    if (current) listen(current, event);
+  return {
+    listen_for: (event) => {
+      if (current) listen(current, event);
+    },
+    retry_now,
   };
 }
 
@@ -155,7 +173,7 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
 
   const listeners = new Set<(change: DataChange | null) => void>();
   const named: NamedListeners = new Map();
-  const listen_for = follow_changes(
+  const { listen_for, retry_now } = follow_changes(
     (change) => {
       for (const listener of listeners) listener(change);
     },
@@ -175,7 +193,11 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     // None until read, which render_app does before the page shows, and again once the viewer signs in.
     tables: {},
     admin: false,
-    reread_abilities: async () => reach(await read_abilities()),
+    // Asked for once the viewer signed in, when the server no longer refuses the event stream either.
+    reread_abilities: async () => {
+      retry_now();
+      return reach(await read_abilities());
+    },
     calls: bridges.calls.web_rpc((method, args) => post_call(call_path, method, args)) as PageApi["calls"],
     // The server's own sync peer and backups, which only an admin reaches; an app whose server is the only copy has no peer.
     device: app.sync === false ? null : bridges.device.web_rpc((method, args) => post_call(address ? daemon_device_path : device_path, method, args)),

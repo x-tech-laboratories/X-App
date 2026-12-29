@@ -99,6 +99,38 @@ describe("use_resource", () => {
     expect(answers).toHaveLength(2);
   });
 
+  test("says when its data was current: when it landed, or when its load began once a change was heard meanwhile", async () => {
+    const watch = create_watch();
+    const answers: ((value: string) => void)[] = [];
+    let latest: Resource<string> | undefined;
+    const now = vi.spyOn(performance, "now").mockReturnValue(100);
+    render(<Probe work={() => new Promise<string>((resolve) => { answers.push(resolve); })} watch={watch} seen={(resource) => { latest = resource; }} />);
+    expect(latest?.current_at).toBeNull();
+
+    now.mockReturnValue(200);
+    act(() => watch.bump());
+    now.mockReturnValue(300);
+    await act(async () => { answers[0]!("before the change"); });
+    expect(latest).toMatchObject({ data: "before the change", current_at: 100 });
+
+    now.mockReturnValue(400);
+    await act(async () => { answers[1]!("after it"); });
+    expect(latest).toMatchObject({ data: "after it", current_at: 400 });
+    now.mockRestore();
+  });
+
+  test("says its data was current when its load began when it follows no watch", async () => {
+    let answer = (_value: string): void => {};
+    let latest: Resource<string> | undefined;
+    const now = vi.spyOn(performance, "now").mockReturnValue(100);
+    render(<Probe work={() => new Promise<string>((resolve) => { answer = resolve; })} seen={(resource) => { latest = resource; }} />);
+
+    now.mockReturnValue(200);
+    await act(async () => answer("milk"));
+    expect(latest).toMatchObject({ data: "milk", current_at: 100 });
+    now.mockRestore();
+  });
+
   test("a loud reload while a load runs starts afresh and drops a quiet one owed", async () => {
     const watch = create_watch();
     const answers: ((value: string) => void)[] = [];

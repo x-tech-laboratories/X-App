@@ -72,6 +72,11 @@ The base app keeps one watch for the app's data, `data_watch` in `app/web/page`.
 page makes and each change from another page or device, and every `use_data` loads again on it. `use_resource` in
 `web/react/states` takes any watch as `watch`, beside `refresh_in_milliseconds` for data that changes on its own.
 
+On a slow server a load can be answered after the page has saved something newer. The resource's `current_at` says when its
+data was last known to be current: when it was loaded, or when that load began if a change was heard meanwhile. A field that
+saves itself takes it, so an older load never replaces what was saved: `AutosaveText` as `value_at`, `use_autosave` as its
+third argument.
+
 ## Remembered view choices
 
 A view choice, such as a folded panel, a sort order or a tab, is kept in the browser's local storage on this device:
@@ -108,7 +113,8 @@ page that talks to a server's JSON API itself:
   its own changes. The stream is closed as the page is left and opened again, with a bump, when the browser shows the
   page it kept for its Back button: a browser opens at most six connections to a server over HTTP/1.1, and a kept page
   would go on holding one. `open_while_page_is_used(open)` does the same for a page's own stream; `open` returns how to
-  close it. The base app's own event stream works this way too.
+  close it. The base app's own event stream works this way too. A server refuses that one while nobody is signed in, so it
+  is opened again as soon as they sign in, and the page then loads its data again for what changed in between.
 
 X-App's own account calls (`web/accounts`) are built on `create_api`.
 

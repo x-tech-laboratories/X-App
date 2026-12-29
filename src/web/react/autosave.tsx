@@ -11,17 +11,26 @@ import { RichText } from "./rich_text.tsx";
 
 // ── Saving ───────────────────────────────────────────────────────────────────
 
-// stored, the text as last loaded, is ignored while typing is unsaved, so another device's change never replaces it.
-export function use_autosave(stored: string, save: (text: string) => Promise<unknown>) {
+// stored, the text as last loaded, is ignored while typing is unsaved, and when stored_at, its resource's current_at, is before the last save.
+export function use_autosave(stored: string, save: (text: string) => Promise<unknown>, stored_at?: number | null) {
   const [text, set_text] = useState(stored);
   const [state, set_state] = useState<SaveState>("saved");
   const latest_save = useRef(save);
   latest_save.current = save;
-  const [saver] = useState(() => create_autosaver<string>({ save: (next) => latest_save.current(next), on_state: set_state, on_error: pass_login_needed }));
+  const saved_at = useRef(-Infinity);
+  const [saver] = useState(() => create_autosaver<string>({
+    save: async (next) => {
+      await latest_save.current(next);
+      saved_at.current = performance.now();
+    },
+    on_state: set_state,
+    on_error: pass_login_needed,
+  }));
 
   useEffect(() => {
-    if (!saver.has_unsaved()) set_text(stored);
-  }, [saver, stored]);
+    if (saver.has_unsaved() || (stored_at ?? Infinity) < saved_at.current) return;
+    set_text(stored);
+  }, [saver, stored, stored_at]);
 
   useEffect(() => {
     const stop = on_page_leave(saver.leave);
@@ -65,6 +74,8 @@ export function SaveStatus({ state, on_retry, labels }: { state: SaveState; on_r
 export interface AutosaveTextProps {
   // The Markdown as last loaded.
   value: string;
+  // When value was current, a resource's current_at, so a load older than the last save never replaces what was saved.
+  value_at?: number | null;
   save: (markdown: string) => Promise<unknown>;
   label: string;
   placeholder?: string;
@@ -74,8 +85,8 @@ export interface AutosaveTextProps {
   head?: (status: React.ReactNode) => React.ReactNode;
 }
 
-export function AutosaveText({ value, save, head = (status) => status, ...field }: AutosaveTextProps) {
-  const { text, state, change, flush } = use_autosave(value, save);
+export function AutosaveText({ value, value_at, save, head = (status) => status, ...field }: AutosaveTextProps) {
+  const { text, state, change, flush } = use_autosave(value, save, value_at);
   return (
     <>
       {head(<SaveStatus state={state} on_retry={() => void flush()} />)}

@@ -101,7 +101,8 @@ export const pages: AppPage[] = [text_page({ name: "pad", label: "Pad", field: "
 ```
 
 Any page that fills the window sets `contained: true`. A self-saving Markdown field elsewhere, such as an
-item's notes, is `AutosaveText` from `web/react/autosave`.
+item's notes, is `AutosaveText` from `web/react/autosave`. Give it the resource's data as `value` and its `current_at` as
+`value_at`, so a load answered late never replaces what was saved after it began.
 
 ## Widgets for sidebars, home screens and Glass
 
