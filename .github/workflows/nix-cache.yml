@@ -52,12 +52,12 @@ jobs:
           sparse-checkout: scripts
       - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
         with:
+          # An app's flake cannot name the releases' own addresses again, since Nix does not take a flake's settings unless told to.
           extra_nix_config: |
-            accept-flake-config = true
             connect-timeout = 60
             download-attempts = 10
             stalled-download-timeout = 60
-            extra-substituters = https://github.com/WPE-Node/wpe-node/releases/download/nix-cache https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
+            extra-substituters = file://${{ runner.temp }}/nix-cache
             extra-trusted-public-keys = wpe-node-1:pF0NnI4/p/bLlYNRqxS3brafH5XasCEh8PA/WUTjO7c= x-apps-2:kUrwnRenKvETykNXzrH0nsKULkydJltliI8Nv7AeK7U= x-apps-1:sM/jr7PzzcLe0V9ykoXdqWf4BqtVJq/mkWKa3osFdIY=
       - name: Build
         id: build
@@ -65,7 +65,9 @@ jobs:
           FLAKE: ${{ inputs.flake }}
           PACKAGES: ${{ inputs.packages }}
           SYSTEM: ${{ matrix.system }}
-          APP_CACHE: https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: .x-app/scripts/build_nix_packages.sh $PACKAGES
       # A GitHub artifact outage must not fail a build that published.
       - name: Keep the build log

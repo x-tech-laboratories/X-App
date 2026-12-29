@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,15 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const scripts = fileURLToPath(new URL("../scripts/", import.meta.url));
+const repository = fileURLToPath(new URL("../", import.meta.url));
 const app_cache = "https://github.com/example/x-app/releases/download/nix-cache";
+
+// What the two release caches hold: a description and an archive for each path. The build's closure has webkit, small and new.
+const releases = {
+  "WPE-Node/wpe-node": { "webkit.narinfo": "URL: webkit-archive.nar.zst\n", "webkit-archive.nar.zst": "WebKit", "other.narinfo": "URL: other-archive.nar.zst\n", "other-archive.nar.zst": "for another system" },
+  "example/x-app": { "small.narinfo": "URL: small-archive.nar.zst\n", "small-archive.nar.zst": "a small tool", "nix-cache-info": "StoreDir: /nix/store\n" },
+};
+const copied = ["small-archive.nar.zst", "small.narinfo", "webkit-archive.nar.zst", "webkit.narinfo"];
 
 // ── The commands' stand-ins ──
 
@@ -27,6 +35,7 @@ const stand_ins = {
   sleep: `echo "$1" >> "$STATE/pauses"`,
 
   nix: `
+[ -d "$RUNNER_TEMP/nix-cache" ] || echo "$1" >> "$STATE/without_folder"
 timeout="error: unable to download '${app_cache}/abc.narinfo': Timeout was reached (28) Connection timed out after 60000 milliseconds"
 missing="$timeout\\nerror: path '/nix/store/abc-small-tool' is required, but there is no substituter that can build it"
 case "$*" in
@@ -38,16 +47,16 @@ case "$*" in
     unknown() { if [ -n "\${UNKNOWN:-}" ]; then printf "don't know how to build these paths (may be caused by read-only store access):\\n%s\\n" "$UNKNOWN" >&2; fi; }
     if [ -n "\${CACHED:-}" ]; then unknown; exit 0; fi
     printf 'this derivation will be built:\\n  /nix/store/abc-x-pad.drv\\n' >&2
-    if [ -n "\${NIX_CONFIG:-}" ] && [ -n "\${NEEDS_WEBKIT:-}" ]; then echo '  /nix/store/abc-wpewebkit-2.54.3.drv' >&2; fi
     printf 'these paths will be fetched (1 MiB download):\\n  /nix/store/abc-small-tool\\n' >&2
     if [ -z "\${UNKNOWN:-}" ]; then echo '  /nix/store/abc-wpewebkit-2.54.3' >&2; fi
     unknown ;;
   "build -L"*)
-    echo "NIX_CONFIG=\${NIX_CONFIG:-}" >> "$STATE/builds"
-    if [ -z "\${NIX_CONFIG:-}" ]; then fail_first BUILD_DOWNLOAD_FAILS "$missing"; fi
+    fail_first BUILD_DOWNLOAD_FAILS "$missing"
     fail_first BUILD_BREAKS "$missing\\nerror: Cannot build '/nix/store/abc-x-pad.drv'.\\n       Reason: builder failed with exit code 1."
     fail_first BUILD_TEST_BREAKS "x-pad> $timeout\\nerror: Cannot build '/nix/store/abc-x-pad.drv'." ;;
-  "config show substituters") echo "https://cache.nixos.org/ https://example.com/wpe-node ${app_cache}" ;;
+  "derivation show"*)
+    fail_first CLOSURE_FAILS "$timeout"
+    printf '%s\\n' /nix/store/webkit-wpewebkit-2.54.3 small-small-tool /nix/store/new-x-pad ;;
   "path-info --derivation"*) echo /nix/store/abc-x-pad.drv ;;
   "path-info --json --json-format 1 --sigs"*) echo "{}" ;;
   "path-info --json"*) shift 4; printf '%s\\n' "$@" ;;
@@ -65,15 +74,26 @@ case "$*" in
     fail_first SMALL_FAILS "error: path '/nix/store/abc-small-tool' is required, but there is no substituter that can build it" ;;
 esac`,
 
-  // Answers 404 for a path no cache has.
+  // Writes a release's file, or answers 404 for a path no cache has.
   curl: `
+if [[ "$*" == *" -o "*.part* ]]; then
+  address="\${@: -1}"
+  name=$(basename "$address")
+  release=\${address#https://github.com/}
+  target=$(sed 's/.* -o \\([^ ]*\\) .*/\\1/' <<< "$*")
+  echo "$name" >> "$STATE/copies"
+  if [ "$name" = "\${BROKEN_FILE:-}" ]; then fail_first FILE_FAILS "curl: (28) Operation timed out" 28; fi
+  if [ "$name" = "\${CUT_SHORT:-}" ]; then printf 'x' > "$target"; fail_first FILE_CUTS "" 0; fi
+  cp "$STATE/releases/\${release%/releases/download/*}/$name" "$target"
+  exit
+fi
 fail_first CURL_FAILS ""
 if [[ "$*" == */silent.narinfo ]]; then echo 000; exit 28; fi
 if [[ "$*" == *known* && "$*" == *${app_cache}* ]]; then echo 200; else echo 404; fi`,
 
   jq: `
 case "$*" in
-  *to_entries*) cat ;;
+  *to_entries*|*derivations*) cat ;;
   *narHash*) echo abc ;;
   *Sig:*) echo "Sig: test-key:abc" ;;
   *) echo "NarSize: 1" ;;
@@ -84,6 +104,17 @@ esac`,
   gh: `
 timeout='Get "https://api.github.com/repos/example/x-app/releases/tags/nix-cache": dial tcp 192.0.2.1:443: i/o timeout'
 case "$*" in
+  "api repos/"*)
+    fail_first TOKEN_REFUSED_BY_LISTING "gh: Bad credentials (HTTP 401)"
+    fail_first LISTING_FAILS "$timeout"
+    release=\${2#repos/}
+    release=\${release%/releases/tags/nix-cache}
+    if [ ! -d "$STATE/releases/$release" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+    [[ "$*" == *'"\\(.name) \\(.size) \\(.browser_download_url)"'* ]] || exit 1
+    for file in "$STATE/releases/$release"/*; do
+      if [ "$(basename "$file")" = "\${HALF_UPLOADED:-}" ] && [[ "$*" == *'select(.state == "uploaded")'* ]]; then continue; fi
+      echo "$(basename "$file") $(stat -c %s "$file") https://github.com/$release/releases/download/nix-cache/$(basename "$file")"
+    done ;;
   "release view"*--json*)
     fail_first LIST_FAILS "$timeout"
     cat "$STATE/assets" 2>/dev/null || true
@@ -106,8 +137,8 @@ case "$*" in
 esac`,
 };
 
-// Runs one of the scripts with the stand-ins, in a folder of its own. `store` names the paths the build left.
-function run(script: string, script_arguments: string[], settings: Record<string, string> = {}, store: string[] = []) {
+// Runs a script with the stand-ins in its own folder. `store` names the paths the build left, `held` each release's files.
+function run(script: string, script_arguments: string[], settings: Record<string, string> = {}, store: string[] = [], held: Record<string, Record<string, string>> = releases) {
   const folder = mkdtempSync(join(tmpdir(), "x-app-nix-cache-"));
   const programs = join(folder, "bin");
   mkdirSync(programs);
@@ -116,6 +147,10 @@ function run(script: string, script_arguments: string[], settings: Record<string
     writeFileSync(join(programs, name), `${shared}${body}\n`);
     chmodSync(join(programs, name), 0o755);
   }
+  for (const [name, files] of Object.entries(held)) {
+    mkdirSync(join(folder, "releases", name), { recursive: true });
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(folder, "releases", name, file), text);
+  }
   const paths = store.map((name) => join(folder, "store", name));
   for (const path of paths) writeFileSync(path, "");
   writeFileSync(join(folder, "closure"), `${paths.join("\n")}\n`);
@@ -123,14 +158,13 @@ function run(script: string, script_arguments: string[], settings: Record<string
 
   const environment = {
     ...process.env,
-    NIX_CONFIG: "",
     PATH: `${programs}:${process.env.PATH}`,
     STATE: folder,
     RETRY_TRIES: "3",
     RETRY_PAUSE: "30",
     FLAKE: "nix",
     SYSTEM: "x86_64-linux",
-    APP_CACHE: app_cache,
+    RUNNER_TEMP: folder,
     GITHUB_OUTPUT: join(folder, "output"),
     GH_REPO: "example/x-app",
     NIX_CACHE_KEY_FILE: join(folder, "cache.key"),
@@ -144,7 +178,9 @@ function run(script: string, script_arguments: string[], settings: Record<string
     output: lines("output"),
     pauses: lines("pauses"),
     builds: readFileSync(join(folder, "calls"), "utf8").split("\n").filter((call) => call.startsWith("nix build -L")).length,
-    build_settings: lines("builds").join("\n"),
+    copies: lines("copies"),
+    without_folder: lines("without_folder"),
+    folder: existsSync(join(folder, "nix-cache")) ? readdirSync(join(folder, "nix-cache")).sort() : [],
     calls: lines("calls"),
     downloads: lines("downloads").join("\n"),
     uploads: lines("uploads").map((path) => path.split("/").at(-1)),
@@ -164,33 +200,38 @@ describe("building an app's packages for its cache", () => {
     expect(result.pauses).toEqual([]);
   });
 
+  it("makes the folder of the copied caches before Nix runs, whose daemon would make it as root", () => {
+    const result = build();
+    expect(result.calls.find((call) => call.startsWith("nix "))).toMatch(/^nix eval/);
+    expect(result.without_folder).toEqual([]);
+  });
+
   it("builds nothing when a cache has everything", () => {
     const result = build({ CACHED: "1" });
     expect(result.output).toEqual([targets, "skip=true"]);
     expect(result.builds).toBe(0);
   });
 
-  it.each(["EVAL_FAILS", "PLAN_FAILS", "PLAN_HANGS", "BUILD_DOWNLOAD_FAILS"])("tries again after growing pauses: %s", (failure) => {
+  it.each(["EVAL_FAILS", "CLOSURE_FAILS", "LISTING_FAILS", "PLAN_FAILS", "PLAN_HANGS", "BUILD_DOWNLOAD_FAILS"])("tries again after growing pauses: %s", (failure) => {
     const result = build({ [failure]: "2" });
     expect(result.status).toBe(0);
     expect(result.output).toEqual([targets, "status=0"]);
     expect(result.pauses).toEqual(["30", "60"]);
-    expect(result.build_settings).not.toContain("substituters");
   });
 
-  it("builds what only the app's own cache holds when its downloads keep failing", () => {
+  it("fails, with what did get built still published, when the build's own downloads keep failing", () => {
     const result = build({ BUILD_DOWNLOAD_FAILS: "3" });
-    expect(result.output).toEqual([targets, "status=0"]);
-    expect(result.builds).toBe(4);
-    expect(result.build_settings).toContain("NIX_CONFIG=substituters = https://cache.nixos.org/ https://example.com/wpe-node\naccept-flake-config = false");
-  });
-
-  it("does not compile WebKit in place of a package whose download failed, and still has the rest published", () => {
-    const result = build({ BUILD_DOWNLOAD_FAILS: "3", NEEDS_WEBKIT: "1" });
     expect(result.status).toBe(0);
     expect(result.output).toEqual([targets, "status=1"]);
     expect(result.builds).toBe(3);
-    expect(result.text).toContain("so nothing is built: wpewebkit-2.54.3.drv");
+  });
+
+  it.each(["small-archive.nar.zst", "webkit-archive.nar.zst", "webkit.narinfo"])("plans and builds nothing when a file of the release caches never arrives: %s", (file) => {
+    const result = build({ BROKEN_FILE: file, FILE_FAILS: "9", WEBKIT_FAILS: "9" });
+    expect(result.status).toBe(1);
+    expect(result.output).toEqual([targets, "skip=true"]);
+    expect(result.calls.join("\n")).not.toContain("nix build");
+    expect(result.pauses).toEqual(["30", "60"]);
   });
 
   it("does not compile WebKit when its own download keeps failing", () => {
@@ -210,13 +251,12 @@ describe("building an app's packages for its cache", () => {
     expect(result.output).toEqual([targets, "skip=true"]);
   });
 
-  it.each<Record<string, string>>([{}, { SMALL_FAILS: "9" }])("builds with the app's own cache when Nix does not know the npm tarballs: %o", (settings) => {
+  it.each<Record<string, string>>([{}, { SMALL_FAILS: "9" }])("builds when Nix does not know the npm tarballs: %o", (settings) => {
     const result = build({ ...settings, UNKNOWN: unknown(tarballs) });
     expect(result.status).toBe(0);
     expect(result.output).toEqual([targets, "status=0"]);
     expect(result.pauses).toEqual([]);
     expect(result.downloads).not.toMatch(/tgz|tar|zip/);
-    expect(result.build_settings).not.toContain("substituters");
   });
 
   it.each(["wpewebkit-2.54.3", "wpewebkit-2.54.3-dev", "gst-plugins-base-1.28.9"])("does not build when a cache gives no answer about %s", (name) => {
@@ -254,6 +294,83 @@ describe("building an app's packages for its cache", () => {
     expect(result.status).toBe(0);
     expect(result.pauses).toEqual(["30", "60"]);
     expect(run("fetch_nix_paths.sh", ["./nix#default"], { PLAN_FAILS: "3" }).status).toBe(1);
+  });
+});
+
+// ── Copying the release caches ──
+
+describe("copying the release caches", () => {
+  const copy = (settings: Record<string, string> = {}, held?: Record<string, Record<string, string>>) => run("copy_release_caches.sh", ["./nix#default"], settings, [], held);
+
+  it("copies what the build can use from both releases, asking the API only for the two lists and for each file once", () => {
+    const result = copy();
+    expect(result.status).toBe(0);
+    expect(result.folder).toEqual(copied);
+    expect(result.copies.sort()).toEqual(copied);
+    expect(result.calls.filter((call) => call.startsWith("gh "))).toHaveLength(2);
+  });
+
+  it("gives every file a minute at most", () => {
+    const downloads = copy().calls.filter((call) => call.startsWith("curl "));
+    expect(downloads).toHaveLength(copied.length);
+    for (const download of downloads) expect(download).toContain("--connect-timeout 15 --max-time 60 ");
+  });
+
+  it("leaves out a path whose archive is not fully uploaded", () => {
+    const result = copy({ HALF_UPLOADED: "small-archive.nar.zst" });
+    expect(result.status).toBe(0);
+    expect(result.folder).toEqual(["webkit-archive.nar.zst", "webkit.narinfo"]);
+  });
+
+  it("asks again only for the file that did not arrive", () => {
+    const result = copy({ BROKEN_FILE: "webkit-archive.nar.zst", FILE_FAILS: "2" });
+    expect(result.status).toBe(0);
+    expect(result.folder).toEqual(copied);
+    expect(result.pauses).toEqual(["30", "60"]);
+    expect(result.copies.sort()).toEqual([...copied, "webkit-archive.nar.zst", "webkit-archive.nar.zst"].sort());
+  });
+
+  it("does not take a file that was cut short for a whole one", () => {
+    const result = copy({ CUT_SHORT: "small.narinfo", FILE_CUTS: "9" });
+    expect(result.status).toBe(1);
+    expect(result.folder).not.toContain("small.narinfo");
+    expect(result.text).toContain("small.narinfo did not arrive whole.");
+    expect(result.text).toContain("so nothing is built");
+  });
+
+  it("copies WPE-Node's when the app has no release yet", () => {
+    const result = copy({}, { "WPE-Node/wpe-node": releases["WPE-Node/wpe-node"] });
+    expect(result.status).toBe(0);
+    expect(result.folder).toEqual(["webkit-archive.nar.zst", "webkit.narinfo"]);
+    expect(result.pauses).toEqual([]);
+  });
+
+  it("tries again, and fails, when GitHub says that WPE-Node's release does not exist", () => {
+    const result = copy({}, { "example/x-app": releases["example/x-app"] });
+    expect(result.status).toBe(1);
+    expect(result.pauses).toEqual(["30", "60"]);
+    expect(result.folder).toEqual([]);
+  });
+
+  it("leaves out a path whose archive the release lacks", () => {
+    const result = copy({}, { ...releases, "example/x-app": { "small.narinfo": "URL: small-archive.nar.zst\n" } });
+    expect(result.status).toBe(0);
+    expect(result.folder).toEqual(["webkit-archive.nar.zst", "webkit.narinfo"]);
+  });
+
+  it("fails after all the tries when the releases are not listed, and at once when GitHub does not accept the token", () => {
+    const silent = copy({ LISTING_FAILS: "9" });
+    expect(silent.status).toBe(1);
+    expect(silent.pauses).toEqual(["30", "60"]);
+
+    const refused = copy({ TOKEN_REFUSED_BY_LISTING: "9" });
+    expect(refused.status).toBe(1);
+    expect(refused.pauses).toEqual([]);
+  });
+
+  it.each([".github/workflows/nix-cache.yml", ".github/actions/app-nix/action.yml"])("is the only cache besides cache.nixos.org that Nix is given in %s", (path) => {
+    const text = readFileSync(join(repository, path), "utf8");
+    expect(text.match(/substituters = .*/g)).toEqual(["substituters = file://${{ runner.temp }}/nix-cache"]);
   });
 });
 

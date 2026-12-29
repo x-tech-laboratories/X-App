@@ -25,9 +25,8 @@ download="$archive[.]drv$"
 webkit='^/nix/store/[^-]+-(wpewebkit|webkitgtk|gstreamer|gst-[a-z-]+)-[0-9]'
 
 for ((try = 1; ; try++)); do
-  # A cache's "not here" is not remembered between tries.
   status=0
-  timeout "$limit" nix build --dry-run --option narinfo-cache-negative-ttl 0 "$@" > "$log" 2>&1 || status=$?
+  timeout "$limit" nix build --dry-run "$@" > "$log" 2>&1 || status=$?
   plan=$(< "$log")
   if [ "$status" -ne 0 ]; then
     [ "$status" -eq 124 ] || failed_on_network "$log" || { echo "$plan"; exit 1; }
@@ -47,7 +46,7 @@ for ((try = 1; ; try++)); do
   if [ -z "$compiled" ]; then
     if [ ${#fetched[@]} -eq 0 ]; then echo "Every path the caches hold is here."; exit 0; fi
     echo "Try $try: downloading ${#fetched[@]} paths."
-    if errors=$(printf '%s\n' "${fetched[@]}" | timeout "$limit" xargs nix-store --option narinfo-cache-negative-ttl 0 --option connect-timeout 15 --option download-attempts 2 --realise --keep-going 2>&1 > /dev/null); then
+    if errors=$(printf '%s\n' "${fetched[@]}" | timeout "$limit" xargs nix-store --option connect-timeout 15 --option download-attempts 2 --realise --keep-going 2>&1 > /dev/null); then
       echo "Downloaded every path the plan names."
       exit 0
     fi
