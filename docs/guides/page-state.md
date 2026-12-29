@@ -105,7 +105,10 @@ page that talks to a server's JSON API itself:
   server's own words, or plain words for a proxy's error page. `{ keepalive: true }` lets a last save outlive the page.
 - `web/events`: `follow_changes(path)` opens one EventSource on the server's change events and gives a `watch` bumped
   on each change and again after a dropped stream is back, and the `client_id` to send back so the page is not told of
-  its own changes.
+  its own changes. The stream is closed as the page is left and opened again, with a bump, when the browser shows the
+  page it kept for its Back button: a browser opens at most six connections to a server over HTTP/1.1, and a kept page
+  would go on holding one. `open_while_page_is_used(open)` does the same for a page's own stream; `open` returns how to
+  close it. The base app's own event stream works this way too.
 
 X-App's own account calls (`web/accounts`) are built on `create_api`.
 
@@ -120,4 +123,4 @@ X-App's own account calls (`web/accounts`) are built on `create_api`.
 - `web/react/states`: `use_resource`
 - `app/web/page`: `data_watch`
 - `web/api`: `create_api`, `ApiError`
-- `web/events`: `follow_changes`
+- `web/events`: `follow_changes`, `open_while_page_is_used`

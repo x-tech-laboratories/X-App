@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { desktop_api, is_android, is_desktop, web_api } from "../src/app/web/hosts.ts";
 import { calls, data_watch, host_table, page, page_hooks, set_page_api, set_page_reach } from "../src/app/web/page.ts";
@@ -56,6 +56,10 @@ class FakeEventSource {
 
   emit(name: string, data = ""): void {
     this.listeners.get(name)?.({ data });
+  }
+
+  close(): void {
+    this.readyState = FakeEventSource.CLOSED;
   }
 }
 
@@ -169,6 +173,13 @@ describe("desktop host", () => {
 // ============================================================================
 
 describe("web host", () => {
+  // Each test's page goes with it, so a later test's page is the only one that hears it is left or shown.
+  beforeEach(() => void vi.spyOn(window, "addEventListener"));
+  afterEach(() => {
+    for (const [name, listener] of vi.mocked(window.addEventListener).mock.calls) window.removeEventListener(name, listener);
+    vi.mocked(window.addEventListener).mockRestore();
+  });
+
   it("posts calls to the server with the client id it was given, and hears of changes and reconnects", async () => {
     FakeEventSource.made = [];
     vi.stubGlobal("EventSource", FakeEventSource);
@@ -232,6 +243,50 @@ describe("web host", () => {
     const first = FakeEventSource.made[0]!;
     first.readyState = FakeEventSource.CLOSED;
     first.emit("error");
+    vi.advanceTimersByTime(5000);
+
+    expect(FakeEventSource.made).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it("closes its stream as the page is left, and catches up on a new one when the kept page is shown again", async () => {
+    FakeEventSource.made = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const fetch = vi.fn(async () => new Response("[]", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    const on_change = vi.fn();
+    const on_reply = vi.fn();
+
+    const api = web_api(sample_app);
+    api.on_change(on_change);
+    api.on_event!("reply", on_reply);
+    window.dispatchEvent(new Event("pageshow"));
+    expect(FakeEventSource.made).toHaveLength(1);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(FakeEventSource.made[0]!.readyState).toBe(FakeEventSource.CLOSED);
+    window.dispatchEvent(new Event("pageshow"));
+    const again = FakeEventSource.made[1]!;
+    again.emit("hello", "client-2");
+    again.emit("reply", JSON.stringify("Heard"));
+    await api.calls.list_notes!();
+
+    expect(FakeEventSource.made).toHaveLength(2);
+    expect(on_change.mock.calls).toEqual([[null]]);
+    expect(on_reply.mock.calls).toEqual([["Heard"]]);
+    expect(fetch).toHaveBeenCalledWith("api/call/list_notes", expect.objectContaining({ headers: expect.objectContaining({ "x-client-id": "client-2" }) }));
+  });
+
+  it("opens one stream, not two, on a page left while it waited to reconnect", () => {
+    vi.useFakeTimers();
+    FakeEventSource.made = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    web_api(sample_app);
+    const refused = FakeEventSource.made[0]!;
+    refused.readyState = FakeEventSource.CLOSED;
+    refused.emit("error");
+    window.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new Event("pageshow"));
     vi.advanceTimersByTime(5000);
 
     expect(FakeEventSource.made).toHaveLength(2);

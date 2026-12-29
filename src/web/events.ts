@@ -24,29 +24,61 @@ export interface ChangeFeedOptions {
 }
 
 export interface ChangeFeed {
-  // Bumped on every change, and again once a dropped stream is back, as changes may have been missed meanwhile.
+  // Bumped on every change, and again once a dropped or closed stream is back, as changes may have been missed meanwhile.
   watch: Watch;
   // The id to send in the client id header; "" until the stream says it.
   client_id(): string;
   close(): void;
 }
 
+// ── While the page is in use ─────────────────────────────────────────────────
+
+// Opens something now, closes it as the page is left, since a page kept for the Back button would go on holding one of the browser's six connections to the server, and opens it again when that page is shown; returns how to close it for good.
+export function open_while_page_is_used(open: () => () => void): () => void {
+  // Node, where tests run a page's calls, has no window to leave.
+  if (typeof window === "undefined") return open();
+  let close: (() => void) | null = open();
+  const on_left = (): void => {
+    close?.();
+    close = null;
+  };
+  // The browser sends pageshow on the first load too, when nothing was closed.
+  const on_shown = (): void => {
+    close ??= open();
+  };
+  window.addEventListener("pagehide", on_left);
+  window.addEventListener("pageshow", on_shown);
+  return () => {
+    window.removeEventListener("pagehide", on_left);
+    window.removeEventListener("pageshow", on_shown);
+    on_left();
+  };
+}
+
 // ── Feed ─────────────────────────────────────────────────────────────────────
 
 export function follow_changes(path: string, options: ChangeFeedOptions = {}): ChangeFeed {
   const watch = options.watch ?? create_watch();
-  const source = (options.create ?? ((url) => new EventSource(url)))(path);
+  const create = options.create ?? ((url) => new EventSource(url));
   let client_id = "";
   let opened_before = false;
 
-  source.addEventListener(options.hello_event ?? "hello", (event) => {
-    client_id = event.data;
+  const close = open_while_page_is_used(() => {
+    const source = create(path);
+    source.addEventListener(options.hello_event ?? "hello", (event) => {
+      client_id = event.data;
+    });
+    source.addEventListener(options.changed_event ?? "changed", () => watch.bump());
+    source.onopen = () => {
+      if (opened_before) watch.bump();
+      opened_before = true;
+    };
+    return () => {
+      source.close();
+      // Changes are missed from here on, even by a page left before its stream opened.
+      opened_before = true;
+    };
   });
-  source.addEventListener(options.changed_event ?? "changed", () => watch.bump());
-  source.onopen = () => {
-    if (opened_before) watch.bump();
-    opened_before = true;
-  };
 
-  return { watch, client_id: () => client_id, close: () => source.close() };
+  return { watch, client_id: () => client_id, close };
 }

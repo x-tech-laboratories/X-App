@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { ApiError, create_api } from "../src/web/api.ts";
 import { follow_changes, type EventSourceLike } from "../src/web/events.ts";
@@ -113,5 +114,31 @@ describe("follow_changes", () => {
     source.emit("changed");
 
     expect(watch.version()).toBe(1);
+  });
+
+  it("closes its stream as the page is left, and catches up on a new one when the kept page is shown again", () => {
+    const sources: FakeSource[] = [];
+    const feed = follow_changes("/api/events", {
+      create: () => {
+        sources.push(new FakeSource());
+        return sources.at(-1)!;
+      },
+    });
+
+    window.dispatchEvent(new Event("pageshow"));
+    expect(sources).toHaveLength(1);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(sources[0]!.closed).toBe(true);
+    window.dispatchEvent(new Event("pageshow"));
+    sources[1]!.onopen?.(new Event("open"));
+    sources[1]!.emit("hello", "client-8");
+
+    expect(sources).toHaveLength(2);
+    expect(feed.watch.version()).toBe(1);
+    expect(feed.client_id()).toBe("client-8");
+    feed.close();
+    window.dispatchEvent(new Event("pageshow"));
+    expect(sources[1]!.closed).toBe(true);
+    expect(sources).toHaveLength(2);
   });
 });
