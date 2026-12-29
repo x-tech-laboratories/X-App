@@ -121,7 +121,9 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   [Addresses on screen](#addresses-on-screen)).
 - **Transports.** A desktop or server daemon listens on TCP for other daemons and on WebRTC-Direct (UDP, same port) for
   phones. A phone's page only dials out, over WebRTC-Direct; the daemon's certificate hash is part of its address, so
-  the page needs no certificate trusted.
+  the page needs no certificate trusted. WebRTC-Direct needs node-datachannel's native addon; on a computer where that
+  does not load, such as 32-bit ARM Linux, which has no build of it, the daemon says so in its log and other devices
+  connect to it over TCP only. A phone's page cannot, so the two share changes through another daemon.
 - **Finding each other.** By mDNS on the local network (libp2p's, on the service tag `_<app>._udp`), so a device that moved is
   reached again with no one typing an address. A phone, whose page cannot send mDNS, finds daemons through Android's
   NsdManager, on the `_<app>-sync._udp` service each daemon also announces with its WebRTC-Direct address. Every address a

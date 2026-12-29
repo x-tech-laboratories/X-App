@@ -9,6 +9,7 @@
 
 import { createSocket } from "node:dgram";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { X509Certificate } from "node:crypto";
 import { dirname } from "node:path";
@@ -39,7 +40,7 @@ import { serve_wire, wire_fetch, wire_stream, type WireAnswerer, type WireFetch 
 
 export interface DaemonNodeOptions {
   app: string;
-  // Whether it dials and listens on WebRTC-Direct too; everywhere but a phone unless set.
+  // Whether it dials and listens on WebRTC-Direct too; unless set, everywhere but on a phone and where the native addon it needs does not load.
   webrtc_direct?: boolean;
   // Where the node's key is kept, such as "<profile>/sync-peer-key"; made the first time.
   key_file: string;
@@ -142,6 +143,34 @@ export function held_by_this_process(port: number, proc = "/proc"): ("tcp" | "ud
   return held;
 }
 
+// Why node-datachannel's native addon does not load here, such as on 32-bit ARM Linux, in one line, or null when it does or cannot be looked up.
+function why_addon_does_not_load(): string | null {
+  let require_from_transport: NodeJS.Require;
+  try {
+    require_from_transport = createRequire(createRequire(import.meta.url).resolve("@libp2p/webrtc"));
+  } catch {
+    return null;
+  }
+  try {
+    require_from_transport("node-datachannel");
+    return null;
+  } catch (failure) {
+    return (failure instanceof Error ? failure.message : String(failure)).split("\n")[0]!;
+  }
+}
+
+// The WebRTC transport's module, or null, said in the log, where its native addon does not load; any other failure is thrown.
+async function load_webrtc_where_it_runs(app: string) {
+  try {
+    return await import("@libp2p/webrtc");
+  } catch (failure) {
+    const reason = why_addon_does_not_load();
+    if (reason === null) throw failure;
+    console.warn(`${app} sync node runs without WebRTC-Direct, so other devices connect to it over TCP only: ${reason}`);
+    return null;
+  }
+}
+
 export async function start_daemon_node(options: DaemonNodeOptions): Promise<DaemonNode> {
   const privateKey = await read_or_make_node_key(options.key_file);
   const host = options.host ?? "0.0.0.0";
@@ -150,8 +179,10 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
     if (held_by_this_process(options.port).includes("udp")) throw new Error(`port ${options.port} is still held by this process's earlier sync node, whose WebRTC-Direct socket is only freed when the process ends`);
     await check_port_free(host, options.port);
   }
-  // WebRTC-Direct needs node-datachannel's native addon, which a phone's Node has no build of; a phone uses TCP and relays.
-  const webrtc_direct = options.webrtc_direct ?? !is_phone_node();
+  // A phone never loads the native addon, a computer goes without it where it does not load, and a caller that asks for WebRTC-Direct gets it or an error.
+  const wanted = options.webrtc_direct ?? !is_phone_node();
+  const webrtc_module = !wanted ? null : options.webrtc_direct ? await import("@libp2p/webrtc") : await load_webrtc_where_it_runs(options.app);
+  const webrtc_direct = webrtc_module !== null;
   const listen = options.port === null ? [] : [
     `/ip4/${host}/tcp/${options.port}`,
     ...(webrtc_direct ? [`/ip4/${host}/udp/${options.port}/webrtc-direct`] : []),
@@ -159,8 +190,7 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
   ];
   // A phone opens no router port; loaded only where used, as its SSDP library reads a package.json no bundle carries.
   const upnp = options.port !== null && options.open_router_port !== false && !is_phone_node() ? (await import("@libp2p/upnp-nat")).uPnPNAT() : null;
-  // Loaded only when used, so a phone never loads the native addon.
-  const webrtc = webrtc_direct ? [(await import("@libp2p/webrtc")).webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`) })] : [];
+  const webrtc = webrtc_module ? [webrtc_module.webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`) })] : [];
   const local_discovery = options.local_discovery !== false;
   // Made stopped and then started, so a listen that fails (a port another program holds) stops whatever the node had
   // opened already, rather than leaving its other sockets bound.
