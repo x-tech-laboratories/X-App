@@ -41,8 +41,7 @@ export function folder_name_of(id: string): string {
   return `added-${id.replace(/[^\w.-]+/g, "_")}`;
 }
 
-// Reads a plugin's zip: a package.json naming the plugin, with its x-plugin entries, at the top or inside one folder.
-// Paths that would leave the folder are refused.
+// Reads a plugin's zip (package.json with x-plugin entries at top or inside one folder), refusing escaping paths.
 export function read_plugin_package(bytes: Uint8Array): PluginPackage {
   if (bytes.byteLength > largest_package) throw new Error("The plugin is larger than 50 MB.");
   let entries: Record<string, Uint8Array>;
