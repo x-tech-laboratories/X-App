@@ -60,6 +60,10 @@ describe("x-app-new", () => {
     expect(manifest.overrides).toMatchObject({ tar: expect.any(String) });
     expect(files[".gitignore"]).toContain("android/\ncapacitor.config.json\n");
     expect(files["README.md"]).toContain("obtainium://add/https://github.com/x-tech-laboratories/X-Media-Notes\"");
+    expect(files["README.md"]).toContain("releases/latest/download/x-media-notes-x86_64.AppImage");
+    expect(files["README.md"]).toContain("releases/latest/download/x-media-notes-x86_64.flatpak");
+    expect(files["README.md"]).toContain("releases/latest/download/x-media-notes.apk");
+    expect(files["README.md"]).toContain("](nix/flake.nix)");
   });
 
   it("ships the migration its records need and the app.json its manifest gives", async () => {
@@ -86,6 +90,10 @@ describe("x-app-new", () => {
     expect(files[".github/workflows/ci.yml"]).not.toContain("app-android");
     expect(files[".github/workflows/ci.yml"]).not.toContain("app-release");
     expect(files["README.md"]).not.toContain("obtainium");
+    expect(files["README.md"]).not.toContain("AppImage");
+    expect(files["README.md"]).not.toContain("flatpak");
+    expect(files["README.md"]).not.toContain(".apk");
+    expect(files["README.md"]).toContain("](nix/flake.nix)");
     expect(JSON.parse(files["package.json"]!).devDependencies).not.toHaveProperty("electron");
     expect(JSON.parse(files["package.json"]!)).not.toHaveProperty("overrides");
   });

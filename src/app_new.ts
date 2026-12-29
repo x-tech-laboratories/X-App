@@ -251,8 +251,23 @@ change to its records. Move a part into a file of its own only where that reads 
 `;
 
 function readme(names: Names, options: NewAppOptions): string {
+  const repo = `https://github.com/x-tech-laboratories/${names.name}`;
+  const download = `${repo}/releases/latest/download`;
+  const badges = [
+    ...(options.desktop || options.android ? [`[![Latest release](https://img.shields.io/github/v/release/x-tech-laboratories/${names.name}?style=for-the-badge&logo=github&label=Release)](${repo}/releases/latest)`] : []),
+    ...(options.desktop
+      ? [
+          `[![Download AppImage](https://img.shields.io/badge/Linux-AppImage-blue?style=for-the-badge&logo=appimage&logoColor=white)](${download}/${names.slug}-x86_64.AppImage)`,
+          `[![Download Flatpak](https://img.shields.io/badge/Linux-Flatpak-4A90D9?style=for-the-badge&logo=flatpak&logoColor=white)](${download}/${names.slug}-x86_64.flatpak)`,
+        ]
+      : []),
+    ...(options.android ? [`[![Download Android APK](https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](${download}/${names.slug}.apk)`] : []),
+    `[![Nix Flake](https://img.shields.io/badge/Nix-Flake-5277C3?style=for-the-badge&logo=nixos&logoColor=white)](nix/flake.nix)`,
+  ].join("\n");
   return `# ${names.name}
-${options.android ? `\n<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/x-tech-laboratories/${names.name}"><img alt="Get it on Obtainium" src="https://x-tech-laboratories.github.io/obtainium.png" height="48"></a>\n` : ""}
+
+${badges}
+${options.android ? `\n<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/${repo}"><img alt="Get it on Obtainium" src="https://x-tech-laboratories.github.io/obtainium.png" height="48"></a>\n` : ""}
 ${names.name}: what it keeps, in one sentence. It runs in a browser against its own server${options.desktop ? ", as a desktop app" : ""}${options.android ? ", and on Android" : ""}, all syncing
 through the server, on the [X-App](https://github.com/x-tech-laboratories/X-App) base app.
 
