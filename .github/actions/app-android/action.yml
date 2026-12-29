@@ -31,7 +31,7 @@ runs:
         ships="$("$GITHUB_ACTION_PATH/../app-release/ships.sh")"
         echo "ships=$ships" >> "$GITHUB_OUTPUT"
         if [ "$ships" = false ]; then echo "::notice::Only docs, tests, CI or Nix files changed since the latest release; nothing to build or publish."; fi
-    - uses: cachix/install-nix-action@v31
+    - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
       if: steps.ships.outputs.ships == 'true'
     - name: Build the release APK
       if: steps.ships.outputs.ships == 'true'

@@ -15,7 +15,7 @@ runs:
       shell: bash
       run: '"$GITHUB_ACTION_PATH/../app-ci/changed.sh"'
     - if: steps.changed.outputs.nix == 'true'
-      uses: cachix/install-nix-action@v31
+      uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
       # WPE WebKit is in no public cache and takes over an hour to build, so it comes from the caches nix-cache.yml fills, copied into this folder below.
       with:
         extra_nix_config: |
