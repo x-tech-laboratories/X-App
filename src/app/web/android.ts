@@ -4,12 +4,15 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { App as CapacitorApp } from "@capacitor/app";
+import { strFromU8 } from "fflate";
 
 import { keep_backing_up } from "../../backups.ts";
 import type { Client } from "../../electron/bridge.ts";
 import { phone_backups, type BackupFolderPlugin } from "../../phone_backups.ts";
 import { phone_certificates } from "../../phone_certificates.ts";
 import { phone_mesh, type LanDiscoveryPlugin } from "../../phone_mesh.ts";
+import { folder_name_of, is_added_plugins, read_plugin_package, web_entry_of, type AddedPlugin, type AddedPlugins, type PluginPackage } from "../../plugin_package.ts";
+import { read_setting, write_setting } from "../../settings.ts";
 import { create_sync_peer, sync_device_methods } from "../../sync_peer.ts";
 import { put_file, type SyncFileStore } from "../../sync_files.ts";
 import { indexed_db_files, open_wasm_database, type FileStore } from "../../web/sqlite_wasm.ts";
@@ -20,7 +23,9 @@ import { plain_words } from "../../sync_protocol.ts";
 import { toast } from "../../web/react/toasts.tsx";
 import { follow_device_link } from "../links.ts";
 import type { App } from "../define.ts";
-import type { DataChange, PageApi } from "../protocol.ts";
+import { bytes_of_base64 } from "../outside_fetch.ts";
+import { added_plugins_key, plugin_installs_table_name, plugins_changed_event, type PluginInstallMethods } from "../plugin_installs_table.ts";
+import { desktop_plugin_base, type DataChange, type PageApi } from "../protocol.ts";
 
 // ── Api ──────────────────────────────────────────────────────────────────────
 
@@ -64,6 +69,8 @@ export interface PhoneOptions {
   storage?: Pick<Storage, "getItem" | "removeItem">;
   // Answers other devices and finds them on the network; X-App's XLibsPeerListener unless a test hands in its own.
   peer_listener?: LanDiscoveryPlugin;
+  // Fetches a plugin zip from a web address; the global fetch unless a test hands in its own.
+  fetch_plugin_bytes?: (url: string) => Promise<Uint8Array>;
 }
 
 // An older version kept the phone's backup schedule in the page's storage; it moves into the setting once.
@@ -125,6 +132,28 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
 
   let services: PhoneServices = {};
   const listeners = new Set<(change: DataChange | null) => void>();
+  const event_listeners = new Map<string, Set<(data: unknown) => void>>();
+  const emit_event = (event: string, data: unknown): void => {
+    for (const listener of event_listeners.get(event) ?? []) listener(data);
+  };
+
+  // Added plugins travel in the synced setting with their zips in synced files; unpacked on demand from memory.
+  const read_added_plugins = (): AddedPlugins => {
+    const value = read_setting(database.connection, added_plugins_key);
+    return is_added_plugins(value) ? value : {};
+  };
+  let last_added_snapshot = JSON.stringify(read_added_plugins());
+  const unpacked_cache = new Map<string, PluginPackage>();
+  const unpack_plugin = async (plugin: AddedPlugin): Promise<PluginPackage | null> => {
+    const cached = unpacked_cache.get(plugin.file);
+    if (cached) return cached;
+    const bytes = await synced?.read(plugin.file);
+    if (!bytes) return null;
+    const pkg = read_plugin_package(bytes);
+    unpacked_cache.set(plugin.file, pkg);
+    return pkg;
+  };
+
   const announce = (): void => {
     let change: DataChange | null = null;
     try {
@@ -134,6 +163,11 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
     }
     for (const listener of listeners) listener(change);
     services.changed?.();
+    const next_added = JSON.stringify(read_added_plugins());
+    if (next_added !== last_added_snapshot) {
+      last_added_snapshot = next_added;
+      emit_event(plugins_changed_event, null);
+    }
   };
 
   if (options.services) services = await options.services({ database: () => database.connection, files: synced, wrote: () => {
@@ -203,10 +237,77 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   lifecycle.addListener("appUrlOpen", (event) => void follow_link(event.url));
   void lifecycle.getLaunchUrl?.().then((launch) => (launch?.url ? follow_link(launch.url) : undefined), () => {});
 
+  // Reads index.json and each added plugin's web files straight from its synced zip in IndexedDB.
+  const read_plugin_file = async (path: string): Promise<string> => {
+    const added = Object.values(read_added_plugins());
+    if (path === "index.json") {
+      const entries: string[] = [];
+      const problems: { name: string; problem: string }[] = [];
+      for (const plugin of added) {
+        try {
+          const pkg = await unpack_plugin(plugin);
+          if (!pkg) continue;
+          const web = web_entry_of(pkg);
+          if (web) entries.push(`${folder_name_of(plugin.id)}/${web}`);
+        } catch (error) {
+          problems.push({ name: plugin.id, problem: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      return JSON.stringify({ entries, problems });
+    }
+    const slash = path.indexOf("/");
+    if (slash <= 0) return "";
+    const folder = path.slice(0, slash);
+    const inner = path.slice(slash + 1);
+    if (!inner || inner.startsWith("/") || inner.split("/").includes("..")) return "";
+    const match = added.find((plugin) => folder_name_of(plugin.id) === folder);
+    if (!match) return "";
+    try {
+      const pkg = await unpack_plugin(match);
+      const file = pkg?.files[inner];
+      return file ? strFromU8(file) : "";
+    } catch {
+      return "";
+    }
+  };
+
+  const fetch_plugin_bytes = options.fetch_plugin_bytes ?? (async (url: string): Promise<Uint8Array> => {
+    const answer = await fetch(url);
+    if (!answer.ok) throw new Error(`${url} answered ${answer.status}.`);
+    return new Uint8Array(await answer.arrayBuffer());
+  });
+
+  const add_plugin_bytes = async (bytes: Uint8Array, url?: string): Promise<AddedPlugin> => {
+    const unpacked = read_plugin_package(bytes);
+    const file = await put_file(synced!, bytes);
+    unpacked_cache.set(file, unpacked);
+    const plugin: AddedPlugin = { id: unpacked.id, name: unpacked.name, version: unpacked.version, file, ...(url ? { url } : {}) };
+    write_setting(database.connection, added_plugins_key, { ...read_added_plugins(), [plugin.id]: plugin });
+    app.record_writes(database.connection);
+    announce();
+    return plugin;
+  };
+
+  const plugin_installs: PluginInstallMethods | null = synced ? {
+    list_added_plugins: async () => Object.values(read_added_plugins()),
+    add_plugin_from_url: async (url) => {
+      if (!/^https:\/\//i.test(url)) throw new Error("A plugin's web address must start with https://.");
+      return add_plugin_bytes(await fetch_plugin_bytes(url), url);
+    },
+    add_plugin_file: async (_name, base64) => add_plugin_bytes(bytes_of_base64(base64)),
+    remove_added_plugin: async (id) => {
+      const { [id]: _gone, ...rest } = read_added_plugins();
+      write_setting(database.connection, added_plugins_key, rest);
+      app.record_writes(database.connection);
+      announce();
+    },
+  } : null;
+
   return {
     host: "android",
     // The page tells its own views of its writes, so a write here tells only the app's services.
     calls: as_client(app.bind_methods(() => database.connection, () => services.changed?.())) as PageApi["calls"],
+    ...(plugin_installs ? { tables: { [plugin_installs_table_name]: plugin_installs as unknown as Client<Record<string, (...args: never[]) => unknown>> } } : {}),
     device: as_client(sync_device_methods(sync)),
     certificates: phone_certificates(),
     backups: as_client(app.backup_methods(kept, () => database.connection, () => void keeper.check())),
@@ -219,10 +320,16 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
         return name;
       },
     },
-    ...(synced ? { file_src, put_file: (bytes: Uint8Array) => put_file(synced, bytes) } : {}),
+    ...(synced ? { file_src, put_file: (bytes: Uint8Array) => put_file(synced, bytes), plugin_base: desktop_plugin_base, read_plugin_file } : {}),
     on_change: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    on_event: (event, listener) => {
+      let set = event_listeners.get(event);
+      if (!set) event_listeners.set(event, (set = new Set()));
+      set.add(listener);
+      return () => void set.delete(listener);
     },
   };
 }

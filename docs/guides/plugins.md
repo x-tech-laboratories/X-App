@@ -102,11 +102,11 @@ The owner adds a plugin under Settings, Plugins from a .zip of its folder or an 
 is checked for a `package.json` with `x-plugin` entries and paths that stay inside it, kept as a synced file named by
 its hash, and listed in the synced `added_plugins` setting.
 
-Every app gets this with nothing declared (`app/plugin_installs`): the server and the desktop daemon answer the
-`plugin_installs` host table (`list_added_plugins`, `add_plugin_from_url`, `add_plugin_file`, `remove_added_plugin`),
-and unpack the added plugins into their plugins folder at start, after a restore and whenever sync brings a change.
-They then call the services' `plugins_changed` and tell the pages, which load again. A folder it did not add is never
-removed.
+Every app gets this with nothing declared (`app/plugin_installs`): the server, the desktop daemon and Android answer the
+`plugin_installs` host table (`list_added_plugins`, `add_plugin_from_url`, `add_plugin_file`, `remove_added_plugin`). The
+server and desktop daemon unpack the added plugins into their plugins folder at start, after a restore and whenever sync
+brings a change, then call the services' `plugins_changed` and tell the pages, which load again; Android unpacks their
+web sides straight from the synced zips in its page storage. A folder it did not add is never removed.
 
 ## Plugin folders
 
