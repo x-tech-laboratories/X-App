@@ -148,16 +148,19 @@ that brings new rules in, by changing the lint config or the X-App version, may 
   against the commit the queue builds on, `npm run coverage`, a check that the run changed no file,
   and `npm run lint`. Its `extra-checks` input adds checks such as `descriptions`.
 - `app-nix`, the `nix` job: `nix build` of the flake outputs in `targets`, so a bump that breaks what is deployed fails.
-  It downloads from WPE-Node's and the app's own binary cache, so `./nix#wpe-node` does not build WebKit.
-  `scripts/fetch_nix_paths.sh` first downloads every path a cache holds, with retries. It fails the job only when a
+  `scripts/copy_release_caches.sh` first copies what WPE-Node's and the app's own binary cache hold for these outputs to
+  the runner, where Nix uses the copy as a `file://` cache, so `./nix#wpe-node` does not build WebKit. GitHub's
+  API lists each release in one call, and the files come from their release addresses, each with a minute in every try.
+  When a list or a file does not arrive in all the tries, the job fails before anything is planned. An app whose release
+  does not exist yet has nothing to copy.
+  `scripts/fetch_nix_paths.sh` then downloads every path a cache holds, with retries. It fails the job only when a
   package that takes over an hour to build (WebKit, GStreamer, Electron, Node) is still missing; any other path whose
   download failed is left for the build. WebKit and GStreamer also count as missing when a cache gives no answer about
   them. The Nix cache build does the same.
 - The reusable `nix-cache.yml` workflow builds an app's packages and publishes them to its cache. A plan, download or
   GitHub call that fails on the network is tried again after growing pauses (`scripts/retries.sh`); a build that fails for
-  any other reason fails at once. When downloads still fail, `scripts/build_nix_packages.sh` leaves the app's own cache out,
-  so Nix builds the small packages only that cache holds. It does not use Nix's `--fallback`, which could compile WebKit.
-  When that second build would compile WebKit it does not run; what the first one finished is published, and the job fails.
+  any other reason fails at once. When the build's downloads still fail, what it finished is published and the job fails.
+  Nix is not given the caches a flake's own `nixConfig` names.
   Publishing uploads only the archives the release lacks, so running it again after it stopped half-way is safe.
 - `app-android` and `app-linux`, on a push to `main` that ships something: the APK, and the AppImage and Flatpak bundle.
 - `app-release`: publishes the push as the latest GitHub release, `v<version>.<run>`, with those packages and notes
