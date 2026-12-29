@@ -203,6 +203,8 @@ small number of runners, so in the queue too a job runs only when what it checks
   nothing is left. Of a security finding the issue names only the rule, as the alerts are private and the issue is not.
   A repository with issues turned off gets no issue, and the run's summary says so. The workflows, TypeScript, JavaScript,
   Java, Kotlin, C, C++ and Python are scanned.
+  An action or workflow used by a tag or branch is a finding, except GitHub's and those of this organisation, which apps
+  [use at `@main`](../decisions.md#apps-use-x-apps-actions-at-main).
 - `.github/actions/app-ci/changed.sh` works out what changed. What it cannot work out, such as a manual run, is checked in
   full. A push to `main` from outside the queue is too.
 - The `nix` job waits for `ci`, so a change whose tests fail builds no packages. It is skipped by its `if`, never by

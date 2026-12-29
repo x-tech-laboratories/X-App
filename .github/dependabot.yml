@@ -21,9 +21,9 @@ updates:
     # Revisit once X-App stabilizes and releases slow down.
     cooldown:
       exclude: ["@x-tech-laboratories/*"]
-  # Keeps the workflows' actions, pinned by commit, on their latest releases.
+  # Keeps the actions that the workflows and X-App's shared actions use, pinned by commit, on their latest releases.
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
     groups:

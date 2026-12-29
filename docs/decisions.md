@@ -874,3 +874,15 @@ field.
 **Ruled out.** Dropping every load during which a change was heard: on a page that hears of changes more often than its server
 answers, nothing would ever show. Comparing only when the load began: the load after a save begins a moment before the field
 knows that save is done, so a change made elsewhere that it brings could be ignored for good.
+
+## Apps use X-App's actions at @main
+
+Decided 2026-12-29. An app's workflows use X-App's shared actions and reusable workflows at `@main`, not at a commit.
+`code-analysis.yml` hands CodeQL a model pack that names `x-tech-laboratories` as a trusted owner, so `actions/unpinned-tag`
+still reports everybody else's.
+
+**Why.** A repaired check reaches every app at once. The rule guards against code changed by someone else, and X-App's actions
+are this organisation's own.
+
+**Ruled out.** Switching the rule off: an unpinned action of someone else would go unseen. Dropping the results by the words of
+their message: CodeQL has a setting for trusted owners, and the words can change.

@@ -40,6 +40,15 @@ jobs:
             elif . == "C" or . == "C++" then "c-cpp"
             elif . == "Python" then "python" else empty end)] | unique | join(",")')
           echo "names=$names" | tee -a "$GITHUB_OUTPUT"
+      # CodeQL loads this model pack from the checkout by itself, and actions/unpinned-tag then skips this one owner.
+      - name: Trust the organisation's own actions
+        run: |
+          pack=.github/codeql/extensions/x-tech-trusted-owners
+          mkdir -p "$pack"
+          printf '%s\n' 'name: x-tech-laboratories/trusted-owners' 'version: 0.0.0' 'library: true' \
+            'extensionTargets:' "  codeql/actions-all: '*'" 'dataExtensions:' '  - trusted.model.yml' > "$pack/codeql-pack.yml"
+          printf '%s\n' 'extensions:' '  - addsTo:' '      pack: codeql/actions-all' '      extensible: trustedActionsOwnerDataModel' \
+            '    data:' '      - ["x-tech-laboratories"]' > "$pack/trusted.model.yml"
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ steps.languages.outputs.names }}
