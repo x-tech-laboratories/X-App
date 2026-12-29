@@ -13,6 +13,7 @@ import type { Client } from "../../electron/bridge.ts";
 import type { EventsClient } from "../../electron/events.ts";
 import type { LocalMcpClient } from "../../local_mcp_protocol.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../../sync_protocol.ts";
+import { open_while_page_is_used } from "../../web/events.ts";
 import { LoginNeeded } from "../../web/states.ts";
 import type { App, AppEvents, OutsideMethods } from "../define.ts";
 import type { RemoteAccessClient } from "../../remote_access_protocol.ts";
@@ -74,10 +75,12 @@ const reconnect_delay_ms = 5000;
 type NamedListeners = Map<string, Set<(data: unknown) => void>>;
 
 // A greeting after the first means the stream reconnected and may have missed changes, so the page reloads too.
+// The stream is closed as the page is left, and opened again when the browser shows the kept page once more.
 // Returns how to listen for one of the app's own events on the stream as it is now and after every reconnect.
 function follow_changes(on_change: (change: DataChange | null) => void, on_client_id: (client_id: string) => void, named: NamedListeners, open_events: () => EventSource = () => new EventSource(events_path)): (event: string) => void {
   let has_connected = false;
   let current: EventSource | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   const listen = (events: EventSource, event: string): void =>
     events.addEventListener(event, (message) => {
       const text = (message as MessageEvent<string | undefined>).data;
@@ -99,10 +102,18 @@ function follow_changes(on_change: (change: DataChange | null) => void, on_clien
     // The browser retries a dropped stream by itself but gives up on a refused one, so the page tries again later.
     events.addEventListener("error", () => {
       // 2 is EventSource.CLOSED, written out since a stream read by fetch runs where EventSource is not defined.
-      if (events.readyState === 2) setTimeout(connect, reconnect_delay_ms);
+      if (events.readyState === 2) retry = setTimeout(connect, reconnect_delay_ms);
     });
   };
-  connect();
+  open_while_page_is_used(() => {
+    connect();
+    return () => {
+      clearTimeout(retry);
+      current?.close();
+      // Changes are missed from here on, even by a page left before its first greeting.
+      has_connected = true;
+    };
+  });
   return (event) => {
     if (current) listen(current, event);
   };

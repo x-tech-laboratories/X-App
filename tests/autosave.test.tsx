@@ -39,6 +39,16 @@ describe("use_autosave", () => {
     expect(save.mock.calls).toEqual([["new"]]);
   });
 
+  it("saves at once when the browser puts the page away, and takes changes from elsewhere once it is shown again", async () => {
+    const save = vi.fn(async () => undefined);
+    const { result, rerender } = start(save);
+    act(() => result.current.change("new"));
+    await act(async () => void window.dispatchEvent(new Event("pagehide")));
+    expect(save.mock.calls).toEqual([["new"]]);
+    rerender({ stored: "new, and more from the phone" });
+    expect(result.current.text).toBe("new, and more from the phone");
+  });
+
   it("takes a change from elsewhere, but never over unsaved typing", async () => {
     const { result, rerender } = start(async () => undefined);
     rerender({ stored: "from the phone" });
