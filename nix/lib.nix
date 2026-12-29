@@ -167,16 +167,9 @@ rec {
         // nixpkgs.lib.optionalAttrs (app.desktop or true) {
           desktop = desktop_package pkgs app;
         }
-        // nixpkgs.lib.optionalAttrs ((app.desktop or true) && pkgs.stdenv.hostPlatform.isLinux && inputs ? wpe-node) (
-          let
-            wpe_node = wpe_node_package inputs.wpe-node pkgs app;
-          in
-          {
-            wpe-node = wpe_node;
-            # Earlier name of wpe-node, kept so flakes referencing packages.<system>.webview keep building.
-            webview = wpe_node;
-          }
-        )
+        // nixpkgs.lib.optionalAttrs ((app.desktop or true) && pkgs.stdenv.hostPlatform.isLinux && inputs ? wpe-node) {
+          wpe-node = wpe_node_package inputs.wpe-node pkgs app;
+        }
       );
       devShells = each_system (system: {
         default = shell nixpkgs.legacyPackages.${system} app;
