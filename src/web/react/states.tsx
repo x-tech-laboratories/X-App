@@ -43,6 +43,8 @@ export interface Resource<Data> {
   error: unknown;
   loading: boolean;
   status: ResourceStatus;
+  // When, by performance.now(), the data was last known to be current: when it landed, or when its load began if a change was heard meanwhile or no watch is followed.
+  current_at?: number | null;
   // Loads again, settling once the load has; a quiet reload keeps what is shown, even when it fails. A quiet reload asked for
   // while a load runs settles with that load and is made once after it, however many were asked for.
   reload: (quiet?: boolean) => Promise<void>;
@@ -61,14 +63,22 @@ interface ResourceState<Data> {
   data: Data | null;
   error: unknown;
   status: ResourceStatus;
+  current_at: number | null;
+}
+
+// A resource with nothing loaded yet, or nothing any more.
+function without_data(status: ResourceStatus, error: unknown = null): ResourceState<never> {
+  return { data: null, error, status, current_at: null };
 }
 
 // Loads what the work fetches whenever the dependencies change, passing a lapsed login on to the page.
 export function use_resource<Data>(work: () => Promise<Data>, dependencies: unknown[], options: ResourceOptions = {}): Resource<Data> {
   const enabled = options.enabled ?? true;
-  const [state, set_state] = useState<ResourceState<Data>>({ data: null, error: null, status: enabled ? "loading" : "idle" });
+  const [state, set_state] = useState<ResourceState<Data>>(() => without_data(enabled ? "loading" : "idle"));
   const latest_work = useRef(work);
   latest_work.current = work;
+  const follows_watch = useRef(false);
+  follows_watch.current = options.watch !== undefined;
   const generation = useRef(0);
   // The load under way, and whether a quiet reload asked for while it ran is still owed.
   const running = useRef<Promise<void> | null>(null);
@@ -76,12 +86,16 @@ export function use_resource<Data>(work: () => Promise<Data>, dependencies: unkn
 
   const load = useCallback((quiet: boolean): Promise<void> => {
     const mine = ++generation.current;
-    if (!quiet) set_state({ data: null, error: null, status: "loading" });
+    const began_at = performance.now();
+    if (!quiet) set_state(without_data("loading"));
     const settled: Promise<void> = latest_work.current().then(
-      (data) => { if (mine === generation.current) set_state({ data, error: null, status: "loaded" }); },
+      (data) => {
+        if (mine !== generation.current) return;
+        set_state({ data, error: null, status: "loaded", current_at: follows_watch.current && !owed.current ? performance.now() : began_at });
+      },
       (error) => {
         if (pass_login_needed(error) || mine !== generation.current) return;
-        set_state((before) => quiet && before.data !== null ? before : { data: null, error, status: "failed" });
+        set_state((before) => quiet && before.data !== null ? before : without_data("failed", error));
       },
     ).finally(() => {
       if (running.current !== settled) return;
@@ -111,7 +125,7 @@ export function use_resource<Data>(work: () => Promise<Data>, dependencies: unkn
     // Turning off drops the load under way and what it showed.
     generation.current += 1;
     owed.current = false;
-    set_state((before) => before.status === "idle" ? before : { data: null, error: null, status: "idle" });
+    set_state((before) => before.status === "idle" ? before : without_data("idle"));
   }, [enabled, ...dependencies]);
 
   // A page that has gone loads nothing more.

@@ -385,7 +385,8 @@ export function Shell({
   const has_content = sidebar_content !== undefined && sidebar_content !== null;
   const folding = sections.some((section) => section.children !== undefined);
   // With views the sidebar holds more than navigation, so it is an aside and only the views are the navigation.
-  const Sidebar = views ? "aside" : "nav";
+  const has_views = views !== undefined && views.length > 0;
+  const Sidebar = has_views ? "aside" : "nav";
   const first_view = useRef(true);
   const logged_out = held_logged_out ?? user === null;
   const user_name = typeof user === "string" && user !== "" ? user : undefined;
@@ -513,11 +514,11 @@ export function Shell({
         {pane_open && !narrow && !logged_out && pane_head}
       </header>
       <div className="layout" style={width === undefined ? undefined : { "--sidebar-width": `${width}px` } as CSSProperties}>
-        <Sidebar ref={sidebar} id="sidebar" className="sidebar" aria-label={views ? undefined : labels.main_navigation}>
+        <Sidebar ref={sidebar} id="sidebar" className="sidebar" aria-label={has_views ? undefined : labels.main_navigation}>
           {brand_in_sidebar && <a href={brand_href} className="sidebar-brand"><BrandMark brand={brand} icon={brand_icon} logo={brand_logo} /></a>}
-          {views || has_content || folding ? (
+          {has_views || has_content || folding ? (
             <div className="sidebar-content">
-              {views && (
+              {has_views && (
                 <nav className="sidebar-nav" aria-label={labels.main_navigation}>
                   {views.map((view) => (
                     <RowLink key={view.id} href={view.href} current={view.id === active} icon={view.icon && <Icon icon={view.icon} />} label={view.label} />

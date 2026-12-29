@@ -33,6 +33,7 @@ function RecordText({ name, label, field, placeholder, head, autofocus = false }
       {(text) => (
         <AutosaveText
           value={text}
+          value_at={stored.current_at}
           save={(next) => record_calls()[`update_${name}`]!({ [field]: next })}
           label={label}
           autofocus={autofocus}

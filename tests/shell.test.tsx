@@ -105,6 +105,16 @@ describe("shell sidebar", () => {
     expect(sidebar.querySelector(".sidebar-foot")!.textContent).toContain("Settings");
   });
 
+  it("draws no list of views when there are none, and names the sidebar as the navigation instead", () => {
+    const { rerender } = render(<Shell brand="X-Test" views={[]} sidebar={<p>My Day</p>} theme={theme_choice("x-test-theme")} user="ada">Page</Shell>);
+
+    expect(screen.getAllByRole("navigation").map((navigation) => navigation.id)).toEqual(["sidebar"]);
+    expect(screen.getByRole("navigation", { name: "Main" }).textContent).toContain("My Day");
+
+    rerender(<Shell brand="X-Test" views={[]} theme={theme_choice("x-test-theme")} user="ada">Page</Shell>);
+    expect(screen.getAllByRole("navigation").map((navigation) => navigation.id)).toEqual(["sidebar"]);
+  });
+
   it("draws the views alone when the app has no sidebar of its own", () => {
     render(<Shell brand="X-Test" views={[{ id: "runs", label: "Runs", href: "#/runs" }]} active="runs" theme={theme_choice("x-test-theme")} user="ada">Page</Shell>);
 
