@@ -157,6 +157,11 @@ read, and a page and widgets that can show it.
 | `aliases` | Older names of its calls, kept for other programs, such as `{ delete_chore: "remove" }`. | None |
 | `indexes` | Named indexes on its columns, such as `{ chores_by_due: ["due"] }`. | None |
 | `history_name` | Its history's name in the database, where an older version chose another. | `<name>_history` |
+| `history` | Set `false` to omit this record from automatic item history. | `true` |
+| `history_name_of` | Custom display title for a history version snapshot. | The title field |
+| `history_summary` | Custom one-line summary for a history version snapshot. | Clipped body |
+| `item` | Set `false` to omit this record from cross-app `search_items` / `list_item_kinds`. | `true` |
+| `item_fields` | Custom cross-app item fields (`title`, `snippet`, `status`, `detail`) for a row or snapshot. | Title and body |
 
 `npm run db:generate` writes a migration after a change to the fields; see [Migrations](./entities.md#migrations).
 
@@ -177,6 +182,7 @@ read, and a page and widgets that can show it.
 | `must_exist` | The record a `link` names must be there when it is written. | `false` |
 | `on_delete` | `"cascade"` deletes the record along with the one its `link` names. | Left as it is |
 | `placeholder` | What the empty text of a `single` record shows, such as "Write anything". | None |
+| `synced_file` | Marks a text column that holds a `synced_files` SHA-256 hash so `referenced` collects it automatically. | `false` |
 | `column` | Its column, where that is not its key. | Its key |
 | `writable` | `false` refuses it in `update_` and leaves it off forms, for a field only a command writes. | `true` |
 
@@ -420,8 +426,9 @@ data already on people's devices:
 - **Names.** `table`, `column`, `plural` and `aliases` keep a record on the table and the calls it has.
 - **Migrations.** `migrations_owner` is the id of the feature the records were, so its released steps count as run.
 - **History.** `history_name` keeps the versions a device holds. Versions kept by `item_history_feature`, or by an
-  entity with `history: true`, are read as they are. An app that shaped its versions itself with `create_history` keeps
-  that feature.
+  entity with `history: true`, are read as they are. `extra_history_kinds` merges non-`id` tables (such as date- or
+  key-keyed tables) alongside manifest records, and `history_item_id_description` customises the `item_id` parameter
+  description. An app that shaped its versions itself with `create_history` keeps that feature.
 - **The phone.** Data an older version kept in its page moves to the daemon by itself; see
   [The phone](./the-phone.md#data-an-older-version-kept-in-the-page).
 - **Older layouts.** `upgrade_layout` is `{ needed, run }`, each given the open database. The database is backed up

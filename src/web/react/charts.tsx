@@ -1,6 +1,7 @@
 // Small SVG charts: lines or dots over time with a moving average, bars, meters, a donut, a timeline, sparklines, a pass/fail strip, a day grid, a gauge ring, a donut tile, a share bar and a treemap, colored from Halon's tokens.
 
 import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Card } from "./layout.tsx";
 
 export interface Series {
   label: string;
@@ -801,4 +802,29 @@ function Tick({ x, y, text, anchor }: { x: number; y: number; text: string; anch
 // A legend swatch takes its color from the --swatch property the stylesheet reads.
 function swatch(color: string): CSSProperties {
   return { "--swatch": color } as CSSProperties;
+}
+
+// ── SparkCard ────────────────────────────────────────────────────────────────
+
+export interface SparkCardProps {
+  title: string;
+  value: ReactNode;
+  delta?: ReactNode;
+  badge?: ReactNode;
+  points: [epoch: number, value: number][];
+  sparkline_label?: string;
+  color?: string;
+  href?: string;
+  on_click?: () => void;
+}
+
+// A compact summary card with a headline figure, optional date badge and delta text, over a fitted sparkline.
+export function SparkCard({ title, value, delta, badge, points, sparkline_label, color = "var(--series-1)", href, on_click }: SparkCardProps) {
+  return (
+    <Card title={title} href={href} on_click={on_click} badge={badge}>
+      <strong>{value}</strong>
+      {delta && <span className="muted small">{delta}</span>}
+      <Sparkline scale="fit" top={0} color={color} label={sparkline_label ?? title} points={points} />
+    </Card>
+  );
 }

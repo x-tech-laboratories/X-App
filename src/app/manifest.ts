@@ -8,6 +8,7 @@
 import type { ReactNode } from "react";
 
 import type { EntityCall, EntityChanges, EntityField, EntityRecord } from "../entity.ts";
+import type { ItemFields } from "../items.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { SettingsMethods } from "../settings.ts";
 import type { SqlDatabase } from "../sql.ts";
@@ -17,6 +18,7 @@ import type { IconGlyph } from "../web/react/icons.tsx";
 import type { AppOptions, Feature } from "./define.ts";
 import type { DesktopOptions } from "./desktop.ts";
 import type { EntityWidget } from "./entity_widgets.ts";
+import type { ItemKind as HistoryItemKind, Snapshot } from "./item_history.ts";
 import type { AppNotice } from "./protocol.ts";
 import type { AppRoutes, HostContext, ServedTable } from "./services.ts";
 import type { AppPage, AppPages } from "./web/settings_page.tsx";
@@ -27,6 +29,8 @@ import type { WidgetSpec } from "./widgets.ts";
 export interface RecordField extends EntityField {
   // What an empty text shows, such as "Write anything".
   placeholder?: string;
+  // Marks a text column that holds a synced_files SHA-256 hash so referenced_files can collect it automatically.
+  synced_file?: boolean;
 }
 
 type RecordFields = Readonly<Record<string, RecordField>>;
@@ -58,6 +62,16 @@ export interface RecordSpec {
   indexes?: Readonly<Record<string, readonly string[]>>;
   // Its history's name in the database, where an older version chose another than "<record>_history".
   history_name?: string;
+  // Set false to omit this record from automatic item history.
+  history?: boolean;
+  // Custom display title for a history version snapshot.
+  history_name_of?: (snapshot: Snapshot) => string;
+  // Custom one-line summary for a history version snapshot.
+  history_summary?: (snapshot: Snapshot) => string;
+  // Set false to omit this record from cross-app search_items / list_item_kinds.
+  item?: boolean;
+  // Custom cross-app item fields (title, snippet, status, detail) for a row or snapshot.
+  item_fields?: (row: Record<string, unknown>) => Omit<ItemFields, "id" | "kind" | "changed_at">;
 }
 
 export type Records = Readonly<Record<string, RecordSpec>>;
@@ -302,6 +316,10 @@ export interface ManifestParts<Kept extends Records, AppCalls, Views extends str
   dev?: { seed?: (tools: { commands: AppCalls; database: SqlDatabase }) => void; server_config?: Readonly<Record<string, unknown>> };
   // Features written with define_feature, for an app moving onto the manifest a part at a time.
   features?: readonly Feature[];
+  // Additional non-id item history kinds merged alongside manifest records' generated history.
+  extra_history_kinds?: readonly HistoryItemKind[];
+  // Custom item_id parameter description for list_item_history / restore_version.
+  history_item_id_description?: string;
 }
 
 // oxlint-disable typescript/no-explicit-any -- any app's manifest, with records and calls X-App cannot know

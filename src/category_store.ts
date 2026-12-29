@@ -5,6 +5,9 @@
 
 import type { AnySQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 
+import { category_parent, category_position } from "./api_schemas.ts";
+import type { ApiSpec } from "./api_spec.ts";
+
 import {
   category_subtree,
   children_of_category,
@@ -117,4 +120,62 @@ export function delete_category(database: SqlDatabase, table: CategoryTable, id:
 // The categories of a document from elsewhere, as typed paths each made where missing.
 export function import_category_paths(database: SqlDatabase, table: CategoryTable, paths: readonly string[], options: CategoryStoreOptions = {}): void {
   save_category_refs(database, table, paths.filter((path) => split_category_path(path).length > 0), options);
+}
+
+// ── Feature methods ──────────────────────────────────────────────────────────
+
+export interface CategoryMethodsOptions extends CategoryStoreOptions {
+  // Plain noun for descriptions, such as "workout category" or "category".
+  noun?: string;
+  // What items the category tags, for delete descriptions, such as "every food and recipe".
+  items_noun?: string;
+}
+
+// Generates the 4 standard category tree store methods (add_, rename_, move_, delete_) and their ApiSpec entries.
+export function category_feature_methods<Prefix extends string>(
+  prefix: Prefix,
+  table: CategoryTable,
+  retag_of: (database: SqlDatabase) => Retag,
+  options: CategoryMethodsOptions = {},
+) {
+  const noun = options.noun ?? prefix.replace(/_/g, " ");
+  const items_noun = options.items_noun ?? "every item";
+  const methods = {
+    [`add_${prefix}`]: (database: SqlDatabase, name: string, parent_id: string | null = null): string =>
+      add_category(database, table, name, parent_id, options),
+    [`rename_${prefix}`]: (database: SqlDatabase, id: string, name: string): void =>
+      rename_category(database, table, id, name, retag_of(database)),
+    [`move_${prefix}`]: (database: SqlDatabase, id: string, parent_id: string | null = null, position: number | null = null): void =>
+      move_category(database, table, id, parent_id, position, retag_of(database)),
+    [`delete_${prefix}`]: (database: SqlDatabase, id: string): void =>
+      delete_category(database, table, id, retag_of(database)),
+  } as Record<`add_${Prefix}`, (database: SqlDatabase, name: string, parent_id?: string | null) => string> &
+    Record<`rename_${Prefix}`, (database: SqlDatabase, id: string, name: string) => void> &
+    Record<`move_${Prefix}`, (database: SqlDatabase, id: string, parent_id?: string | null, position?: number | null) => void> &
+    Record<`delete_${Prefix}`, (database: SqlDatabase, id: string) => void>;
+
+  const id_param = { name: "id", schema: { type: "string", description: `The ${noun}'s id.` } };
+  const parent_param = { name: "parent_id", schema: category_parent, optional: true };
+  const position_param = { name: "position", schema: category_position, optional: true };
+  const api = {
+    [`add_${prefix}`]: {
+      description: `Creates a ${noun}, or returns the existing one with the same name under that parent.`,
+      params: [{ name: "name", schema: { type: "string" } }, parent_param],
+    },
+    [`rename_${prefix}`]: {
+      description: `Renames a ${noun}; taking a sibling's name merges the two.`,
+      params: [id_param, { name: "name", schema: { type: "string" } }],
+    },
+    [`move_${prefix}`]: {
+      description: `Moves a ${noun} (and everything inside it) under a parent or to a sibling position; colliding siblings merge.`,
+      params: [id_param, parent_param, position_param],
+    },
+    [`delete_${prefix}`]: {
+      description: `Deletes a ${noun} and its subcategories, removing them from ${items_noun} while keeping the items.`,
+      destructive: true,
+      params: [id_param],
+    },
+  } as unknown as ApiSpec<typeof methods>;
+
+  return { methods, api };
 }

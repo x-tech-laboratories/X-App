@@ -9,6 +9,7 @@ import { CronSchedule } from "../cron.ts";
 import { parse_duration } from "../durations.ts";
 import type { DrizzleMigration } from "../drizzle.ts";
 import type { SqlDatabase } from "../sql.ts";
+import { is_file_name } from "../sync_files.ts";
 import { define_app, define_feature, type App, type Feature, type StoreMethod } from "./define.ts";
 import { names_of_manifest, names_of_record, type ArgumentKind, type ArgumentSpec, type CommandSpecOf, type HostPart, type Manifest, type ScheduleSpec, type StopService, type Takes } from "./manifest.ts";
 import { records_feature, type KeptRecord, type RecordsFeature } from "./records_feature.ts";
@@ -42,7 +43,16 @@ export function records_of(manifest: Manifest, migrations: readonly DrizzleMigra
   const include_history = !extra.some((feature) => Object.hasOwn(feature.methods, "list_item_history"));
   const include_items = !extra.some((feature) => Object.hasOwn(feature.methods, "list_item_kinds"));
   const claimed_tables = new Set(extra.flatMap((feature) => feature.tables.map((table) => table.name)));
-  return records_feature(kept_records(manifest), { id: names.migrations_owner, link_scheme: names.link_scheme, migrations: migrations.map((migration) => migration.statements), include_history, include_items, claimed_tables });
+  return records_feature(kept_records(manifest), {
+    id: names.migrations_owner,
+    link_scheme: names.link_scheme,
+    migrations: migrations.map((migration) => migration.statements),
+    include_history,
+    include_items,
+    claimed_tables,
+    ...(manifest.extra_history_kinds ? { extra_history_kinds: manifest.extra_history_kinds } : {}),
+    ...(manifest.history_item_id_description ? { history_item_id_description: manifest.history_item_id_description } : {}),
+  });
 }
 
 // Each record's calls by the record, made through whatever makes the app's calls by name.
@@ -123,7 +133,31 @@ export function call_tools(manifest: Manifest, calls: AnyCalls): { commands: Any
 // ── The app ──────────────────────────────────────────────────────────────────
 
 // The keys only the manifest has, which define_app is not given.
-const manifest_keys = ["description", "ports", "migrations_owner", "records", "commands", "pages", "widgets", "daemon", "server", "web", "desktop", "android", "package", "security", "dev", "features"] as const;
+const manifest_keys = ["description", "ports", "migrations_owner", "records", "commands", "pages", "widgets", "daemon", "server", "web", "desktop", "android", "package", "security", "dev", "features", "extra_history_kinds", "history_item_id_description"] as const;
+
+// Collects every synced_files hash from columns marked synced_file: true in manifest records and their recent history snapshots.
+export function referenced_record_files(manifest: Pick<Manifest, "records">, records: Pick<RecordsFeature, "histories_by_kind">): (database: SqlDatabase) => string[] {
+  const specs = Object.entries(manifest.records ?? {}).flatMap(([name, spec]) => {
+    const columns = Object.entries(spec.fields).filter(([, field]) => field.synced_file).map(([key, field]) => field.column ?? key);
+    return columns.length ? [{ name, table: names_of_record(name, spec).table, columns }] : [];
+  });
+  return (database) => {
+    const refs = new Set<string>();
+    const add = (value: unknown) => {
+      if (typeof value === "string" && is_file_name(value)) refs.add(value);
+    };
+    for (const { name, table, columns } of specs) {
+      const rows = database.prepare(`SELECT ${columns.join(", ")} FROM ${table}`).all() as Record<string, unknown>[];
+      for (const row of rows) for (const col of columns) add(row[col]);
+      const history = records.histories_by_kind.get(name);
+      if (!history) continue;
+      for (const version of history.read_recent(database, 500)) {
+        for (const row of version.snapshot[table] ?? []) for (const col of columns) add(row[col]);
+      }
+    }
+    return [...refs];
+  };
+}
 
 function widgets_of(manifest: Manifest, records: RecordsFeature): WidgetSpec[] {
   return Object.entries(manifest.widgets ?? {}).map(([id, { shows, fields, filter, sort, limit, empty, ...widget }]) => {
@@ -136,7 +170,7 @@ function widgets_of(manifest: Manifest, records: RecordsFeature): WidgetSpec[] {
   });
 }
 
-export type ManifestApp = App & Readonly<Pick<RecordsFeature, "entities" | "schema_problems" | "own_calls">>;
+export type ManifestApp = App & Readonly<Pick<RecordsFeature, "entities" | "schema_problems" | "own_calls" | "histories_by_kind">>;
 
 export function build_app(manifest: Manifest, { version, migrations }: BuiltParts): ManifestApp {
   const names = names_of_manifest(manifest);
@@ -144,8 +178,12 @@ export function build_app(manifest: Manifest, { version, migrations }: BuiltPart
   const images = manifest.security?.images_from;
   const headers = manifest.security?.headers ?? (images ? { content_security_policy: { "img-src": ["'self'", "data:", "blob:", ...images] } } : undefined);
   const kept = Object.fromEntries(Object.entries(manifest).filter(([key]) => !(manifest_keys as readonly string[]).includes(key)));
+  const synced_files = manifest.synced_files
+    ? { ...manifest.synced_files, referenced: manifest.synced_files.referenced ?? referenced_record_files(manifest, records) }
+    : undefined;
   const app = define_app({
     ...(kept as Pick<Manifest, "id" | "name" | "summary" | "instructions" | "data_name" | "server_example">),
+    ...(synced_files ? { synced_files } : {}),
     env_prefix: names.env_prefix,
     database_file: names.database_file,
     backup_prefix: names.backup_prefix,
@@ -159,7 +197,7 @@ export function build_app(manifest: Manifest, { version, migrations }: BuiltPart
     widgets: widgets_of(manifest, records),
     features: [records, commands_feature(manifest, records), ...(manifest.features ?? [])],
   });
-  return Object.assign(app, { entities: records.entities, schema_problems: records.schema_problems, own_calls: records.own_calls }) as unknown as ManifestApp;
+  return Object.assign(app, { entities: records.entities, schema_problems: records.schema_problems, own_calls: records.own_calls, histories_by_kind: records.histories_by_kind }) as unknown as ManifestApp;
 }
 
 // ── Schedules ────────────────────────────────────────────────────────────────
