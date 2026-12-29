@@ -415,6 +415,7 @@ export function NumberField({ label, value, on_change, min, max, step = 1, unit,
         type="text"
         inputMode="decimal"
         aria-label={label}
+        style={{ minWidth: "calc(var(--number-chars, 5) * 1ch + 1.5rem)" }}
         defaultValue={showing_zero_word ? zero_word : (value ?? "")}
         onBlur={(event) => commit(event.currentTarget.value)}
         onKeyDown={keyed}
