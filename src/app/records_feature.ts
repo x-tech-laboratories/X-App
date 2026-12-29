@@ -34,6 +34,7 @@ export interface KeptRecord {
   // The calls offered beyond the app's own commands, all unless set, and older names of them.
   calls?: readonly EntityCall[];
   aliases?: Readonly<Record<string, EntityCall>>;
+  indexes?: Readonly<Record<string, readonly string[]>>;
   history_name?: string;
 }
 
@@ -42,6 +43,11 @@ export interface RecordsFeatureOptions {
   id: string;
   migrations: readonly MigrationStep[];
   link_scheme: string;
+  // Set false while an older app migrating incrementally still supplies its own history_feature or items_feature.
+  include_history?: boolean;
+  include_items?: boolean;
+  // Tables already owned by a feature in manifest.features (e.g. for its catalogue), so sync never registers them twice.
+  claimed_tables?: ReadonlySet<string>;
 }
 
 export interface RecordsFeature extends Feature {
@@ -253,14 +259,18 @@ export function records_feature(records: readonly KeptRecord[], options: Records
     (Object.keys(item_methods) as (keyof typeof item_methods)[]).map((name) => [name, (database: SqlDatabase, ...args: unknown[]) => (source(() => database).methods[name] as (...given: unknown[]) => unknown)(...args)]),
   );
 
+  const include_history = options.include_history !== false;
+  const include_items = options.include_items !== false;
+  const claimed = options.claimed_tables;
+
   return {
     ...define_feature({
       id: options.id,
       migrations: options.migrations,
-      tables: parts.flatMap((part) => part.tables),
-      methods: Object.assign({}, ...parts.map((part) => part.methods), kept.methods, bound_items) as Record<string, StoreMethod>,
-      api: Object.assign({}, ...parts.map((part) => part.api), kept.api, items_api) as ApiSpec<Record<string, StoreMethod>>,
-      histories: kept.histories,
+      tables: parts.flatMap((part) => part.tables).filter((table) => !claimed?.has(table.name)),
+      methods: Object.assign({}, ...parts.map((part) => part.methods), include_history ? kept.methods : {}, include_items ? bound_items : {}) as Record<string, StoreMethod>,
+      api: Object.assign({}, ...parts.map((part) => part.api), include_history ? kept.api : {}, include_items ? items_api : {}) as ApiSpec<Record<string, StoreMethod>>,
+      histories: include_history ? kept.histories : [],
     }),
     schema_problems: (database) => parts.flatMap((part) => part.schema_problems(database)),
     own_calls: Object.assign({}, ...parts.map((part) => part.own_calls)) as Record<string, StoreMethod>,

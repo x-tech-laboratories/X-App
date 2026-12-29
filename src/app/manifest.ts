@@ -54,6 +54,8 @@ export interface RecordSpec {
   calls?: readonly EntityCall[];
   // Older names of its calls, kept for programs that use them, such as { delete_task: "remove" }.
   aliases?: Readonly<Record<string, EntityCall>>;
+  // Named indexes on its columns, such as { workouts_by_date: ["date"] }.
+  indexes?: Readonly<Record<string, readonly string[]>>;
   // Its history's name in the database, where an older version chose another than "<record>_history".
   history_name?: string;
 }

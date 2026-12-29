@@ -27,3 +27,19 @@ export const json_file: JsonSchema = { type: "string", description: "The whole f
 
 // One step through a list: -1 moves it up, 1 down.
 export const step: JsonSchema = { type: "integer", enum: [-1, 1], description: "-1 moves it one place earlier, 1 one place later." };
+
+// ── Category shapes ──────────────────────────────────────────────────────────
+
+export const categories: JsonSchema = {
+  type: "array",
+  items: { type: "string" },
+  description: 'Category ids, as a list or get call gives them, or paths with a slash between a category and the one inside it, such as "Protein/Meat", found by name or made where missing.',
+};
+
+// Where a category goes: under the parent given, or at the top for null.
+export const category_parent: JsonSchema = { type: ["string", "null"], description: "The parent category's id, or null for the top level." };
+
+export const category_position: JsonSchema = {
+  type: ["number", "null"],
+  description: "Its place among its new siblings, any number between two of theirs to land between them; null keeps its place, or puts it last under a new parent.",
+};

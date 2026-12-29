@@ -38,7 +38,11 @@ export function kept_records(manifest: Pick<Manifest, "records">): KeptRecord[] 
 
 export function records_of(manifest: Manifest, migrations: readonly DrizzleMigration[]): RecordsFeature {
   const names = names_of_manifest(manifest);
-  return records_feature(kept_records(manifest), { id: names.migrations_owner, link_scheme: names.link_scheme, migrations: migrations.map((migration) => migration.statements) });
+  const extra = manifest.features ?? [];
+  const include_history = !extra.some((feature) => Object.hasOwn(feature.methods, "list_item_history"));
+  const include_items = !extra.some((feature) => Object.hasOwn(feature.methods, "list_item_kinds"));
+  const claimed_tables = new Set(extra.flatMap((feature) => feature.tables.map((table) => table.name)));
+  return records_feature(kept_records(manifest), { id: names.migrations_owner, link_scheme: names.link_scheme, migrations: migrations.map((migration) => migration.statements), include_history, include_items, claimed_tables });
 }
 
 // Each record's calls by the record, made through whatever makes the app's calls by name.

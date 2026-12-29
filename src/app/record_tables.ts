@@ -2,7 +2,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { index, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 import { drizzle_table } from "../entity_drizzle.ts";
 import type { Manifest } from "./manifest.ts";
@@ -15,7 +15,7 @@ type AnyTable = ReturnType<typeof drizzle_table>;
 // Each record's table by its name in the database; a link that cascades points at the table it names.
 export function record_tables(manifest: Pick<Manifest, "records">): Record<string, AnyTable> {
   const tables: Record<string, AnyTable> = {};
-  for (const { name, table, fields } of kept_records(manifest)) {
+  for (const { name, table, fields, indexes } of kept_records(manifest)) {
     const references = Object.fromEntries(
       Object.entries(fields)
         .filter(([, field]) => field.on_delete === "cascade")
@@ -25,7 +25,20 @@ export function record_tables(manifest: Pick<Manifest, "records">): Record<strin
           return target.id as unknown as AnySQLiteColumn;
         }]),
     );
-    tables[table] = drizzle_table({ table, fields }, { references });
+    const index_entries = Object.entries(indexes ?? {});
+    const extra = index_entries.length
+      ? (built: Record<string, AnySQLiteColumn>) =>
+          index_entries.map(([index_name, columns]) => {
+            const cols = columns.map((column) => {
+              const target = built[column];
+              if (!target) throw new Error(`${name} index ${index_name} names ${column}, which is not one of its fields.`);
+              return target;
+            });
+            if (cols.length === 0) throw new Error(`${name} index ${index_name} names no columns.`);
+            return index(index_name).on(cols[0]!, ...cols.slice(1));
+          })
+      : undefined;
+    tables[table] = drizzle_table({ table, fields }, { references, extra });
   }
   return tables;
 }

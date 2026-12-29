@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { age, stamp } from "../format.ts";
+import { ProgressBar } from "./progress.tsx";
 
 // A time as its age, such as "3h ago", or the missing text, a dash unless told otherwise, when there is none.
 export function Age({ epoch, missing = "—" }: { epoch: number | null | undefined; missing?: string }) {
@@ -89,4 +90,93 @@ export function use_countdown(on_done: () => void, interval_in_milliseconds = 20
 
 function seconds_left(ends_at: number): number {
   return Math.max(0, Math.ceil((ends_at - Date.now()) / 1000));
+}
+
+// ── Chime & bar ──────────────────────────────────────────────────────────────
+
+// A rising two-note chime synthesized with WebAudio, so no sound file is needed.
+export function play_chime(): void {
+  try {
+    const context = new AudioContext();
+    for (const [index, frequency] of [880, 1320].entries()) {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const at = context.currentTime + index * 0.18;
+      oscillator.frequency.value = frequency;
+      oscillator.connect(gain).connect(context.destination);
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.25, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+      oscillator.start(at);
+      oscillator.stop(at + 0.18);
+    }
+    setTimeout(() => void context.close(), 800);
+  } catch {
+    // A page that may not play sound still carries on silently.
+  }
+}
+
+export interface CountdownBarProps {
+  timer: CountdownControls;
+  label?: string;
+  running_detail?: string;
+  paused_detail?: string;
+  // Seconds added by the extend button; 0 hides the button.
+  extend_seconds?: number;
+  // How remaining seconds are formatted; mm:ss by default.
+  format?: (seconds: number) => string;
+  class_name?: string;
+  clock_class?: string;
+  bar_class?: string;
+}
+
+const default_format = (seconds: number): string => {
+  const whole = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${minutes}:${pad(secs)}`;
+};
+
+// A compact bar for any active countdown: remaining time, a progress bar, extend, pause/resume and stop.
+export function CountdownBar({
+  timer,
+  label = "Timer",
+  running_detail = "running",
+  paused_detail = "paused",
+  extend_seconds = 30,
+  format = default_format,
+  class_name,
+  clock_class,
+  bar_class,
+}: CountdownBarProps) {
+  const countdown = timer.countdown;
+  if (!countdown) return null;
+  const elapsed = countdown.total - countdown.remaining;
+  return (
+    <div className={class_name} role="timer" aria-label={label}>
+      <strong className={clock_class}>{format(countdown.remaining)}</strong>
+      <ProgressBar value={elapsed} max={countdown.total} label={label} detail={countdown.ends_at ? running_detail : paused_detail} class_name={bar_class} />
+      <span className="inline-row">
+        {extend_seconds > 0 && (
+          <button type="button" onClick={() => timer.extend(extend_seconds)} aria-label={`Add ${extend_seconds} seconds`}>
+            {`+${extend_seconds}s`}
+          </button>
+        )}
+        {countdown.ends_at ? (
+          <button type="button" onClick={timer.pause}>
+            {"Pause"}
+          </button>
+        ) : (
+          <button type="button" onClick={timer.resume}>
+            {"Resume"}
+          </button>
+        )}
+        <button type="button" onClick={timer.stop}>
+          {"Stop"}
+        </button>
+      </span>
+    </div>
+  );
 }
