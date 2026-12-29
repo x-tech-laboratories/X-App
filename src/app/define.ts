@@ -291,7 +291,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   // Files kept beside the database that travel with sync, such as covers: the folder they are kept in, and which of them
   // the data still names, so sync sends those and forgets the rest. The page shows one with file_src(name), and the
   // services keep them through context.files.
-  synced_files?: { folder: string; referenced: (database: SqlDatabase) => (string | FileReference)[] };
+  synced_files?: { folder: string; referenced?: (database: SqlDatabase) => (string | FileReference)[] };
   // The app's own plugin kinds, beside import and export; an app with any hands render_app their host as plugins: { host }.
   plugin_kinds?: readonly PluginKind[];
   // The import and export plugins the app ships, such as iCalendar for tasks; every app takes added ones too.
@@ -776,7 +776,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
   };
   // The app's synced files, carrying the added plugins' zips beside its own.
   const own_files = options.synced_files;
-  const synced_files = { folder: own_files?.folder ?? "files", referenced: (database: SqlDatabase) => [...(own_files?.referenced(database) ?? []), ...added_plugin_files(database)] };
+  const synced_files = { folder: own_files?.folder ?? "files", referenced: (database: SqlDatabase) => [...(own_files?.referenced?.(database) ?? []), ...added_plugin_files(database)] };
 
   const prefix = options.id.replaceAll("-", "_");
   const bridges: AppBridges<Methods> = {
@@ -886,7 +886,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     adopt_backup_schedule,
     backup_methods,
     bridges,
-    ...(synced_files ? { synced_files } : {}),
+    synced_files,
     host_tables,
     tables_on,
     table_of_call,

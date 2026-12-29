@@ -3,13 +3,15 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { record_data_source } from "../../dashboard.ts";
 import { use_shortcuts, type Shortcut } from "../../web/react/shortcuts.ts";
 import { is_single, type ListedEntity } from "../entity_widgets.ts";
-import type { Manifest, PageSpec, PageTools, WebPart } from "../manifest.ts";
+import { names_of_record, type Manifest, type PageSpec, type PageTools, type WebPart } from "../manifest.ts";
 import { call_tools, type ManifestApp } from "../manifest_app.ts";
 import { entity_link_add, type LinkAdd } from "./add_links.tsx";
 import { HistoryView } from "./item_history.tsx";
 import { calls } from "./page.ts";
+import type { PageDashboard } from "./page_dashboards.tsx";
 import { RecordsPage } from "./records_page.tsx";
 import type { AppChrome, AppPage, AppPages } from "./settings_page.tsx";
 import { text_page } from "./text_page.tsx";
@@ -58,6 +60,25 @@ function link_adds_of(manifest: Manifest, app: ManifestApp): Record<string, Link
   );
 }
 
+// Expands declarative dashboard.records entries into DataSources backed by each record's list call.
+function resolve_dashboard(manifest: Manifest, dashboard: PageDashboard | undefined): PageDashboard | undefined {
+  if (!dashboard?.records?.length) return dashboard;
+  const from_records = dashboard.records.map((entry) => {
+    const spec_entry = typeof entry === "string" ? { record: entry } : entry;
+    const record = manifest.records?.[spec_entry.record];
+    if (!record) throw new Error(`${manifest.name}'s dashboard names record ${spec_entry.record}, which is not in records.`);
+    const { plural } = names_of_record(spec_entry.record, record);
+    const { record: _name, load, ...options } = spec_entry;
+    const loader = load ?? (async () => {
+      const fn = (calls() as unknown as Record<string, (() => Promise<readonly Readonly<Record<string, unknown>>[]>) | undefined>)[`list_${plural}`];
+      if (!fn) throw new Error(`${manifest.name}'s dashboard needs list_${plural} (add "list" to ${spec_entry.record}.calls or pass a custom load).`);
+      return fn();
+    });
+    return record_data_source(spec_entry.record, record, loader, options);
+  });
+  return { ...dashboard, data_sources: [...from_records, ...(dashboard.data_sources ?? [])] };
+}
+
 export function manifest_pages(manifest: Manifest, app: ManifestApp): AppPages & { app: ManifestApp } {
   const tools = page_tools(manifest);
   const { views: _views, page_parts = {}, shortcuts = {}, use_chrome, ...web } = (manifest.web ?? {}) as AnyWeb;
@@ -72,7 +93,11 @@ export function manifest_pages(manifest: Manifest, app: ManifestApp): AppPages &
     ...web,
     app,
     // What the page says of itself wins over how what it shows usually sits.
-    pages: Object.entries(manifest.pages).map(([id, { shows: _shows, subtitle: _subtitle, ...page }]): AppPage => ({ ...shown_by(manifest, app, id, manifest.pages[id]!, tools), ...page, ...page_parts[id], id })),
+    pages: Object.entries(manifest.pages).map(([id, { shows: _shows, subtitle: _subtitle, ...page }]): AppPage => {
+      const part = page_parts[id];
+      const dashboard = resolve_dashboard(manifest, part?.dashboard);
+      return { ...shown_by(manifest, app, id, manifest.pages[id]!, tools), ...page, ...part, ...(dashboard ? { dashboard } : {}), id };
+    }),
     use_chrome: (parts): AppChrome => {
       use_shortcuts(keys);
       return use_chrome?.(parts) ?? {};

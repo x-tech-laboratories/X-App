@@ -559,3 +559,93 @@ export function clean_page_dashboards(value: unknown): PageDashboards {
   }
   return cleaned;
 }
+
+// ── Entity data sets ─────────────────────────────────────────────────────────
+
+export interface RecordDataSetOptions {
+  id?: string;
+  label?: string;
+  omit?: readonly string[];
+  time_field?: string;
+  field_overrides?: Readonly<Record<string, Partial<Omit<DataField, "id">>>>;
+  extra_fields?: readonly DataField[];
+}
+
+export interface ChartableField {
+  type: string;
+  label?: string;
+  options?: readonly string[];
+}
+
+export interface ChartableRecord {
+  label: string;
+  plural_label?: string;
+  fields: Readonly<Record<string, ChartableField>>;
+}
+
+function field_label(key: string, field: ChartableField): string {
+  if (field.label) return field.label;
+  return key.replace(/_/g, " ").replace(/^\w/, (ch) => ch.toUpperCase());
+}
+
+// Derives a dashboard DataSet from a manifest RecordSpec or entity fields so any entity can be charted declaratively.
+export function record_data_set(name: string, spec: ChartableRecord, options: RecordDataSetOptions = {}): DataSet {
+  const omitted = new Set(options.omit ?? []);
+  const overrides = options.field_overrides ?? {};
+  const fields: DataField[] = [];
+  let inferred_time: string | undefined;
+
+  for (const [key, field] of Object.entries(spec.fields)) {
+    if (omitted.has(key)) continue;
+    if (field.type === "json" || field.type === "markdown") continue;
+    let base: DataField;
+    if (field.type === "number" || field.type === "integer" || field.type === "money") {
+      base = { id: key, label: field_label(key, field), kind: "number" };
+    } else if (field.type === "date" || field.type === "datetime") {
+      base = { id: key, label: field_label(key, field), kind: "time", clock: "iso" };
+      if (inferred_time === undefined) inferred_time = key;
+    } else if (field.type === "choice") {
+      base = { id: key, label: field_label(key, field), kind: "text", ...(field.options ? { order: field.options } : {}) };
+    } else if (field.type === "boolean") {
+      base = { id: key, label: field_label(key, field), kind: "text", order: ["true", "false"], value_labels: { true: "Yes", false: "No" } };
+    } else {
+      base = { id: key, label: field_label(key, field), kind: "text" };
+    }
+    fields.push({ ...base, ...overrides[key] });
+  }
+  if (options.extra_fields) fields.push(...options.extra_fields);
+  const time_field = options.time_field ?? inferred_time;
+  return {
+    id: options.id ?? name,
+    label: options.label ?? spec.plural_label ?? `${spec.label}s`,
+    fields,
+    ...(time_field ? { time_field } : {}),
+  };
+}
+
+// Coerces a record row into a dashboard DataRow (booleans become "true"/"false", null/undefined become null).
+export function to_data_row(row: Readonly<Record<string, unknown>>, fields: readonly DataField[]): DataRow {
+  const out: Record<string, DataValue> = {};
+  for (const field of fields) {
+    const raw = row[field.id];
+    if (raw === null || raw === undefined) out[field.id] = null;
+    else if (typeof raw === "boolean") out[field.id] = raw ? "true" : "false";
+    else if (typeof raw === "number" || typeof raw === "string") out[field.id] = raw;
+    else out[field.id] = String(raw);
+  }
+  return out;
+}
+
+// Pairs a derived record DataSet with a loader into a ready-to-use dashboard DataSource.
+export function record_data_source(
+  name: string,
+  spec: ChartableRecord,
+  load: () => Promise<readonly Readonly<Record<string, unknown>>[]>,
+  options: RecordDataSetOptions = {},
+): DataSet & { load: () => Promise<DataRow[]> } {
+  const set = record_data_set(name, spec, options);
+  return {
+    ...set,
+    load: async () => (await load()).map((row) => to_data_row(row, set.fields)),
+  };
+}

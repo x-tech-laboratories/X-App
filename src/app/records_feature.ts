@@ -6,12 +6,12 @@
 
 import type { ApiSpec } from "../api_spec.ts";
 import { column_default, define_entity, type EntityCall, type EntityField } from "../entity.ts";
-import type { HistoryWatch } from "../history.ts";
+import type { History, HistoryWatch } from "../history.ts";
 import { clip_snippet, history_item_changes, item_calls, type ItemFields } from "../items.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "../sql.ts";
 import { define_feature, type Feature, type StoreMethod } from "./define.ts";
 import type { ListedEntity, SingleEntity } from "./entity_widgets.ts";
-import { item_history_feature, type ItemLevel, type Snapshot } from "./item_history.ts";
+import { item_history_feature, type ItemKind, type ItemLevel, type Snapshot } from "./item_history.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -36,6 +36,11 @@ export interface KeptRecord {
   aliases?: Readonly<Record<string, EntityCall>>;
   indexes?: Readonly<Record<string, readonly string[]>>;
   history_name?: string;
+  history?: boolean;
+  history_name_of?: (snapshot: Snapshot) => string;
+  history_summary?: (snapshot: Snapshot) => string;
+  item?: boolean;
+  item_fields?: (row: Record<string, unknown>) => Omit<ItemFields, "id" | "kind" | "changed_at">;
 }
 
 export interface RecordsFeatureOptions {
@@ -48,6 +53,9 @@ export interface RecordsFeatureOptions {
   include_items?: boolean;
   // Tables already owned by a feature in manifest.features (e.g. for its catalogue), so sync never registers them twice.
   claimed_tables?: ReadonlySet<string>;
+  // Extra non-id history kinds (e.g. date-keyed or key-keyed tables) merged into the generated history feature.
+  extra_history_kinds?: readonly ItemKind[];
+  history_item_id_description?: string;
 }
 
 export interface RecordsFeature extends Feature {
@@ -57,6 +65,8 @@ export interface RecordsFeature extends Feature {
   schema_problems: (database: SqlDatabase) => string[];
   // Every call of every record, those it offers to nobody else included, for the app's own commands.
   own_calls: Readonly<Record<string, StoreMethod>>;
+  // Generated history instances keyed by item kind name.
+  histories_by_kind: ReadonlyMap<string, History<Snapshot>>;
 }
 
 type Row = Record<string, unknown> & { id: string };
@@ -209,8 +219,9 @@ export function records_feature(records: readonly KeptRecord[], options: Records
     const link = Object.keys(part.record.fields).find((key) => part.record.fields[key]!.on_delete === "cascade" && part.record.fields[key]!.to === part.record.table);
     return link === undefined ? {} : { parent_of: (snapshot) => (row_of(part, snapshot)[link] as string | null | undefined) ?? null };
   };
-  const kept = item_history_feature(
-    items_kept.map((part) => ({
+  const history_parts = items_kept.filter(({ record }) => record.history !== false);
+  const all_history_kinds: ItemKind[] = [
+    ...history_parts.map((part): ItemKind => ({
       kind: part.record.name,
       label: part.record.label,
       item_table: part.record.table,
@@ -218,38 +229,54 @@ export function records_feature(records: readonly KeptRecord[], options: Records
       ...(part.record.history_name ? { history_name: part.record.history_name } : {}),
       ...parent_of(part),
       read_older: (snapshot) => read_older(part, snapshot),
-      name_of: (snapshot) => part.title_of(row_of(part, snapshot)),
-      summary: (snapshot) => clip_snippet(body_of(part, row_of(part, snapshot)), 60) || (part.record.body ? "Empty" : ""),
+      name_of: part.record.history_name_of ?? ((snapshot) => part.title_of(row_of(part, snapshot))),
+      summary: part.record.history_summary ?? ((snapshot) => clip_snippet(body_of(part, row_of(part, snapshot)), 60) || (part.record.body ? "Empty" : "")),
       fold_within_ms,
     })),
+    ...(options.extra_history_kinds ?? []),
+  ];
+  const kept = item_history_feature(
+    all_history_kinds,
+    options.history_item_id_description ? { item_id_description: options.history_item_id_description } : undefined,
   );
+  const histories_by_kind = new Map(all_history_kinds.map((kind, index) => [kind.kind, kept.histories[index]!]));
 
   // ── Items ──
 
+  const exposed_parts = items_kept.filter(({ record }) => record.item !== false);
   type Found = ItemFields & { text: string; format: "markdown" | "plain" };
-  const fields_of = (part: Part, row: Row) => ({ title: part.title_of(row), snippet: body_of(part, row) });
+  const fields_of = (part: Part, row: Row): Omit<ItemFields, "id" | "kind" | "changed_at"> =>
+    part.record.item_fields ? part.record.item_fields(row) : { title: part.title_of(row), snippet: body_of(part, row) };
   function items(database: SqlDatabase, wanted: (item: { id: string; title: string; text: string }) => boolean): Found[] {
-    return items_kept.flatMap((part, index) =>
-      part.rows(database).flatMap((row): Found[] => {
+    return exposed_parts.flatMap((part) => {
+      const history = histories_by_kind.get(part.record.name);
+      return part.rows(database).flatMap((row): Found[] => {
         const text = body_of(part, row);
         const shown = fields_of(part, row);
-        if (!wanted({ id: row.id, title: shown.title, text })) return [];
-        const changed_at = kept.histories[index]!.read_versions(database, row.id)[0]?.changed_at ?? before_history;
+        if (!wanted({ id: row.id, title: shown.title, text: text || shown.snippet || "" })) return [];
+        const changed_at = history?.read_versions(database, row.id)[0]?.changed_at ?? before_history;
         return [{ id: row.id, kind: part.record.name, changed_at, ...shown, text, format: part.record.body && part.record.fields[part.record.body]!.type === "markdown" ? "markdown" : "plain" }];
-      }),
-    );
+      });
+    });
   }
 
   const source = (database: () => SqlDatabase) =>
     item_calls(
       {
-        kinds: items_kept.map(({ record }) => ({ kind: record.name, label: record.label, has_text: record.body !== undefined })),
+        kinds: exposed_parts.map(({ record }) => ({ kind: record.name, label: record.label, has_text: record.body !== undefined })),
         search: (query) => {
           const words = query.toLowerCase().split(/\s+/);
           return items(database(), (item) => words.every((word) => `${item.title}\n${item.text}`.toLowerCase().includes(word)));
         },
         get: (ids) => items(database(), (item) => ids.includes(item.id)),
-        changes: (since, limit) => history_item_changes(items_kept.map((part, index) => ({ kind: part.record.name, history: kept.histories[index]!, item: (snapshot: Snapshot) => fields_of(part, row_of(part, snapshot)) })), database)(since, limit),
+        changes: (since, limit) =>
+          history_item_changes(
+            exposed_parts.flatMap((part) => {
+              const history = histories_by_kind.get(part.record.name);
+              return history ? [{ kind: part.record.name, history, item: (snapshot: Snapshot) => fields_of(part, row_of(part, snapshot)) }] : [];
+            }),
+            database,
+          )(since, limit),
         text: (ids) => items(database(), (item) => ids.includes(item.id)).map(({ id, text, changed_at, format }) => ({ id, text, changed_at, format })),
       },
       { scheme: options.link_scheme },
@@ -275,5 +302,6 @@ export function records_feature(records: readonly KeptRecord[], options: Records
     schema_problems: (database) => parts.flatMap((part) => part.schema_problems(database)),
     own_calls: Object.assign({}, ...parts.map((part) => part.own_calls)) as Record<string, StoreMethod>,
     entities: Object.fromEntries(parts.map((part) => [part.record.name, part.shape])),
+    histories_by_kind,
   };
 }

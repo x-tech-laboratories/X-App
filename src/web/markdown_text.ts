@@ -55,3 +55,16 @@ export function append_markdown(text: string, added: string): string {
   const last_line = before.slice(before.lastIndexOf("\n") + 1);
   return `${before}${list_line.test(last_line) && list_line.test(after) ? "\n" : "\n\n"}${after}`;
 }
+
+// ── Plain text ───────────────────────────────────────────────────────────────
+
+// Strips Markdown syntax so a snippet reads as plain single-line text.
+export function plain_text(markdown: string): string {
+  return markdown
+    .replace(/^ {0,3}(```|~~~).*$/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^ {0,3}(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "")
+    .replace(/(\*\*|__|~~|`)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}

@@ -3,8 +3,9 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { useEffect, useState } from "react";
+import { createElement, useEffect, useState, type ReactNode } from "react";
 import { is_file_name } from "../../sync_files.ts";
+import { shrink_picture } from "../../web/pictures.ts";
 import { data_watch, page } from "./page.ts";
 
 // ── Store ────────────────────────────────────────────────────────────────────
@@ -59,4 +60,37 @@ export function use_picture_src(value: string | undefined): string {
   if (!value) return "";
   if (!is_synced_hash(value)) return value;
   return resolved.key === value ? resolved.url : "";
+}
+
+// ── Pairs & View ─────────────────────────────────────────────────────────────
+
+export interface PicturePairOptions {
+  full_side?: number;
+  full_quality?: number;
+  thumbnail_side?: number;
+  thumbnail_quality?: number;
+}
+
+// Shrinks a file into a full-size picture and a thumbnail, storing both in synced_files when supported.
+export async function store_picture_pair(file: File | Blob, options: PicturePairOptions = {}): Promise<{ picture: string; thumbnail: string }> {
+  const [raw_picture, raw_thumbnail] = await Promise.all([
+    shrink_picture(file, { largest_side: options.full_side ?? 2000, quality: options.full_quality ?? 0.85 }),
+    shrink_picture(file, { largest_side: options.thumbnail_side ?? 400, quality: options.thumbnail_quality ?? 0.8 }),
+  ]);
+  const [picture, thumbnail] = await Promise.all([store_picture(raw_picture), store_picture(raw_thumbnail)]);
+  return { picture, thumbnail };
+}
+
+export interface SyncedImageProps {
+  value: string | undefined;
+  alt: string;
+  className?: string;
+  fallback?: ReactNode;
+}
+
+// An image backed by a synced_files hash or data URL, showing a loading fallback while the host resolves it.
+export function SyncedImage({ value, alt, className, fallback }: SyncedImageProps) {
+  const src = use_picture_src(value);
+  if (src) return createElement("img", { src, alt, ...(className ? { className } : {}) });
+  return fallback !== undefined ? fallback : createElement("p", { className: "muted" }, "Loading…");
 }
