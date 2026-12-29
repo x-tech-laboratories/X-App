@@ -65,30 +65,47 @@ if [ -n "${RUN_DRY:-}" ]; then
     exit 0
 fi
 
-if ! gh release view "$tag" --repo "$repository" >/dev/null 2>&1; then
-    gh release create "$tag" --repo "$repository" --latest=false --title "Nix binary cache: $tag" \
-        --notes "Signed Nix substitutes for packages no public cache builds. Use https://github.com/$repository/releases/download/$tag as a substituter, with the public key in the flake's nixConfig." \
-        || gh release view "$tag" --repo "$repository" >/dev/null # Another system's job created it first
-fi
-# Archives go up before the narinfos that name them, so a reader never finds a narinfo whose archive is missing. GitHub
-# limits how fast content is created, so files go up in small groups, and a refused group is retried after a wait.
-upload() {
+# Tries a GitHub call again after a wait, since GitHub limits uploads and at times does not answer, unless it refuses the token.
+keep_trying() {
     local attempt
     for attempt in 1 2 3 4 5 6 7 8; do
-        gh release upload "$tag" --repo "$repository" --clobber "$@" && return 0
-        echo "upload refused (attempt $attempt), waiting" >&2
-        sleep $((attempt * 60))
+        "$@" 2> "$work/errors" && return 0
+        cat "$work/errors" >&2
+        ! grep -qE "HTTP 401|401 Unauthorized" "$work/errors" || return 1
+        echo "$1 failed (attempt $attempt), waiting" >&2
+        sleep $((attempt * ${PUBLISH_PAUSE:-60}))
     done
     return 1
 }
+# Creates the release only when GitHub says there is none; another system's job may have created it first.
+have_release() {
+    local answer
+    answer=$(gh release view "$tag" --repo "$repository" 2>&1) && return 0
+    echo "$answer" >&2
+    [[ $answer == *"release not found"* ]] || return 1
+    gh release create "$tag" --repo "$repository" --latest=false --title "Nix binary cache: $tag" \
+        --notes "Signed Nix substitutes for packages no public cache builds. Use https://github.com/$repository/releases/download/$tag as a substituter, with the public key in the flake's nixConfig."
+}
+# Uploads the narinfos and what the release lacks, since --clobber deletes a file others may be reading before it uploads it again.
+upload() {
+    local present file wanted=()
+    present=$(gh release view "$tag" --repo "$repository" --json assets --jq '.assets[] | select(.state == "uploaded") | .name') || return 1
+    for file in "$@"; do
+        if [[ $file == *.narinfo ]] || ! grep -qxF "$(basename "$file")" <<< "$present"; then wanted+=("$file"); fi
+    done
+    [ ${#wanted[@]} -eq 0 ] || gh release upload "$tag" --repo "$repository" --clobber "${wanted[@]}"
+}
+keep_trying have_release
+# Uploads files in small groups, to stay within GitHub's limits.
 in_groups() {
     local group=()
     for file in "$@"; do
         group+=("$file")
-        if [ ${#group[@]} -ge 20 ]; then upload "${group[@]}"; group=(); sleep 15; fi
+        if [ ${#group[@]} -ge 20 ]; then keep_trying upload "${group[@]}"; group=(); sleep 15; fi
     done
-    [ ${#group[@]} -eq 0 ] || upload "${group[@]}"
+    [ ${#group[@]} -eq 0 ] || keep_trying upload "${group[@]}"
 }
+# Archives go up before the narinfos that name them, so a reader never finds a narinfo whose archive is missing.
 in_groups "$work"/*.nar.zst
 in_groups "$work"/*.narinfo "$work/nix-cache-info"
 echo "published to https://github.com/$repository/releases/download/$tag"

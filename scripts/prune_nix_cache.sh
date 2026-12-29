@@ -39,7 +39,7 @@ done <<< "$assets"
 
 # The archives each side's narinfos name. An archive a stale narinfo names goes with it; one no narinfo names at all
 # goes once it is a day old.
-archives_of() { [ $# -eq 0 ] || printf '%s\n' "$@" | xargs -P 16 -I{} curl -sfL "$release_url/{}" | sed -n 's/^URL: //p' | sort -u; }
+archives_of() { [ $# -eq 0 ] || printf '%s\n' "$@" | xargs -P 16 -I{} curl -sSfL "$release_url/{}" | sed -n 's/^URL: //p' | sort -u; }
 kept_archives=$(archives_of "${kept_infos[@]}")
 stale_archives=$(archives_of $(printf '%s\n' "${stale[@]}" | cut -d' ' -f2))
 day_ago=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
