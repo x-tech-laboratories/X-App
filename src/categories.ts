@@ -88,3 +88,219 @@ export function group_by_category<Item>(items: Item[], categories: string[], cat
   if (loose.length) groups.push({ category: null, depth: 0, items: loose });
   return groups;
 }
+
+// ── ID-based category trees ──────────────────────────────────────────────────
+
+// A category kept in a table with id, parent, name, sibling order, and optional group, colour and icon metadata.
+export interface Category {
+  id: string;
+  // Null at the top of the tree.
+  parent_id: string | null;
+  name: string;
+  // Its place among its siblings.
+  position: number;
+  // Optional group id for multi-group tag trees (such as X-Tasks).
+  group_id?: string;
+  // Optional #rrggbb colour and icon/emoji shown beside the category's name.
+  color?: string | null;
+  icon?: string | null;
+}
+
+export type PlacedCategory<Item extends Category = Category> = Item & {
+  // The names from the top of the tree down to this one.
+  path: string[];
+};
+
+export type CategoryScope = "subtags" | "own";
+export type CategoryMatch = "all" | "any";
+
+export const shown_separator = " › ";
+export const uncategorized = "(uncategorized)";
+
+// Trims one category name segment; anything not text is "".
+export function trim_category_name(raw: unknown): string {
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+// A typed path's names, without the blanks between doubled slashes.
+export function split_category_path(raw: unknown): string[] {
+  if (typeof raw !== "string") return [];
+  return raw.split(category_separator).map((name) => name.trim()).filter(Boolean);
+}
+
+export function normalize_category_path(raw: unknown): string {
+  return split_category_path(raw).join(category_separator);
+}
+
+// Category ids or typed paths, each once, in the order given.
+export function normalize_category_refs(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((ref): ref is string => typeof ref === "string").map((ref) => ref.trim()).filter(Boolean))];
+}
+
+function tree_order<Item extends Category>(categories: readonly Item[]): Item[] {
+  const by_id = new Map(categories.map((item) => [item.id, item]));
+  const by_parent = new Map<string | null, Item[]>();
+  for (const item of categories) {
+    const parent = item.parent_id !== null && by_id.has(item.parent_id) ? item.parent_id : null;
+    const list = by_parent.get(parent) ?? [];
+    list.push(item);
+    by_parent.set(parent, list);
+  }
+  const ordered: Item[] = [];
+  const seen = new Set<string>();
+  const walk = (parent: string | null) => {
+    const siblings = [...(by_parent.get(parent) ?? [])].sort((first, second) => first.position - second.position || first.name.localeCompare(second.name));
+    for (const item of siblings) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      ordered.push(item);
+      walk(item.id);
+    }
+  };
+  walk(null);
+  return ordered;
+}
+
+function ancestor_names(category: Category, categories: readonly Category[]): string[] {
+  const by_id = new Map(categories.map((item) => [item.id, item]));
+  const names: string[] = [];
+  const seen = new Set<string>();
+  let current: Category | undefined = category;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    names.unshift(current.name);
+    current = current.parent_id === null ? undefined : by_id.get(current.parent_id);
+  }
+  return names;
+}
+
+// Every category in tree order, siblings by position and then by name, each with its path.
+export function placed_categories<Item extends Category>(categories: readonly Item[]): PlacedCategory<Item>[] {
+  return tree_order(categories).map((category) => ({ ...category, path: ancestor_names(category, categories) }));
+}
+
+// The names down to a category; an id naming none, such as a path still to be made, is read as a typed path.
+export function category_path(id: string, categories: readonly Category[]): string[] {
+  const category = categories.find((item) => item.id === id);
+  return category ? ancestor_names(category, categories) : split_category_path(id);
+}
+
+export function category_path_text(id: string, categories: readonly Category[]): string {
+  return category_path(id, categories).join(shown_separator);
+}
+
+// The category and every one below it.
+export function category_subtree(id: string, categories: readonly Category[]): Set<string> {
+  const result = new Set<string>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const item of categories) {
+      if (item.parent_id !== null && result.has(item.parent_id) && !result.has(item.id)) {
+        result.add(item.id);
+        grew = true;
+      }
+    }
+  }
+  return result;
+}
+
+// Whether any of an item's category ids is the one given, or (when scope is "subtags") sits below it.
+export function has_category_id(item_categories: readonly string[], id: string, categories: readonly Category[], scope: CategoryScope = "subtags"): boolean {
+  if (scope === "own") return item_categories.includes(id);
+  const subtree = category_subtree(id, categories);
+  return item_categories.some((item_category) => subtree.has(item_category));
+}
+
+// Filters items by one or more selected category ids, supporting subtags vs own scope and all vs any match.
+export function filter_by_category_ids<Item>(
+  items: readonly Item[],
+  categories_of: (item: Item) => readonly string[],
+  selected_ids: readonly string[],
+  categories: readonly Category[],
+  { scope = "subtags", match = "all" }: { scope?: CategoryScope; match?: CategoryMatch } = {},
+): Item[] {
+  if (selected_ids.length === 0) return [...items];
+  const sets = selected_ids.map((id) => (scope === "own" ? new Set([id]) : category_subtree(id, categories)));
+  return items.filter((item) => {
+    const held = categories_of(item);
+    return match === "all"
+      ? sets.every((set) => held.some((id) => set.has(id)))
+      : sets.some((set) => held.some((id) => set.has(id)));
+  });
+}
+
+export function children_of_category<Item extends Category>(parent_id: string | null, categories: readonly Item[], group_id?: string): Item[] {
+  return placed_categories(categories).filter((category) => category.parent_id === parent_id && (group_id === undefined || category.group_id === group_id));
+}
+
+// After every sibling under the parent (and group, when given).
+export function next_category_position(parent_id: string | null, categories: readonly Category[], group_id?: string): number {
+  const siblings = categories.filter((category) => category.parent_id === parent_id && (group_id === undefined || category.group_id === group_id));
+  return Math.max(-1, ...siblings.map((category) => category.position)) + 1;
+}
+
+export function sibling_named<Item extends Category>(name: string, parent_id: string | null, categories: readonly Item[], except_id?: string, group_id?: string): Item | undefined {
+  const lower = name.toLocaleLowerCase();
+  return categories.find(
+    (category) =>
+      category.parent_id === parent_id &&
+      category.id !== except_id &&
+      (group_id === undefined || category.group_id === group_id) &&
+      category.name.toLocaleLowerCase() === lower,
+  );
+}
+
+// The category a typed path names, matching names whatever their case, and the categories to add for the steps missing.
+export function find_category_path(path: string, categories: readonly Category[], make_id: () => string, group_id?: string): { id: string; added: Category[] } | null {
+  const names = split_category_path(path);
+  const known = [...categories];
+  const added: Category[] = [];
+  let parent_id: string | null = null;
+  for (const name of names) {
+    let step: Category | undefined = sibling_named(name, parent_id, known, undefined, group_id);
+    if (!step) {
+      step = {
+        id: make_id(),
+        parent_id,
+        name,
+        position: next_category_position(parent_id, known, group_id),
+        ...(group_id !== undefined ? { group_id } : {}),
+      };
+      known.push(step);
+      added.push(step);
+    }
+    parent_id = step.id;
+  }
+  return parent_id === null ? null : { id: parent_id, added };
+}
+
+// Each category id kept, and each typed path found or added, once each.
+export function resolve_category_refs(refs: unknown, categories: readonly Category[], make_id: () => string, group_id?: string): { ids: string[]; added: Category[] } {
+  const known = [...categories];
+  const added: Category[] = [];
+  const ids: string[] = [];
+  for (const ref of normalize_category_refs(refs)) {
+    let id = known.some((category) => category.id === ref) ? ref : null;
+    if (id === null) {
+      const found = find_category_path(ref, known, make_id, group_id);
+      if (!found) continue;
+      known.push(...found.added);
+      added.push(...found.added);
+      id = found.id;
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return { ids, added };
+}
+
+// Item lists name each category once, and only those that still exist.
+export function known_category_ids(ids: readonly string[], categories: readonly Category[]): string[] {
+  return ids.filter((id, index) => ids.indexOf(id) === index && categories.some((category) => category.id === id));
+}
+
+// Each id as a typed path, for files read elsewhere.
+export function category_paths_of(ids: readonly string[], categories: readonly Category[]): string[] {
+  return ids.map((id) => category_path(id, categories).join(category_separator));
+}

@@ -191,6 +191,14 @@
     },
     {
       "files": [
+        "**/src/app.tsx"
+      ],
+      "rules": {
+        "import/no-default-export": "off"
+      }
+    },
+    {
+      "files": [
         "**/src/shared/**"
       ],
       "rules": {

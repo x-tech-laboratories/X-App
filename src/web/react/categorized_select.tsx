@@ -2,13 +2,13 @@
 // each item under each of its categories, and the uncategorised last.
 
 import { useMemo } from "react";
-import { category_separator } from "../../categories.ts";
+import { category_separator, shown_separator, type PlacedCategory } from "../../categories.ts";
 import { Select, type OptionGroup } from "./controls.tsx";
 
 export interface Categorized {
   id: string;
   name: string;
-  // The item's categories as "/" paths, such as "Protein/Meat".
+  // The item's categories as "/" paths or category ids matching PlacedCategory.id.
   categories: readonly string[];
 }
 
@@ -23,15 +23,24 @@ const name_of = (item: Categorized): string => item.name;
 
 // A category path as a heading, such as "Protein › Meat".
 export function shown_category(path: string): string {
-  return path.split(category_separator).join(" › ");
+  return path.split(category_separator).join(shown_separator);
 }
 
 // The items as option groups, by name within each, the categories in the order given and those holding none left out.
-export function categorized_groups<Item extends Categorized>(items: readonly Item[], categories: readonly string[], { label_of = name_of, exclude, uncategorized_label = "Uncategorized" }: CategorizedGroupsOptions<Item> = {}): OptionGroup<string>[] {
+// Accepts either "/" path strings or PlacedCategory rows (matched by id and labelled by path).
+export function categorized_groups<Item extends Categorized>(
+  items: readonly Item[],
+  categories: readonly (string | PlacedCategory)[],
+  { label_of = name_of, exclude, uncategorized_label = "Uncategorized" }: CategorizedGroupsOptions<Item> = {},
+): OptionGroup<string>[] {
   const available = items.filter((item) => !exclude?.has(item.id)).sort((first, second) => first.name.localeCompare(second.name));
   const option = (item: Item): [string, string] => [item.id, label_of(item)];
   const grouped = categories
-    .map((category) => ({ label: shown_category(category), options: available.filter((item) => item.categories.includes(category)).map(option) }))
+    .map((category) => {
+      const key = typeof category === "string" ? category : category.id;
+      const label = typeof category === "string" ? shown_category(category) : category.path.join(shown_separator);
+      return { label, options: available.filter((item) => item.categories.includes(key)).map(option) };
+    })
     .filter((group) => group.options.length > 0);
   const loose = available.filter((item) => item.categories.length === 0);
   return loose.length ? [...grouped, { label: uncategorized_label, options: loose.map(option) }] : grouped;
@@ -40,8 +49,8 @@ export function categorized_groups<Item extends Categorized>(items: readonly Ite
 interface CategorizedSelectProps<Item extends Categorized> extends CategorizedGroupsOptions<Item> {
   label: string;
   items: readonly Item[];
-  // Every category path in the order the headings take, such as all_categories of the items.
-  categories: readonly string[];
+  // Every category path or PlacedCategory in the order the headings take.
+  categories: readonly (string | PlacedCategory)[];
   // The picked item's id, "" for none.
   value: string;
   // The first option, for no item.

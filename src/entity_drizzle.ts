@@ -3,8 +3,8 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import type { $Type } from "drizzle-orm";
-import { integer, real, sqliteTable, text, type AnySQLiteColumn, type SQLiteColumnBuilder, type SQLiteTableExtraConfigValue } from "drizzle-orm/sqlite-core";
+import type { $Type, BuildColumns } from "drizzle-orm";
+import { integer, real, sqliteTable, text, type AnySQLiteColumn, type SQLiteColumnBuilder, type SQLiteTableExtraConfigValue, type SQLiteTableWithColumns } from "drizzle-orm/sqlite-core";
 
 import { column_default, type EntityField } from "./entity.ts";
 
@@ -40,7 +40,7 @@ type UntypedColumnOf<Field extends EntityField> = Field["required"] extends true
 // A choice's column holds one of its options, so rows read from it are typed as those options.
 type ColumnOf<Field extends EntityField> = Field extends { type: "choice"; options: readonly (infer Option extends string)[] } ? $Type<UntypedColumnOf<Field>, Option> : UntypedColumnOf<Field>;
 
-export type EntityColumns<Fields extends Record<string, EntityField>> = { id: ReturnType<typeof id_column> } & { [Key in keyof Fields]: ColumnOf<Fields[Key]> };
+export type EntityColumns<Fields extends Readonly<Record<string, EntityField>>> = { id: ReturnType<typeof id_column> } & { -readonly [Key in keyof Fields]: ColumnOf<Fields[Key]> };
 
 function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
   const name = field.column ?? key;
@@ -76,7 +76,10 @@ export interface DrizzleTableOptions {
 }
 
 // The entity's table for Drizzle's queries and drizzle-kit's migrations.
-export function drizzle_table<const Table extends string, const Fields extends Record<string, EntityField>>(entity: { table: Table; fields: Fields }, options: DrizzleTableOptions = {}) {
+export function drizzle_table<const Table extends string, const Fields extends Readonly<Record<string, EntityField>>>(
+  entity: { table: Table; fields: Fields },
+  options: DrizzleTableOptions = {},
+): SQLiteTableWithColumns<{ name: Table; schema: undefined; columns: BuildColumns<Table, EntityColumns<Fields>, "sqlite">; dialect: "sqlite"; isAlias: false }> {
   const built = Object.entries(entity.fields).map(([key, field]) => {
     const column = column_of(key, field);
     const target = options.references?.[key];

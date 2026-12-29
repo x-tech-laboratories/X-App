@@ -615,6 +615,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     });
     // Each feature keeps its own schema version, so features grow apart without renumbering each other's steps.
     for (const feature of features) migrate(database, feature.migrations, { owner: feature.id });
+    migrate_legacy_history_days(database);
     in_transaction(database, () => {
       for (const history of histories) history.install(database);
       sync_engine.install(database);
@@ -624,6 +625,14 @@ export function define_app<const Features extends readonly Feature[]>(options: A
     for (const history of histories) history.record(database);
     prune_history(database);
     pruned_at.set(database, Date.now());
+  }
+
+  // Older apps kept history retention under history.keep_days; move it once to history_days.
+  function migrate_legacy_history_days(database: SqlDatabase): void {
+    const old = read_setting(database, "history.keep_days");
+    if (old === undefined) return;
+    if (read_setting(database, "history_days") === undefined) write_setting(database, "history_days", old);
+    database.prepare("DELETE FROM settings WHERE key = 'history.keep_days'").run();
   }
 
   // Versions older than the days set go, each item keeping its newest; 0 keeps them all.

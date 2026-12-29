@@ -139,25 +139,32 @@ async function on_seeded_store<Result>(app: App, options: SeededOptions, check: 
 
 // Each call named as a read, made on the seeded store with small and ordinary arguments from its spec: none may change a row.
 export async function read_only_findings(app: App, options: SeededOptions = {}): Promise<ConformanceFinding[]> {
-  return on_seeded_store(app, options, async (calls, database) => {
-    const findings: ConformanceFinding[] = [];
-    for (const method of app.method_names.filter((name) => app.is_read_only(name))) {
-      const params = (app.api_spec[method]?.params ?? []).filter((param) => !param.optional);
-      for (const small of [true, false]) {
-        const before = store_contents(database);
-        try {
-          await calls[method]!(...params.map((param) => sample_value(param.schema, small)));
-        } catch {
-          // A read refused these arguments, which is no change.
-        }
-        if (store_contents(database) !== before) {
-          findings.push({ rule: "data/read-only-naming", message: `the call ${method} is named as a read but changed the store; rename it, or make it only read` });
-          break;
+  // Keep external catalogue lookups offline so read-only checks never hit the network.
+  const previous_fetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.reject(new Error("offline"));
+  try {
+    return await on_seeded_store(app, options, async (calls, database) => {
+      const findings: ConformanceFinding[] = [];
+      for (const method of app.method_names.filter((name) => app.is_read_only(name))) {
+        const params = (app.api_spec[method]?.params ?? []).filter((param) => !param.optional);
+        for (const small of [true, false]) {
+          const before = store_contents(database);
+          try {
+            await calls[method]!(...params.map((param) => sample_value(param.schema, small)));
+          } catch {
+            // A read refused these arguments, which is no change.
+          }
+          if (store_contents(database) !== before) {
+            findings.push({ rule: "data/read-only-naming", message: `the call ${method} is named as a read but changed the store; rename it, or make it only read` });
+            break;
+          }
         }
       }
-    }
-    return findings;
-  });
+      return findings;
+    });
+  } finally {
+    globalThis.fetch = previous_fetch;
+  }
 }
 
 // ── Items ────────────────────────────────────────────────────────────────────

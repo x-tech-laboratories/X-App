@@ -155,6 +155,7 @@ read, and a page and widgets that can show it.
 | `part_of` | The link field naming the record [it is part of](#records-that-are-part-of-another). | None |
 | `calls` | The calls the page and other programs may make, out of `list`, `get`, `add`, `update` and `remove`. The app's own commands may make every one. | All five |
 | `aliases` | Older names of its calls, kept for other programs, such as `{ delete_chore: "remove" }`. | None |
+| `indexes` | Named indexes on its columns, such as `{ chores_by_due: ["due"] }`. | None |
 | `history_name` | Its history's name in the database, where an older version chose another. | `<name>_history` |
 
 `npm run db:generate` writes a migration after a change to the fields; see [Migrations](./entities.md#migrations).
