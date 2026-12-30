@@ -41,7 +41,7 @@ nothing.
 | Field | What it does |
 | --- | --- |
 | `description` | What the call does, in words a person or a model reads before using it. |
-| `params` | Each argument's `name` and `schema`, in the order the method takes them; `optional: true` for one it can do without. Arguments after an optional one are optional too. |
+| `params` | Each argument's `name` and `schema`, in the order the method takes them; `optional: true` for one it can do without. Arguments after an optional one are optional too. `unlisted: true` marks an optional one that only X-App's own page gives, so neither MCP nor the OpenAPI document offers it. |
 | `destructive` | Marks a call that deletes or overwrites data, so an MCP client asks before running it. |
 | `page_only` | Marks a call only the user may make, at the app's own page. |
 

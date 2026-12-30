@@ -906,3 +906,44 @@ folder would bring the build machine's Node and Python with it.
 
 **Ruled out.** Cross-building each app for armv7l: it would build the same JavaScript again. Leaving out every package that
 the import check does not reach: a name worked out as the app runs would be missed.
+
+## Unsaved words stay in the browser until the server has them
+
+Decided 2026-12-29. A record's text has one saver for as long as the page is open (`record_text_saver` in `web/text_saver`),
+which outlives the field, sends its saves in order and tries a failed one again. The browser's storage keeps a copy until
+the save is confirmed (`web/kept_words`).
+
+- Every save is made only over a text the words were typed on. `update_<name>` of a record kept once takes the hashes of
+  those texts as `typed_on`, and checks them in the same transaction as it writes.
+- Two people typing at once still save over each other, as before: refused, words typed in the last 5 seconds are sent again,
+  three times at most, naming the text they were refused over. So that save too replaces nothing written after it. Not so for
+  words that waited behind another save or for another try, those of a page shown again or the next one, and those used from
+  the notice.
+- Each text typed has an id, `save_id`, and the store remembers the ids of the saves it made (`app/saves_made`). A save it has
+  made leaves nothing to do, whatever the text is by then. Any other that meets another text is refused and the words are set
+  aside: the person reads them, uses them or throws them away. An id forgotten, or lost with a restored backup, gives a
+  notice too many, never words too few.
+- The store keeps a hash of the change beside the id, and refuses the id with another change. Programs are not offered these
+  two arguments: one that used an id twice would be told that its change was saved.
+- A server older than `typed_on` would ignore it and save over anything, so it is sent by name, which that server refuses. It
+  still saves what the person typed or chose in the last 5 seconds; anything else is set aside.
+- No first save goes out unchecked, since a browser may deliver one late, and Chrome sends one again by itself when its
+  connection broke.
+- Each page's unsent text, and each text set aside, is an item of its own, so nothing typed later writes over one.
+- A page keeps out of the words another open page still has, only to spare the person notices about them. A page put away
+  says so; one that says nothing for 130 seconds, longer than a browser holds back a hidden page's timers, counts as gone.
+- A page that is hidden during a save sends the newer text beside it, as it may not get another chance, and tries it once
+  more when both have ended, under an id of its own, since the older one may have arrived last.
+- Tries stop when the server refuses for good, such as a text that is too long, and the status says why.
+- The copy is tied to the server the page works on, by address and connection. An install has one owner, so that is their
+  account. It stays after signing out, since nothing else has the words.
+
+**Why.** Words typed while saves failed, or after the session had ended, were lost with the field, without a message and
+without a version in the history.
+
+**Ruled out.** Saving kept words over a text that has changed since: words days old would replace newer ones on every
+device. Asking the history whether the record had the words: it folds typing into fewer versions, so their absence says
+nothing, and other words may hold the same ones. Asking by the text or its hash: taking a word away often gives a text the
+record had before, so a deletion that never arrived would be dropped. Comparing with the text the page loaded last: a
+change can arrive between that and the write. Web Locks to tell whether a tab is still open: they need HTTPS, and a page
+holding one is not kept for the Back button.

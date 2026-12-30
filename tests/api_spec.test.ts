@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  check_known_ids, default_page_only_refusal, input_schema, keep_known_ids, openapi_document, page_only_calls, positional_args, route_openapi_document, unknown_ids, type MethodSpec,
+  args_body, args_in_order, by_name, check_known_ids, default_page_only_refusal, input_schema, keep_known_ids, openapi_document, page_only_calls, positional_args, route_openapi_document, unknown_ids, type MethodSpec,
 } from "../src/api_spec.ts";
 
 const add_set: MethodSpec = {
@@ -22,9 +22,24 @@ describe("api specs", () => {
     });
   });
 
+  it("takes an unlisted argument by name without offering it", () => {
+    const spec: MethodSpec = { ...add_set, params: [...add_set.params, { name: "given_by_the_page", optional: true, unlisted: true, schema: { type: "string" } }] };
+    expect(input_schema(spec)).toEqual(input_schema(add_set));
+    expect(positional_args(spec, { weight: 100, exercise_id: "squat", given_by_the_page: "x" })).toEqual(["squat", 100, undefined, "x"]);
+  });
+
   it("puts named arguments in the method's order and leaves missing optional ones to the method", () => {
     expect(positional_args(add_set, { weight: 100, exercise_id: "squat", reps: 5 })).toEqual(["squat", 100, 5]);
     expect(positional_args(add_set, { weight: 100, exercise_id: "squat" })).toEqual(["squat", 100]);
+  });
+
+  it("sends arguments as a list, or by name when the page gives them so", () => {
+    const named = [by_name({ weight: 100, exercise_id: "squat" })];
+    expect(args_body(["squat", 100])).toBe('["squat",100]');
+    expect(JSON.parse(args_body(named))).toEqual({ weight: 100, exercise_id: "squat" });
+    expect(args_in_order(add_set, named)).toEqual(["squat", 100]);
+    expect(args_in_order(add_set, ["squat", 100])).toEqual(["squat", 100]);
+    expect(args_body([{ weight: 100 }])).toBe('[{"weight":100}]');
   });
 
   it("refuses unknown and missing arguments by name", () => {

@@ -5,6 +5,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { args_body } from "./api_spec.ts";
 import type { Connections } from "./connections.ts";
 import { call_daemon, daemon_answer, follow_daemon_events, parse_event, type FollowOptions } from "./local_daemon.ts";
 
@@ -40,7 +41,7 @@ export function create_daemon_link({ connections, socket_path, fetch: given_fetc
       response = await do_fetch(`${daemon.address}${path}`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${daemon.token}`, ...headers },
-        body: JSON.stringify(args),
+        body: args_body(args),
       });
     } catch (error) {
       const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";

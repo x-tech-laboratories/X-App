@@ -5,6 +5,7 @@ import { desktop_api, is_android, is_desktop, web_api } from "../src/app/web/hos
 import { calls, data_watch, host_table, page, page_hooks, set_page_api, set_page_reach } from "../src/app/web/page.ts";
 import { LoginNeeded } from "../src/web/states.ts";
 import { define_app } from "../src/app/define.ts";
+import { run_preload } from "../src/app/preload.ts";
 import { sample_app, sample_app_options, sample_app_with_mcp, sample_app_with_tables } from "./app/sample_app.ts";
 
 // ============================================================================
@@ -72,6 +73,19 @@ describe("desktop host", () => {
     expect(is_desktop(sample_app)).toBe(false);
     expose("local");
     expect(is_desktop(sample_app)).toBe(true);
+  });
+
+  it("throws a daemon's refusal with its status, which Electron takes off an error", async () => {
+    expose("local");
+    const { list_notes } = (window as unknown as Record<string, { list_notes: ReturnType<typeof vi.fn> }>)[bridges.calls.api_name]!;
+    const exposed_calls = new Map<string, Record<string, unknown>>();
+    run_preload(sample_app, {
+      contextBridge: { exposeInMainWorld: (name, api) => void exposed_calls.set(name, api as Record<string, unknown>) },
+      ipcRenderer: { invoke: async () => ({ ok: false, error: "too long", status: 413 }), on: vi.fn(), removeListener: vi.fn() } as never,
+    });
+    list_notes.mockImplementation(exposed_calls.get(bridges.calls.api_name)!.list_notes as () => unknown);
+
+    await expect((await desktop_api(sample_app)).calls.list_notes!()).rejects.toMatchObject({ message: "too long", status: 413 });
   });
 
   it("offers this computer's sync and listening while its own daemon is in use", async () => {
@@ -310,6 +324,56 @@ describe("web host", () => {
     vi.useRealTimers();
   });
 
+  it("opens no second stream on signing in once the refused one was tried again, nor on a page that was left", async () => {
+    vi.useFakeTimers();
+    FakeEventSource.made = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ admin: true, tables: [] }), { status: 200 })));
+
+    const api = web_api(sample_app);
+    const refuse_last = () => {
+      const last = FakeEventSource.made.at(-1)!;
+      last.readyState = FakeEventSource.CLOSED;
+      last.emit("error");
+    };
+    refuse_last();
+    vi.advanceTimersByTime(5000);
+    await api.reread_abilities!();
+    expect(FakeEventSource.made).toHaveLength(2);
+    refuse_last();
+    window.dispatchEvent(new Event("pagehide"));
+    await api.reread_abilities!();
+    vi.advanceTimersByTime(5000);
+
+    expect(FakeEventSource.made).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it.each(["signing in", "leaving the page and coming back"])("waits the whole time for a stream refused again after %s", async (way) => {
+    vi.useFakeTimers();
+    FakeEventSource.made = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ admin: true, tables: [] }), { status: 200 })));
+    const refuse_last = () => {
+      const last = FakeEventSource.made.at(-1)!;
+      last.readyState = FakeEventSource.CLOSED;
+      last.emit("error");
+    };
+
+    const api = web_api(sample_app);
+    refuse_last();
+    vi.advanceTimersByTime(3000);
+    if (way === "signing in") await api.reread_abilities!();
+    else for (const name of ["pagehide", "pageshow"]) window.dispatchEvent(new Event(name));
+    refuse_last();
+    vi.advanceTimersByTime(4900);
+    expect(FakeEventSource.made).toHaveLength(2);
+    vi.advanceTimersByTime(100);
+
+    expect(FakeEventSource.made).toHaveLength(3);
+    vi.useRealTimers();
+  });
+
   it("opens a refused stream again as soon as the viewer signed in, once", async () => {
     vi.useFakeTimers();
     FakeEventSource.made = [];
@@ -362,6 +426,14 @@ describe("web host", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("That note does not exist.", { status: 400 })));
 
     await expect(web_api(sample_app).calls.list_notes!()).rejects.toThrow("That note does not exist.");
+  });
+
+  it("says in a sentence what a proxy's own error page refused, and keeps its status", async () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const page = "<html><head><title>413 Request Entity Too Large</title></head></html>";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(page, { status: 413, headers: { "content-type": "text/html" } })));
+
+    await expect(web_api(sample_app).calls.list_notes!()).rejects.toMatchObject({ message: "The server refused the request (HTTP 413).", status: 413 });
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 
 import {
-  clean_error_message, define_bridge, to_cloneable, to_envelope, with_cloneable_arguments, type ContextBridgeLike, type Implementation, type IpcMainLike, type IpcRendererLike,
+  clean_error_message, define_bridge, refusal_in, to_cloneable, to_envelope, with_cloneable_arguments, type ContextBridgeLike, type Implementation, type IpcMainLike, type IpcRendererLike,
 } from "../../src/electron/bridge.ts";
 
 interface NotesApi {
@@ -122,6 +122,19 @@ describe("envelopes and errors", () => {
     await expect(client.add_note("milk", true)).resolves.toEqual({ id: 1, title: "milk" });
     await expect(client.list_notes()).rejects.toThrow("database locked");
     expect(await to_envelope(() => { throw new Error("nope"); })).toEqual({ ok: false, error: "nope" });
+  });
+
+  test("a refusal with a status reaches a page that asks for it as an answer, any other failure as an error", async () => {
+    const { ipc_main, ipc_renderer } = fake_ipc();
+    let failure = Object.assign(new Error("too long"), { status: 413 });
+    notes_bridge.handle(ipc_main, { ...implementation, list_notes: () => { throw failure; } }, { envelopes: true });
+    const client = notes_bridge.ipc_client(ipc_renderer, { envelopes: true, refusals_as_answers: true });
+
+    expect(refusal_in(await client.list_notes())).toEqual({ error: "too long", status: 413 });
+    expect(refusal_in(await client.add_note("milk", true))).toBeNull();
+    await expect(notes_bridge.ipc_client(ipc_renderer, { envelopes: true }).list_notes()).rejects.toThrow("too long");
+    failure = new Error("offline") as typeof failure;
+    await expect(client.list_notes()).rejects.toThrow("offline");
   });
 
   test("a trusted guard refuses calls from other pages", async () => {

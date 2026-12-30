@@ -75,7 +75,8 @@ page makes and each change from another page or device, and every `use_data` loa
 On a slow server a load can be answered after the page has saved something newer. The resource's `current_at` says when its
 data was last known to be current: when it was loaded, or when that load began if a change was heard meanwhile. A field that
 saves itself takes it, so an older load never replaces what was saved: `AutosaveText` as `value_at`, `use_autosave` as its
-third argument.
+third argument. A quiet load that fails on a resource with a `watch` is tried again after 5 seconds, then less and less
+often, so a change it heard of is shown in the end; one refused for good, such as with 403, is not.
 
 ## Remembered view choices
 
@@ -114,7 +115,8 @@ page that talks to a server's JSON API itself:
   page it kept for its Back button: a browser opens at most six connections to a server over HTTP/1.1, and a kept page
   would go on holding one. `open_while_page_is_used(open)` does the same for a page's own stream; `open` returns how to
   close it. The base app's own event stream works this way too. A server refuses that one while nobody is signed in, so it
-  is opened again as soon as they sign in, and the page then loads its data again for what changed in between.
+  is opened again as soon as they sign in, the first time or a later one, and the page then loads its data again for what
+  changed in between.
 
 X-App's own account calls (`web/accounts`) are built on `create_api`.
 

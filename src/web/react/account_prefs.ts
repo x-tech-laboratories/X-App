@@ -93,7 +93,7 @@ export function use_account_pref<Value>(
     });
     return () => {
       current = false;
-      saver.leave();
+      void saver.flush();
     };
   }, [client, key, saver]);
 

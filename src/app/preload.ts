@@ -15,7 +15,8 @@ export interface PreloadElectron {
 // Gives the desktop app's page its calls to the main process, under the names the page looks for.
 export function run_preload(app: App, { contextBridge, ipcRenderer }: PreloadElectron): void {
   const { bridges } = app;
-  for (const bridge of [bridges.calls, bridges.device, bridges.backups, bridges.certificates, bridges.peer_listening, bridges.desktop, bridges.connections]) {
+  bridges.calls.expose(contextBridge, ipcRenderer, { envelopes: true, refusals_as_answers: true });
+  for (const bridge of [bridges.device, bridges.backups, bridges.certificates, bridges.peer_listening, bridges.desktop, bridges.connections]) {
     bridge.expose(contextBridge, ipcRenderer, { envelopes: true });
   }
   if (app.local_mcp) bridges.local_mcp.expose(contextBridge, ipcRenderer, { envelopes: true });

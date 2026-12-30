@@ -4,15 +4,17 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { args_body } from "../../api_spec.ts";
 import type { BackupClient } from "../../backups.ts";
 import type { CertificateClient } from "../../certificate_protocol.ts";
 import { create_page_fetch, create_page_stream_fetch, type FetchAnswer, type FetchRequest } from "../../electron/fetch.ts";
 import { web_outside_fetch } from "../outside_fetch.ts";
 import { LOCAL_CONNECTION_ID, type ConnectionClient } from "../../connection_protocol.ts";
-import type { Client } from "../../electron/bridge.ts";
+import { refusal_in, type Client } from "../../electron/bridge.ts";
 import type { EventsClient } from "../../electron/events.ts";
 import type { LocalMcpClient } from "../../local_mcp_protocol.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../../sync_protocol.ts";
+import { ApiError, refusal_message } from "../../web/api.ts";
 import { open_while_page_is_used } from "../../web/events.ts";
 import { LoginNeeded } from "../../web/states.ts";
 import type { App, AppEvents, OutsideMethods } from "../define.ts";
@@ -160,13 +162,13 @@ export function web_api(app: Pick<App, "bridges"> & Partial<Pick<App, "sync" | "
     const response = await send(path + method, {
       method: "POST",
       headers: { "content-type": "application/json", [client_id_header]: client_id },
-      body: JSON.stringify(args),
+      body: args_body(args),
     });
     if (response.status === 401) {
       address?.on_refused?.();
       throw new LoginNeeded();
     }
-    if (!response.ok) throw new Error(await response.text());
+    if (!response.ok) throw new ApiError(refusal_message(await response.text(), response), response.status);
     const text = await response.text();
     return text === "" ? undefined : JSON.parse(text);
   }
@@ -315,7 +317,7 @@ export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, 
     tables: host_tables_of(app, abilities, (name) => exposed[bridges.host_tables[name]!.api_name]),
     daemon_is_here: is_here,
     ...(is_here && app.remote_access && exposed[bridges.remote_access.api_name] ? { remote_access: exposed[bridges.remote_access.api_name] as RemoteAccessClient } : {}),
-    calls: exposed[bridges.calls.api_name] as PageApi["calls"],
+    calls: with_statuses(exposed[bridges.calls.api_name] as PageApi["calls"]),
     // Sync belongs to this computer's own daemon, so it shows only while that daemon is in use.
     device: is_here ? (exposed[bridges.device.api_name] as SyncDeviceClient) : null,
     ...(is_here ? { peer_listening: exposed[bridges.peer_listening.api_name] as PeerListeningClient } : {}),
@@ -333,6 +335,18 @@ export async function desktop_api(app: Pick<App, "bridges"> & Partial<Pick<App, 
     on_change: (listener) => events.on("changed", listener),
     on_event: (event, listener) => events.on("app_event", (sent) => sent.event === event && listener(sent.data)),
   };
+}
+
+// An error loses all but its message on its way from the preload, so that one hands a refusal over as an answer.
+function with_statuses(calls: PageApi["calls"]): PageApi["calls"] {
+  return Object.fromEntries(
+    Object.entries(calls).map(([name, call]) => [name, async (...args: never[]) => {
+      const answer: unknown = await call(...args);
+      const refusal = refusal_in(answer);
+      if (refusal) throw new ApiError(refusal.error, refusal.status);
+      return answer;
+    }]),
+  ) as PageApi["calls"];
 }
 
 // The outside sites through the main process, the answer's body streaming in as its chunks land.

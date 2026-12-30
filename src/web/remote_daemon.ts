@@ -4,6 +4,8 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { args_body } from "../api_spec.ts";
+import { ApiError } from "./api.ts";
 import { LoginNeeded } from "./states.ts";
 
 // ── Daemon ───────────────────────────────────────────────────────────────────
@@ -39,14 +41,14 @@ export async function call_remote(link: RemoteLink, path: string, args: unknown[
     response = await (link.fetch ?? fetch)(`${daemon.address}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${daemon.token}`, "x-client-id": link.client_id() },
-      body: JSON.stringify(args),
+      body: args_body(args),
     });
   } catch {
     throw new Error(`The daemon at ${daemon.address} did not answer.`);
   }
   const text = await response.text();
   if (response.status === 401) throw new LoginNeeded("This device's sign-in was refused; add the daemon again under Settings → Connections.");
-  if (!response.ok) throw new Error(error_text(text) || `The daemon answered ${response.status}.`);
+  if (!response.ok) throw new ApiError(error_text(text) || `The daemon answered ${response.status}.`, response.status);
   return text === "" ? undefined : JSON.parse(text);
 }
 

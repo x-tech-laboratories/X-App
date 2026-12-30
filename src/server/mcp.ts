@@ -123,7 +123,7 @@ function words_of(text: string): string[] {
 // its description; a word matches the start of another, so "note" finds "notes".
 function score_of(call: OfferedCall, wanted: readonly string[]): number {
   const name = words_of(call.method);
-  const params = call.spec.params.flatMap((param) => words_of(param.name));
+  const params = call.spec.params.filter((param) => !param.unlisted).flatMap((param) => words_of(param.name));
   const description = words_of(call.spec.description);
   const has = (list: readonly string[], word: string) => list.some((each) => each.startsWith(word) || (word.startsWith(each) && each.length >= 3));
   return wanted.reduce((score, word) => score + (has(name, word) ? 3 : 0) + (has(params, word) ? 2 : 0) + (has(description, word) ? 1 : 0), 0);

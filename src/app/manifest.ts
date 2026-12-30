@@ -85,7 +85,7 @@ type AddedOf<Spec extends RecordSpec> = Spec["add_with"] extends infer Keys exte
 
 interface SingleTools<Spec extends RecordSpec> {
   get: () => RowOf<Spec>;
-  update: (changes: ChangesOf<Spec>) => void;
+  update: (changes: ChangesOf<Spec>, typed_on?: readonly string[] | null, save_id?: string | null) => void;
 }
 
 interface ListedTools<Spec extends RecordSpec> {
