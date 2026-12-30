@@ -5,7 +5,7 @@
 
 import "@x-tech-laboratories/halon/halon-tokens.css";
 import "@x-tech-laboratories/halon/halon.css";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 
 import type { Route } from "../../web/router.ts";
 import { create_accounts_client, type Me } from "../../web/accounts.ts";
@@ -23,8 +23,8 @@ import { ContextMenus } from "../../web/react/menus.tsx";
 import { Toasts } from "../../web/react/toasts.tsx";
 import { ShortcutsRow, use_shortcuts_window } from "../../web/react/shortcuts_window.tsx";
 import { SyncButton } from "../../web/react/sync_settings.tsx";
-import { apply_theme_colors, follow_host_theme, local_theme_storage, pinned_theme_choice, read_server_theme, theme_choice, type ServerTheme, type Theme, type ThemeChoice } from "../../web/theme.ts";
-import type { App } from "../define.ts";
+import { apply_theme_colors, device_theme_choice, follow_host_theme, pinned_theme_choice, read_server_theme, read_synced_theme, without_synced, type DeviceTheme, type DeviceThemeChoice, type ServerTheme, type ThemeChoice } from "../../web/theme.ts";
+import { theme_key, type App } from "../define.ts";
 import { widget_of_route, type WidgetPlacement, type WidgetSpec } from "../widgets.ts";
 import { phone_outside_fetch, type NativeHttp } from "../outside_fetch.ts";
 import type { DaemonStatus, PageApi } from "../protocol.ts";
@@ -74,12 +74,11 @@ function SidebarFoot({ on_open_shortcuts }: { on_open_shortcuts: () => void }) {
 // The sidebar's first width and the range it is dragged within, remembered on this device unless the app holds it.
 export const default_sidebar_width = { default_width: 248, min: 180, max: 480 };
 
-function is_theme(value: unknown): value is Theme {
-  return value === "system" || value === "light" || value === "dark";
+// This device's theme, which every page of the app picks and shows alike.
+function app_theme(app: AppPages["app"]): DeviceThemeChoice {
+  return device_theme_choice(app.id, { syncs: app.sync !== false, was_synced: app.synced_theme === true });
 }
 
-// The theme kept in this browser, or for an app with synced_theme in its synced setting, which a change on another
-// device applies here too; this browser's copy shows it before the settings arrive.
 // The look a browser's server pins, read once before the page draws.
 async function read_theme_of_server(): Promise<ServerTheme> {
   try {
@@ -90,38 +89,35 @@ async function read_theme_of_server(): Promise<ServerTheme> {
   }
 }
 
-// A scheme the server pins wins over both, and the page then offers no way to change it.
-function use_theme(app: AppPages["app"]): ThemeChoice {
+// How long the first page of a device that has not seen the synced theme yet waits for it.
+const synced_theme_wait_in_milliseconds = 1000;
+
+// Reads the synced theme before the pages draw, on a device that follows it and has not seen it yet.
+async function learn_synced_theme(app: AppPages["app"]): Promise<void> {
+  const theme = app_theme(app);
+  if (page().server_theme?.scheme || !theme.awaits_synced()) return;
+  const read = async (): Promise<unknown> => ((await calls().get_settings!()) as Record<string, unknown>)[theme_key];
+  const too_late = new Promise<undefined>((resolve) => setTimeout(resolve, synced_theme_wait_in_milliseconds, undefined));
+  const synced = read_synced_theme(await Promise.race([read().catch(() => undefined), too_late]));
+  if (synced) theme.take_synced(synced);
+}
+
+// The theme of the page: the scheme the server pins, which the page offers no way to change, else this device's.
+function use_theme(app: AppPages["app"]): ThemeChoice<DeviceTheme> {
   const pinned = page().server_theme?.scheme ?? null;
-  const settings = use_settings();
-  const synced = app.synced_theme === true;
-  const stored = synced ? settings.data?.theme : undefined;
-  const latest = useRef<unknown>(undefined);
-  latest.current = stored;
-  const theme = useMemo(() => {
-    if (pinned) return pinned_theme_choice(pinned);
-    const local = local_theme_storage(`${app.id}-theme`);
-    if (!synced) return theme_choice(local);
-    return theme_choice({
-      read: () => (is_theme(latest.current) ? latest.current : local.read()),
-      write: (chosen) => {
-        latest.current = chosen;
-        local.write(chosen);
-        void calls().set_setting!("theme" as never, chosen as never).catch(() => undefined);
-      },
-    });
-  }, [app.id, synced, pinned]);
+  const synced = read_synced_theme(use_settings().data?.[theme_key]);
+  const device = useMemo(() => app_theme(app), [app.id, app.sync, app.synced_theme]);
+  const theme = useMemo(() => (pinned ? pinned_theme_choice(pinned) : device), [pinned, device]);
   // The desktop window's own parts, such as menus, follow the page's theme.
   useEffect(() => {
-    const tell = (chosen: Theme): void => void page().desktop?.set_window_theme(chosen).catch(() => undefined);
-    tell(theme.get());
-    return theme.on_change(tell);
-  }, [theme]);
+    const stop = theme.on_change(() => void page().desktop?.set_window_theme(pinned ?? device.shown()).catch(() => undefined));
+    theme.apply();
+    return stop;
+  }, [theme, device, pinned]);
   useEffect(() => {
-    if (pinned || !is_theme(stored)) return;
-    local_theme_storage(`${app.id}-theme`).write(stored);
-    theme.apply(stored);
-  }, [stored, theme, pinned]);
+    if (!pinned && synced) device.take_synced(synced);
+  }, [synced, device, pinned]);
+  useEffect(() => (pinned ? undefined : device.follow_other_windows()), [device, pinned]);
   return theme;
 }
 
@@ -162,7 +158,6 @@ const widget_box = { height: "100dvh", padding: "var(--space-4)" };
 // One widget by itself, at the height its place gives it, with the dialogs and toasts its view may open.
 function WidgetFrame({ pages, placed }: { pages: AppPages; placed: WidgetPlacement & { widget: WidgetSpec } }) {
   const { widget, place, size } = placed;
-  use_theme(pages.app);
   useEffect(() => {
     document.title = `${widget.name} · ${pages.app.name}`;
   }, [widget.name, pages.app.name]);
@@ -183,6 +178,7 @@ function WidgetFrame({ pages, placed }: { pages: AppPages; placed: WidgetPlaceme
 
 function Pages({ pages, account }: { pages: AppPages; account: Account | null }) {
   const default_page = use_default_page(pages);
+  const theme = use_theme(pages.app);
   const route = use_route();
   const placed = widget_of_route(pages.app.widgets ?? [], route);
   if (placed) return <WidgetFrame pages={pages} placed={placed} />;
@@ -191,7 +187,7 @@ function Pages({ pages, account }: { pages: AppPages; account: Account | null })
   return <>
     {pages.app.icon_count !== undefined && page().host === "web" && <PageIconCount call={pages.app.icon_count} />}
     {pages.link_adds && <AddLinkPrompt adds={pages.link_adds} />}
-    <RoutedPages pages={pages} account={account} default_page={default_page ?? pages.default_page ?? pages.pages[0]?.id ?? "settings"} />
+    <RoutedPages pages={pages} account={account} theme={theme} default_page={default_page ?? pages.default_page ?? pages.pages[0]?.id ?? "settings"} />
   </>;
 }
 
@@ -201,7 +197,7 @@ function parts_shown(pages: AppPages, { parts }: Route): string[] {
   return is_plugins ? ["settings", plugins_section_id] : parts;
 }
 
-function RoutedPages({ pages, account, default_page }: { pages: AppPages; account: Account | null; default_page: string }) {
+function RoutedPages({ pages, account, theme, default_page }: { pages: AppPages; account: Account | null; theme: ThemeChoice<DeviceTheme>; default_page: string }) {
   const { app } = pages;
   const route = use_route();
   // Made anew for every change of the address, so naming the same settings section again shows it again.
@@ -224,7 +220,6 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
   const view_key = shown?.view_key ? [section, shown.view_key(rest)].join("/") : parts.join("/");
   const opened_at = useMemo(() => (is_settings && parts[1] ? { section: parts[1] } : undefined), [parts, is_settings]);
   const chrome = pages.use_chrome?.(parts) ?? {};
-  const theme = use_theme(app);
   const shortcuts = use_shortcuts_window();
 
   useEffect(() => {
@@ -244,7 +239,7 @@ function RoutedPages({ pages, account, default_page }: { pages: AppPages; accoun
   });
   const views: ShellView[] = listed.map((each, index) => ({ id: each.id, label: row_label(index), href: `#/${each.id}`, ...(each.icon ? { icon: each.icon } : {}) }));
   const own_view = shown ? with_dashboards(shown, rest, app.id, account ? accounts : null) : null;
-  const view = shown ? own_view : is_account ? <AccountPage account={account} scopes={app.permission_scopes} data_name={app.data_name} /> : <SettingsView pages={pages} opened_at={opened_at} />;
+  const view = shown ? own_view : is_account ? <AccountPage account={account} scopes={app.permission_scopes} data_name={app.data_name} /> : <SettingsView pages={pages} opened_at={opened_at} theme={theme} />;
   // Settings stays drawn while its address goes from one of its sections to another or to its top.
   const framed = <Fragment key={is_settings ? section : view_key}>{view}</Fragment>;
   if (chrome.bare) return <>{chrome.around ? chrome.around(framed) : framed}{shortcuts.window}</>;
@@ -310,9 +305,10 @@ function SignedInBrowserApp({ pages }: { pages: AppPages }) {
       set_page_reach(reach);
       // The server gives the plugins and their settings only once signed in.
       if (pages.plugins) await start_page_plugins(pages.plugins.host, page()).catch((error: unknown) => console.error("The plugins could not start", error));
+      await learn_synced_theme(pages.app);
       set_reach_read(signed_in_as);
     });
-  }, [signed_in_as, reach_read, pages.plugins]);
+  }, [signed_in_as, reach_read, pages.plugins, pages.app]);
   if (account.state === "checking") return null;
   if (signed_in_as !== null && reach_read !== signed_in_as && page().reread_abilities) return null;
   if (account.state === "signed_out") return <>
@@ -329,8 +325,9 @@ function SignedInBrowserApp({ pages }: { pages: AppPages }) {
 function FirstConnection({ pages }: { pages: AppPages }) {
   const { connections, certificates } = page();
   const { app } = pages;
+  const theme = useMemo(() => app_theme(app), [app]);
   return (
-    <Shell brand={app.name} brand_icon={pages.brand_icon ?? "icon.svg"} theme={theme_choice(local_theme_storage(`${app.id}-theme`))}>
+    <Shell brand={app.name} brand_icon={pages.brand_icon ?? "icon.svg"} theme={without_synced(theme)}>
       <PageHeading title={`Connect to ${app.name}`} subtitle={`This phone shows the ${app.data_name} of ${app.name} on a computer. On that computer, open ${app.name}'s Settings, then Daemon settings, and turn on Let other web UIs reach this daemon: it shows the https address and sets the owner password to enter here.`} />
       <ConnectionSettings client={connections!} certificates={certificates} placeholder={app.server_example} data_name={app.data_name} here="app" />
     </Shell>
@@ -445,6 +442,8 @@ async function start_app(given: AppPages & { app: App }, root: HTMLElement): Pro
   const pages = given.plugins || given.app.has_own_plugins ? given : { ...given, plugins: { host: await default_plugin_host(given.app) } };
   // The rows' height this device keeps, set before anything draws.
   apply_density(read_density(pages.app.id));
+  // The theme this device shows, set before anything draws, the sign-in and start pages included.
+  app_theme(pages.app).apply();
   // Embedded in a host that hands over its colours, such as the Linux sidebar, the page takes them.
   follow_host_theme();
   // An app whose daemon runs on the phone needs the Node runtime before anything else, then starts the daemon.
@@ -467,6 +466,8 @@ async function start_app(given: AppPages & { app: App }, root: HTMLElement): Pro
   set_page_api(api);
   // The app's plugins start before its pages draw, since pages ask for what they provide; a browser starts them once signed in.
   if (pages.plugins && api.host !== "web") await start_page_plugins(pages.plugins.host, api);
+  // A browser reads the synced theme once signed in.
+  if (api.host !== "web") await learn_synced_theme(pages.app);
   // A link the desktop app was opened with, or a tray row, opens its page.
   api.on_event?.("open", (route) => {
     if (typeof route === "string" && route.startsWith("#/")) location.hash = route;

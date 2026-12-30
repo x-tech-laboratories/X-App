@@ -13,6 +13,7 @@ import { Toasts } from "../src/web/react/toasts.tsx";
 import { SettingRow } from "../src/web/react/layout.tsx";
 import type { SyncDeviceClient } from "../src/sync_protocol.ts";
 import { remote_access_defaults, type RemoteAccessStatus } from "../src/remote_access_protocol.ts";
+import { device_theme_choice, pinned_theme_choice } from "../src/web/theme.ts";
 import { sample_app } from "./app/sample_app.ts";
 
 afterEach(cleanup);
@@ -73,6 +74,18 @@ describe("app settings", () => {
     expect(read_density(pages.app.id)).toBe("compact");
     localStorage.removeItem(`${pages.app.id}-density`);
     expect(read_density(pages.app.id)).toBe("normal");
+  });
+
+  it("offers no theme when the server pins one", async () => {
+    set_page_api({ host: "web", calls: fake_calls({ theme: "light" }), device: null, backups: null, on_change: () => () => undefined });
+    const { rerender } = render(<SettingsView pages={pages} theme={device_theme_choice(pages.app.id, { syncs: true })} />);
+    expect(await screen.findByRole("combobox", { name: "Theme on this device" })).toBeTruthy();
+
+    rerender(<SettingsView pages={pages} theme={pinned_theme_choice("dark")} />);
+
+    expect(screen.getByRole("radiogroup", { name: "Density" })).toBeTruthy();
+    expect(screen.queryByText("Theme on this device")).toBeNull();
+    expect(screen.queryByText("Synced theme")).toBeNull();
   });
 
   it("offers sync on a device, in the app's words", async () => {

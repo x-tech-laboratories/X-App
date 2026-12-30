@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import type * as file_writes from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,6 +20,12 @@ import { sample_app, sample_app_options, sample_app_with_count, sample_app_with_
 import { connection_file_storage } from "../src/connection_file_storage.ts";
 import { call_daemon } from "../src/local_daemon.ts";
 import { free_port } from "../src/test_helpers.ts";
+
+// The real file writes, one of which a test can hold up.
+vi.mock("node:fs/promises", async (import_original) => {
+  const original = await import_original<typeof file_writes>();
+  return { ...original, writeFile: vi.fn(original.writeFile) };
+});
 
 // ============================================================================
 // A fake Electron
@@ -598,6 +606,48 @@ describe("app desktop window", { timeout: 30_000 }, () => {
 
     await fake.handlers.get("x_sample_desktop:set_window_theme")!(from_page(), "dark");
     expect(fake.electron.nativeTheme.themeSource).toBe("dark");
+  });
+
+  it("keeps the theme set last when an earlier write is slow", async () => {
+    const theme_file = join(profile, "window_theme.json");
+    const fake = fake_electron();
+    run(fake, fake_daemon());
+    await until(() => fake.handlers.size > 0);
+    const set_window_theme = fake.handlers.get("x_sample_desktop:set_window_theme")!;
+    let let_go = (): void => undefined;
+    const held = new Promise<void>((resolve) => { let_go = resolve; });
+    vi.mocked(writeFile).mockImplementationOnce(async (file, data) => {
+      await held;
+      writeFileSync(file as string, data as string);
+    });
+
+    const dark = set_window_theme(from_page(), "dark");
+    const light = set_window_theme(from_page(), "light");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    let_go();
+    await Promise.all([dark, light]);
+
+    expect(JSON.parse(readFileSync(theme_file, "utf8"))).toBe("light");
+  });
+
+  it("opens the next window in the theme the last one showed, and in the computer's when that cannot be read", async () => {
+    const theme_file = join(profile, "window_theme.json");
+    const first = fake_electron();
+    run(first, fake_daemon());
+    await until(() => first.handlers.size > 0);
+    await first.handlers.get("x_sample_desktop:set_window_theme")!(from_page(), "dark");
+    await first.handlers.get("x_sample_desktop:set_window_theme")!(from_page(), "sepia");
+
+    const second = fake_electron();
+    run(second, fake_daemon());
+    await until(() => second.handlers.size > 0);
+    expect(second.electron.nativeTheme.themeSource).toBe("dark");
+
+    writeFileSync(theme_file, "{");
+    const third = fake_electron();
+    run(third, fake_daemon());
+    await until(() => third.handlers.size > 0);
+    expect(third.electron.nativeTheme.themeSource).toBeUndefined();
   });
 
   it("answers no save when the dialog is cancelled or missing, and no idle time without a power monitor", async () => {

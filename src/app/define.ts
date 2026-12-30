@@ -298,8 +298,7 @@ export interface AppOptions<Features extends readonly Feature[]> {
   transfer_plugins?: readonly TransferPlugin[];
   // The manifests of the plugins the app ships, whose secret fields the synced plugins setting hides from its readers.
   plugin_manifests?: readonly PluginManifest[];
-  // Keeps the light, dark or system theme as a synced setting, theme, so every device shows the one picked last;
-  // otherwise each browser and window keeps its own.
+  // Deprecated, every app that syncs keeps a synced theme: true where devices already share one, so each goes on following it.
   synced_theme?: boolean;
   // Tables of calls the hosts answer themselves, by name, such as "stages" for /api/stages/<call>.
   host_tables?: Readonly<Record<string, HostTable>>;
@@ -341,7 +340,7 @@ export const base_setting_defaults = {
 
 export const backup_schedule_key = "backup_schedule";
 
-// The synced setting an app with synced_theme keeps its theme in.
+// The synced light, dark or system theme, shown on every device that follows it.
 export const theme_key = "theme";
 
 const base_settings: Record<string, SettingSpec> = {
@@ -416,7 +415,7 @@ export function define_app<const Features extends readonly Feature[]>(options: A
 
   const own_base_settings = {
     ...(options.history_days === undefined ? base_settings : { ...base_settings, history_days: { ...base_settings.history_days, default: options.history_days } }),
-    ...(options.synced_theme ? { [theme_key]: { default: "system" } } : {}),
+    ...(options.sync !== false ? { [theme_key]: { default: "system" } } : {}),
     // Every app takes plugins, at least its import and export plugins.
     [added_plugins_key]: { default: {} },
     // An app that declares the plugins setting itself keeps its own.

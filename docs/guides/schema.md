@@ -396,7 +396,7 @@ These work as they did in the older `define_app`, each covered by its guide.
 | `settings_knows` | Whether an import takes a key that has no setting declared. | [Settings](./settings.md) |
 | `icon_count` | The call whose answer is the [count on the app's icon](./notifications.md#a-count-on-the-apps-icon). | [Notifications](./notifications.md) |
 | `desktop_settings` | The desktop app's own switches, kept on the computer. | [Settings](./settings.md) |
-| `synced_theme` | Keeps the light, dark or system theme alike on every device. | [Settings](./settings.md) |
+| `synced_theme` | Deprecated: every app that syncs has a synced theme; kept by an app whose devices already shared one. | [Settings](./settings.md) |
 | `sync` | `false` for an app whose one server is the only copy of its data. | [Sync](./sync.md) |
 | `synced_files` | Files kept beside the database that travel with sync. | [Sync](./sync.md) |
 | `require_peer_schema` | Refuses to sync with a device too old to say which migrations it has run. | [Sync](./sync.md) |

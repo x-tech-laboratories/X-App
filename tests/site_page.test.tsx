@@ -130,7 +130,7 @@ describe("theme row drawn on a server", () => {
     const container = document.createElement("div");
     container.innerHTML = renderToString(<ThemeRow choice={choice} />);
     document.body.append(container);
-    expect(container.textContent).toBe("System theme");
+    expect(container.textContent).toBe("Device theme");
 
     const recoverable = vi.fn();
     await act(async () => void hydrateRoot(container, <ThemeRow choice={choice} />, { onRecoverableError: recoverable }));

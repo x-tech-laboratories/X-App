@@ -28,6 +28,7 @@ import { app_rows, create_app_tray, tray_groups, type AppTray, type TrayElectron
 import { create_window, is_app_page, type BrowserWindowOptionsLike, type NativeThemeLike, type ScreenLike, type ShellLike } from "../electron/window.ts";
 import { call_daemon, daemon_log_path, daemon_socket_path, is_answering, start_daemon } from "../local_daemon.ts";
 import { peer_listening_method_names, sync_device_method_names } from "../sync_protocol.ts";
+import { is_theme } from "../web/theme.ts";
 import type { App } from "./define.ts";
 import { route_of_link } from "./links.ts";
 import { remote_access_method_names } from "../remote_access_protocol.ts";
@@ -378,6 +379,25 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
     ...(options.external_schemes ? { external_schemes: options.external_schemes } : {}),
   };
 
+  // The page's theme as a window last showed it, so the next opens in it while its page still loads.
+  const window_theme_file = join(profile, "window_theme.json");
+  function restore_window_theme(): void {
+    try {
+      const saved: unknown = JSON.parse(readFileSync(window_theme_file, "utf8"));
+      if (is_theme(saved)) electron.nativeTheme.themeSource = saved;
+    } catch {
+      // Without one, or with a broken one, the window follows the computer's theme until its page says.
+    }
+  }
+  // One write after another, so the file ends on the theme set last.
+  let window_theme_written: Promise<void> = Promise.resolve();
+  async function set_window_theme(theme: unknown): Promise<void> {
+    if (!is_theme(theme) || electron.nativeTheme.themeSource === theme) return;
+    electron.nativeTheme.themeSource = theme;
+    window_theme_written = window_theme_written.then(() => writeFile(window_theme_file, JSON.stringify(theme))).catch(() => undefined);
+    await window_theme_written;
+  }
+
   function open_window(): DesktopWindow {
     const size = options.default_size ?? { width: 1100, height: 760 };
     const window = create_window(BrowserWindow, {
@@ -524,9 +544,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       quit_completely,
       get_idle_seconds: () => electron.powerMonitor?.getSystemIdleTime() ?? 0,
       save_text_file,
-      set_window_theme: (theme) => {
-        if (theme === "system" || theme === "light" || theme === "dark") electron.nativeTheme.themeSource = theme;
-      },
+      set_window_theme,
       get_data_paths: () => ({ database: database_path, backups: join(profile, "backups") }),
       get_daemon_status: daemon_status,
       start_own_daemon: async () => {
@@ -600,6 +618,7 @@ export function run_desktop(app: App, electron: ElectronLike, options: DesktopOp
       daemon_ready.catch(() => undefined);
       if (synced_files && electron.protocol) electron.protocol.handle(file_scheme_of(app.id), file_answer);
       register_bridges();
+      restore_window_theme();
       offer_widgets();
       // `--hidden`, as a login entry may pass it, starts in the tray, unless there is no tray to open the window from.
       if (!argv.includes("--hidden") && !only_widgets) show_window(route_in(argv));
