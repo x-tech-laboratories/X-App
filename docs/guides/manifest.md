@@ -210,8 +210,8 @@ The other five workflows are X-App's whole, which their first line says. Any wor
 What an app writes below a part can change what the job above it does, such as `continue-on-error: true` on the `ci` job:
 that is left to the app's own review, and no check looks for it.
 
-A desktop app's flake has WPE-Node as an input, for the package on the system's WebKit. A package of the app's own is one
-more output, such as
+A desktop app's flake has WPE-Node as an input, for the package on the system's WebKit and, when it asks for it,
+[the one X-DE loads](./the-desktop.md#inside-x-de). A package of the app's own is one more output, such as
 `packages.x86_64-linux.agent = inputs.nixpkgs.legacyPackages.x86_64-linux.callPackage ./agent-package.nix { };`.
 
 The command shows, line by line, what it is about to change in a file, and deletes none. It keeps, names and fails on:

@@ -180,6 +180,38 @@ write the login entry. `categories`, `link_scheme`,
 `launcher_actions` and `flatpak_permissions` add to it. Nix builds the desktop
 package with `x-app.lib.desktop_package`, and the NixOS module's `programs.<name>` installs it.
 
+## Inside X-DE
+
+An app that says `package: { nix: { x_de: true } }` gets one more output beside `wpe-node`, `x-de`: the app as
+[X-DE](https://github.com/x-tech-laboratories/X-DE) loads it, made from that package by `x-app.lib.x_de_package`. It holds
+no native file and no store path, so one package runs on every processor. A 32-bit Arm device, such as Google Glass, takes
+the one a 64-bit machine built:
+
+```nix
+services.x-de.apps = [ "${x-pad.packages.aarch64-linux.x-de}/bin/x-pad-desktop" ];
+```
+
+- `lib/<name>-desktop` is the app with its production packages. Build tools, optional packages, source maps and type
+  declarations are left out.
+- `share/wpe-node/preloads` holds the preloads, already bundled.
+- `bin/<name>-desktop` is what X-DE knows the package by. It holds no Node: run by hand, it says that the package is for
+  X-DE and fails. It runs a script only inside X-DE, with X-DE's Node, which `start_daemon` needs when X-DE's daemon runner
+  leaves the daemon to the app.
+
+The same file stands for the app wherever it names its own command. A login entry switched on inside X-DE therefore starts
+nothing, and `app.relaunch` closes the app without opening it again.
+
+The daemon runs without WebRTC's native addon, so other devices connect to it over TCP only, as
+[How daemons reach each other](../connecting.md#how-daemons-reach-each-other) says. The programs in `desktop_path` and the
+variable `<PREFIX>_LAUNCHER` are not part of it. For an app with `native_modules` the build stops and says that they are
+built for one processor.
+
+The build fails when a native file or a store path is left, when a preload has no bundle, or when the main code, the daemon
+or a preload imports something that was left out. Its log lists the packages left out for their native files although the
+app imports them, and the imports whose names are worked out as the app runs, which it cannot check.
+`x-de.tests.daemon` starts the app's daemon through the launcher, as the app does when X-DE leaves the daemon to it. An app
+builds both in CI by naming them in its `nix` job, as `targets: ./nix#x-de ./nix#x-de.tests.daemon`.
+
 The Application Standard's rules for the daemon and the desktop app are on its
 [Building page](https://x-tech-laboratories.github.io/standards/application/building/), and for packages and CI on its
 [Delivery page](https://x-tech-laboratories.github.io/standards/application/delivery/).

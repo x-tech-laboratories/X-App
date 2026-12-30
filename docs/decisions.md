@@ -886,3 +886,23 @@ are this organisation's own.
 
 **Ruled out.** Switching the rule off: an unpinned action of someone else would go unseen. Dropping the results by the words of
 their message: CodeQL has a setting for trusted owners, and the words can change.
+
+## One package for X-DE on every processor
+
+Decided 2026-12-29. The `x-de` output is the WPE-Node package's app folder with nothing in it that belongs to a processor.
+It has no Node and no WebKit, since X-DE brings those, and its launcher only runs scripts with X-DE's Node.
+
+- npm's own prune leaves the optional packages out, among them X-App's optional peers, which are the build tools. Peers that
+  are not optional stay, since the certificate and WebRTC code need some of them.
+- esbuild follows the app's imports in the built and in the smaller folder, and a file reached only in the first fails the
+  build.
+- `emojibase-data`, about 50 MB that only the page's build uses, stays in, as npm counts it among what X-App needs.
+- The names esbuild gives the modules of a preload's bundle hold store paths, which are taken out; two modules that would
+  then share a name fail the build.
+- An app asks for the output with `x_de`, so an app that does not run in X-DE builds and publishes nothing more.
+
+**Why.** An app's own code is JavaScript, so a 32-bit Arm device can take what a 64-bit machine built. Copied as it is, the
+folder would bring the build machine's Node and Python with it.
+
+**Ruled out.** Cross-building each app for armv7l: it would build the same JavaScript again. Leaving out every package that
+the import check does not reach: a name worked out as the app runs would be missed.
