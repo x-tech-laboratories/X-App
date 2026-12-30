@@ -2,9 +2,9 @@
 // any member may pass a link request or changes on. Sync with other daemons runs over the daemon's libp2p node
 // (peer_node): with the setting on, the node listens on the port, on TCP for daemons and WebRTC-Direct for phones, and
 // relays for devices no one can reach; off, it only reaches out. Either way it finds the app's other daemons on the
-// local network by mDNS. The node's peer ID, made once from a key kept beside the data, is what the Sync section shows
-// for the other device's user to check. The setting belongs to this computer, so it is kept in a file beside the
-// database, never synced.
+// local network by mDNS, unless announce_on_network is false. The node's peer ID, made once from a key kept beside the
+// data, is what the Sync section shows for the other device's user to check. The setting belongs to this computer, so
+// it is kept in a file beside the database, never synced.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -29,6 +29,8 @@ export interface PeerListeningOptions {
   default_port: number;
   // A port the system set, such as <PREFIX>_PEER_PORT from NixOS: it wins over the saved one and the page can't change it.
   fixed_port?: number;
+  // False leaves out all that is said or looked for on the local network: mDNS, the announcement for phones and UPnP.
+  announce_on_network?: boolean;
   // Where the node's key is kept, "sync-peer-key" beside the setting's file unless set.
   key_file?: string;
   // How long a start waits for a port held a moment longer, such as by the daemon this one replaces; 0 unless set.
@@ -52,6 +54,7 @@ export type PeerListeningControl = ReturnType<typeof keep_listening_for_peers>;
 export function keep_listening_for_peers(options: PeerListeningOptions) {
   const start_node = options.start_node ?? start_daemon_node;
   const key_file = options.key_file ?? join(dirname(options.file), "sync-peer-key");
+  const quiet = options.announce_on_network === false;
   let node: DaemonNode | null = null;
   let announcer: Pick<Bonjour, "publish" | "destroy"> | null = null;
   let error = "";
@@ -86,7 +89,7 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
     const saved = read_saved();
     error = "";
     const peer = options.peer();
-    const base = { app: options.app, key_file, answerer: peer, on_found: (addresses: string[]) => peer.found_peer(addresses), on_lost: (peer_id: string) => peer.lost_peer(peer_id) };
+    const base = { app: options.app, key_file, answerer: peer, on_found: (addresses: string[]) => peer.found_peer(addresses), on_lost: (peer_id: string) => peer.lost_peer(peer_id), ...(quiet ? { local_discovery: false, open_router_port: false } : {}) };
     const deadline = Date.now() + wait_ms;
     try {
       for (;;) {
@@ -112,7 +115,7 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
   // the addresses libp2p's own mDNS lists; this announces the one a phone can use, WebRTC-Direct on an IPv4 address.
   function announce_for_phones(): void {
     const webrtc = addresses().find((address) => address.startsWith("/ip4/") && address.includes("/webrtc-direct/"));
-    if (!node || !webrtc) return;
+    if (!node || !webrtc || quiet) return;
     announcer = (options.bonjour ?? (() => new Bonjour()))();
     const port = Number(/\/udp\/(\d+)\//.exec(webrtc)![1]);
     announcer.publish({ name: `${options.app}-${node.peer_id.slice(-12)}`, type: `${options.app}-sync`, protocol: "udp", port, txt: { app: options.app, webrtc } });

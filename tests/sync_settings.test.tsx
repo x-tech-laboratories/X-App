@@ -600,6 +600,33 @@ test("the code for a phone holds only the addresses a phone can dial, IPv4 first
   expect(device_link("x-test", phone_addresses([desk_webrtc]))).toBe(`x-test://link?a=${encodeURIComponent(desk_webrtc)}`);
 });
 
+test("a server that stays quiet on the network says how to link instead of looking for devices", async () => {
+  render(<><SyncSettings device={device_with(() => ({ ...off, quiet: true }))} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+
+  await screen.findByText(/set to stay quiet on the network.*Enter the other device's address below/);
+  expect(screen.queryByText(/Looking for devices/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
+test("a server that stays quiet on the network shows finding a device automatically as off, and saves without changing it", async () => {
+  const status: SyncStatus = { ...off, state: "idle", quiet: true, peers: [{ ...desktop, address_list: ["192.168.1.5"], find_automatically: true }] };
+  const saved: unknown[] = [];
+  const device = device_with(() => status, { set_device_addresses: async (id, addresses, automatic) => (saved.push([id, addresses, automatic]), status) });
+  render(<><SyncSettings device={device} /><Dialogs /><ContextMenus /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "More for Desktop" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
+  const automatic = await screen.findByRole("switch", { name: "Also find it automatically" });
+  screen.getByText(/^Off, as this server is set to stay quiet on the network\./);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(automatic.getAttribute("aria-checked")).toBe("false");
+  expect((automatic as HTMLButtonElement).disabled).toBe(true);
+  await waitFor(() => expect(saved).toEqual([[desktop.device, ["192.168.1.5"], true]]));
+});
+
 test("says to let other devices connect when a computer has no address a phone could use", async () => {
   render(<><SyncSettings device={device_with(() => ({ ...off, kind: "computer" }))} link_scheme="x-test" /><Dialogs /></>);
 
@@ -611,11 +638,12 @@ test("says to let other devices connect when a computer has no address a phone c
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
 });
 
-test("offers no code for a phone where the app gave no link scheme", async () => {
+test("offers no code for a phone where the app gave no link scheme, and looks for devices", async () => {
   render(<><SyncSettings device={device_with(() => off)} /><Dialogs /></>);
 
   fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
   await screen.findByText("Found on this network");
+  screen.getByText(/^Looking for devices…/);
   expect(screen.queryByRole("button", { name: "Show a code for a phone" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 });

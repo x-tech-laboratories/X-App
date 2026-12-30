@@ -54,7 +54,7 @@ export interface DaemonNodeOptions {
   on_found?: (addresses: string[]) => void;
   // Runs when such a connected device's last connection closes, with its peer ID.
   on_lost?: (peer_id: string) => void;
-  // Finds daemons on the local network, and opens a port on the router; both on unless a test turns them off.
+  // Finds daemons on the local network, and opens a port on the router; both on unless set to false.
   local_discovery?: boolean;
   open_router_port?: boolean;
 }

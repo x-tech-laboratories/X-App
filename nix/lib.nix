@@ -539,7 +539,7 @@ rec {
         announceOnNetwork = mkOption {
           type = types.bool;
           default = true;
-          description = "Announce the server over mDNS on the local network once syncAddress is set, so devices there offer it when signing in.";
+          description = "Let the server make itself known on the local network: over mDNS, so the app's other devices find it and, once syncAddress is set, offer it when signing in, and to the router over UPnP, to open the sync port. False silences all of it, and the server then looks for no device either: give a device the server's address, or link it with a code from the server's page, and forward the sync port on the router yourself if devices away from home need it.";
         };
 
         syncPort = mkOption {

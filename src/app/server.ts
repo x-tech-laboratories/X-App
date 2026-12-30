@@ -554,7 +554,7 @@ interface ServerConfig {
   // The port this daemon's libp2p node listens on for other devices, TCP and UDP; the app's sync port unless set, or
   // <PREFIX>_PEER_PORT.
   sync_port?: number;
-  // Whether a server with a sync_address announces itself on the local network, so devices there offer it at sign-in.
+  // False keeps the server silent on the local network, so devices connect at an address they were given; on unless set.
   announce_on_network?: boolean;
   // How long a session lasts unticked and with "Keep me signed in", in seconds.
   session_seconds?: number;
@@ -755,10 +755,12 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   // A port the config or <PREFIX>_PEER_PORT sets (the NixOS module's syncPort) is fixed; Settings cannot change it.
   const env_port = Number((options.env ?? process.env)[`${app.env_prefix}_PEER_PORT`] ?? NaN);
   const fixed_port = config.sync_port ?? (Number.isInteger(env_port) ? env_port : undefined);
+  const quiet = config.announce_on_network === false;
   const listening: PeerListeningControl | null = app.sync === false ? null : keep_listening_for_peers({
     peer: (): SyncPeer => sync!, app: app.id, file: join(dirname(database_path), "sync-listening.json"),
     default_port: fixed_port ?? app.ports.peer,
     ...(fixed_port !== undefined ? { fixed_port } : {}),
+    ...(quiet ? { announce_on_network: false } : {}),
   });
 
   // The config's sync section, read again whenever the file changes; null where it has none, which links as before.
@@ -774,6 +776,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     device_name: `${app.name} server on ${hostname()}`,
     device_kind: "always_on",
     sync_port: app.ports.peer,
+    quiet,
     // Requests other devices make of this server run here, with its database and services.
     commands: app.sync_commands({ database: opened.database, services: () => services }),
     addresses: () => [...(listening?.addresses() ?? []), ...(config.sync_address ? [config.sync_address] : [])],
@@ -812,7 +815,7 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     sync, database: opened.database, config_file: resolve(server_config.values.config!), record_file: join(dirname(database_path), "sync-declared.json"),
     current: () => declared, take: (next) => void (declared = next), report,
   }) : () => {};
-  const announcement = sync && config.sync_address && config.announce_on_network !== false
+  const announcement = sync && config.sync_address && !quiet
     ? (options.announce ?? announce_server)({ app: app.id, name: `${app.name} server on ${hostname()}`, address: sign_in_address_of(config.sync_address), port: server_config.port })
     : null;
 
