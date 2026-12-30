@@ -28,6 +28,9 @@ describe("text_page", () => {
     expect(screen.getByRole("status").textContent).toBe("Saved");
     expect(screen.getByRole("button", { name: "History of Pad" })).toBeTruthy();
     expect(page).toMatchObject({ id: "pad", contained: true });
+    // Nothing stands between the heading and the text, which would take room there.
+    expect(screen.getByRole("banner").nextElementSibling!.contains(screen.getByRole("textbox", { name: "Pad" }))).toBe(true);
+    expect(document.querySelector("[aria-live='polite']")!.className).toBe("visually-hidden");
     expect(calls.update_pad).not.toHaveBeenCalled();
   });
 

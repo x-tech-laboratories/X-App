@@ -114,7 +114,9 @@ item's notes, is `AutosaveText` from `web/react/autosave`. Give it:
 
 `text_page` does all of this itself. Kept words are set aside when the server never made their save and its text has changed
 since, or when it is too old to tell: a notice above the field lets the person read them, use them in place of the text, or
-throw them away. Using them replaces the whole text, so give `keep_as` to a record that keeps a history.
+throw them away. With `autofocus`, which puts the cursor at the end of the text, the page scrolls to the notice when it
+comes; without it the page stays where it is. Using the words replaces the whole text, so give `keep_as` to a record that
+keeps a history.
 
 ## Widgets for sidebars, home screens and Glass
 

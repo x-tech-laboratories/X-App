@@ -321,14 +321,83 @@ describe("AutosaveText with keep_as", () => {
     const region = document.querySelector("[aria-live='polite']")!;
     expect(region.textContent).toBe("");
     await act(async () => undefined);
-    expect(region.contains(screen.getByText(/^Pad as you left/))).toBe(true);
-    expect(screen.getByText(/^Pad as you left it here at .* was not saved, and it may have changed since. Using it replaces all of the text below, which stays in the history.$/)).toBeTruthy();
+    const sentence = /^Pad as you left it here at .* was not saved, and it may have changed since. Using it replaces all of the text below, which stays in the history.$/;
+    expect(region.textContent).toMatch(sentence);
+    expect(screen.getAllByText(sentence)).toHaveLength(2);
     expect(save.mock.calls).toEqual([["typed before", { typed_on: ["other"], save_id: "one" }]]);
 
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Use it instead" })));
     expect(save).toHaveBeenLastCalledWith("typed before", { typed_on: expect.arrayContaining([text_hash("start")]), save_id: expect.any(String) });
     expect(screen.queryByRole("button", { name: "Use it instead" })).toBeNull();
+    expect(region.isConnected && region.textContent).toBe("");
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Pad" }));
+  });
+
+  describe("where the page stands", () => {
+    // What each scroll went to, and whether the text had its focus by then; it returns a promise, as newer browsers do.
+    const scrolls: { to: string; is_focused: boolean }[] = [];
+    beforeEach(() => {
+      scrolls.length = 0;
+      HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+        scrolls.push({ to: this.className, is_focused: document.activeElement?.getAttribute("role") === "textbox" });
+        return Promise.resolve();
+      } as typeof HTMLElement.prototype.scrollIntoView;
+    });
+    afterEach(() => void delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView);
+    const open = async (name: string, save = async (): Promise<unknown> => undefined) => {
+      const field = () => <AutosaveText label="Pad" value="start" save={save} keep_as={name} autofocus />;
+      const { rerender } = render(field());
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Pad" }));
+      return { redraw: () => rerender(field()) };
+    };
+    const keep = (name: string, standing: string) => localStorage.setItem(`x-app-unsaved:${name}:1`, JSON.stringify({ text: "typed before", typed_at: 1000, typed_on: ["other"], save_id: "one", standing, seen_at: 0 }));
+
+    it("is at the notice once the text has its focus", async () => {
+      keep("scroll-aside", "aside");
+      await open("scroll-aside");
+      expect(scrolls.at(-1)).toEqual({ to: "banner", is_focused: true });
+    });
+
+    it("goes to a notice that comes later", async () => {
+      keep("scroll-later", "left");
+      let refuse = (): void => undefined;
+      await open("scroll-later", () => new Promise((_, reject) => (refuse = () => reject(changed_since_typed("Pad", "start")))));
+      expect(scrolls).toEqual([]);
+      await act(async () => refuse());
+      expect(scrolls).toEqual([{ to: "banner", is_focused: true }]);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Use it instead" })));
+      expect(screen.queryByRole("button", { name: "Use it instead" })).toBeNull();
+      expect(screen.getByRole("textbox", { name: "Pad" }).textContent).toBe("typed before");
+    });
+
+    it("does not go back to the same notice as the field is drawn again and later text is saved", async () => {
+      keep("scroll-once", "aside");
+      const save = vi.fn(async () => undefined);
+      const { redraw } = await open("scroll-once", save);
+      const before = scrolls.length;
+      redraw();
+      for (let saves = 1; saves <= 2; saves += 1) {
+        toggle_heading();
+        await pause();
+        expect(save).toHaveBeenCalledTimes(saves);
+      }
+      expect(screen.getByRole("button", { name: "Use it instead" })).toBeTruthy();
+      expect(scrolls).toHaveLength(before);
+    });
+
+    it("stays where it is without autofocus", async () => {
+      keep("scroll-low", "aside");
+      render(<AutosaveText label="Pad" value="start" save={async () => undefined} keep_as="scroll-low" />);
+      await pause();
+      expect(screen.getByRole("button", { name: "Use it instead" })).toBeTruthy();
+      expect(scrolls).toEqual([]);
+    });
+
+    it("is left to the text without a notice", async () => {
+      await open("scroll-none");
+      expect(scrolls).toEqual([]);
+    });
   });
 
   it("throws away the words the question was asked about, not ones set aside while it was open", async () => {
