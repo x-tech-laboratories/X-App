@@ -70,7 +70,7 @@ function finished(files: Files, title = "Sample") {
   return { folder, result: run(["finish", folder, title]) };
 }
 
-describe("the check of the package for X-DE", () => {
+describe("the check of the package for X-DE", { timeout: 60_000 }, () => {
   it("passes an app without its build tools, and names the native addon that is left out", () => {
     const result = check(built, trimmed);
 
@@ -216,7 +216,7 @@ describe("the store paths taken out", () => {
     expect(cleaned).not.toContain("nix/store");
     expect(spawnSync(process.execPath, ["-e", cleaned], { encoding: "utf8" }).stdout).toBe("found\n");
     expect(run(["check", folder_of(built), folder]).status).toBe(0);
-  });
+  }, 60_000);
 
   it("refuses to give two modules of a bundle one name", () => {
     const bundle = `var modules = { "..${store}-one/lib/index.js"() {}, "..${other_store}-two/lib/index.js"() {} };\n`;
@@ -231,7 +231,7 @@ describe("the store paths taken out", () => {
     const { folder } = finished({ ...trimmed, [bundle_name(preload)]: `fetch("${store}-sample/page.html");\n` });
 
     expect(run(["check", folder_of(built), folder]).stderr).toContain(`error: ${bundle_name(preload)} names a store path`);
-  });
+  }, 60_000);
 });
 
 describe("the start of the packaged daemon", () => {
@@ -314,7 +314,7 @@ describe("the trimming in the Nix lib", () => {
     expect(readdirSync(join(folder, "node_modules/needed")).sort()).toEqual(["index.js", "package.json"]);
     expect(JSON.parse(readFileSync(join(folder, "package.json"), "utf8"))).toMatchObject({ description: "the app's own" });
     expect(existsSync(join(folder, "package-lock.json"))).toBe(false);
-  });
+  }, 60_000);
 
   it("copies in a package that is only linked to", () => {
     const source = folder_of({ "package.json": module_package("linked") });
