@@ -345,9 +345,11 @@ describe("AutosaveText with keep_as", () => {
     });
     afterEach(() => void delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView);
     const open = async (name: string, save = async (): Promise<unknown> => undefined) => {
-      render(<AutosaveText label="Pad" value="start" save={save} keep_as={name} autofocus />);
+      const field = () => <AutosaveText label="Pad" value="start" save={save} keep_as={name} autofocus />;
+      const { rerender } = render(field());
       await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
       expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Pad" }));
+      return { redraw: () => rerender(field()) };
     };
     const keep = (name: string, standing: string) => localStorage.setItem(`x-app-unsaved:${name}:1`, JSON.stringify({ text: "typed before", typed_at: 1000, typed_on: ["other"], save_id: "one", standing, seen_at: 0 }));
 
@@ -369,11 +371,12 @@ describe("AutosaveText with keep_as", () => {
       expect(screen.getByRole("textbox", { name: "Pad" }).textContent).toBe("typed before");
     });
 
-    it("does not go back to the same notice as later text is saved", async () => {
+    it("does not go back to the same notice as the field is drawn again and later text is saved", async () => {
       keep("scroll-once", "aside");
       const save = vi.fn(async () => undefined);
-      await open("scroll-once", save);
+      const { redraw } = await open("scroll-once", save);
       const before = scrolls.length;
+      redraw();
       for (let saves = 1; saves <= 2; saves += 1) {
         toggle_heading();
         await pause();

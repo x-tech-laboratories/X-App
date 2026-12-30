@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
 
 import type { SaveState } from "../autosave.ts";
 import { stamp } from "../format.ts";
@@ -99,21 +99,21 @@ export interface AutosaveTextProps {
   head?: (status: React.ReactNode) => React.ReactNode;
 }
 
-export function AutosaveText({ value, value_at, keep_as, save, head = (status) => status, ...field }: AutosaveTextProps) {
+export function AutosaveText({ value, value_at, keep_as, save, head = (status) => status, autofocus = false, ...field }: AutosaveTextProps) {
   const { text, state, refusal, set_aside, change, flush, put_back, drop_set_aside } = use_autosave(value, save, value_at, keep_as);
   const notice = useRef<HTMLDivElement>(null);
   // Autofocus goes to the end of the text, which on a phone may lie far below the notice; a text without it never moves its page.
-  const show_notice = (): void => {
-    if (field.autofocus) void notice.current?.scrollIntoView?.({ block: "nearest" });
-  };
-  useEffect(show_notice, [set_aside]);
+  const show_notice = useCallback((): void => {
+    if (autofocus) void notice.current?.scrollIntoView?.({ block: "nearest" });
+  }, [autofocus]);
+  useEffect(() => show_notice(), [set_aside, show_notice]);
   return (
     <>
       {/* Always there, so a screen reader announces words when they are set aside, and first, so nothing below moves to make room for it. */}
       {keep_as !== undefined && <span className="visually-hidden" aria-live="polite">{set_aside && describe_set_aside(set_aside, field.label)}</span>}
       {head(<SaveStatus state={state} refusal={refusal} on_retry={() => void flush()} />)}
       {set_aside && <SetAsideNotice ref={notice} words={set_aside} label={field.label} on_put_back={(seen) => void put_back(seen)} on_drop={drop_set_aside} />}
-      <RichText {...field} value={text} on_autofocused={show_notice} on_change={change} on_blur={() => void flush()} />
+      <RichText {...field} value={text} autofocus={autofocus} on_autofocused={show_notice} on_change={change} on_blur={() => void flush()} />
     </>
   );
 }
