@@ -524,6 +524,8 @@ export interface SyncStatus {
   kind?: DeviceKind;
   // Where other devices can reach this one; empty when it only reaches out.
   addresses: string[];
+  // It neither looks for devices on the local network nor shows itself there; missing otherwise.
+  quiet?: boolean;
   peers: PeerStatus[];
   last_synced_at: string;
   // How many rows this device changed that some paired device has not had yet.

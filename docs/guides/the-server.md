@@ -71,7 +71,8 @@ From these it:
 - serves the page from the web folder, the app's calls under `/api/call/`, `/api/openapi.json` and `/api/mcp`;
 - sends every open page a server-sent event when the data changes, whoever changed it, a page, another device, an MCP
   client or another program writing the database file, so pages fetch at once instead of polling;
-- runs the app's sync peer and, with a `sync_address`, announces itself on the local network;
+- runs the app's sync peer, which finds the app's other devices on the local network and is found by them, and with a
+  `sync_address` announces its sign-in there, unless [kept quiet](#a-server-that-stays-quiet-on-the-network);
 - starts the app's services once it listens, and on SIGINT or SIGTERM stops them before sync and the database.
 
 The server serves https when the config names a PEM certificate and its key in `https_cert_file` and `https_key_file`
@@ -124,6 +125,29 @@ export const services: StartServices = async (context) => {
 
 The watch checks every 3 seconds, follows symlinks, waits for the file to hold still, and reloads only when the
 content's hash changed. A failed reload is reported and the watch goes on.
+
+### A server that stays quiet on the network
+
+`"announce_on_network": false` silences everything the server says on the local network by itself. It then:
+
+- announces no sign-in address, so a device does not offer the server when signing in;
+- neither looks for the app's other devices over mDNS nor answers them, and announces no address for phones;
+- does not look for a router over UPnP, so it opens no port there.
+
+The server keeps answering on its own port and its sync port, connects to the devices it knows, and passes changes on for
+others as before. What a person does instead:
+
+- **Sign in to it**: type the server's address on the device.
+- **Link a computer**: in Link a device, enter the server's IP address or name, with the sync port when it is not the
+  app's own.
+- **Link a phone**: scan the code from **Show a code for a phone** on the server's page, as a phone cannot link at an IP
+  address alone.
+- **When the server's address changes**: give it a fixed one, or change it under Edit… in the server's row on each
+  device, since no device finds the new one by itself. A phone takes an IP address there, not a name.
+- **Reach it away from home**: forward the sync port on the router, TCP and UDP, or set a `sync_address`.
+
+It covers this server alone: the app's desktop and phone apps still look for each other. An app's own services are not
+covered either; one that announces something reads `context.config.announce_on_network` first.
 
 ## Accounts and signing in
 
@@ -256,7 +280,8 @@ The module gives `services.<name>` with `enable`, `host`, `port`, `openFirewall`
 `oidc.*` and `settings` (keys added to the config file, winning over the module's). It runs the server as a sandboxed
 systemd service with a dynamic user, the data in `/var/lib/<name>`, and passes the admins file, the https certificate
 and key, and the OIDC secret as credentials. The package installs
-`<name>-hash-password` to make the admins file.
+`<name>-hash-password` to make the admins file. `announceOnNetwork = false` keeps the server
+[quiet on the network](#a-server-that-stays-quiet-on-the-network).
 
 ```nix
 services.x-notes = {

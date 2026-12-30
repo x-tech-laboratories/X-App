@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { Socket as DatagramSocket } from "node:dgram";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { connect, createServer } from "node:net";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -492,6 +493,109 @@ describe("the services' ask_device on the server", { timeout: 30_000 }, () => {
     expect(called.error ?? called.result?.isError).toBeTruthy();
     expect(requests()).toBe(0);
     accounts_file.close();
+  });
+});
+
+describe("a server's announce_on_network", { timeout: 30_000 }, () => {
+  // The server's last words on the network go to the recording too, so it stops before the real sockets are back.
+  afterEach(async () => {
+    await running?.stop();
+    running = null;
+    vi.restoreAllMocks();
+  });
+
+  // Starts a server with a sync address and the real announcements, recording each UDP port bound and each datagram, none of which leaves.
+  async function start_recorded(announce_on_network?: boolean) {
+    const sent: string[] = [];
+    const bound_ports: unknown[] = [];
+    const bind = DatagramSocket.prototype.bind as (this: DatagramSocket, ...args: unknown[]) => DatagramSocket;
+    vi.spyOn(DatagramSocket.prototype, "bind").mockImplementation(function (this: DatagramSocket, ...args: unknown[]) {
+      const [first] = args;
+      bound_ports.push(typeof first === "object" && first !== null ? (first as { port?: number }).port : first);
+      return bind.apply(this, args);
+    });
+    vi.spyOn(DatagramSocket.prototype, "send").mockImplementation((...args: unknown[]) => {
+      sent.push(Buffer.from(args[0] as Uint8Array).toString("latin1"));
+      const done = args.at(-1);
+      if (typeof done === "function") queueMicrotask(() => done(null, 0));
+    });
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-quiet-"));
+    const config = join(folder, "config.json");
+    const sync_port = await free_port();
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), sync_address: "https://notes.example.org/api/", sync_port, announce_on_network }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+
+    running = await run_server(sample_app, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file },
+    });
+    return { sent, bound_ports, sync_port };
+  }
+
+  // Long enough for each announcement and search to begin, as they all have in the tests with the setting on.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 1500));
+  // Service names as an mDNS packet holds them, each part after its length.
+  const sign_in_service = "x-app-server\x04_tcp";
+  const device_service = "_x-sample\x04_udp";
+  // A router is searched for on each address other devices could reach, so not where there is only loopback.
+  const has_network = Object.values(networkInterfaces()).flat().some((each) => each && !each.internal && !/^(169\.254\.|fe80)/.test(each.address));
+
+  // What the server tells its page of itself, signed in as the owner.
+  async function read_status(): Promise<{ quiet?: boolean }> {
+    const signed_in = await running!.server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
+    const headers = { cookie: signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ") };
+    return (await running!.server.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers })).json();
+  }
+
+  it.each([true, undefined])("announces its sign-in, looks for devices and searches for a router when it is %s", async (setting) => {
+    const { sent, bound_ports } = await start_recorded(setting);
+    await settle();
+
+    expect(sent.some((datagram) => datagram.includes(sign_in_service))).toBe(true);
+    expect(sent.some((datagram) => datagram.includes(device_service))).toBe(true);
+    expect(sent.some((datagram) => datagram.startsWith("M-SEARCH"))).toBe(has_network);
+    expect(bound_ports).toContain(5353);
+    expect(bound_ports.includes(1900)).toBe(has_network);
+    expect((await read_status()).quiet).toBeUndefined();
+  });
+
+  it("announces no sign-in when it is false", async () => {
+    const { sent } = await start_recorded(false);
+    await settle();
+
+    expect(sent.filter((datagram) => datagram.includes(sign_in_service))).toEqual([]);
+  });
+
+  it("neither looks for devices nor answers them over mDNS when it is false", async () => {
+    const { sent, bound_ports } = await start_recorded(false);
+    await settle();
+
+    expect(sent.filter((datagram) => datagram.includes(device_service))).toEqual([]);
+    expect(bound_ports).not.toContain(5353);
+  });
+
+  it("searches for no router when it is false", async () => {
+    const { sent, bound_ports } = await start_recorded(false);
+    await settle();
+
+    expect(sent.filter((datagram) => datagram.startsWith("M-SEARCH"))).toEqual([]);
+    expect(bound_ports).not.toContain(1900);
+  });
+
+  it("sends no datagram at all when it is false, and still takes connections on its sync port and tells its page it is quiet", async () => {
+    const { sent, bound_ports, sync_port } = await start_recorded(false);
+    await settle();
+    const connected = await new Promise<boolean>((resolve) => {
+      const socket = connect(sync_port, "127.0.0.1", () => (socket.destroy(), resolve(true)));
+      socket.once("error", () => resolve(false));
+    });
+
+    expect(sent).toEqual([]);
+    expect(bound_ports.filter((port) => port !== sync_port)).toEqual([]);
+    expect(connected).toBe(true);
+    expect((await read_status()).quiet).toBe(true);
   });
 });
 

@@ -89,6 +89,8 @@ export interface SyncPeerOptions {
   files?: SyncFilesOptions<SqlDatabase>;
   // Where other devices can reach this one, such as "https://192.168.1.5:3920/"; none when it only reaches out.
   addresses?: () => string[];
+  // Set where the host keeps off the local network, so the page says how to link instead of looking for devices.
+  quiet?: boolean;
   // Runs whenever changes from elsewhere land in the database, or files they name arrive.
   on_remote_change?: () => void;
   // Servers of this app found on the local network, such as from `find_servers`; none unless set.
@@ -412,7 +414,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const last_synced_at = peers.map((peer) => peer.last_synced_at).sort().at(-1) ?? "";
     const error = state === "idle" || state === "syncing" ? "" : (peers.find((peer) => peer.error)?.error ?? "");
     const pending_changes = engine.count_unsent_rows(database(), peers.map((peer) => peer.device));
-    return { state, device: me, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}), addresses: addresses(), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views(), invites: invite_views() };
+    return { state, device: me, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}), addresses: addresses(), ...(options.quiet ? { quiet: true } : {}), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views(), invites: invite_views() };
   }
 
   function set_link(device: string, changes: Partial<Link>): void {

@@ -8,7 +8,7 @@ import type { DaemonNodeOptions } from "../src/peer_node.ts";
 import type { SyncPeer } from "../src/sync_peer.ts";
 import { keep_listening_for_peers } from "../src/sync_peer_listening.ts";
 
-function setup(listen_fails: boolean | number = false, fixed_port?: number, extra: { restart?: () => void; wait_for_port_ms?: number } = {}) {
+function setup(listen_fails: boolean | number = false, fixed_port?: number, extra: { restart?: () => void; wait_for_port_ms?: number; announce_on_network?: boolean } = {}) {
   const file = join(mkdtempSync(join(tmpdir(), "x-libs-listening-")), "profile", "sync-listening.json");
   const stopped = vi.fn(async () => {});
   const start_node = vi.fn(async ({ port }: DaemonNodeOptions) => {
@@ -39,6 +39,38 @@ describe("keep_listening_for_peers", () => {
     expect(control.addresses()[0]).toBe("/ip4/192.168.1.5/tcp/3920/p2p/12D3KooWTest");
     expect(published).toEqual([{ name: "x-test-12D3KooWTest".replace("12D3KooWTest", "12D3KooWTest".slice(-12)), type: "x-test-sync", protocol: "udp", port: 3920, txt: { app: "x-test", webrtc: "/ip4/192.168.1.5/udp/3920/webrtc-direct/certhash/uEiAbc/p2p/12D3KooWTest" } }]);
     expect(start_node).toHaveBeenCalledWith(expect.objectContaining({ app: "x-test", port: 3920, key_file: join(dirname(file), "sync-peer-key") }));
+    await control.stop();
+  });
+
+  it("told not to announce, tells phones nothing, starts a node without mDNS or UPnP, and stays so when its port changes", async () => {
+    const { control, start_node, published } = setup(false, undefined, { announce_on_network: false });
+    await control.start();
+    await control.methods.set_peer_listening(true, 4000);
+
+    expect(published).toEqual([]);
+    expect(start_node.mock.calls.map(([options]) => [options.port, options.local_discovery, options.open_router_port])).toEqual([[3920, false, false], [4000, false, false]]);
+    expect(control.addresses()[0]).toBe("/ip4/192.168.1.5/tcp/4000/p2p/12D3KooWTest");
+    await control.stop();
+  });
+
+  it("told not to announce, stays silent when its port is taken and it only reaches out", async () => {
+    const { control, start_node, published } = setup(true, undefined, { announce_on_network: false });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await control.start();
+    logged.mockRestore();
+
+    expect(start_node).toHaveBeenLastCalledWith(expect.objectContaining({ port: null, local_discovery: false, open_router_port: false }));
+    expect(published).toEqual([]);
+    await control.stop();
+  });
+
+  it.each([true, undefined])("announces and leaves the node's mDNS and UPnP on when announce_on_network is %s", async (announce_on_network) => {
+    const { control, start_node, published } = setup(false, undefined, announce_on_network === undefined ? {} : { announce_on_network });
+    await control.start();
+
+    expect(published).toHaveLength(1);
+    expect(start_node.mock.calls[0]![0].local_discovery).toBeUndefined();
+    expect(start_node.mock.calls[0]![0].open_router_port).toBeUndefined();
     await control.stop();
   });
 
