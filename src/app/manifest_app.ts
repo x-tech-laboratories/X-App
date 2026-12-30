@@ -5,13 +5,14 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { positional_args, type ApiSpec, type JsonSchema, type ParamSpec } from "../api_spec.ts";
+import type { Caller } from "../caller.ts";
 import { CronSchedule } from "../cron.ts";
 import { parse_duration } from "../durations.ts";
 import type { DrizzleMigration } from "../drizzle.ts";
 import type { SqlDatabase } from "../sql.ts";
 import { is_file_name } from "../sync_files.ts";
 import { define_app, define_feature, type App, type Feature, type StoreMethod } from "./define.ts";
-import { names_of_manifest, names_of_record, type ArgumentKind, type ArgumentSpec, type CommandSpecOf, type HostPart, type Manifest, type ScheduleSpec, type StopService, type Takes } from "./manifest.ts";
+import { names_of_manifest, names_of_record, type ArgumentKind, type ArgumentSpec, type CommandSpecOf, type HostPart, type Manifest, type ScheduleSpec, type ServiceHooks, type StopService, type Takes } from "./manifest.ts";
 import { records_feature, type KeptRecord, type RecordsFeature } from "./records_feature.ts";
 import type { AppRoutes, HostContext, HostServices, ServedTable, StartServices } from "./services.ts";
 import type { WidgetSpec } from "./widgets.ts";
@@ -246,8 +247,8 @@ function keep_schedule(name: string, schedule: ScheduleSpec<unknown>, run: () =>
 export function host_services(manifest: Manifest, app: ManifestApp, on_error: (message: string) => void = console.error): StartServices {
   return async (context: HostContext): Promise<HostServices> => {
     const parts: AnyPart[] = [manifest.daemon, context.kind === "server" ? manifest.server : undefined].filter((part): part is AnyPart => part !== undefined);
-    const calls = app.bind_methods(context.database, () => context.announce()) as unknown as AnyCalls;
-    const tools = { host: context.kind, ...call_tools(manifest, calls), notify: context.notify, withdraw: context.withdraw, context };
+    const calls_as = (caller: Caller) => call_tools(manifest, app.bind_methods(context.database, () => context.announce(), caller) as unknown as AnyCalls);
+    const tools = { host: context.kind, ...calls_as("page"), calls_as, notify: context.notify, withdraw: context.withdraw, context };
 
     // One function that fails says so and leaves the rest running.
     async function attempt(name: string, work: () => unknown): Promise<unknown> {
@@ -294,10 +295,13 @@ export function host_services(manifest: Manifest, app: ManifestApp, on_error: (m
     // ── Starting ──
 
     const stops: StopService[] = [];
+    const hooks: [string, ServiceHooks][] = [];
     for (const part of parts) {
       for (const [name, start] of Object.entries(part.services ?? {})) {
-        const stop = await attempt(name, () => start(tools));
-        if (typeof stop === "function") stops.push(() => attempt(name, stop as StopService));
+        const given = (await attempt(name, () => start(tools))) as StopService | ServiceHooks | null | undefined;
+        const service: ServiceHooks = typeof given === "function" ? { stop: given } : (given ?? {});
+        hooks.push([name, service]);
+        stops.push(() => attempt(name, () => service.stop?.()));
       }
       for (const [name, schedule] of Object.entries(part.schedules ?? {})) stops.push(keep_schedule(name, schedule, async () => void (await attempt(name, () => schedule.run(tools)))));
     }
@@ -306,8 +310,13 @@ export function host_services(manifest: Manifest, app: ManifestApp, on_error: (m
     return {
       ...(served.length > 0 ? { tables: Object.assign({}, ...served) as Record<string, ServedTable> } : {}),
       after_change: follow_changes,
-      after_restore: () => {
+      // One that throws refuses the restore, so nothing is replaced under a service still writing.
+      before_restore: async () => {
+        for (const [, service] of hooks) await service.before_restore?.();
+      },
+      after_restore: async () => {
         if (listens) seen = position();
+        for (const [name, service] of hooks) await attempt(name, () => service.after_restore?.());
       },
       stop: async () => {
         for (const stop of stops.toReversed()) await stop();

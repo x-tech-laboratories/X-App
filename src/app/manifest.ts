@@ -7,6 +7,7 @@
 
 import type { ReactNode } from "react";
 
+import type { Caller } from "../caller.ts";
 import type { EntityCall, EntityChanges, EntityField, EntityRecord } from "../entity.ts";
 import type { ItemFields } from "../items.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
@@ -173,6 +174,8 @@ export interface DaemonTools<Kept extends Records, AppCalls> {
   host: HostContext["kind"];
   commands: AppCalls;
   records: OfferedTools<Kept>;
+  // The same calls made as another caller, such as calls_as("engine") for the app's own assistant; the ones above are the page's.
+  calls_as: (caller: Caller) => { commands: AppCalls; records: OfferedTools<Kept> };
   notify: (notice: AppNotice) => void;
   withdraw: (key: string) => void;
   // The rest of what the host gives, such as its folder, config, synced files and other devices.
@@ -195,11 +198,20 @@ type OnEvents<Kept extends Records, Tools> = {
 
 export type StopService = () => unknown;
 
+// What a service that does more than stop gives back; the host waits for each.
+export interface ServiceHooks {
+  stop?: StopService;
+  // Before a restore replaces the database, such as to finish writing; one that throws refuses the restore.
+  before_restore?: () => unknown;
+  // After the database reopens on the restored copy.
+  after_restore?: () => unknown;
+}
+
 export interface HostPart<Kept extends Records, Tools> {
   schedules?: Readonly<Record<string, ScheduleSpec<Tools>>>;
   on?: OnEvents<Kept, Tools>;
-  // oxlint-disable-next-line typescript/no-invalid-void-type -- a service gives back what stops it, or nothing
-  services?: Readonly<Record<string, (tools: Tools) => void | StopService | Promise<void | StopService>>>;
+  // oxlint-disable-next-line typescript/no-invalid-void-type -- a service gives back what stops it, its hooks or nothing
+  services?: Readonly<Record<string, (tools: Tools) => void | StopService | ServiceHooks | Promise<void | StopService | ServiceHooks>>>;
   // What answers the app's host_tables, by name.
   tables?: (tools: Tools) => Readonly<Record<string, ServedTable>>;
   // The app's own routes beside its calls.
