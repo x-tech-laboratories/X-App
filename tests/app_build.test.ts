@@ -11,6 +11,7 @@ import { app_facts, are_facts_current, capacitor_config, entry_files, facts_text
 import { run_x_app, usage } from "../src/app/cli.ts";
 import { desktop_icon } from "../src/app/desktop_config.ts";
 import { define_app, type Manifest } from "../src/app/manifest.ts";
+import { min_webview_version, webview_error_file } from "../src/config/android_webview.ts";
 
 let folder = "";
 
@@ -85,6 +86,10 @@ describe("entries", () => {
   it("writes the packagers' configs from the same names", () => {
     expect(JSON.parse(entry_files(app, "src/app.ts")["electron-builder.json"]!)).toMatchObject({ appId: "com.xtechlaboratories.xmedianotes", executableName: "x-media-notes", linux: { category: "Office" }, flatpak: { finishArgs: expect.arrayContaining(["--socket=pulseaudio"]) } });
     expect(capacitor_config(app)).toMatchObject({ appId: "com.xtechlaboratories.xmedianotes", appName: "X-Media-Notes", webDir: "out/android", plugins: { XLibsPhoneDaemon: { enabled: true, entry: "out/entries/daemon.js", permissions: ["android.permission.READ_SMS"] } } });
+  });
+
+  it("has Capacitor show the error page on a WebView older than the page is built for", () => {
+    expect(capacitor_config(app)).toMatchObject({ android: { allowMixedContent: true, minWebViewVersion: min_webview_version }, server: { errorPath: webview_error_file } });
   });
 
   it("makes the folder afresh, with the app's version, migrations and icon", () => {

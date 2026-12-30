@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 
 import { render_png } from "../app_icons.ts";
 import type { PhoneDaemonConfig } from "../app_android.ts";
+import { min_webview_version, webview_error_file } from "../config/android_webview.ts";
 import { built_icon } from "../config/built_icon.ts";
 import { electron_builder_config } from "../config/electron_builder.ts";
 import { named_launcher_actions } from "../config/launcher_actions.ts";
@@ -215,7 +216,8 @@ export function capacitor_config(manifest: Manifest): Record<string, unknown> {
     appId: names_of_manifest(manifest).app_id,
     appName: manifest.name,
     webDir: "out/android",
-    android: { allowMixedContent: true },
+    android: { allowMixedContent: true, minWebViewVersion: min_webview_version },
+    server: { errorPath: webview_error_file },
     plugins: { CapacitorHttp: { enabled: true }, XLibsPhoneDaemon: daemon },
   };
 }

@@ -35,7 +35,8 @@ export default defineConfig(android_vite_config());
   "appId": "com.xtechlaboratories.xnotes",
   "appName": "X-Notes",
   "webDir": "out/android",
-  "android": { "allowMixedContent": true },
+  "android": { "allowMixedContent": true, "minWebViewVersion": 111 },
+  "server": { "errorPath": "cannot_open.html" },
   "plugins": { "CapacitorHttp": { "enabled": true } }
 }
 ```
@@ -45,6 +46,11 @@ The second is `capacitor.config.json` at the root. The script is
 `render_app({ app, pages })`, is the same one the browser and the desktop use.
 
 The `android/` folder is not kept in git: `x-app-android` makes it.
+
+The page is built for Android System WebView 111 or newer (`min_webview_version` in `config/android_webview`), and the
+build puts a plain `cannot_open.html` beside it that asks for an update. `x-app build android` names both to Capacitor
+(`android.minWebViewVersion` and `server.errorPath`), which shows that page on an older WebView and when the app's own
+page fails to load; an app with its own `capacitor.config.json` sets the two there.
 
 ## What X-App then does
 
