@@ -272,7 +272,7 @@ describe("the Plugins section", () => {
     const own_section = { heading: "Plugins", sections: [{ id: "plugins", heading: "Plugins", content: <p>The app's rows</p> }] };
     render(<AppView pages={{ ...pages, plugins, settings_categories: () => [own_section] }} />);
     expect(await screen.findByText("The app's rows")).toBeTruthy();
-    expect(shown).toEqual(["settings-plugins"]);
+    await waitFor(() => expect(shown).toEqual(["settings-plugins"]));
     expect(document.querySelectorAll("#settings-plugins")).toHaveLength(1);
   });
 });
