@@ -111,7 +111,10 @@ interface RichTextProps {
   // Names the text for screen readers.
   label: string;
   placeholder?: string;
+  // Puts the cursor at the end of the text and scrolls to it.
   autofocus?: boolean;
+  // Runs once autofocus has scrolled, such as to show something above the text instead.
+  on_autofocused?: () => void;
   class_name?: string;
 }
 
@@ -125,9 +128,9 @@ function replace_text(editor: Editor, content: Fragment): void {
 }
 
 // Only typing calls on_change, so showing a note never rewrites how its Markdown is spelled, and typing rewrites only the block it is in.
-export function RichText({ value, on_change, on_blur, label, placeholder, autofocus = false, class_name }: RichTextProps) {
-  const callbacks = useRef({ on_change, on_blur });
-  callbacks.current = { on_change, on_blur };
+export function RichText({ value, on_change, on_blur, label, placeholder, autofocus = false, on_autofocused, class_name }: RichTextProps) {
+  const callbacks = useRef({ on_change, on_blur, on_autofocused });
+  callbacks.current = { on_change, on_blur, on_autofocused };
   const last_markdown = useRef(value);
 
   use_listed_shortcuts(EDITOR_SHORTCUTS);
@@ -142,6 +145,8 @@ export function RichText({ value, on_change, on_blur, label, placeholder, autofo
     ],
     onBeforeCreate: ({ editor }) => { editor.options.content = editor.schema.topNodeType.create(null, read_markdown(editor, value)) as unknown as JSONContent; },
     autofocus: autofocus ? "end" : false,
+    // Tiptap has asked for its own scroll in the next frame, so this comes right after it.
+    onCreate: () => void (autofocus && requestAnimationFrame(() => callbacks.current.on_autofocused?.())),
     // The text never grows wider than its frame, so a wide table scrolls in its own box.
     editorProps: { attributes: { class: "markdown rich-text-body", style: "min-width: 0", role: "textbox", "aria-multiline": "true", "aria-label": label } },
     onUpdate: ({ editor, transaction }) => {

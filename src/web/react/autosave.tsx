@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
 
 import type { SaveState } from "../autosave.ts";
 import { stamp } from "../format.ts";
@@ -59,23 +59,23 @@ export function SaveStatus({ state, refusal, on_retry, labels }: { state: SaveSt
 
 // ── Words set aside ──────────────────────────────────────────────────────────
 
-// Words typed here that were never saved, whose text has changed since; its region is always there, so a screen reader announces them when they come.
-export function SetAsideNotice({ words, label, on_put_back, on_drop }: { words: SetAsideText | null; label: string; on_put_back: (seen: SetAsideText) => void; on_drop: (seen: SetAsideText) => void }) {
-  const put_back = (event: MouseEvent<HTMLButtonElement>, seen: SetAsideText) => {
+const describe_set_aside = (words: SetAsideText, label: string): string => `${label} as you left it here at ${stamp(words.typed_at / 1000)} was not saved, and it may have changed since. Using it replaces all of the text below, which stays in the history.`;
+
+// Words typed here that were never saved, whose text has changed since.
+export function SetAsideNotice({ words, label, on_put_back, on_drop, ref }: { words: SetAsideText; label: string; on_put_back: (seen: SetAsideText) => void; on_drop: (seen: SetAsideText) => void; ref?: Ref<HTMLDivElement> }) {
+  const put_back = (event: MouseEvent<HTMLButtonElement>) => {
     // The button goes with the notice, so typing goes on in the text.
-    event.currentTarget.closest("[aria-live]")?.parentElement?.querySelector<HTMLElement>("[contenteditable='true']")?.focus();
-    on_put_back(seen);
+    event.currentTarget.closest(".banner")?.parentElement?.querySelector<HTMLElement>("[contenteditable='true']")?.focus();
+    on_put_back(words);
   };
   // Others may be set aside while the question is open, so it is about these.
-  const throw_away = (seen: SetAsideText) => confirm_dialog({ title: "Throw away this text?", message: "It is kept nowhere else.", confirm_label: "Throw away", danger: true, run: async () => on_drop(seen) });
+  const throw_away = () => confirm_dialog({ title: "Throw away this text?", message: "It is kept nowhere else.", confirm_label: "Throw away", danger: true, run: async () => on_drop(words) });
   return (
-    <div aria-live="polite" {...(words ? { className: "banner", style: { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-3) var(--space-5)", marginBottom: "var(--space-5)" } } : {})}>
-      {words && <>
-      <span>{`${label} as you left it here at ${stamp(words.typed_at / 1000)} was not saved, and it may have changed since. Using it replaces all of the text below, which stays in the history.`}</span>
+    <div ref={ref} className="banner" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-3) var(--space-5)", marginBottom: "var(--space-5)", scrollMargin: "var(--space-5)" }}>
+      <span>{describe_set_aside(words, label)}</span>
       <span className="inline-row">
-        {([["Read it", () => text_dialog("Text not saved", words.text)], ["Use it instead", (event: MouseEvent<HTMLButtonElement>) => put_back(event, words)], ["Throw away", () => throw_away(words)]] as const).map(([name, run]) => <button key={name} type="button" onClick={run}>{name}</button>)}
+        {([["Read it", () => text_dialog("Text not saved", words.text)], ["Use it instead", put_back], ["Throw away", throw_away]] as const).map(([name, run]) => <button key={name} type="button" onClick={run}>{name}</button>)}
       </span>
-      </>}
     </div>
   );
 }
@@ -101,11 +101,19 @@ export interface AutosaveTextProps {
 
 export function AutosaveText({ value, value_at, keep_as, save, head = (status) => status, ...field }: AutosaveTextProps) {
   const { text, state, refusal, set_aside, change, flush, put_back, drop_set_aside } = use_autosave(value, save, value_at, keep_as);
+  const notice = useRef<HTMLDivElement>(null);
+  // Autofocus goes to the end of the text, which on a phone may lie far below the notice; a text without it never moves its page.
+  const show_notice = (): void => {
+    if (field.autofocus) void notice.current?.scrollIntoView?.({ block: "nearest" });
+  };
+  useEffect(show_notice, [set_aside]);
   return (
     <>
+      {/* Always there, so a screen reader announces words when they are set aside, and first, so nothing below moves to make room for it. */}
+      {keep_as !== undefined && <span className="visually-hidden" aria-live="polite">{set_aside && describe_set_aside(set_aside, field.label)}</span>}
       {head(<SaveStatus state={state} refusal={refusal} on_retry={() => void flush()} />)}
-      {keep_as !== undefined && <SetAsideNotice words={set_aside} label={field.label} on_put_back={(seen) => void put_back(seen)} on_drop={drop_set_aside} />}
-      <RichText {...field} value={text} on_change={change} on_blur={() => void flush()} />
+      {set_aside && <SetAsideNotice ref={notice} words={set_aside} label={field.label} on_put_back={(seen) => void put_back(seen)} on_drop={drop_set_aside} />}
+      <RichText {...field} value={text} on_autofocused={show_notice} on_change={change} on_blur={() => void flush()} />
     </>
   );
 }
