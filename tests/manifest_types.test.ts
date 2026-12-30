@@ -50,6 +50,16 @@ describe("the manifest's types", () => {
           },
         },
         on: { "task.changed": ({ notify }, task) => notify({ title: task.title, body: "", key: task.id, kind: "task", url: "" }), "task.removed": (_tools, id) => id.length },
+        services: {
+          quiet: () => undefined,
+          player: () => () => undefined,
+          assistant: async ({ calls_as }) => {
+            const total: number = calls_as("engine").commands.count_all();
+            // @ts-expect-error -- a caller there is not
+            calls_as("somebody");
+            return { before_restore: async () => total, after_restore: () => calls_as("engine").records.pad.get().text };
+          },
+        },
       },
       web: { views: { deck: ({ commands }) => String(commands.count_all().then((count) => count + 1)) }, shortcuts: { "mod+n": async ({ records: kept }) => (await kept.task.list()).length } },
       dev: { seed: ({ commands }) => void commands.add_task("Water the plants") },
@@ -64,6 +74,8 @@ describe("the manifest's types", () => {
     define_app({ ...identity, records, pages: {}, widgets: { pad: { name: "Pad", shows: "pd", sizes: ["fill"], places: ["sidebar"] } } });
     // @ts-expect-error -- an event of a record the app has not
     define_app({ ...identity, records, pages: {}, daemon: { on: { "tsk.changed": () => 1 } } });
+    // @ts-expect-error -- a service's hook there is not
+    define_app({ ...identity, records, pages: {}, daemon: { services: { jobs: () => ({ before_restoring: () => 1 }) } } });
     // @ts-expect-error -- a command that says nothing of what it does
     define_app({ ...identity, records, pages: {}, commands: (command) => ({ finish: command({ run: () => 1 }) }) });
     expect(records.task.label).toBe("Task");

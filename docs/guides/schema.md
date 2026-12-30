@@ -279,7 +279,7 @@ parts and runs in the web server alone, beside `daemon`'s.
 | --- | --- |
 | `schedules` | Work done over and over, each by its name. |
 | `on` | Functions run after a change, by event: `<record>.changed` is given the record, `<record>.removed` its id. |
-| `services` | Work that runs as long as the host does. Each starts with it and may give back a function that stops it. |
+| `services` | Work that runs as long as the host does. Each starts with it and may give back a function that stops it, or its hooks. |
 | `tables` | What answers the app's `host_tables`, by name. |
 | `routes` | The app's own [routes](./services-and-jobs.md) beside its calls. Only one of `daemon` and `server` may have them. |
 
@@ -291,6 +291,14 @@ A schedule says one of `every` and `cron`:
 | `cron` | A cron expression, such as `0 3 * * *`. |
 | `run` | The function. |
 
+A service that does more than stop gives back an object with any of these, and the host waits for each:
+
+| Key | What it does |
+| --- | --- |
+| `stop` | Stops it as the host stops. |
+| `before_restore` | Runs before a restore replaces the database, such as to finish writing. One that throws refuses the restore: the data stays as it was, and `after_restore` does not run. |
+| `after_restore` | Runs after the database reopens on the restored copy. |
+
 Every one of these functions is given:
 
 | Key | What it is |
@@ -298,6 +306,7 @@ Every one of these functions is given:
 | `host` | `"desktop"` for a computer's or a phone's own daemon, `"server"` for the web server. |
 | `commands` | Every call the app answers. The app's own commands take one object of arguments. |
 | `records` | The same calls by record, such as `records.chore.update(id, { done: true })`. |
+| `calls_as` | `commands` and `records` again, made as another caller: `calls_as("engine")` for the app's own assistant or background work. The ones above are made as the page. |
 | `notify`, `withdraw` | Shows a [notification](./notifications.md), and takes one back by its key. |
 | `context` | The rest of what the host gives, its [`HostContext`](./services-and-jobs.md). |
 

@@ -57,7 +57,7 @@ const cases: [string, string[], string[]][] = [
   ["pages", ["## Pages"], keys_of("PageSpec")],
   ["page parts", ["### More of a page"], named(find("src/app/manifest.ts", "PageParts"))],
   ["security and development", ["## Security and development"], ["security", "dev"]],
-  ["the daemon and the server", ["## The daemon and the server"], [...keys_of("HostPart"), ...keys_of("ScheduleSpec"), ...keys_of("DaemonTools")]],
+  ["the daemon and the server", ["## The daemon and the server"], [...keys_of("HostPart"), ...keys_of("ScheduleSpec"), ...keys_of("ServiceHooks"), ...keys_of("DaemonTools")]],
   ["the page", ["## The page"], [...keys_of("WebPart"), ...without(keys_of("AppPages", "src/app/web/settings_page.tsx"), "app", "pages", "phone_services", "phone_notifications")]],
   ["packages", ["## The desktop, Android and packages"], [...keys_of("AndroidPart"), ...keys_of("PackagePart"), ...named(((find("src/app/manifest.ts", "ManifestParts").body as { body: Node[] }).body.find((each) => (each.key as { name: string }).name === "desktop") as Node).typeAnnotation)]],
   ["other options", ["## Other options"], without(keys_of("AppOptions", "src/app/define.ts"), ...keys_of("AppIdentity"), ...named(find("src/app/manifest.ts", "KeptOptions")))],

@@ -113,13 +113,15 @@ web: {
 
 A schedule with `every` runs as the daemon starts and then that often; one with `cron` runs at its times. No schedule
 runs twice at once. An event comes after a change by anyone, on this device or by sync; what changed while the daemon
-was stopped is not told of. A service starts with the daemon, and what it gives back stops it. A function that throws is
-said in the log and the rest carry on. Every device's daemon runs them, so work that must happen once, such as writing
-to an outside calendar, has to bear being done by two devices.
+was stopped is not told of. A service starts with the daemon, and what it gives back stops it, or is an object of
+[`stop`, `before_restore` and `after_restore`](./schema.md#the-daemon-and-the-server). A function that throws is said in
+the log and the rest carry on, except that a `before_restore` that throws refuses the restore. Every device's daemon
+runs them, so work that must happen once, such as writing to an outside calendar, has to bear being done by two devices.
 
 Each function is handed `commands`, every call the app answers, and `records`, the same calls by record. In the page
-they answer with a promise. The daemon's also get `notify`, `withdraw` and `context`, the whole
-[`HostContext`](./services-and-jobs.md).
+they answer with a promise. The daemon's also get `notify`, `withdraw`, `context`, the whole
+[`HostContext`](./services-and-jobs.md), and `calls_as`, which gives the same calls made as another caller, such as
+`calls_as("engine").commands.finish_task({ id })` for the app's own assistant.
 
 ## Pages and widgets
 

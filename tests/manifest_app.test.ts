@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { conformance_findings, item_findings, read_only_findings } from "../src/app/conformance.ts";
 import { define_app, type Manifest } from "../src/app/manifest.ts";
 import { build_app, call_tools, host_routes, host_services, next_run } from "../src/app/manifest_app.ts";
+import { current_caller, type Caller } from "../src/caller.ts";
 import type { HostContext, HostServices } from "../src/app/services.ts";
 
 const migrations = [
@@ -170,6 +171,50 @@ describe("services", () => {
     log.length = 0;
     await (await hosted(make(parts), "server")).services.stop();
     expect(log).toEqual(["player", "index", "hooks", "stop hooks", "stop index", "stop player"]);
+  });
+
+  it("runs every service's restore hooks in turn, waiting for each, beside one that gives back only its stop", async () => {
+    const log: string[] = [];
+    const later = (said: string) => async () => { await settled(); log.push(said); };
+    const hooks = (name: string) => () => ({ stop: later(`stop ${name}`), before_restore: later(`before ${name}`), after_restore: later(`after ${name}`) });
+    const { services } = await hosted(make({ daemon: { services: { jobs: hooks("jobs"), player: () => later("stop player"), quiet: () => undefined } }, server: { services: { hooks: hooks("hooks"), index: () => ({ before_restore: later("before index") }) } } }), "server");
+    await services.before_restore!();
+    expect(log.splice(0)).toEqual(["before jobs", "before hooks", "before index"]);
+    await services.after_restore!();
+    expect(log.splice(0)).toEqual(["after jobs", "after hooks"]);
+    await services.stop();
+    expect(log).toEqual(["stop hooks", "stop player", "stop jobs"]);
+  });
+
+  it("refuses the restore when a before_restore throws, and carries on after an after_restore that does", async () => {
+    const after = vi.fn();
+    const fail = (message: string) => () => { throw new Error(message); };
+    const { services, errors } = await hosted(make({ daemon: { services: { jobs: () => ({ before_restore: fail("still writing"), after_restore: fail("no network") }), index: () => ({ after_restore: after }) } } }));
+    await expect(services.before_restore!()).rejects.toThrow("still writing");
+    await services.after_restore!();
+    expect(errors).toEqual(["x-notes jobs: no network"]);
+    expect(after).toHaveBeenCalledTimes(1);
+    await services.stop();
+  });
+
+  it("makes the app's calls as the caller asked for, kept in history and told of as any other", async () => {
+    const callers: string[] = [];
+    const heard: string[] = [];
+    type Made = { commands: Calls; records: Record<string, Calls> };
+    let tools!: Made & { calls_as: (caller: Caller) => Made };
+    const commands: Manifest["commands"] = (command) => ({ note_caller: command({ does: "Notes who calls.", run: () => void callers.push(current_caller()) }) });
+    const { app, calls, services } = await hosted(make({ commands, daemon: { on: { "task.changed": (_tools: unknown, task: { title: string }) => heard.push(task.title) } as never, services: { assistant: (given) => void (tools = given as never) } } }));
+    const engine = tools.calls_as("engine");
+    engine.commands.note_caller!();
+    tools.commands.note_caller!();
+    calls.note_caller!();
+    expect(callers).toEqual(["engine", "page", "page"]);
+
+    engine.records.task!.add!("Wash up");
+    await services.stop();
+    expect(heard).toEqual(["Wash up"]);
+    expect(calls.list_recent_changes!(10)).toEqual([expect.objectContaining({ kind: "task", item_name: "Wash up" })]);
+    expect(Object.keys(app.api_spec)).not.toContain("calls_as");
   });
 
   it("gives the web server one set of routes", () => {
