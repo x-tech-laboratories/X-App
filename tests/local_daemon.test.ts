@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { by_name } from "../src/api_spec.ts";
 import {
   ask_daemon_runner, call_daemon, covered_descriptors, DAEMON_RUNNER_VARIABLE, type DaemonRunRequest, daemon_build_id, daemon_build_path, daemon_log_path, daemon_socket_path, DaemonRunningError, follow_daemon_events, is_answering, listen_on_socket, parse_event,
   read_daemon_build, start_daemon,
@@ -119,6 +120,19 @@ describe("call_daemon", () => {
     expect(await call_daemon(socket, "/api/add", [2, 3])).toBe(5);
     expect(await call_daemon(socket, "/api/nothing")).toBeUndefined();
     await expect(call_daemon(socket, "/api/missing")).rejects.toThrow("no call named that");
+  });
+
+  it("posts arguments given by name as an object of those names", async () => {
+    const socket = join(folder, "daemon.sock");
+    let posted = "";
+    await listen_on_socket(socket, serve((request, response) => {
+      request.on("data", (chunk) => (posted += chunk));
+      request.on("end", () => response.writeHead(204).end());
+    }).listen);
+
+    await call_daemon(socket, "/api/call/update_pad", [by_name({ text: "Milk", typed_on: "Bread" })]);
+
+    expect(JSON.parse(posted)).toEqual({ text: "Milk", typed_on: "Bread" });
   });
 });
 
