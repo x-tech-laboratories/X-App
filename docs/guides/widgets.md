@@ -96,6 +96,9 @@ confirm_dialog({
   web links are clickable.
 - `web/react/rich_text`: `RichText`, a formatted text field that reads and writes Markdown, with a toolbar. A form
   spec's rich `notes` field loads it only once such a field shows.
+  Tables are edited in place. An edit changes only the block or list item it is in, and what the editor cannot
+  format, such as a picture or HTML, shows as its Markdown source. A new kind of Markdown gets a line in
+  `tests/rich_text_kinds.test.tsx`, which fails when an edit loses it.
 - `web/react/transcript`: `TranscriptView` and `TranscriptMessageBox`, an agent session's transcript as steps.
 
 ## Media
