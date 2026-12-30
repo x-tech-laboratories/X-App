@@ -11,6 +11,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
+/** Writes a line of the command's result. */
+const say = (line) => process.stdout.write(`${line}\n`);
+
 // ── The package's files ─────────────────────────────────────────────────────
 
 /** The app's name in the package, which its launcher and its folder in lib share. */
@@ -119,18 +122,18 @@ function import_problems(built, folder) {
   const not_installed = [...new Set(before.unresolved)];
   if (not_installed.length) before = follow_imports(built, not_installed);
   if (!before.files) throw new Error(`The built app's imports could not be followed:\n${before.log}`);
-  if (not_installed.length) console.log(`Not installed in the built app either: ${not_installed.join(", ")}`);
+  if (not_installed.length) say(`Not installed in the built app either: ${not_installed.join(", ")}`);
 
   const after = follow_imports(folder, not_installed);
   if (!after.files) return [`An import finds nothing:\n${after.log}`];
-  console.log(`The app imports ${after.files.length} files. Imports whose names are worked out as it runs:\n${after.log}`);
+  say(`The app imports ${after.files.length} files. Imports whose names are worked out as it runs:\n${after.log}`);
 
   // A package that brings a native file is left out on purpose; whoever imports it does without.
   const kept = new Set(after.files);
   const left_out = before.files.filter((file) => !kept.has(file));
   const homes = [...new Set(left_out.map(package_of))].filter((home) => home !== null);
   const excused = homes.filter((home) => has_native_file(join(built, home)));
-  console.log(`Imported and left out for their native files: ${excused.join(", ") || "none"}`);
+  say(`Imported and left out for their native files: ${excused.join(", ") || "none"}`);
   const lost = left_out.filter((file) => !excused.includes(package_of(file)));
   return [...lost.map((file) => `${file} is imported and left out`), ...lost_lookups(built, folder, after.files)];
 }
@@ -225,7 +228,7 @@ function start_daemon(folder, command) {
     daemon.on("error", (error) => read(`${error.message}\n`));
     daemon.on("close", () => {
       clearTimeout(limit);
-      console.log(output);
+      say(output);
       done(is_on ? [] : [`The daemon ended, or was stopped after ${seconds} seconds, before it said it is on`]);
     });
   });
