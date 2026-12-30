@@ -112,8 +112,29 @@ shows the section again when its address is the one already open. An id that is 
   a `user_only` setting.
 - Writes the settings file as `{ app, kind: "settings", version, exported_at, settings }` and refuses one from another
   app or a newer version. An import ignores keys the app does not know and this device's own.
-- Adds settings of its own: `history_days`, the device's `backup_schedule`, the plugins' settings, and `theme` for an
-  app with `synced_theme`.
+- Adds settings of its own: `history_days`, the device's `backup_schedule`, the plugins' settings, and the synced
+  `theme` of an app that syncs.
+
+### Theme
+
+Settings → General → Appearance has two rows, which the app writes nothing for:
+
+- **Theme on this device**: Light, Dark, Follow device or Follow synced. A new device starts on Follow synced. The choice
+  is kept on the device (`<app>-theme-choice` in the page's storage), and the theme button in the sidebar changes it too.
+- **Synced theme**: Light, Dark or Follow device, for every device set to Follow synced. It is the setting `theme`, whose
+  values are `light`, `dark` and `system`.
+
+A device keeps the synced theme it last saw, so a page opens in it before the settings are read. A device that has not
+seen it yet reads it before it draws its first page, waiting at most a second.
+
+A device that followed its own system before this choice existed is on Follow synced too, and looks the same until someone
+sets a synced theme.
+
+An app with `sync: false` has only the first row, without Follow synced, and starts on Follow device. A page on a server
+whose config pins a scheme has neither row and no theme button.
+
+Keep `synced_theme: true` in an app that already has it: a device that shared the theme then goes on following the synced
+one. Without it, the light or dark such a device kept becomes its own choice. A new app leaves it out.
 
 ### About
 

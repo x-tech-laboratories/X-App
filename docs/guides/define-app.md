@@ -97,7 +97,7 @@ The optional ones, each covered in its own guide:
   work done beside the data, and what the desktop and phone apps do.
 - `plugin_kinds`, `plugin_manifests`: the plugins the app takes.
 - `account_prefs`, `token_prefix`, `declared_tokens`, `security_headers`: accounts, tokens and the server's headers.
-- `synced_theme`: keeps the light, dark or system theme as a synced setting.
+- `synced_theme`: deprecated, kept by an app whose devices already shared one theme; see [Settings](./settings.md#theme).
 - `upgrade_layout`, `settings_knows`, `backup_suffix`: for an app whose older versions kept their data another way.
 
 ## What X-App does with it

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppView, render_app } from "../src/app/web/app_page.tsx";
 import type { AppPages } from "../src/app/web/settings_page.tsx";
-import { page, set_page_api } from "../src/app/web/page.ts";
+import { data_watch, page, set_page_api } from "../src/app/web/page.ts";
 import type { PageApi } from "../src/app/protocol.ts";
 import { LoginNeeded } from "../src/web/states.ts";
 import { HomeIcon } from "../src/web/react/icons.tsx";
@@ -409,6 +409,8 @@ describe("app page", () => {
     const root = document.createElement("div");
     document.body.append(root);
 
+    localStorage.setItem("x-sample-theme-choice", "light");
+
     // An app whose server is the only copy, so the browser shows no sync button either.
     await act(() => render_app({ ...pages, app: define_app({ ...sample_app_options, sync: false }) as unknown as typeof sample_app }, root));
 
@@ -418,6 +420,7 @@ describe("app page", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#7c3aed");
     expect(page_root.queryByTitle("Click to change the theme")).toBeNull();
+    localStorage.clear();
     root.remove();
     document.documentElement.removeAttribute("style");
     delete document.documentElement.dataset.theme;
@@ -499,30 +502,171 @@ describe("app page theme and sidebar", () => {
     delete document.documentElement.dataset.theme;
   });
 
-  it("keeps the theme in this browser unless the app syncs it", async () => {
-    const set_setting = vi.fn(async () => undefined);
-    set_page_api({ host: "desktop", calls: { get_settings: vi.fn(async () => ({ theme: "dark" })), set_setting } as unknown as PageApi["calls"], device: null, backups: null, on_change: () => () => undefined });
-    const { container } = render(<AppView pages={pages} />);
-    await within(container).findByText("Every note");
+  const theme_of_page = (): string => document.documentElement.dataset.theme ?? "system";
 
-    act(() => within(container).getByRole("button", { name: "System theme" }).click());
-    expect(localStorage.getItem("x-sample-theme")).toBe("light");
-    expect(set_setting).not.toHaveBeenCalled();
+  // A device whose synced theme another device can change, telling the page as sync does.
+  function synced_page(theme: string) {
+    const settings = { theme };
+    const set_setting = vi.fn(async (key: string, value: string) => void Object.assign(settings, { [key]: value }));
+    const set_window_theme = vi.fn(async () => undefined);
+    const change_elsewhere = (next: string): void => {
+      settings.theme = next;
+      data_watch.bump();
+    };
+    set_page_api({
+      host: "desktop", calls: { get_settings: vi.fn(async () => ({ ...settings })), set_setting } as unknown as PageApi["calls"], device: null, backups: null,
+      desktop: { set_window_theme, get_desktop_settings: async () => Promise.reject(new Error("none")) } as unknown as PageApi["desktop"], on_change: () => () => undefined,
+    });
+    return { set_setting, set_window_theme, change_elsewhere };
+  }
+
+  it("shows the synced theme on a new device, and takes up a change from another", async () => {
+    const { set_window_theme, change_elsewhere } = synced_page("dark");
+    const { container } = render(<AppView pages={pages} />);
+
+    await waitFor(() => expect(theme_of_page()).toBe("dark"));
+    expect(await within(container).findByRole("button", { name: "Synced theme" })).toBeTruthy();
+    expect(set_window_theme).toHaveBeenLastCalledWith("dark");
+
+    act(() => change_elsewhere("light"));
+    await waitFor(() => expect(theme_of_page()).toBe("light"));
+    expect(set_window_theme).toHaveBeenLastCalledWith("light");
   });
 
-  it("shows the synced theme another device picked, and saves a new pick as the setting", async () => {
-    const set_setting = vi.fn(async () => undefined);
-    const set_window_theme = vi.fn(async () => undefined);
-    const desktop = { set_window_theme } as unknown as PageApi["desktop"];
-    set_page_api({ host: "desktop", calls: { get_settings: vi.fn(async () => ({ theme: "dark" })), set_setting } as unknown as PageApi["calls"], device: null, backups: null, desktop, on_change: () => () => undefined });
-    const { container } = render(<AppView pages={{ ...pages, app: { ...sample_app, synced_theme: true } }} />);
+  it("changes only this device with the sidebar's button, which a change elsewhere then leaves alone", async () => {
+    const { set_setting, set_window_theme, change_elsewhere } = synced_page("dark");
+    const { container } = render(<AppView pages={pages} />);
+    await waitFor(() => expect(theme_of_page()).toBe("dark"));
 
-    await waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
-    const button = await within(container).findByRole("button", { name: "Dark theme" });
-    act(() => button.click());
-    expect(set_setting).toHaveBeenCalledWith("theme", "system");
-    expect(set_window_theme).toHaveBeenLastCalledWith("system");
-    expect(document.documentElement.dataset.theme).toBeUndefined();
+    act(() => within(container).getByRole("button", { name: "Synced theme" }).click());
+    expect(theme_of_page()).toBe("light");
+    expect(set_window_theme).toHaveBeenLastCalledWith("light");
+    act(() => within(container).getByRole("button", { name: "Light theme" }).click());
+    expect(theme_of_page()).toBe("dark");
+
+    act(() => change_elsewhere("light"));
+    await waitFor(() => expect(localStorage.getItem("x-sample-theme-synced")).toBe("light"));
+    expect(theme_of_page()).toBe("dark");
+    expect(set_setting).not.toHaveBeenCalled();
+    // Its next two picks: the device's own, then the synced one as it is by now.
+    act(() => within(container).getByRole("button", { name: "Dark theme" }).click());
+    expect(theme_of_page()).toBe("system");
+    act(() => within(container).getByRole("button", { name: "Device theme" }).click());
+    expect(theme_of_page()).toBe("light");
+  });
+
+  it("draws the first page of a new device in the synced theme, read before it draws", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      if (path.endsWith("/me")) return new Response(JSON.stringify(admin), { status: 200 });
+      if (path.endsWith("get_host_abilities")) return new Response(JSON.stringify({ admin: true, tables: [] }), { status: 200 });
+      if (path.endsWith("get_sync_status")) return new Response(JSON.stringify({ state: "off", device: "d1", name: "Server", addresses: [], peers: [], last_synced_at: "", pending_changes: 0, error: "" }), { status: 200 });
+      if (path.endsWith("get_settings")) return new Response(JSON.stringify({ theme: "dark" }), { status: 200 });
+      return new Response("[]", { status: 200 });
+    }));
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} onerror = null; onmessage = null; });
+    const drawn_in: string[] = [];
+    const View = () => {
+      drawn_in.push(theme_of_page());
+      return <p>Every note</p>;
+    };
+    const root = document.createElement("div");
+    document.body.append(root);
+
+    await act(() => render_app({ ...pages, app: sample_app, pages: [{ id: "notes", label: "Notes", view: () => <View /> }] }, root));
+
+    expect(await within(root).findByText("Every note")).toBeTruthy();
+    expect(new Set(drawn_in)).toEqual(new Set(["dark"]));
+    root.remove();
+  });
+
+  it("draws the sign-in page in the theme this device last saw", async () => {
+    localStorage.setItem("x-sample-theme-synced", "dark");
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response("{}", { status: path.endsWith("/me") ? 401 : 200 })));
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} onerror = null; onmessage = null; });
+    const root = document.createElement("div");
+    document.body.append(root);
+
+    await act(() => render_app({ ...pages, app: sample_app }, root));
+
+    expect(await within(root).findByLabelText("Password")).toBeTruthy();
+    expect(theme_of_page()).toBe("dark");
+    root.remove();
+  });
+
+  it("goes on following the synced theme on a device of an app that had synced_theme", async () => {
+    localStorage.setItem("x-sample-theme", "dark");
+    const { change_elsewhere } = synced_page("dark");
+    const { container } = render(<AppView pages={{ ...pages, app: { ...sample_app, synced_theme: true } }} />);
+    expect(theme_of_page()).toBe("dark");
+    expect(await within(container).findByRole("button", { name: "Synced theme" })).toBeTruthy();
+
+    act(() => change_elsewhere("light"));
+    await waitFor(() => expect(theme_of_page()).toBe("light"));
+  });
+
+  it("offers no synced theme in an app whose server is the only copy", async () => {
+    const single_copy = define_app({ ...sample_app_options, sync: false }) as unknown as typeof sample_app;
+    synced_page("dark");
+    const { container } = render(<AppView pages={{ ...pages, app: single_copy }} />);
+    const row = await within(container).findByRole("button", { name: "Device theme" });
+
+    for (const name of ["Light theme", "Dark theme", "Device theme"]) {
+      act(() => row.click());
+      expect(row.textContent).toBe(name);
+    }
+    act(() => void (window.location.hash = "#/settings"));
+    expect(await within(container).findByRole("radio", { name: "Follow device" })).toBeTruthy();
+    expect(within(container).queryByText("Synced theme")).toBeNull();
+    expect(within(container).queryByText("Follow synced")).toBeNull();
+  });
+
+  it("sets this device's theme and the synced one in Settings", async () => {
+    const { set_setting } = synced_page("dark");
+    window.location.hash = "#/settings";
+    const { container } = render(<AppView pages={pages} />);
+    const here = await within(container).findByRole<HTMLSelectElement>("combobox", { name: "Theme on this device" });
+    expect([...here.options].map((option) => option.text)).toEqual(["Light", "Dark", "Follow device", "Follow synced"]);
+    expect(here.value).toBe("synced");
+    const synced = within(container).getByRole("radiogroup", { name: "Synced theme" });
+    expect(within(synced).getAllByRole("radio").map((each) => each.textContent)).toEqual(["Light", "Dark", "Follow device"]);
+    expect(within(synced).getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(within(synced).getByRole("radio", { name: "Light" }));
+    await waitFor(() => expect(theme_of_page()).toBe("light"));
+    expect(set_setting).toHaveBeenCalledExactlyOnceWith("theme", "light");
+
+    fireEvent.change(here, { target: { value: "dark" } });
+    await waitFor(() => expect(theme_of_page()).toBe("dark"));
+    expect(within(container).getByRole("button", { name: "Dark theme" })).toBeTruthy();
+    expect(set_setting).toHaveBeenCalledTimes(1);
+
+    // The sidebar's button and the row show the same pick.
+    act(() => within(container).getByRole("button", { name: "Dark theme" }).click());
+    expect(here.value).toBe("system");
+  });
+
+  it("takes a synced value that is no theme as Follow device, on the page and in Settings", async () => {
+    const { change_elsewhere } = synced_page("dark");
+    window.location.hash = "#/settings";
+    const { container } = render(<AppView pages={pages} />);
+    await waitFor(() => expect(theme_of_page()).toBe("dark"));
+
+    act(() => change_elsewhere("pink"));
+
+    await waitFor(() => expect(theme_of_page()).toBe("system"));
+    const synced = within(container).getByRole("radiogroup", { name: "Synced theme" });
+    await waitFor(() => expect(within(synced).getByRole("radio", { name: "Follow device" }).getAttribute("aria-checked")).toBe("true"));
+  });
+
+  it("shows a widget in this device's theme", async () => {
+    localStorage.setItem("x-sample-theme-choice", "dark");
+    synced_page("light");
+    window.location.hash = "#/widget/clock?place=sidebar&size=small";
+    const widgets = [{ id: "clock", name: "Clock", places: ["sidebar"], sizes: ["small"] }] as unknown as NonNullable<AppPages["app"]["widgets"]>;
+    render(<AppView pages={{ ...pages, app: { ...sample_app, widgets }, widget_views: { clock: () => <p>Noon</p> } }} />);
+
+    expect(await screen.findByText("Noon")).toBeTruthy();
+    expect(theme_of_page()).toBe("dark");
   });
 
   it("remembers the sidebar's dragged width on this device", async () => {

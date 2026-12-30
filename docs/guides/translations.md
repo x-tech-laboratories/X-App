@@ -10,8 +10,8 @@ sidebar:
 The text a page shows comes from one message catalogue, `i18n`. The English stays in the code and is the message's key,
 and a language that lacks a message shows the English.
 
-Only the keyboard shortcuts window takes its text from the catalogue. There is no language setting and no language but
-English, and an app's own words in `define_app` are not in the catalogue.
+Only the keyboard shortcuts window and the theme's rows in Settings take their text from the catalogue. There is no
+language setting and no language but English, and an app's own words in `define_app` are not in the catalogue.
 
 ## Writing a message
 

@@ -171,7 +171,7 @@ describe("shell top bar", () => {
 
     expect(screen.getByRole("link", { name: "X-Test" }).getAttribute("href")).toBe("#/today");
     expect(screen.getByRole("textbox", { name: "Search" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "System theme" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Device theme" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
     expect(document.body.classList.contains("logged-out")).toBe(false);
     expect(screen.getByRole("main").className).toBe("panes");
@@ -211,12 +211,12 @@ describe("shell top bar", () => {
 
     expect(screen.getByRole("link", { name: "Runs" }).parentElement!.className).toBe("sidebar-links");
     const foot = document.querySelector(".sidebar-foot")!;
-    expect([...foot.querySelectorAll("p, button, a")].map((row) => row.textContent)).toEqual(["Live", "System theme", "ada", "Sign out", "Settings"]);
+    expect([...foot.querySelectorAll("p, button, a")].map((row) => row.textContent)).toEqual(["Live", "Device theme", "ada", "Sign out", "Settings"]);
     expect(document.querySelector(".topbar")!.textContent).not.toContain("ada");
     expect(screen.getByRole("link", { name: "ada" }).getAttribute("href")).toBe("#/account");
     expect(screen.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
 
-    fireEvent.click(screen.getByRole("button", { name: "System theme" }));
+    fireEvent.click(screen.getByRole("button", { name: "Device theme" }));
     expect(screen.getByRole("button", { name: "Light theme" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(on_logout).toHaveBeenCalled();

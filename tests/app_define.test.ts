@@ -492,12 +492,13 @@ describe("app upgrades", () => {
 });
 
 describe("app theme", () => {
-  it("keeps the theme as a synced setting only for an app that asks", () => {
-    const synced = define_app({ ...sample_app_options, synced_theme: true });
+  it("is a synced setting in every app but one whose server is the only copy", () => {
+    const single_copy = define_app({ ...sample_app_options, sync: false });
 
-    expect(synced.setting_defaults).toMatchObject({ theme: "system" });
-    expect(synced.settings_store.local_keys).not.toContain("theme");
-    expect(sample_app.setting_defaults).not.toHaveProperty("theme");
+    expect(sample_app.setting_defaults).toMatchObject({ theme: "system" });
+    expect(sample_app.settings_store.local_keys).not.toContain("theme");
+    expect(single_copy.setting_defaults).not.toHaveProperty("theme");
+    expect(define_app({ ...sample_app_options, sync: false, synced_theme: true }).setting_defaults).not.toHaveProperty("theme");
   });
 });
 

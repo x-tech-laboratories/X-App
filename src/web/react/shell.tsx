@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { current_route, type Route } from "../router.ts";
 import { store_sizes, stored_sizes } from "../split.ts";
 import { is_boolean } from "../prefs.ts";
-import { next_theme, type Theme, type ThemeChoice } from "../theme.ts";
+import { next_theme, type DeviceTheme, type Theme, type ThemeChoice } from "../theme.ts";
 import { Dialogs } from "./dialog.tsx";
 import { Icon, type IconGlyph } from "./icons.tsx";
 import { ContextMenus } from "./menus.tsx";
@@ -55,12 +55,15 @@ export interface ShellLabels {
   resize_sidebar: string;
   sign_out: string;
   settings: string;
-  theme_names: Record<Theme, string>;
+  // `synced` is shown only where the theme choice offers it; "Synced theme" unless set.
+  theme_names: Record<Theme, string> & { synced?: string };
   change_theme: string;
   // The side pane's close button and grab bar, each given the pane's title; "Close <title>" and "Resize <title>" unless set.
   close_side_pane?: (title: string) => string;
   resize_side_pane?: (title: string) => string;
 }
+
+const synced_theme_name = "Synced theme";
 
 export const shell_labels: ShellLabels = {
   skip_to_content: "Skip to content",
@@ -69,7 +72,7 @@ export const shell_labels: ShellLabels = {
   resize_sidebar: "Resize the sidebar",
   sign_out: "Sign out",
   settings: "Settings",
-  theme_names: { system: "System theme", light: "Light theme", dark: "Dark theme" },
+  theme_names: { system: "Device theme", light: "Light theme", dark: "Dark theme", synced: synced_theme_name },
   change_theme: "Click to change the theme",
   close_side_pane: (title) => `Close ${title}`,
   resize_side_pane: (title) => `Resize ${title}`,
@@ -85,19 +88,19 @@ function never_changes(): () => void {
 }
 
 // The theme as a sidebar row, its icon and name showing the current one, stepping to the next on each click.
-export function ThemeRow({ choice, labels = shell_labels }: { choice: ThemeChoice; labels?: Pick<ShellLabels, "theme_names" | "change_theme"> }) {
+export function ThemeRow({ choice, labels = shell_labels }: { choice: ThemeChoice<DeviceTheme>; labels?: Pick<ShellLabels, "theme_names" | "change_theme"> }) {
   const [theme, set_theme] = useState(choice.get);
   useEffect(() => choice.on_change(set_theme), []);
   // The server cannot know the reader's choice, so it draws the system theme, as does the browser's first draw.
   const shown = use_is_hydrated() ? theme : "system";
   return (
-    <button className="tree-row" title={labels.change_theme} onClick={() => choice.set(next_theme(choice.get()))}>
-      <span className="tree-label"><ThemeIcon theme={shown} /><span>{labels.theme_names[shown]}</span></span>
+    <button className="tree-row" title={labels.change_theme} onClick={() => choice.set(next_theme(choice.get(), choice.choices))}>
+      <span className="tree-label"><ThemeIcon theme={shown} /><span>{labels.theme_names[shown] ?? synced_theme_name}</span></span>
     </button>
   );
 }
 
-function ThemeIcon({ theme }: { theme: Theme }) {
+function ThemeIcon({ theme }: { theme: DeviceTheme }) {
   return (
     <svg className="line-icon" viewBox="0 0 24 24" aria-hidden="true">
       {theme === "light" && <>
@@ -108,6 +111,10 @@ function ThemeIcon({ theme }: { theme: Theme }) {
       {theme === "system" && <>
         <circle cx="12" cy="12" r="9" />
         <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" />
+      </>}
+      {theme === "synced" && <>
+        <path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8M10 19v-4M7 19h5" />
+        <rect x="16" y="12" width="6" height="10" rx="2" />
       </>}
     </svg>
   );
@@ -323,7 +330,8 @@ interface ShellProps {
   sidebar?: ReactNode;
   // Makes the sidebar's edge draggable on wide screens.
   sidebar_width?: SidebarWidth;
-  theme: ThemeChoice;
+  // One that offers "synced", as render_app's does, steps through that too.
+  theme: ThemeChoice<DeviceTheme>;
   // Who is signed in, shown in the sidebar's foot; left out, null or empty shows no account name or Sign out.
   user?: string | null;
   // Hides the sidebar and the top bar's tools, such as on the login page; true when user is null unless set.

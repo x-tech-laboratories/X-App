@@ -28,7 +28,9 @@ import type { App, CatalogueFormats } from "../define.ts";
 import { TransferRows, use_transfer_formats } from "./catalogue_rows.tsx";
 import type { StartPhoneServices } from "./android.ts";
 import type { BackupFolder, DataPaths, DesktopSettingSpec, DesktopSettings } from "../protocol.ts";
+import type { DeviceTheme, ThemeChoice } from "../../web/theme.ts";
 import { DensityRow } from "./density.tsx";
+import { ThemeRows } from "./theme_rows.tsx";
 import { plugins_section_id, PluginsSection } from "./plugins_section.tsx";
 import { AboutRows, about_text } from "./about_section.tsx";
 import type { About } from "../about.ts";
@@ -100,7 +102,7 @@ export interface AppChrome {
 
 // What the page side of the base app is given: the app, its pages, and its own sections under General.
 export interface AppPages {
-  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "icon_count" | "synced_theme" | "phone" | "desktop" | "link_scheme" | "features" | "history_days" | "permission_scopes" | "widgets">>;
+  app: Pick<App, "id" | "name" | "data_name" | "server_example" | "bridges"> & Partial<Pick<App, "desktop_settings" | "icon_count" | "sync" | "synced_theme" | "phone" | "desktop" | "link_scheme" | "features" | "history_days" | "permission_scopes" | "widgets">>;
   pages: readonly AppPage[];
   // What draws each widget define_app's widgets names, by its id; X-App draws one that shows an entity and has no view here.
   widget_views?: Readonly<Record<string, (placement: WidgetPlacement) => React.ReactNode>>;
@@ -378,7 +380,7 @@ export function open_settings_section(id: string): void {
 }
 
 // opened_at names the section the address asks for, by its id; one that is not there leaves the page at its top.
-export function SettingsView({ pages, opened_at }: { pages: AppPages; opened_at?: { section: string } | undefined }) {
+export function SettingsView({ pages, opened_at, theme }: { pages: AppPages; opened_at?: { section: string } | undefined; theme?: ThemeChoice<DeviceTheme> | undefined }) {
   const settings = use_settings();
   const catalogues = use_transfer_formats();
   const set_setting = async (key: string, value: unknown): Promise<void> => void (await calls().set_setting!(key as never, value as never));
@@ -391,7 +393,7 @@ export function SettingsView({ pages, opened_at }: { pages: AppPages; opened_at?
         {(values) => {
           const props = { settings: values, set_setting };
           const general = [
-            { id: "appearance", heading: "Appearance", content: <DensityRow app_id={pages.app.id} /> },
+            { id: "appearance", heading: "Appearance", content: <>{theme && !theme.pinned && <ThemeRows theme={theme} {...props} />}<DensityRow app_id={pages.app.id} /></> },
             ...(pages.general_settings?.(props) ?? []),
           ];
           const own = [
