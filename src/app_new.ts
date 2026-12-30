@@ -252,7 +252,7 @@ change to its records. Move a part into a file of its own only where that reads 
 
 function readme(names: Names, options: NewAppOptions): string {
   return `# ${names.name}
-${options.android ? `\n<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/x-tech-laboratories/${names.name}"><img alt="Get it on Obtainium" src="https://x-tech-laboratories.github.io/obtainium.png" height="48"></a>\n` : ""}
+
 ${names.name}: what it keeps, in one sentence. It runs in a browser against its own server${options.desktop ? ", as a desktop app" : ""}${options.android ? ", and on Android" : ""}, all syncing
 through the server, on the [X-App](https://github.com/x-tech-laboratories/X-App) base app.
 
@@ -282,14 +282,16 @@ const icon_svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 // Every file the app starts with, by path.
 export function new_app_files(options: NewAppOptions): Record<string, string> {
   const names = names_of(options.name);
+  const shared = shared_files(names, options);
+  const readme_file = shared.find((file) => file.path === "README.md")!;
   return {
     "package.json": package_json(names, options),
     "src/app.ts": app_ts(names, options),
     "app.json": app_json(names, options),
     ...notes_migration_files,
     "resources/icon.svg": icon_svg,
-    "README.md": readme(names, options),
-    ...Object.fromEntries(shared_files(names, options).filter((file) => !file.is_link).map((file) => [file.path, file.text])),
+    ...Object.fromEntries(shared.filter((file) => !file.is_link).map((file) => [file.path, file.text])),
+    "README.md": readme_file.update(readme(names, options))!,
   };
 }
 

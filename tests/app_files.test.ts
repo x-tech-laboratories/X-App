@@ -258,8 +258,36 @@ describe("files without X-App's markers, or with damaged ones", () => {
     expect([read("CLAUDE.md"), read("elsewhere.md"), read(".oxlintrc.json")]).toEqual(["# Mine\n", "elsewhere\n", "{}\n"]);
   });
 
+  it("migrates an unmarked README.md, keeping status/donate badges and prose while replacing unmanaged download badges", async () => {
+    write(
+      "README.md",
+      `# X-Notes
+
+[![AI readiness](https://img.shields.io/endpoint?url=https://x-tech-laboratories.github.io/badges/x-tech-laboratories/X-Notes.json)](https://x-tech-laboratories.github.io/guidelines/readiness/)
+
+<a href="https://liberapay.com/BeatLink/donate"><img alt="Donate using Liberapay" src="https://liberapay.com/assets/widgets/donate.svg"></a> <a href="https://ko-fi.com/I4V52ANK6N"><img alt="Support me on Ko-fi" src="https://ko-fi.com/img/githubbutton_sm.svg"></a>
+
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/x-tech-laboratories/X-Notes"><img alt="Get it on Obtainium" src="https://x-tech-laboratories.github.io/obtainium.png" height="48"></a>
+
+Notes kept everywhere.
+`,
+    );
+
+    expect(await files()).toMatchObject({ error: "" });
+    const migrated = read("README.md");
+    expect(migrated).toContain("<!-- ── X-App's part, written by npx x-app files ── -->");
+    expect(migrated).toContain("releases/latest/download/x-notes-x86_64.AppImage");
+    expect(migrated).toContain("releases/latest/download/x-notes-x86_64.flatpak");
+    expect(migrated).toContain("releases/latest/download/x-notes.apk");
+    expect(migrated).toContain("](nix/flake.nix)");
+    expect(migrated.match(/obtainium:\/\/add\//g)).toHaveLength(1);
+    expect(migrated.indexOf("liberapay.com")).toBeLessThan(migrated.indexOf("X-App's part"));
+    expect(migrated.indexOf("End of X-App's part")).toBeLessThan(migrated.indexOf("Notes kept everywhere."));
+    expect(await files("--check")).toMatchObject({ error: "" });
+  });
+
   it("refuses an app that is not one object, and a file X-App does not write", async () => {
-    expect((await files("--replace", "README.md")).error).toBe("X-App writes no README.md.");
+    expect((await files("--replace", "ROADMAP.md")).error).toBe("X-App writes no ROADMAP.md.");
     expect((await files("--bogus")).error).toContain("--bogus");
     rmSync(join(folder, "app.json"));
     const before = snapshot();
@@ -421,8 +449,8 @@ describe("the files check", () => {
     rmSync(join(folder, ".github/workflows/nix-cache.yml"));
     commit();
     const { code, out } = await check(old);
-    // .gitignore had its markers, and follows build:android.
-    expect({ code, failing: out.match(/ {4}\S+(?= is not as X-App writes it for this app)/g) }).toEqual({ code: 1, failing: ["    .gitignore"] });
+    // .gitignore and README.md had their markers, and follow build:android.
+    expect({ code, failing: out.match(/ {4}\S+(?= is not as X-App writes it for this app)/g) }).toEqual({ code: 1, failing: ["    .gitignore", "    README.md"] });
 
     await files();
     git("checkout", "--quiet", "--", ".github", "nix", "LICENSE");
@@ -468,7 +496,7 @@ describe("the files check", () => {
 
     expect(await check(old)).toEqual(warning);
     add_own_lines();
-    write("README.md", "# X-Notes\n");
+    write("ROADMAP.md", "# Roadmap\n");
     const own = commit();
     expect(await check(updated)).toEqual(warning);
 

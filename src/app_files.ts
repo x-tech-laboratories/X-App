@@ -18,6 +18,7 @@ import { is_one_object_app } from "./tree_checks.ts";
 
 // What the files say of the app, from its app.json and package.json.
 export interface AppFacts {
+  name: string;
   display_name: string;
   // Whether its flake has a desktop package.
   desktop_package: boolean;
@@ -41,9 +42,9 @@ export interface AppFile {
 
 // ── Facts ────────────────────────────────────────────────────────────────────
 
-function parse_app_json(text: string): { display_name?: unknown; desktop?: unknown } | null {
+function parse_app_json(text: string): { name?: unknown; display_name?: unknown; desktop?: unknown } | null {
   try {
-    return JSON.parse(text) as { display_name?: unknown; desktop?: unknown } | null;
+    return JSON.parse(text) as { name?: unknown; display_name?: unknown; desktop?: unknown } | null;
   } catch {
     return null;
   }
@@ -52,9 +53,10 @@ function parse_app_json(text: string): { display_name?: unknown; desktop?: unkno
 // Reads the facts, saying what to do about an app.json that gives none.
 export function facts_of(app_json: string, package_json: string): AppFacts {
   const app = parse_app_json(app_json);
-  if (typeof app?.display_name !== "string") throw new Error("app.json is not as npx x-app facts writes it; run that first");
+  if (typeof app?.name !== "string" || typeof app?.display_name !== "string") throw new Error("app.json is not as npx x-app facts writes it; run that first");
   const { scripts } = JSON.parse(package_json) as { scripts?: Record<string, string> };
   return {
+    name: app.name,
     display_name: app.display_name,
     desktop_package: app.desktop !== false,
     desktop: Object.hasOwn(scripts ?? {}, "build:desktop"),
@@ -539,6 +541,49 @@ const agents_part = (facts: AppFacts): string => `## X-Tech standards
   marked part of this file, which nobody changes by hand; the app's own lines go outside the marked parts.
 `;
 
+// Download and install badges at the top of an app's README, matching the targets it ships.
+function readme_badges_part(facts: AppFacts): string {
+  const repo = `https://github.com/x-tech-laboratories/${facts.display_name}`;
+  const download = `${repo}/releases/latest/download`;
+  const badges = [
+    ...(facts.desktop || facts.android ? [`[![Latest release](https://img.shields.io/github/v/release/x-tech-laboratories/${facts.display_name}?style=for-the-badge&logo=github&label=Release)](${repo}/releases/latest)`] : []),
+    ...(facts.desktop
+      ? [
+          `[![Download AppImage](https://img.shields.io/badge/Linux-AppImage-blue?style=for-the-badge&logo=appimage&logoColor=white)](${download}/${facts.name}-x86_64.AppImage)`,
+          `[![Download Flatpak](https://img.shields.io/badge/Linux-Flatpak-4A90D9?style=for-the-badge&logo=flatpak&logoColor=white)](${download}/${facts.name}-x86_64.flatpak)`,
+        ]
+      : []),
+    ...(facts.android ? [`[![Download Android APK](https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](${download}/${facts.name}.apk)`] : []),
+    `[![Nix Flake](https://img.shields.io/badge/Nix-Flake-5277C3?style=for-the-badge&logo=nixos&logoColor=white)](nix/flake.nix)`,
+  ].join("\n");
+  const obtainium = facts.android ? `\n\n<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/${repo}"><img alt="Get it on Obtainium" src="https://x-tech-laboratories.github.io/obtainium.png" height="48"></a>` : "";
+  return `${badges}${obtainium}\n`;
+}
+
+// Lines in an unmarked README that belong to the download badges block X-App writes.
+const is_download_badge_line = (line: string): boolean => /obtainium:\/\/add\/|\/releases\/latest(?:\/download\/|\))|\]\(nix\/flake\.nix\)/.test(line);
+
+// Leading badge paragraphs (AI readiness, Liberapay/Ko-fi) that stay above X-App's download badges.
+const is_header_badge_paragraph = (paragraph: string): boolean => paragraph.split("\n").every((line) => /^\[!\[AI readiness\]|^<a href="https:\/\/(?:liberapay\.com|ko-fi\.com)\//.test(line.trim()));
+
+// Places X-App's marked download badges after the README heading and any top-of-file status/donate badges, replacing
+// unmanaged download or Obtainium badges while keeping all of the app's own prose and sections.
+const readme_badges = (fresh: string): Merge => ({
+  is_safe: (text) => text.startsWith("# "),
+  merge: (text) => {
+    const paragraphs = text
+      .trimEnd()
+      .split(/\n{2,}/)
+      .map((block) => block.split("\n").filter((line) => !is_download_badge_line(line)).join("\n").trim())
+      .filter(Boolean);
+    let split = paragraphs.length > 0 && paragraphs[0]!.startsWith("# ") ? 1 : 0;
+    while (split < paragraphs.length && is_header_badge_paragraph(paragraphs[split]!)) split += 1;
+    const above = paragraphs.slice(0, split).join("\n\n");
+    const below = paragraphs.slice(split).join("\n\n");
+    return `${above ? `${above}\n\n` : ""}${fresh}${below ? `\n${below}\n` : ""}`;
+  },
+});
+
 // ── Every file ───────────────────────────────────────────────────────────────
 
 const ignored = (facts: AppFacts): string[] => [".claude/", "node_modules", "out/", "dist/", "result", "result-*", "*.tsbuildinfo", "dev-data/", "coverage/", ...(facts.android ? ["android/", "capacitor.config.json"] : [])];
@@ -562,6 +607,7 @@ export function app_files(facts: AppFacts, about = `# Instructions for AI agents
     unmarked_file("LICENSE", readFileSync(new URL("../LICENSE", import.meta.url), "utf8")),
     file_with_parts("AGENTS.md", [{ below: "instructions", text: `\n${agents_part(facts)}\n` }], { above: about, merge_of: shared_sections }),
     link_file("CLAUDE.md", "AGENTS.md"),
+    file_with_parts("README.md", [{ text: readme_badges_part(facts) }], { above: `# ${facts.display_name}\n\n`, merge_of: readme_badges }),
   ].map(with_any_line_ends);
 }
 
