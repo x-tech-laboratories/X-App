@@ -88,7 +88,9 @@ afterEach(() => {
 describe("a settings section's address", () => {
   it("is where the sidebar's sync button goes, once the settings have loaded", async () => {
     let load: (settings: Record<string, unknown>) => void = () => undefined;
-    const get_settings = () => new Promise((resolve) => { load = resolve; });
+    // One promise for every caller, since the page may first ask for the settings after they are loaded here.
+    const settings = new Promise((resolve) => { load = resolve; });
+    const get_settings = () => settings;
     use_page({ calls: { get_settings } as unknown as PageApi["calls"] });
     render(<AppView pages={pages} />);
 
@@ -98,8 +100,8 @@ describe("a settings section's address", () => {
 
     await act(async () => load({}));
     await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(shown).toEqual(["settings-sync"]);
-    expect(outline_link("Sync").getAttribute("aria-current")).toBe("location");
+    await waitFor(() => expect(shown).toEqual(["settings-sync"]));
+    await waitFor(() => expect(outline_link("Sync").getAttribute("aria-current")).toBe("location"));
   });
 
   it("shows the section again on another click, with Settings open and left as it is", async () => {
@@ -121,6 +123,7 @@ describe("a settings section's address", () => {
     open_at("#/settings/sync");
     render(<AppView pages={pages} />);
     await screen.findByRole("navigation", { name: "Settings sections" });
+    await waitFor(() => expect(shown).toEqual(["settings-sync"]));
 
     act(() => resize());
     expect(shown).toEqual(["settings-sync", "settings-sync"]);
@@ -174,7 +177,7 @@ describe("a settings section's address", () => {
     open_at("#/settings/daemon");
     render(<AppView pages={pages} />);
     await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(document.querySelector<HTMLDetailsElement>("#settings-daemon > details")!.open).toBe(true);
+    await waitFor(() => expect(document.querySelector<HTMLDetailsElement>("#settings-daemon > details")!.open).toBe(true));
   });
 
   it("just opens Settings when it names no section there is", async () => {
@@ -269,7 +272,7 @@ describe("the Plugins section", () => {
     const own_section = { heading: "Plugins", sections: [{ id: "plugins", heading: "Plugins", content: <p>The app's rows</p> }] };
     render(<AppView pages={{ ...pages, plugins, settings_categories: () => [own_section] }} />);
     expect(await screen.findByText("The app's rows")).toBeTruthy();
-    expect(shown).toEqual(["settings-plugins"]);
+    await waitFor(() => expect(shown).toEqual(["settings-plugins"]));
     expect(document.querySelectorAll("#settings-plugins")).toHaveLength(1);
   });
 });

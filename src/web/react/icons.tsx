@@ -98,6 +98,7 @@ export const LinkIcon = material("link");
 export const ShowIcon = material("visibility");
 export const HideIcon = material("visibility_off");
 export const DragIcon = material("drag_indicator");
+export const MoveToFolderIcon = material("drive_file_move");
 export const SignOutIcon = material("logout");
 
 // ── Moving around ────────────────────────────────────────────────────────────
@@ -129,6 +130,7 @@ export const HistoryIcon = material("history");
 // ── Things ───────────────────────────────────────────────────────────────────
 
 export const CalendarIcon = material("calendar_today");
+export const CalendarClockIcon = material("calendar_clock");
 export const FolderIcon = material("folder");
 export const FolderOpenIcon = material("folder_open");
 export const AddPhotoIcon = material("add_photo_alternate");
@@ -140,6 +142,14 @@ export const SunIcon = material("light_mode");
 export const MoonIcon = material("dark_mode");
 export const SystemThemeIcon = material("desktop_windows");
 export const StreakIcon = material("local_fire_department");
+export const LayersIcon = material("stacks");
+export const InboxIcon = material("inbox");
+export const TableIcon = material("table");
+export const GraphIcon = material("graph_3");
+export const ScrollIcon = material("contract");
+export const CompassIcon = material("explore");
+export const BrainIcon = material("neurology");
+export const RobotIcon = material("smart_toy");
 
 // The chevron on everything that folds: pointing down while open, right while folded.
 export function FoldIcon({ open }: { open: boolean }) {
