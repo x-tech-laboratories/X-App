@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import type { Plugin } from "vite";
+import { build, type Plugin } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { min_webview_version, webview_error_file } from "../src/config/android_webview.ts";
 import { capacitor_stand_in, has_package } from "../src/config/capacitor.ts";
 import { desktop_vite_config } from "../src/config/electron_vite.ts";
 import { allow_plugin_scripts, android_content_policy, android_vite_config, has_side_effects, react_chunk, web_vite_config, with_plugin_scripts } from "../src/config/vite.ts";
@@ -81,6 +82,24 @@ describe("vite presets", () => {
     expect(config).toMatchObject({ mode: "android", build: { outDir: "../../out/android" } });
     expect(rewritten).toContain(android_content_policy);
     expect(android_content_policy).toContain("'wasm-unsafe-eval'");
+  });
+
+  it("builds the phone's page for the oldest WebView it opens on, with the error page beside it and beside no other", async () => {
+    const root = mkdtempSync(join(tmpdir(), "x-app-page-"));
+    writeFileSync(join(root, "index.html"), "<!doctype html><title>One</title>");
+    const folders = (out: string) => ({ root, public_folder: join(root, "public"), out_folder: join(root, out) });
+    const phone_config = android_vite_config(folders("android"));
+
+    await build({ ...phone_config, configFile: false, logLevel: "warn" });
+    await build({ ...web_vite_config({ port: 7740 }, folders("web")), configFile: false, logLevel: "warn" });
+
+    expect(phone_config.build?.target).toBe(`chrome${min_webview_version}`);
+    expect(readdirSync(join(root, "android"))).toEqual(expect.arrayContaining(["index.html", webview_error_file]));
+    expect(readdirSync(join(root, "web"))).not.toContain(webview_error_file);
+    const page = readFileSync(join(root, "android", webview_error_file), "utf8");
+    expect(page).toContain(`Android System WebView ${min_webview_version} or newer`);
+    expect(page).not.toContain("<script");
+    rmSync(root, { recursive: true });
   });
 });
 

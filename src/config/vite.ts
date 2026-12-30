@@ -5,6 +5,7 @@
 import react from "@vitejs/plugin-react";
 import type { Plugin, UserConfig } from "vite";
 
+import { min_webview_version, webview_error_file, webview_error_page } from "./android_webview.ts";
 import { build_stamp_plugin } from "./build_stamp.ts";
 import { capacitor_stand_in } from "./capacitor.ts";
 
@@ -78,6 +79,15 @@ function set_content_policy(): Plugin {
   };
 }
 
+function add_webview_error_page(): Plugin {
+  return {
+    name: "x-app-webview-error-page",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: webview_error_file, source: webview_error_page() });
+    },
+  };
+}
+
 // The page for the Capacitor app, built into out/android with its own content policy.
 export function android_vite_config(folders?: PageFolders): UserConfig {
   return {
@@ -85,8 +95,8 @@ export function android_vite_config(folders?: PageFolders): UserConfig {
     ...(folders ? { publicDir: folders.public_folder } : {}),
     base: "./",
     mode: "android",
-    plugins: [react(), set_content_policy(), build_stamp_plugin()],
+    plugins: [react(), set_content_policy(), build_stamp_plugin(), add_webview_error_page()],
     optimizeDeps: { exclude: ["@sqlite.org/sqlite-wasm"] },
-    build: { outDir: folders?.out_folder ?? "../../out/android", emptyOutDir: true, rolldownOptions: { treeshake: { moduleSideEffects: has_side_effects } } },
+    build: { target: `chrome${min_webview_version}`, outDir: folders?.out_folder ?? "../../out/android", emptyOutDir: true, rolldownOptions: { treeshake: { moduleSideEffects: has_side_effects } } },
   };
 }
