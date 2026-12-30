@@ -551,13 +551,16 @@ describe("a server's announce_on_network", { timeout: 30_000 }, () => {
 
   it.each([true, undefined])("announces its sign-in, looks for devices and searches for a router when it is %s", async (setting) => {
     const { sent, bound_ports } = await start_recorded(setting);
-    await settle();
+    // With only loopback no router search comes, which only the settle time can show.
+    if (!has_network) await settle();
 
-    expect(sent.some((datagram) => datagram.includes(sign_in_service))).toBe(true);
-    expect(sent.some((datagram) => datagram.includes(device_service))).toBe(true);
-    expect(sent.some((datagram) => datagram.startsWith("M-SEARCH"))).toBe(has_network);
-    expect(bound_ports).toContain(5353);
-    expect(bound_ports.includes(1900)).toBe(has_network);
+    await vi.waitFor(() => {
+      expect(sent.some((datagram) => datagram.includes(sign_in_service))).toBe(true);
+      expect(sent.some((datagram) => datagram.includes(device_service))).toBe(true);
+      expect(sent.some((datagram) => datagram.startsWith("M-SEARCH"))).toBe(has_network);
+      expect(bound_ports).toContain(5353);
+      expect(bound_ports.includes(1900)).toBe(has_network);
+    }, { timeout: 15_000, interval: 50 });
     expect((await read_status()).quiet).toBeUndefined();
   });
 
