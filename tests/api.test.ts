@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { ApiError, create_api } from "../src/web/api.ts";
+import { ApiError, create_api, is_refused_for_good } from "../src/web/api.ts";
 import { follow_changes, type EventSourceLike } from "../src/web/events.ts";
 import { LoginNeeded } from "../src/web/states.ts";
 import { create_watch } from "../src/web/watch.ts";
@@ -13,6 +13,11 @@ function answering(status: number, body: string, seen: RequestInit[] = []): type
 }
 
 describe("api", () => {
+  it("knows which refusals another try would only get again", () => {
+    for (const status of [400, 403, 404, 413, 422]) expect(is_refused_for_good(new ApiError("no", status)), String(status)).toBe(true);
+    for (const status of [401, 408, 409, 425, 429, 500, 503, null]) expect(is_refused_for_good(new ApiError("no", status)), String(status)).toBe(false);
+  });
+
   it("sends a body as JSON with the extra headers and reads the JSON answer", async () => {
     const seen: RequestInit[] = [];
     const api = create_api({ fetch: answering(200, '{"ok":true}', seen), headers: () => ({ "x-client-id": "page-1" }) });

@@ -6,8 +6,8 @@ export type SaveState = "saved" | "saving" | "failed";
 export const default_save_delay_in_milliseconds = 600;
 
 export interface AutosaverOptions<Value> {
-  // leaving is true for a save sent as the page goes, which should outlive it.
-  save: (value: Value, leaving: boolean) => Promise<unknown>;
+  // leaving is true for a save sent as the page goes, which should outlive it. waited is true for a value that was due while another save was under way, or is tried again, so not for one sent as soon as it was due.
+  save: (value: Value, leaving: boolean, waited: boolean) => Promise<unknown>;
   delay_in_milliseconds?: () => number | undefined;
   on_state?: (state: SaveState) => void;
   on_error?: (error: unknown) => void;
@@ -15,38 +15,58 @@ export interface AutosaverOptions<Value> {
 
 export interface Autosaver<Value> {
   change: (value: Value) => void;
-  // Saves what waits now, such as when a field is left or on another try.
+  // Saves what waits now, or once the saves under way have ended, such as when a field is left or on another try.
   flush: () => Promise<void>;
-  // Sends what waits at once without waiting for a save already going, such as when the page is hidden.
+  // Sends what waits at once without waiting for a save already going, such as when the page is hidden; once both have ended the value is sent again, since the older one may have arrived last.
   leave: () => void;
   // Whether a value waits, is being saved or failed to save.
   has_unsaved: () => boolean;
 }
 
+interface Change<Value> {
+  value: Value;
+  waited: boolean;
+}
+
 export function create_autosaver<Value>(options: AutosaverOptions<Value>): Autosaver<Value> {
-  let waiting: { value: Value } | null = null;
+  let waiting: Change<Value> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let going = 0;
   let looping = false;
+  // The value last sent, and whether two sends of it or an older one were under way together.
+  let last_sent: Change<Value> | null = null;
+  let overlapped = false;
 
-  // Whether the value was saved; one that was not waits again, unless a newer one does.
-  const send = async (change: { value: Value }, leaving: boolean): Promise<boolean> => {
+  // Whether to go on, false once the last value sent was not saved; it then waits again, as one that may have been overtaken does, unless a newer one waits.
+  const send = async (change: Change<Value>, leaving: boolean): Promise<boolean> => {
+    last_sent = change;
     going += 1;
+    overlapped ||= going > 1;
+    let saved = true;
     try {
-      await options.save(change.value, leaving);
-      return true;
+      await options.save(change.value, leaving, change.waited);
     } catch (error) {
-      waiting ??= change;
+      saved = last_sent !== change;
+      if (!saved) waiting ??= change;
       options.on_error?.(error);
-      return false;
-    } finally {
-      going -= 1;
     }
+    going -= 1;
+    if (going === 0 && overlapped) {
+      overlapped = false;
+      waiting ??= last_sent;
+    }
+    if (waiting) waiting.waited = true;
+    return saved;
+  };
+
+  const report = (saved: boolean): void => {
+    if (going === 0 && !looping) options.on_state?.(saved && waiting === null ? "saved" : saved ? "saving" : "failed");
   };
 
   const flush = async (): Promise<void> => {
     clearTimeout(timer);
-    if (looping || waiting === null) return;
+    if (waiting === null) return;
+    if (looping || going > 0) return void (waiting.waited = true);
     looping = true;
     let saved = true;
     while (saved && waiting !== null) {
@@ -55,12 +75,12 @@ export function create_autosaver<Value>(options: AutosaverOptions<Value>): Autos
       saved = await send(change, false);
     }
     looping = false;
-    options.on_state?.(saved ? "saved" : "failed");
+    report(saved);
   };
 
   return {
     change: (value) => {
-      waiting = { value };
+      waiting = { value, waited: false };
       options.on_state?.("saving");
       clearTimeout(timer);
       timer = setTimeout(() => void flush(), options.delay_in_milliseconds?.() ?? default_save_delay_in_milliseconds);
@@ -71,7 +91,10 @@ export function create_autosaver<Value>(options: AutosaverOptions<Value>): Autos
       if (waiting === null) return;
       const change = waiting;
       waiting = null;
-      void send(change, true).then((saved) => options.on_state?.(saved ? "saved" : "failed"));
+      void send(change, true).then((saved) => {
+        if (saved && waiting !== null && going === 0) return flush();
+        report(saved);
+      });
     },
     has_unsaved: () => waiting !== null || going > 0,
   };

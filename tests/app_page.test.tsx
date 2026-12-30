@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "../src/web/react/test_stubs.ts";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,9 +8,17 @@ import { AppView, render_app } from "../src/app/web/app_page.tsx";
 import type { AppPages } from "../src/app/web/settings_page.tsx";
 import { page, set_page_api } from "../src/app/web/page.ts";
 import type { PageApi } from "../src/app/protocol.ts";
+import { LoginNeeded } from "../src/web/states.ts";
 import { HomeIcon } from "../src/web/react/icons.tsx";
 import { define_app } from "../src/app/define.ts";
 import { sample_app, sample_app_options, sample_app_with_count, sample_app_with_tables } from "./app/sample_app.ts";
+
+// The page's accounts client takes fetch as its module loads, so it is given one that calls whatever a test stubs later.
+vi.hoisted(() => {
+  const own = globalThis.fetch;
+  const through: typeof fetch = (...given) => (globalThis.fetch === through ? own : globalThis.fetch)(...given);
+  globalThis.fetch = through;
+});
 
 afterEach(() => {
   cleanup();
@@ -440,6 +448,31 @@ describe("the address a browser's page starts at", () => {
     root.remove();
     sessionStorage.clear();
     history.replaceState(null, "", "/");
+  });
+
+  it("reads what the server lets the viewer reach again for a second sign-in in the same tab, which opens a refused event stream too", async () => {
+    let is_signed_in = true;
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      if (path.endsWith("/login")) is_signed_in = true;
+      if (path.endsWith("/me")) return new Response(JSON.stringify(admin), { status: is_signed_in ? 200 : 401 });
+      if (path.endsWith("get_host_abilities")) return new Response(JSON.stringify({ admin: true, tables: [] }), { status: 200 });
+      return new Response("[]", { status: 200 });
+    }));
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
+    root = document.createElement("div");
+    document.body.append(root);
+    await act(() => render_app({ ...pages, app: define_app({ ...sample_app_options, sync: false }) as unknown as typeof sample_app }, root));
+    expect(await within(root).findByText("Every note")).toBeTruthy();
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([path]) => String(path).endsWith("get_host_abilities")).length;
+    const before = reads();
+
+    is_signed_in = false;
+    await act(async () => void window.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: new LoginNeeded() })));
+    fireEvent.change(await within(root).findByLabelText("Password"), { target: { value: "dummy" } });
+    await act(async () => void fireEvent.submit(within(root).getByLabelText("Password").closest("form")!));
+
+    expect(await within(root).findByText("Every note")).toBeTruthy();
+    expect(reads()).toBe(before + 1);
   });
 
   it("is the one single sign-on started from", async () => {

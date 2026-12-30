@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { ApiError } from "../src/web/api.ts";
 import { Failure, Loaded, use_resource, type Resource } from "../src/web/react/states.tsx";
 import { create_watch } from "../src/web/watch.ts";
 
@@ -77,6 +78,55 @@ describe("use_resource", () => {
     expect(latest?.status).toBe("loaded");
     await settle();
     expect(latest?.data).toBe("load 2");
+  });
+
+  test("tries a quiet load that failed again until it lands, when it follows a watch", async () => {
+    vi.useFakeTimers();
+    const watch = create_watch();
+    let is_away = false;
+    const work = vi.fn(async () => {
+      if (is_away) throw new Error("offline");
+      return `load ${work.mock.calls.length}`;
+    });
+    let latest: Resource<string> | undefined;
+    const { unmount } = render(<Probe work={work} watch={watch} seen={(resource) => { latest = resource; }} />);
+    await settle();
+    is_away = true;
+    act(() => watch.bump());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(work).toHaveBeenCalledTimes(3);
+    expect(latest?.data).toBe("load 1");
+
+    is_away = false;
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(latest?.data).toBe("load 4");
+    is_away = true;
+    act(() => watch.bump());
+    await settle();
+    unmount();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(work).toHaveBeenCalledTimes(5);
+    vi.useRealTimers();
+  });
+
+  test("does not try a quiet load again that was refused for good", async () => {
+    vi.useFakeTimers();
+    const watch = create_watch();
+    let refusal: ApiError | null = null;
+    const work = vi.fn(async () => {
+      if (refusal) throw refusal;
+      return "load";
+    });
+    render(<Probe work={work} watch={watch} seen={() => {}} />);
+    await settle();
+    for (const [status, tries] of [[403, 1], [429, 2]] as const) {
+      refusal = new ApiError("refused", status);
+      work.mockClear();
+      act(() => watch.bump());
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(work).toHaveBeenCalledTimes(tries);
+    }
+    vi.useRealTimers();
   });
 
   // A slow server would otherwise get one more request for every change announced while it answered.

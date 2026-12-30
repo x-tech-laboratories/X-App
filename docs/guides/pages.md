@@ -101,8 +101,20 @@ export const pages: AppPage[] = [text_page({ name: "pad", label: "Pad", field: "
 ```
 
 Any page that fills the window sets `contained: true`. A self-saving Markdown field elsewhere, such as an
-item's notes, is `AutosaveText` from `web/react/autosave`. Give it the resource's data as `value` and its `current_at` as
-`value_at`, so a load answered late never replaces what was saved after it began.
+item's notes, is `AutosaveText` from `web/react/autosave`. Give it:
+
+- the resource's data as `value` and its `current_at` as `value_at`, so a load answered late never replaces what was saved
+  after it began;
+- a name for the record as `keep_as`, one that no other record, app or server shares in this browser and that stays the
+  same after an update. What is typed is then kept in the browser's storage until the server has it. It outlives the field, a
+  failed save, a closed tab and a session that ended, and is sent once the server answers or the owner signs in again;
+- a `save(text, { typed_on, save_id })` that passes both on to `update_<name>` of
+  [a record kept once](./entities.md#the-one-record). `typed_on` names the texts the words were typed on, and they are saved
+  only over one of those. It is null only on a server too old to check, for words typed or chosen a moment ago.
+
+`text_page` does all of this itself. Kept words are set aside when the server never made their save and its text has changed
+since, or when it is too old to tell: a notice above the field lets the person read them, use them in place of the text, or
+throw them away. Using them replaces the whole text, so give `keep_as` to a record that keeps a history.
 
 ## Widgets for sidebars, home screens and Glass
 
@@ -218,7 +230,7 @@ The Application Standard's rules on the frame, styling and common features are o
 
 - `app/web/text_page`
 - `app/widgets`, `app/entity_widgets`
-- `web/react/autosave`
+- `web/react/autosave`, `web/text_saver`, `web/kept_words`
 - `app/web/app_page`: `render_app`, `AppPage`, `AppPages`, `AppChrome`, `PageDashboardsHere`, `default_sidebar_width`
 - `app/web/settings_page`: where `AppPage` and the Settings page are defined
 - `app/web/page`: `page_hooks`, `page`, `calls`, `use_data`, `use_settings`, `host_table`, `data_watch`

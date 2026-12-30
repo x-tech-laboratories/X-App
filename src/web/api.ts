@@ -18,6 +18,12 @@ export class ApiError extends Error {
   }
 }
 
+// Whether an error is a refusal that another try of the same request would only get again, such as 400 or 413.
+export function is_refused_for_good(error: unknown): boolean {
+  const status = error instanceof ApiError ? error.status : null;
+  return status !== null && status >= 400 && status < 500 && ![401, 408, 409, 425, 429].includes(status);
+}
+
 export type ApiMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface CallOptions {
@@ -55,7 +61,7 @@ function is_html(text: string, response: Response): boolean {
 
 // The message a refused request's body gives: its { error } or { message }, the text itself, or for an HTML page, such
 // as a proxy's, what its status means.
-function refusal_message(text: string, response: Response): string {
+export function refusal_message(text: string, response: Response): string {
   if (is_html(text, response)) return proxy_messages[response.status] ?? `The server refused the request (HTTP ${response.status}).`;
   try {
     const answer: unknown = JSON.parse(text);

@@ -12,6 +12,8 @@ export interface ParamSpec {
   schema: JsonSchema;
   // Whether the call works without it; the arguments after it must be optional too.
   optional?: boolean;
+  // Marks an optional argument that only X-App's own page gives, so neither MCP nor the OpenAPI document offers it.
+  unlisted?: boolean;
 }
 
 export interface MethodSpec {
@@ -49,7 +51,7 @@ export interface OpenApiOptions {
 
 // The arguments as one JSON object, which is how MCP tools and named calls take them.
 export function input_schema(spec: MethodSpec): JsonSchema {
-  const properties = Object.fromEntries(spec.params.map((param) => [param.name, param.schema]));
+  const properties = Object.fromEntries(spec.params.filter((param) => !param.unlisted).map((param) => [param.name, param.schema]));
   const required = spec.params.filter((param) => !param.optional).map((param) => param.name);
   return { type: "object", properties, required, additionalProperties: false };
 }
@@ -64,6 +66,29 @@ export function positional_args(spec: NamedParams, named: Record<string, unknown
   const args = spec.params.map((param) => named[param.name]);
   while (args.length > 0 && args.at(-1) === undefined) args.pop();
   return args;
+}
+
+// Arguments a page gives by name, such as update_pad(by_name({ changes, typed_on })), so a server that lacks one refuses the call; given in order it would ignore it.
+const named_key = "x_app_by_name";
+
+export function by_name(named: Record<string, unknown>): Record<string, unknown> {
+  return { [named_key]: named };
+}
+
+function given_by_name(args: readonly unknown[]): Record<string, unknown> | null {
+  const [only] = args;
+  return args.length === 1 && typeof only === "object" && only !== null && Object.hasOwn(only, named_key) ? ((only as Record<string, unknown>)[named_key] as Record<string, unknown>) : null;
+}
+
+// A call's arguments as the body of its request.
+export function args_body(args: readonly unknown[]): string {
+  return JSON.stringify(given_by_name(args) ?? args);
+}
+
+// The same for a call answered in the page itself.
+export function args_in_order(spec: NamedParams | undefined, args: unknown[]): unknown[] {
+  const named = given_by_name(args);
+  return named && spec ? positional_args(spec, named) : args;
 }
 
 // ── Page-only calls ──────────────────────────────────────────────────────────

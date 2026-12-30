@@ -302,6 +302,8 @@ function SignedInBrowserApp({ pages }: { pages: AppPages }) {
   // What the server lets this viewer reach is read again once they are signed in, as it was read before.
   const [reach_read, set_reach_read] = useState<string | null>(null);
   const signed_in_as = account.state === "signed_in" ? "owner" : null;
+  // Read again for each sign-in, which also opens the event stream the server refused meanwhile.
+  if (account.state === "signed_out" && reach_read !== null) set_reach_read(null);
   useEffect(() => {
     if (signed_in_as === null || reach_read === signed_in_as) return;
     void (page().reread_abilities?.() ?? Promise.resolve({})).then(async (reach) => {

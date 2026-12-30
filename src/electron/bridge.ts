@@ -38,8 +38,13 @@ export type Implementation<Methods extends Record<keyof Methods, AnyMethod>> = {
 // Sends one call to wherever the methods are answered, such as a POST to the server, and gives back its answer.
 export type CallRemote = (method: string, args: unknown[]) => Promise<unknown>;
 
-// A reply that carries its result or the failure's words, so an error crosses IPC as a plain message.
-export type Envelope<Result = unknown> = { ok: true; result: Result } | { ok: false; error: string };
+// A reply that carries its result or the failure's words, so an error crosses IPC as a plain message, with the HTTP status a daemon refused it with.
+export type Envelope<Result = unknown> = { ok: true; result: Result } | { ok: false; error: string; status?: number };
+
+export interface Refusal {
+  error: string;
+  status: number;
+}
 
 export interface HandleOptions {
   // Refuses a call from any page but the app's own, such as electron/window's is_app_page on the sender frame's URL.
@@ -51,6 +56,8 @@ export interface HandleOptions {
 export interface ClientOptions {
   // Unwraps envelope replies from a handler that answers in them.
   envelopes?: boolean;
+  // With envelopes, answers with a refusal that has a status instead of throwing it, for a page that reads it with refusal_in: Electron takes all but the message off an error thrown to the page.
+  refusals_as_answers?: boolean;
 }
 
 export interface Bridge<Methods extends Record<keyof Methods, AnyMethod>> {
@@ -88,7 +95,7 @@ export function define_bridge<Methods extends Record<keyof Methods, AnyMethod>>(
   }
 
   const ipc_client = (ipc_renderer: IpcRendererLike, options: ClientOptions = {}): Client<Methods> => {
-    const invoke = options.envelopes ? unwrapping_invoker(ipc_renderer) : clean_invoker(ipc_renderer);
+    const invoke = options.envelopes ? unwrapping_invoker(ipc_renderer, options.refusals_as_answers) : clean_invoker(ipc_renderer);
     return client_through((method, args) => invoke.invoke(channel(method), ...args));
   };
 
@@ -124,7 +131,8 @@ export async function to_envelope<Result>(work: () => Result | Promise<Result>):
   try {
     return { ok: true, result: await work() };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    const status = (error as { status?: unknown } | null | undefined)?.status;
+    return { ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof status === "number" ? { status } : {}) };
   }
 }
 
@@ -149,11 +157,19 @@ export function clean_invoker(ipc_renderer: IpcRendererLike): IpcRendererLike {
   };
 }
 
+const refusal_key = "x_app_refusal";
+
+// The refusal a client with refusals_as_answers answered with, or null for any other answer.
+export function refusal_in(answer: unknown): Refusal | null {
+  return typeof answer === "object" && answer !== null && Object.hasOwn(answer, refusal_key) ? (answer as Record<string, Refusal>)[refusal_key]! : null;
+}
+
 // An ipcRenderer that opens envelope replies, throwing a failure as an Error with its message.
-export function unwrapping_invoker(ipc_renderer: IpcRendererLike): IpcRendererLike {
+export function unwrapping_invoker(ipc_renderer: IpcRendererLike, refusals_as_answers = false): IpcRendererLike {
   return {
     invoke: async (channel, ...args) => {
       const envelope = (await ipc_renderer.invoke(channel, ...args)) as Envelope;
+      if (!envelope.ok && refusals_as_answers && envelope.status !== undefined) return { [refusal_key]: { error: envelope.error, status: envelope.status } };
       if (!envelope.ok) throw new Error(envelope.error);
       return envelope.result;
     },

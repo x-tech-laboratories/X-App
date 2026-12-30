@@ -34,7 +34,7 @@ export interface SingleEntityOptions<Name extends string, Fields extends Record<
 type OnDatabase<Methods> = { [Key in keyof Methods]: Methods[Key] extends (...args: infer Args) => infer Result ? (database: SqlDatabase, ...args: Args) => Result : never };
 
 export type SingleEntityMethods<Name extends string, Fields extends Record<string, EntityField>> = { [Key in `get_${Name}`]: (database: SqlDatabase) => EntityRecord<Fields> } & {
-  [Key in `update_${Name}`]: (database: SqlDatabase, changes: EntityChanges<Fields>) => void;
+  [Key in `update_${Name}`]: (database: SqlDatabase, changes: EntityChanges<Fields>, typed_on?: readonly string[] | null, save_id?: string | null) => void;
 } & ItemHistoryMethods &
   OnDatabase<ItemMethods & ItemTextMethods>;
 

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { by_name } from "../src/api_spec.ts";
 import type { CurrentDaemon } from "../src/connections.ts";
 import { create_daemon_link, follow_remote_events } from "../src/daemon_link.ts";
 
@@ -116,12 +117,14 @@ describe("create_daemon_link calls", () => {
     connections.choose({ kind: "remote", id: "remote-1", address, token: "token-1" });
     expect(await link.call("/api/tasks/list_tasks", ["today"], { "x-client-id": "7" })).toEqual({ daemon: "remote", args: ["today"] });
     expect(seen[0]).toEqual({ path: "/api/tasks/list_tasks", authorization: "Bearer token-1", body: "[\"today\"]" });
+    await link.call("/api/tasks/list_tasks", [by_name({ day: "today" })]);
+    expect(seen[1]!.body).toBe('{"day":"today"}');
   });
 
   it("throws a remote daemon's refusal in its own words, and says when none is chosen or one does not answer", async () => {
     const address = await on_port("remote");
     const link = create_daemon_link({ connections: chosen({ kind: "remote", id: "remote-1", address, token: "token-1" }), socket_path: join(folder, "none.sock") });
-    await expect(link.call("/api/broken")).rejects.toThrow("That task does not exist.");
+    await expect(link.call("/api/broken")).rejects.toMatchObject({ message: "That task does not exist.", status: expect.any(Number) });
 
     await expect(create_daemon_link({ connections: chosen(null), socket_path: "" }).call("/api/x")).rejects.toThrow("No daemon is chosen yet.");
 

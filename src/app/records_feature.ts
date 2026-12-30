@@ -9,9 +9,12 @@ import { column_default, define_entity, type EntityCall, type EntityField } from
 import type { History, HistoryWatch } from "../history.ts";
 import { clip_snippet, history_item_changes, item_calls, type ItemFields } from "../items.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "../sql.ts";
+import { text_hash } from "../text_index.ts";
+import { changed_since_typed } from "../typed_on.ts";
 import { define_feature, type Feature, type StoreMethod } from "./define.ts";
 import type { ListedEntity, SingleEntity } from "./entity_widgets.ts";
 import { item_history_feature, type ItemKind, type ItemLevel, type Snapshot } from "./item_history.ts";
+import { install_saves_made, note_save_made, save_made } from "./saves_made.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -111,6 +114,9 @@ function many_part(record: KeptRecord): Part {
   };
 }
 
+const longest_save_id = 100;
+const bad_request = (message: string): Error => Object.assign(new Error(message), { statusCode: 400 });
+
 function single_part(record: KeptRecord): Part {
   const { name, label, table, fields } = record;
   const text_field = record.body;
@@ -124,11 +130,33 @@ function single_part(record: KeptRecord): Part {
   // The row is made by the first change, not on opening, so a new device's empty record never syncs over a filled one.
   const rows = (database: SqlDatabase): Row[] => (entity.methods.list_records(database) as Row[]).filter((row) => row.id === name);
   const get = (database: SqlDatabase): Row => ({ ...defaults, ...rows(database)[0], id: name });
-  const update = (database: SqlDatabase, changes: Record<string, unknown>): void =>
+  const update = (database: SqlDatabase, changes: Record<string, unknown>, typed_on?: readonly string[] | null, save_id?: string | null): void => {
+    const words = changes[text_field];
+    const is_given = (value: unknown): boolean => value !== undefined && value !== null;
+    if (is_given(typed_on) && !(Array.isArray(typed_on) && typed_on.every((hash) => typeof hash === "string"))) throw bad_request("typed_on is a list of hashes.");
+    if (is_given(typed_on) && typeof words !== "string") throw bad_request(`typed_on needs the ${text_field} it was typed on to be changed.`);
+    if (is_given(save_id) && !(typeof save_id === "string" && save_id.length > 0 && save_id.length <= longest_save_id)) throw bad_request(`save_id is a text of 1 to ${longest_save_id} characters.`);
     in_transaction(database, () => {
-      database.prepare(`INSERT OR IGNORE INTO ${table} (id) VALUES (?)`).run(name);
-      entity.methods.update_record(database, name, changes as never);
+      const change_hash = save_id ? text_hash(JSON.stringify(changes)) : "";
+      const made = save_id ? save_made(database, save_id) : null;
+      if (made !== null && made !== change_hash) throw bad_request("save_id was given to another change already.");
+      // Made once is made, even when the text was put back since to one the words were typed on.
+      if (made !== null) return;
+      let wanted = changes;
+      if (typed_on) {
+        const current = String(get(database)[text_field] ?? "");
+        if (current === words) {
+          const { [text_field]: _saved_already, ...others } = changes;
+          wanted = others;
+        } else if (!typed_on.includes(text_hash(current))) throw changed_since_typed(label, current);
+      }
+      if (Object.keys(wanted).length > 0) {
+        database.prepare(`INSERT OR IGNORE INTO ${table} (id) VALUES (?)`).run(name);
+        entity.methods.update_record(database, name, wanted as never);
+      }
+      if (save_id) note_save_made(database, save_id, change_hash);
     });
+  };
 
   const lower = label.toLowerCase();
   const methods = { [`get_${name}`]: get, [`update_${name}`]: update };
@@ -141,7 +169,21 @@ function single_part(record: KeptRecord): Part {
       [`get_${name}`]: { description: `Gives the ${lower}; its fields are empty until it is first changed.`, params: [] },
       [`update_${name}`]: {
         description: `Changes the ${lower}. Each field given replaces the whole of what it held; the ${lower} as it was stays in its history.`,
-        params: entity.api.update_record.params!.filter((param) => param.name === "changes"),
+        params: [
+          ...entity.api.update_record.params!.filter((param) => param.name === "changes"),
+          {
+            name: "typed_on",
+            optional: true,
+            unlisted: true,
+            schema: { type: "array", items: { type: "string" }, description: `Hashes (text_hash) of the texts the new ${text_field} was written on. Given, it is saved only over one of them, and refused when the ${lower} has another text by now.` },
+          },
+          {
+            name: "save_id",
+            optional: true,
+            unlisted: true,
+            schema: { type: "string", description: "An id of this change's own, the same each time it is sent again. A change made already is not made twice, and not refused." },
+          },
+        ],
       },
     },
     shape: { name, label, plural_label: entity.plural_label, fields, keys: entity.keys, label_of: entity.label_of, text_field, call_names: { get: `get_${name}`, update: `update_${name}` } },
@@ -298,6 +340,7 @@ export function records_feature(records: readonly KeptRecord[], options: Records
       methods: Object.assign({}, ...parts.map((part) => part.methods), include_history ? kept.methods : {}, include_items ? bound_items : {}) as Record<string, StoreMethod>,
       api: Object.assign({}, ...parts.map((part) => part.api), include_history ? kept.api : {}, include_items ? items_api : {}) as ApiSpec<Record<string, StoreMethod>>,
       histories: include_history ? kept.histories : [],
+      ...(records.some((record) => record.single) ? { on_open: install_saves_made } : {}),
     }),
     schema_problems: (database) => parts.flatMap((part) => part.schema_problems(database)),
     own_calls: Object.assign({}, ...parts.map((part) => part.own_calls)) as Record<string, StoreMethod>,

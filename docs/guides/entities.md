@@ -131,6 +131,23 @@ syncs over a filled one; until then `get_` gives each field's default, and no fi
 `text_page` from `app/web/text_page` ([Pages](./pages.md#a-page-that-is-one-text)), and its `entity` is what a
 [widget](./pages.md#widgets-for-sidebars-home-screens-and-glass) shows.
 
+`update_<name>(changes, typed_on, save_id)` is for a save nobody is typing for, such as another try. Both arguments after the
+changes may be left out.
+
+- `typed_on` lists the hashes (`text_hash` from `text_index`) of the texts the new body was written on. When the record's body
+  is another text by then, nothing is changed and the call is refused (`is_changed_since_typed` from `typed_on` tells that
+  refusal, a 409 over HTTP, and `refused_over` the hash of the text it was refused over). When it is the new text already,
+  only the other fields given are changed.
+- `save_id` is a name of the save's own, the same on every try and at most 100 characters long. The store remembers the last
+  10,000 it made, in a table of its own that it makes when it opens and that never syncs. A save it has made is neither made
+  again nor refused, whatever the text is since, even one it was typed on that somebody put back. So a try whose answer was
+  lost, or that arrives late, does no harm. The same id with other changes is refused with 400.
+
+Both are for a page. They are marked `unlisted` in the call's spec, so neither MCP nor the OpenAPI document offers them.
+
+A server older than these ignores them when they are given in order. Give them by name to be refused instead:
+`update_pad(by_name({ changes, typed_on, save_id }))`, with `by_name` from `api_spec`, which any call of a page takes.
+
 ## Migrations
 
 drizzle-kit writes an app's migrations, and they are committed with the change that made them. After changing a

@@ -8,6 +8,7 @@ import { strFromU8 } from "fflate";
 
 import { keep_backing_up } from "../../backups.ts";
 import type { Client } from "../../electron/bridge.ts";
+import { args_in_order, type NamedParams } from "../../api_spec.ts";
 import { phone_backups, type BackupFolderPlugin } from "../../phone_backups.ts";
 import { phone_certificates } from "../../phone_certificates.ts";
 import { phone_mesh, type LanDiscoveryPlugin } from "../../phone_mesh.ts";
@@ -95,8 +96,8 @@ function page_storage(): Storage | undefined {
 }
 
 // Each call runs straight on the database in this page; answers are promises, as they are on the other hosts.
-function as_client<Methods extends { [Name in keyof Methods]: (...args: never[]) => unknown }>(methods: Methods): Client<Methods> {
-  const entries = Object.entries(methods as Record<string, (...args: never[]) => unknown>).map(([name, method]) => [name, async (...args: never[]) => method(...args)]);
+function as_client<Methods extends { [Name in keyof Methods]: (...args: never[]) => unknown }>(methods: Methods, api: Partial<Record<string, NamedParams>> = {}): Client<Methods> {
+  const entries = Object.entries(methods as Record<string, (...args: never[]) => unknown>).map(([name, method]) => [name, async (...args: never[]) => method(...(args_in_order(api[name], args) as never[]))]);
   return Object.fromEntries(entries) as Client<Methods>;
 }
 
@@ -306,7 +307,7 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   return {
     host: "android",
     // The page tells its own views of its writes, so a write here tells only the app's services.
-    calls: as_client(app.bind_methods(() => database.connection, () => services.changed?.())) as PageApi["calls"],
+    calls: as_client(app.bind_methods(() => database.connection, () => services.changed?.()), app.api_spec) as PageApi["calls"],
     ...(plugin_installs ? { tables: { [plugin_installs_table_name]: plugin_installs as unknown as Client<Record<string, (...args: never[]) => unknown>> } } : {}),
     device: as_client(sync_device_methods(sync)),
     certificates: phone_certificates(),

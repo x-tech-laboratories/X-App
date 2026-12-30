@@ -1,6 +1,7 @@
 // What a part of the page shows while it loads, when it has nothing, and when loading failed, and the hook that loads it.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { is_refused_for_good } from "../api.ts";
 import { describe_call_error } from "../errors.ts";
 import { pass_login_needed } from "../states.ts";
 import type { Watch } from "../watch.ts";
@@ -71,6 +72,9 @@ function without_data(status: ResourceStatus, error: unknown = null): ResourceSt
   return { data: null, error, status, current_at: null };
 }
 
+const first_retry_in_milliseconds = 5000;
+const longest_retry_in_milliseconds = 60_000;
+
 // Loads what the work fetches whenever the dependencies change, passing a lapsed login on to the page.
 export function use_resource<Data>(work: () => Promise<Data>, dependencies: unknown[], options: ResourceOptions = {}): Resource<Data> {
   const enabled = options.enabled ?? true;
@@ -83,18 +87,26 @@ export function use_resource<Data>(work: () => Promise<Data>, dependencies: unkn
   // The load under way, and whether a quiet reload asked for while it ran is still owed.
   const running = useRef<Promise<void> | null>(null);
   const owed = useRef(false);
+  // The next try after a quiet load failed on a resource that follows a watch, since a change it heard of would stay unseen.
+  const retry = useRef<{ timer?: ReturnType<typeof setTimeout>; wait: number }>({ wait: first_retry_in_milliseconds });
 
   const load = useCallback((quiet: boolean): Promise<void> => {
     const mine = ++generation.current;
     const began_at = performance.now();
+    clearTimeout(retry.current.timer);
     if (!quiet) set_state(without_data("loading"));
     const settled: Promise<void> = latest_work.current().then(
       (data) => {
         if (mine !== generation.current) return;
+        retry.current.wait = first_retry_in_milliseconds;
         set_state({ data, error: null, status: "loaded", current_at: follows_watch.current && !owed.current ? performance.now() : began_at });
       },
       (error) => {
         if (pass_login_needed(error) || mine !== generation.current) return;
+        if (quiet && follows_watch.current && !is_refused_for_good(error)) {
+          retry.current.timer = setTimeout(() => void load(true), retry.current.wait);
+          retry.current.wait = Math.min(retry.current.wait * 2, longest_retry_in_milliseconds);
+        }
         set_state((before) => quiet && before.data !== null ? before : without_data("failed", error));
       },
     ).finally(() => {
@@ -124,6 +136,7 @@ export function use_resource<Data>(work: () => Promise<Data>, dependencies: unkn
     if (enabled) return void reload();
     // Turning off drops the load under way and what it showed.
     generation.current += 1;
+    clearTimeout(retry.current.timer);
     owed.current = false;
     set_state((before) => before.status === "idle" ? before : without_data("idle"));
   }, [enabled, ...dependencies]);
@@ -131,6 +144,7 @@ export function use_resource<Data>(work: () => Promise<Data>, dependencies: unkn
   // A page that has gone loads nothing more.
   useEffect(() => () => {
     generation.current += 1;
+    clearTimeout(retry.current.timer);
     owed.current = false;
   }, []);
 

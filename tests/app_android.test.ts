@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
 
+import { by_name } from "../src/api_spec.ts";
 import { android_api, type PhoneLifecycle } from "../src/app/web/android.ts";
 import { add_folder_plugins } from "../src/app/web/folder_plugins.ts";
 import { base64_of_bytes } from "../src/app/outside_fetch.ts";
@@ -65,7 +66,7 @@ describe("phone host", { timeout: 30_000 }, () => {
     const lifecycle = fake_lifecycle();
     const api = await android_api(sample_app, { files, folder: fake_folder(), lifecycle });
 
-    await api.calls.add_note!("Groceries" as never);
+    await api.calls.add_note!(by_name({ title: "Groceries" }) as never);
     lifecycle.fire("pause");
 
     expect(api.host).toBe("android");
