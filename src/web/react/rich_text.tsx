@@ -3,14 +3,15 @@
 
 import { CodeBlock } from "@tiptap/extension-code-block";
 import { Markdown } from "@tiptap/markdown";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
+import type { Fragment } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
+import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from "@tiptap/react";
 import { Placeholder } from "@tiptap/extensions";
-import StarterKit from "@tiptap/starter-kit";
 import { useEffect, useRef, type ReactNode } from "react";
 import { cx } from "../dom.ts";
 import { as_code_block } from "../markdown_text.ts";
+import { MARKDOWN_FORMATS, read_markdown, write_markdown } from "./rich_text_markdown.ts";
+import { add_column, add_row, in_table, remove_column, remove_row, TABLE_FORMATS } from "./rich_text_tables.ts";
 import { describe_keys, use_listed_shortcuts, type ListedShortcut } from "./shortcuts.ts";
 
 // ── Toolbar ──────────────────────────────────────────────────────────────────
@@ -37,6 +38,14 @@ const FORMATS: Format[] = [
   { label: "Code block", glyph: "{}", keys: "mod+alt+c", active: (editor) => editor.isActive("codeBlock"), run: (editor) => editor.chain().focus().toggleCodeBlock().run() },
 ];
 
+// Shown only while the caret is in a table.
+const TABLE_ACTIONS: { label: string; glyph: ReactNode; run: (editor: Editor) => void }[] = [
+  { label: "Add row below", glyph: "+↓", run: add_row },
+  { label: "Add column to the right", glyph: "+→", run: add_column },
+  { label: "Remove row", glyph: "×↓", run: remove_row },
+  { label: "Remove column", glyph: "×→", run: remove_column },
+];
+
 const EDITOR_SHORTCUTS: ListedShortcut[] = [
   ...FORMATS.map(({ keys, label }) => ({ keys, label })),
   { keys: "mod+z", label: "Undo" },
@@ -45,6 +54,7 @@ const EDITOR_SHORTCUTS: ListedShortcut[] = [
 
 function Toolbar({ editor }: { editor: Editor }) {
   const pressed = useEditorState({ editor, selector: ({ editor }) => FORMATS.map((format) => format.active(editor)) });
+  const has_table_actions = useEditorState({ editor, selector: ({ editor }) => in_table(editor) });
 
   return (
     <div className="rich-text-toolbar" role="toolbar" aria-label="Formatting">
@@ -61,6 +71,22 @@ function Toolbar({ editor }: { editor: Editor }) {
           onClick={() => format.run(editor)}
         >
           {format.glyph}
+        </button>
+      ))}
+      {has_table_actions && TABLE_ACTIONS.map(({ label, glyph, run }) => (
+        <button
+          key={label}
+          type="button"
+          className="icon"
+          aria-label={label}
+          title={label}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            run(editor);
+            editor.commands.focus();
+          }}
+        >
+          {glyph}
         </button>
       ))}
     </div>
@@ -89,10 +115,16 @@ interface RichTextProps {
   class_name?: string;
 }
 
-// The trailing blank lines Tiptap adds go, so an emptied field is an empty string.
-const markdown_of = (editor: Editor, content: ProseMirrorNode): string => editor.markdown!.serialize(content.toJSON()).trimEnd();
+// Shows another text with nothing to undo, since the steps before it belong to a text that is gone.
+function replace_text(editor: Editor, content: Fragment): void {
+  const { state, view } = editor;
+  const { doc, selection } = state.tr.replaceWith(0, state.doc.content.size, content);
+  view.updateState(EditorState.create({ doc, selection, plugins: state.plugins }));
+  // Tells the toolbar that the text changed.
+  view.dispatch(view.state.tr.setMeta("addToHistory", false));
+}
 
-// Only typing calls on_change, so showing a note never rewrites how its Markdown is spelled.
+// Only typing calls on_change, so showing a note never rewrites how its Markdown is spelled, and typing rewrites only the block it is in.
 export function RichText({ value, on_change, on_blur, label, placeholder, autofocus = false, class_name }: RichTextProps) {
   const callbacks = useRef({ on_change, on_blur });
   callbacks.current = { on_change, on_blur };
@@ -102,25 +134,21 @@ export function RichText({ value, on_change, on_blur, label, placeholder, autofo
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
-        codeBlock: false,
-        link: { openOnClick: true, autolink: true, protocols: ["http", "https"], isAllowedUri: (url) => /^https?:\/\//.test(url), HTMLAttributes: { target: "_blank", rel: "noreferrer" } },
-      }),
+      ...MARKDOWN_FORMATS,
+      ...TABLE_FORMATS,
       FencedCodeBlock,
-      TaskList,
-      TaskItem.configure({ nested: true }),
       Markdown,
       Placeholder.configure({ placeholder: placeholder ?? "" }),
     ],
-    content: value,
-    contentType: "markdown",
+    onBeforeCreate: ({ editor }) => { editor.options.content = editor.schema.topNodeType.create(null, read_markdown(editor, value)) as unknown as JSONContent; },
     autofocus: autofocus ? "end" : false,
-    editorProps: { attributes: { class: "markdown rich-text-body", role: "textbox", "aria-multiline": "true", "aria-label": label } },
+    // The text never grows wider than its frame, so a wide table scrolls in its own box.
+    editorProps: { attributes: { class: "markdown rich-text-body", style: "min-width: 0", role: "textbox", "aria-multiline": "true", "aria-label": label } },
     onUpdate: ({ editor, transaction }) => {
-      const markdown = markdown_of(editor, transaction.doc);
+      // The text as it stands, with what the editor's own rules added to the change.
+      const markdown = write_markdown(editor, editor.state.doc);
       // A tidy-up Tiptap makes by itself, such as a line after a final code block, leaves the Markdown alone and is not typing.
-      if (markdown === markdown_of(editor, transaction.before)) return;
+      if (markdown === write_markdown(editor, transaction.before)) return;
       last_markdown.current = markdown;
       callbacks.current.on_change(markdown);
     },
@@ -131,7 +159,7 @@ export function RichText({ value, on_change, on_blur, label, placeholder, autofo
   useEffect(() => {
     if (value === last_markdown.current) return;
     last_markdown.current = value;
-    editor.commands.setContent(value, { contentType: "markdown", emitUpdate: false });
+    replace_text(editor, read_markdown(editor, value));
   }, [editor, value]);
 
   return (
