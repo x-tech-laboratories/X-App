@@ -23,6 +23,7 @@
 # app_flake gives the flake's outputs whole.
 # native_modules, such as [ "usocket" ], are npm packages with native code: built for Node in the server and WPE-Node
 # packages and for Electron's own Node in the desktop package.
+# x_de = true also gives the flake the package X-DE loads, x-de, for an app without native_modules.
 let
   # The node-gyp rebuilds that build each of the app's native modules for Electron's headers.
   electron_rebuilds =
@@ -58,6 +59,17 @@ let
     }
     // (if (app.revision or null) != null then { X_APP_COMMIT = app.revision; } else { });
 
+  # Copies in each package node_modules only links to.
+  copy_linked_packages = ''
+    for link in node_modules/* node_modules/@*/*; do
+      if [ -L "$link" ]; then
+        target=$(readlink -f "$link")
+        rm "$link"
+        cp -r --no-preserve=mode "$target" "$link"
+      fi
+    done
+  '';
+
   # Leaves out what only development needs. importNpmLock puts the original lock back, whose git entries npm would
   # fetch again, so prune runs on its copy; a git or folder dependency is linked from its store path, where Node would
   # look for its own dependencies, so it is copied in.
@@ -68,14 +80,19 @@ let
     npm prune --omit=dev --no-save --ignore-scripts
     mv package.json.orig package.json
     mv package-lock.json.orig package-lock.json
-    for link in node_modules/* node_modules/@*/*; do
-      if [ -L "$link" ]; then
-        target=$(readlink -f "$link")
-        rm "$link"
-        cp -r --no-preserve=mode "$target" "$link"
-      fi
-    done
+    ${copy_linked_packages}'';
+
+  # Leaves out of a built app what it never loads: the build tools, source maps, type declarations and every optional package, node-datachannel's native addon for WebRTC and all other native files npm picks by processor among them.
+  trim_steps = ''
+    cp package.json package.json.orig
+    cp --no-preserve=mode $npmDeps/package.json $npmDeps/package-lock.json .
+    npm prune --omit=dev --omit=optional --no-save --ignore-scripts --offline
+    mv package.json.orig package.json
+    rm -f package-lock.json node_modules/.package-lock.json
+    ${copy_linked_packages}
+    find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete
   '';
+
   # The package set for the Android SDK, which is unfree and needs its license accepted.
   android_packages =
     nixpkgs: system:
@@ -169,6 +186,9 @@ rec {
         }
         // nixpkgs.lib.optionalAttrs ((app.desktop or true) && pkgs.stdenv.hostPlatform.isLinux && inputs ? wpe-node) {
           wpe-node = wpe_node_package inputs.wpe-node pkgs app;
+        }
+        // nixpkgs.lib.optionalAttrs ((app.x_de or false) && pkgs.stdenv.hostPlatform.isLinux && inputs ? wpe-node) {
+          x-de = x_de_package inputs.wpe-node pkgs app;
         }
       );
       devShells = each_system (system: {
@@ -370,6 +390,53 @@ rec {
 
   # The earlier name, from when WPE-Node was X-WebView.
   webview_package = (import ./lib.nix).wpe_node_package;
+
+  # The app as X-DE loads it, made from the WPE-Node package without anything of the build machine, so that one package runs on every processor.
+  x_de_package =
+    wpe-node: pkgs: app:
+    let
+      inherit (pkgs) lib;
+      name = "${app.name}-desktop";
+      built = wpe_node_package wpe-node pkgs app;
+      version = (lib.importJSON (app.src + "/package.json")).version;
+      x_de =
+        pkgs.runCommand "${app.name}-x-de-${version}"
+          {
+            nativeBuildInputs = [
+              pkgs.nodejs_24
+              pkgs.esbuild
+            ];
+            npmDeps = npm_deps pkgs app;
+            allowedReferences = [ ];
+            passthru.tests.daemon =
+              pkgs.runCommand "${app.name}-x-de-daemon" { nativeBuildInputs = [ pkgs.nodejs_24 ]; }
+                ''
+                  export HOME=$TMPDIR ${app.env_prefix}_DB=$TMPDIR/app.db ${app.env_prefix}_SOCKET=$TMPDIR/daemon.sock
+                  # As X-DE's worker has them when X-App starts the daemon by itself, through the launcher.
+                  export ELECTRON_RUN_AS_NODE=1 WPE_NODE_NODE=$(command -v node)
+                  node ${./x_de_package.mjs} start ${x_de} ${x_de}/bin/${name}
+                  touch $out
+                '';
+            meta = {
+              description = "${app.display_name} for X-DE, on any processor";
+              license = lib.licenses.gpl3Plus;
+            };
+          }
+          ''
+            export HOME=$TMPDIR
+            mkdir -p $out/lib $out/share/wpe-node
+            cp -r --no-preserve=mode ${built}/lib/${name} $out/lib/${name}
+            cp -r --no-preserve=mode ${built}/share/wpe-node/preloads $out/share/wpe-node/preloads
+            cd $out/lib/${name}
+            ${trim_steps}
+            node ${./x_de_package.mjs} finish $out ${lib.escapeShellArg app.display_name}
+            node ${./x_de_package.mjs} check ${built} $out
+          '';
+    in
+    if (app.native_modules or [ ]) != [ ] then
+      throw "${app.display_name} has no package for X-DE: x_de is one package for every processor, and its native_modules (${lib.concatStringsSep ", " app.native_modules}) are built for one."
+    else
+      x_de;
 
   # ── NixOS ──────────────────────────────────────────────────────────────────
 

@@ -414,7 +414,9 @@ The rest of an app's files are short calls into X-App too:
   words); the app's `nix/flake.nix` takes `github:x-tech-laboratories/X-App` as an input and calls them.
   `wpe_node_package` (once `webview_package`), given the app's `github:WPE-Node/wpe-node` input first, builds the
   desktop app on [WPE-Node](https://github.com/WPE-Node/wpe-node), the system WebKit in place of Electron, under the
-  same `<name>-desktop` program, with `native_modules` built for Node.
+  same `<name>-desktop` program, with `native_modules` built for Node. `x_de_package`, given the same, makes the app as
+  [X-DE](https://github.com/x-tech-laboratories/X-DE) loads it, one package for every processor: see
+  [Inside X-DE](docs/guides/the-desktop.md#inside-x-de).
   An app with git dependencies names each lock entry's https URL in `git_dependencies`, which the packages fetch and
   copy in, and `link_scheme`, such as `"codex"`, makes the desktop entry open its links; `desktop_path`, such as
   `pkgs: [ pkgs.libnotify ]`, puts programs the desktop app runs on its PATH, and `state_name` keeps an older service's

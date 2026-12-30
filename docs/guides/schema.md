@@ -374,7 +374,8 @@ What a page says with a function goes in `web.page_parts`, by the page's id, so 
 `package.nix` is copied into `app.json` as it is. Its keys are listed at the top of
 [`nix/lib.nix`](https://github.com/x-tech-laboratories/X-App/blob/main/nix/lib.nix), such as
 `desktop_path: ["libnotify", "mpv"]`, the nixpkgs programs the desktop app runs, `native_modules: ["better-sqlite3"]`,
-and `state_name` for a server whose data folder has an older name.
+`state_name` for a server whose data folder has an older name, and `x_de: true` for
+[the package X-DE loads](./the-desktop.md#inside-x-de).
 
 ## Security and development
 
