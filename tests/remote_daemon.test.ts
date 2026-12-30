@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { by_name } from "../src/api_spec.ts";
 import { LoginNeeded } from "../src/web/states.ts";
 
 import { call_remote, follow_remote, parse_remote_event, remote_table, type RemoteLink } from "../src/web/remote_daemon.ts";
@@ -36,6 +37,20 @@ describe("a page's calls to a daemon elsewhere", () => {
     expect(await call_remote(link, "/api/call/set_setting", ["history.keep_days", 30])).toBeUndefined();
     await expect(call_remote(link, "/api/runner/answer_run", ["run-1", "Yes."])).rejects.toThrow("that run is not waiting for answers");
     await expect(call_remote(link, "/api/stages/list_stages", [])).rejects.toThrow("plain words");
+  });
+
+  it("send arguments given by name as an object of those names", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+
+    await call_remote(link_with(fetch), "/api/call/update_pad", [by_name({ text: "Milk", typed_on: "Bread" })]);
+
+    expect(fetch).toHaveBeenCalledWith("https://dev.example.org/api/call/update_pad", expect.objectContaining({ body: JSON.stringify({ text: "Milk", typed_on: "Bread" }) }));
+  });
+
+  it("throw the daemon's refusal with its HTTP status", async () => {
+    const link = link_with(vi.fn(async () => new Response(JSON.stringify({ error: "too long" }), { status: 413 })));
+
+    await expect(call_remote(link, "/api/call/update_pad", [])).rejects.toMatchObject({ message: "too long", status: 413 });
   });
 
   it("asks to sign in again when the token is refused, and to add a daemon when there is none", async () => {

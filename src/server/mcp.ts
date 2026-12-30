@@ -242,6 +242,11 @@ const transport_headers = new Set([
   "mcp-session-id", "mcp-protocol-version", "last-event-id",
 ]);
 
+// A request's headers as HTTP/1.1 names them: without HTTP/2's own, such as :path, and with the host.
+function named_headers(request: FastifyRequest): [string, string | string[] | undefined][] {
+  return Object.entries({ host: request.host, ...request.headers }).filter(([name]) => !name.startsWith(":"));
+}
+
 // A query value as text: strings as they are, anything else as JSON.
 function query_value(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
@@ -275,7 +280,7 @@ export function route_tools(app: FastifyInstance, routes: Record<string, RouteTo
       const given = [...rest].filter(([, value]) => value !== undefined);
       const in_query = verb === "GET" || verb === "DELETE";
       const query = in_query ? new URLSearchParams(given.map(([name, value]): [string, string] => [name, query_value(value)])).toString() : "";
-      const headers = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !transport_headers.has(name)));
+      const headers = Object.fromEntries(named_headers(request).filter(([name]) => !transport_headers.has(name)));
       const answer = await app.inject({
         method: verb as "GET",
         url: query === "" ? path : `${path}?${query}`,
@@ -296,7 +301,7 @@ export function route_tools(app: FastifyInstance, routes: Record<string, RouteTo
 
 function to_web_request(request: FastifyRequest, body: string | undefined, signal: AbortSignal): Request {
   const headers = new Headers();
-  for (const [name, value] of Object.entries(request.headers)) {
+  for (const [name, value] of named_headers(request)) {
     if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
   }
   const url = new URL(request.url, `${request.protocol}://${request.host}`);
@@ -305,7 +310,8 @@ function to_web_request(request: FastifyRequest, body: string | undefined, signa
 
 async function send_web_response(reply: FastifyReply, response: Response): Promise<FastifyReply> {
   void reply.code(response.status);
-  response.headers.forEach((value, name) => void reply.header(name, value));
+  // The connection header is the server's own to send, and HTTP/2 has none.
+  response.headers.forEach((value, name) => name !== "connection" && void reply.header(name, value));
   return reply.send(response.body ? Readable.fromWeb(response.body as NodeReadableStream) : null);
 }
 

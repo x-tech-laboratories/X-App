@@ -96,7 +96,7 @@ export class EventStream {
       const response = reply.raw;
       for (const [name, value] of Object.entries(earlier)) if (value !== undefined) response.setHeader(name, value);
       const id = randomUUID();
-      response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
+      response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
       response.write(`retry: ${this.retry_ms}\n\n`);
       if (this.hello_event !== null) response.write(`event: ${this.hello_event}\ndata: ${id}\n\n`);
       this.streams.set(id, { client: { id, request }, response });

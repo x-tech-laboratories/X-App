@@ -7,6 +7,8 @@
 import { read_build_stamp } from "../build_stamp.ts";
 import { clean_page_dashboards } from "../dashboard.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { Http2ServerResponse, type Http2Session, type ServerHttp2Stream } from "node:http2";
+import type { Socket } from "node:net";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -260,7 +262,7 @@ export interface ServerOptions {
   services?: () => HostServices;
   // The app's own routes beside its calls.
   routes?: AppRoutes;
-  // The certificate and key to serve https with; plain http without them.
+  // The certificate and key to serve https with, over HTTP/2 and HTTP/1.1; plain http without them.
   https?: { cert: Buffer; key: Buffer };
   // Single sign-on through an OpenID Connect provider, beside the owner's password.
   oidc?: OidcClient | null;
@@ -314,9 +316,85 @@ function with_plugin_scripts(options: SecurityHeadersOptions): SecurityHeadersOp
   return { ...options, content_security_policy: { "script-src": ["'self'", "data:"], ...options.content_security_policy } };
 }
 
+// ── HTTP/2 ───────────────────────────────────────────────────────────────────
+
+// Headers about an HTTP/1.1 connection, which an HTTP/2 answer may not carry.
+const connection_headers = ["connection", "http2-settings", "keep-alive", "proxy-connection", "te", "transfer-encoding", "upgrade"];
+
+// How much of an upload is on its way before the server has read it, 4 MiB each and 8 MiB for a connection, as a distant line needs.
+const upload_window_in_bytes = 4 * 1024 * 1024;
+const connection_window_in_bytes = 8 * 1024 * 1024;
+
+// As many as Node takes over HTTP/1.1.
+const most_request_headers = 2000;
+
+// An answer over HTTP/2 that behaves as over HTTP/1.1 where Node's own does not.
+class Http2Answer extends Http2ServerResponse {
+  // Leaves out the connection headers, for which Node would send no answer at all.
+  constructor(stream: ServerHttp2Stream) {
+    super(stream);
+    const respond = stream.respond.bind(stream);
+    stream.respond = (headers, options) => {
+      if (headers) for (const name of connection_headers) delete (headers as Record<string, unknown>)[name];
+      respond(headers, options);
+    };
+  }
+
+  // An answer broken off is reset as failed; without an error Node resets it as done, and half a download looks whole.
+  override destroy(error?: Error): this {
+    const is_broken_off = !this.writableFinished && !this.stream.closed;
+    super.destroy(error ?? (is_broken_off ? new Error("The answer was broken off.") : undefined));
+    return this;
+  }
+}
+
+// Over https a browser's tabs share one HTTP/2 connection, so any number of open event streams holds none of them up; HTTP/1.1 stays for WebSockets and older clients.
+export function https_options(https: { cert: Buffer; key: Buffer }): object {
+  return {
+    http2: true,
+    https: { ...https, allowHTTP1: true, Http2ServerResponse: Http2Answer, settings: { initialWindowSize: upload_window_in_bytes }, maxHeaderListPairs: most_request_headers },
+  };
+}
+
+// The further servers Fastify opens for a host with several addresses, such as localhost, which it keeps under a symbol of its own.
+function further_servers(server: FastifyInstance): FastifyInstance["server"][] {
+  const bindings = Object.getOwnPropertySymbols(server).find((symbol) => symbol.description === "fastify.serverBindings");
+  return bindings === undefined ? [] : (server as unknown as Record<symbol, FastifyInstance["server"][]>)[bindings]!;
+}
+
+// Gives Node's HTTP/2 servers what Fastify gives its other servers: the same time limits for HTTP/1.1 clients, and every connection cut as it closes. Answers with the connections open now.
+export function finish_http2_server(server: FastifyInstance): ReadonlySet<Socket> {
+  const connections = new Set<Socket>();
+  const finish = (each: FastifyInstance["server"]): void => {
+    Object.assign(each, { keepAliveTimeout: server.initialConfig.keepAliveTimeout, requestTimeout: 0 });
+    // A client may be gone before its session starts, and setting the window then throws where nothing catches it.
+    each.on("session", (session: Http2Session) => session.once("connect", () => {
+      if (!session.destroyed) session.setLocalWindowSize(connection_window_in_bytes);
+    }));
+    each.on("secureConnection", (socket: Socket) => {
+      connections.add(socket);
+      socket.once("close", () => connections.delete(socket));
+    });
+  };
+  finish(server.server);
+  server.addHook("onListen", async () => further_servers(server).forEach(finish));
+  // A WebSocket says goodbye by itself, so its connection is left to it.
+  server.addHook("onRequest", async (request) => {
+    if ((request.raw as { upgrade?: boolean }).upgrade) connections.delete(request.raw.socket);
+  });
+  // Closing otherwise waits for every open stream, and an event stream never ends by itself.
+  server.addHook("preClose", async () => {
+    for (const socket of connections) socket.destroy();
+  });
+  return connections;
+}
+
+// ── Building ─────────────────────────────────────────────────────────────────
+
 export async function build_server(app: App, options: ServerOptions): Promise<FastifyInstance> {
   // A reverse proxy on this machine passes on the visitor's address and whether they came over https.
-  const server = fastify({ forceCloseConnections: true, trustProxy: ["127.0.0.1", "::1"], ...(options.https ? { https: options.https } : {}) } as FastifyServerOptions);
+  const server = fastify({ forceCloseConnections: true, trustProxy: ["127.0.0.1", "::1"], ...(options.https ? https_options(options.https) : {}) } as FastifyServerOptions);
+  if (options.https) finish_http2_server(server);
   // A path the router would read differently from how it is spelled is refused before sign-in or any route sees it.
   register_canonical_paths(server);
   if (app.security_headers) register_security_headers(server, with_plugin_scripts(app.security_headers === true ? {} : app.security_headers));

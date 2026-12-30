@@ -81,6 +81,13 @@ reverse proxy on 127.0.0.1 or ::1 only, so https then comes from a proxy on the 
 another address over plain HTTP says so at start, in one warning naming both ways out. The self-signed certificate
 X-App makes by itself serves a desktop daemon's network address, as [The desktop](./the-desktop.md) describes.
 
+Over https the server, and a desktop daemon on its network address, speaks HTTP/2, and HTTP/1.1 to a client that asks
+for it, such as a WebSocket. Every open tab keeps an event stream open, and a browser opens at most six connections to
+a server over HTTP/1.1, so a seventh tab would wait; over HTTP/2 all tabs share one connection. Browsers speak HTTP/2
+only over https, so on plain HTTP the limit stays. Behind a reverse proxy, the proxy has to speak HTTP/2 to the browser
+for the same effect; it may go on speaking HTTP/1.1 to the server. An app's own route reads the host as `request.host`,
+since an HTTP/2 request may come without a `host` header.
+
 ### Other config keys
 
 The config file also takes `plugins_folder`, `sync_address`, `sync_port`, `announce_on_network`, `session_seconds`,
