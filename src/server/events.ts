@@ -1,5 +1,6 @@
-// Server-sent events: each open page keeps one stream and is told through it when the data changed, so it fetches at
-// once instead of polling. Every stream gets a client id, so the page that made a change is not told about its own.
+// Server-sent events: each page keeps one stream, or shares one with the app's other tabs (web/shared_events), and is told
+// through it when the data changed, so it fetches at once instead of polling. Every stream gets a client id, so the page
+// that made a change is not told about its own.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -33,7 +34,7 @@ export interface StreamClient {
 export interface SendOptions {
   // The event's name; a nameless event reaches the browser's onmessage.
   event?: string;
-  // The client left out, usually the one that made the change.
+  // The client left out, usually the one that made the change; "<stream>.<tab>" is one tab of a shared stream.
   except_client_id?: string;
   // Which clients get it; every client unless set.
   to?: (client: StreamClient) => boolean;
@@ -43,7 +44,15 @@ export interface SendOptions {
 
 export const default_client_id_header = "x-client-id";
 
+// What web/shared_events_host takes for all tabs of its stream but one.
+const except_tab_event = "except_tab";
+
 // ── Stream ───────────────────────────────────────────────────────────────────
+
+function event_text(data: string, event: string | undefined): string {
+  const lines = data.split("\n").map((line) => `data: ${line}`).join("\n");
+  return `${event === undefined ? "" : `event: ${event}\n`}${lines}\n\n`;
+}
 
 export class EventStream {
   readonly heartbeat_ms: number;
@@ -73,12 +82,13 @@ export class EventStream {
   }
 
   send(data: string, options: SendOptions = {}): void {
-    const lines = data.split("\n").map((line) => `data: ${line}`).join("\n");
-    const text = `${options.event === undefined ? "" : `event: ${options.event}\n`}${lines}\n\n`;
+    const text = event_text(data, options.event);
+    const [except_stream, except_tab] = (options.except_client_id ?? "").split(".", 2);
     for (const { client, response } of this.streams.values()) {
-      if (client.id === options.except_client_id) continue;
       if (options.to !== undefined && !options.to(client)) continue;
-      response.write(text);
+      if (client.id !== except_stream) response.write(text);
+      // The other tabs on the stream still have to hear it, and the shared worker leaves out the one named.
+      else if (except_tab !== undefined) response.write(event_text(JSON.stringify({ tab: except_tab, event: options.event, data }), except_tab_event));
     }
   }
 
@@ -87,9 +97,18 @@ export class EventStream {
     this.send(this.change_data(), { event: this.changed_event, except_client_id });
   }
 
+  // Whether a request comes with the sign-in that a stream was opened with.
+  private is_same_session(stream_id: unknown, request: FastifyRequest): boolean {
+    const opened_by = this.streams.get(stream_id as string)?.client.request.headers;
+    return opened_by !== undefined && opened_by.cookie === request.headers.cookie && opened_by.authorization === request.headers.authorization;
+  }
+
   // Serves the stream on the path, and ends every stream when the app closes, since one never ends by itself.
   register(app: FastifyInstance, path = "/events"): void {
-    app.get(path, (request, reply) => {
+    app.get<{ Querystring: { same_session_as?: unknown } }>(path, (request, reply) => {
+      // A tab about to share a stream asks this first, as it must not hear another session's events.
+      const { same_session_as } = request.query;
+      if (same_session_as !== undefined) return void reply.code(this.is_same_session(same_session_as, request) ? 204 : 409).send();
       // Headers hooks set before the hijack, such as CORS, would be lost to writeHead, so they go out with the stream's own.
       const earlier = reply.getHeaders();
       reply.hijack();

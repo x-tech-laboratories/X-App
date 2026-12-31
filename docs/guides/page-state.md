@@ -109,14 +109,36 @@ page that talks to a server's JSON API itself:
 - `web/api`: `create_api(options)` gives a function `api(path, method, body)`. A body goes as JSON; a 401 throws
   `LoginNeeded`, except on `open_paths` such as the login; a 204 is no answer; a refusal throws `ApiError` with the
   server's own words, or plain words for a proxy's error page. `{ keepalive: true }` lets a last save outlive the page.
-- `web/events`: `follow_changes(path)` opens one EventSource on the server's change events and gives a `watch` bumped
-  on each change and again after a dropped stream is back, and the `client_id` to send back so the page is not told of
-  its own changes. The stream is closed as the page is left and opened again, with a bump, when the browser shows the
-  page it kept for its Back button: a browser opens at most six connections to a server over HTTP/1.1, and a kept page
-  would go on holding one. `open_while_page_is_used(open)` does the same for a page's own stream; `open` returns how to
-  close it. The base app's own event stream works this way too. A server refuses that one while nobody is signed in, so it
-  is opened again as soon as they sign in, the first time or a later one, and the page then loads its data again for what
-  changed in between.
+- `web/events`: `follow_changes(path)` follows the server's change events on one stream that all tabs of the app share,
+  and gives a `watch` bumped on each change and again after a dropped stream is back, and the `client_id` to send back
+  so the tab is not told of its own changes. The stream is closed as the page is left and opened again, with a bump,
+  when the browser shows the page it kept for its Back button: a browser opens at most six connections to a server over
+  HTTP/1.1, and a kept page would go on holding one. `open_while_page_is_used(open)` does the same for a page's own
+  stream; `open` returns how to close it. The base app's own event stream works this way too. A server refuses that one
+  while nobody is signed in, so it is opened again as soon as they sign in, the first time or a later one, and the page
+  then loads its data again for what changed in between.
+
+The stream is shared by `open_shared_events` (`web/shared_events`), which holds it in a shared worker; where none can
+run, each tab keeps an `EventSource` of its own. On the shared stream a tab's client id is `<stream>.<tab>`: the id the
+server's greeting gives, and the tab's number. `EventStream` (`server/events`) takes such an id as `except_client_id`:
+it sends that stream the event as `except_tab`, with `{ tab, event, data }` as JSON, and the worker passes it to every
+tab but the one named. Code of an app's own that compares client ids has to expect the `<stream>.<tab>` form.
+
+A tab hears a stream only after the server confirmed that it is of the same session, except the tab whose joining opened
+it. For each other tab the worker asks for the stream's path with `?same_session_as=<stream>`, at once on an open stream
+and after the greeting on one still connecting. `EventStream` answers 204 when the request has the cookie and
+authorization headers the stream was opened with, and 409 when not, on which the worker opens the stream anew. A refusal
+such as 401, or an error such as 502, keeps that tab off the stream. When the stream itself is refused, the tabs still
+waiting for it open one anew.
+
+A server that does not use `EventStream` gets the same from `follow_changes` when it:
+
+- sends the greeting (`hello` unless set), its data an id for the stream with no `.` in it; without one, only the tab
+  that opened the stream hears it;
+- answers `?same_session_as=` as above; a 200, such as the stream again, counts as 409, so each further tab makes the
+  worker open the stream anew;
+- reads a client id as `<stream>.<tab>` and sends that stream `except_tab` in place of the event; one that compares
+  the whole id tells the tab that made a change about it too.
 
 X-App's own account calls (`web/accounts`) are built on `create_api`.
 
@@ -132,3 +154,4 @@ X-App's own account calls (`web/accounts`) are built on `create_api`.
 - `app/web/page`: `data_watch`
 - `web/api`: `create_api`, `ApiError`
 - `web/events`: `follow_changes`, `open_while_page_is_used`
+- `web/shared_events`: `open_shared_events`

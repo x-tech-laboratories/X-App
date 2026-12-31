@@ -1,8 +1,9 @@
-// The page's side of server/events: one EventSource whose change events bump a watch, so every resource reading it
+// The page's side of server/events: one stream, shared by the app's tabs, whose change events bump a watch, so every resource reading it
 // loads again, and whose client id goes back with the page's own requests so it is not told of its own changes.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { open_shared_events } from "./shared_events.ts";
 import { create_watch, type Watch } from "./watch.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -59,7 +60,7 @@ export function open_while_page_is_used(open: () => () => void): () => void {
 
 export function follow_changes(path: string, options: ChangeFeedOptions = {}): ChangeFeed {
   const watch = options.watch ?? create_watch();
-  const create = options.create ?? ((url) => new EventSource(url));
+  const create = options.create ?? ((url) => open_shared_events(url, options.hello_event));
   let client_id = "";
   let opened_before = false;
 
