@@ -1,6 +1,7 @@
-// Notices handed to a phone ahead of time: a phone has no daemon, so whatever must reach the user while the app is closed,
-// such as reminders, is given to Android through Capacitor's local notifications. They are set again whenever the data
-// changes and each time the app opens or comes back, so a moved or finished item never rings.
+// Notices handed to a phone ahead of time by a page whose app runs no daemon there: whatever must reach the user while the
+// app is closed, such as reminders, is given to Android through Capacitor's local notifications. They are set again whenever
+// the data changes and each time the app opens or comes back, so a moved or finished item never rings. An app's own daemon
+// on the phone hands over its scheduled notices itself (app/daemon), by the same horizon and cap.
 
 // ── Capacitor's shapes ───────────────────────────────────────────────────────
 
@@ -58,7 +59,7 @@ export function notice_id(key: string): number {
 }
 
 // The notices still to come, soonest first, as many as Android allows.
-export function soonest_notices(notices: PhoneNotice[], now: number, most = most_notices): PhoneNotice[] {
+export function soonest_notices<Notice extends { at: number }>(notices: Notice[], now: number, most = most_notices): Notice[] {
   return notices.filter((notice) => notice.at > now).sort((first, second) => first.at - second.at).slice(0, most);
 }
 

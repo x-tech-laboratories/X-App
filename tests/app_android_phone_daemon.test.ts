@@ -36,7 +36,7 @@ test("an app that turns it on gets the service in its own process, the boot rece
   expect(manifest).toContain('<service android:name="com.xtechlaboratories.xlibs.DaemonService" android:exported="false" android:process=":daemon" android:foregroundServiceType="connectedDevice" />');
   expect(manifest).toContain('<receiver android:name="com.xtechlaboratories.xlibs.PhoneServiceBoot" android:exported="false">');
   for (const permission of phone_daemon_permissions) expect(manifest).toContain(`<uses-permission android:name="${permission}" />`);
-  expect(manifest).toContain(`<queries>\n        <package android:name="${runtime_package}" />\n    </queries>\n    <application`);
+  expect(manifest).toContain(`<queries>\n        <package android:name="${runtime_package}" />\n    </queries>\n`);
   // Inside the application, before it closes.
   expect(manifest.indexOf("DaemonService")).toBeGreaterThan(manifest.indexOf("<application"));
   expect(manifest.indexOf("DaemonService")).toBeLessThan(manifest.indexOf("</application>"));
@@ -140,4 +140,37 @@ test("x-app-android adds the app's own permissions, components and resources, an
   expect(manifest_of(app)).not.toContain("APP_PERMISSIONS");
   expect(manifest_of(app)).not.toContain(".Listener");
   expect(manifest_of(app)).not.toContain("x-app:app-");
+});
+
+test("the notices set ahead get their receiver and exact alarms, in an Android project made before them too", () => {
+  const exact = '<uses-permission android:name="android.permission.USE_EXACT_ALARM" />';
+  const { app, entry } = android_app({ enabled: true });
+  apply_phone_daemon(app, entry);
+  const manifest = manifest_of(app);
+  expect(manifest).toContain('<receiver android:name="com.xtechlaboratories.xlibs.NoticeAlarms" android:exported="false" android:process=":daemon">');
+  expect(manifest).toContain(exact);
+  expect(manifest).toContain('<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />');
+
+  const file = join(app, "android", "app", "src", "main", "AndroidManifest.xml");
+  const earlier = manifest.replace(/^ *<!-- x-app:notice-alarm[\s\S]*?<!-- \/x-app:notice-alarm[^\n]*\n/gm, "");
+  expect(earlier).not.toContain("NoticeAlarms");
+  writeFileSync(file, earlier);
+  expect(apply_phone_daemon(app, entry)).toBe(true);
+  expect(manifest_of(app)).toBe(manifest);
+
+  // An earlier version wrote them among the app's own when its config lists them; one run puts that right.
+  const permissions = ["android.permission.USE_EXACT_ALARM", "android.permission.SCHEDULE_EXACT_ALARM"];
+  const { app: listed, entry: listed_entry } = android_app({ enabled: true, permissions });
+  const own_block = `    <!-- x-app:app-permissions -->\n${permissions.map((name) => `    <uses-permission android:name="${name}" />\n`).join("")}    <!-- /x-app:app-permissions -->\n`;
+  writeFileSync(join(listed, "android", "app", "src", "main", "AndroidManifest.xml"), earlier.replace("    <application", `${own_block}    <application`));
+  apply_phone_daemon(listed, listed_entry);
+  const healed = manifest_of(listed);
+  for (const name of permissions) expect(healed.split(`"${name}"`)).toHaveLength(2);
+  expect(healed).toContain('SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />');
+  expect(apply_phone_daemon(listed, listed_entry)).toBe(false);
+
+  // One the app declares itself is not added a second time.
+  const { app: own, entry: own_entry } = android_app({ enabled: true }, stock_manifest.replace("    <application", `    ${exact}\n    <application`));
+  apply_phone_daemon(own, own_entry);
+  expect(manifest_of(own).split("USE_EXACT_ALARM")).toHaveLength(2);
 });

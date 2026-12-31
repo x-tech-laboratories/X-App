@@ -1,8 +1,9 @@
 // The emulator test app's own daemon: a small app with one table of notes, run with X-App's run_daemon, which on the
 // phone starts it behind the token front (app/phone_daemon_run). x-app-android bundles this file into the app; like the page, it takes X-App from this checkout.
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { keep_giving_scheduled_notices } from "../../../../../src/agent/scheduled_notices.ts";
 import { run_daemon } from "../../../../../src/app/daemon.ts";
 import { phone_bridge } from "../../../../../src/phone_bridge.ts";
 import { start_options } from "../../../../../src/phone_daemon_start.ts";
@@ -33,4 +34,20 @@ if (bridge) {
     event: (await settle(bridge.call("bridge.emit", { event: "test.ping", data: { n: 1 } })), await Promise.race([heard, new Promise((done) => setTimeout(() => done("not heard in 5 s"), 5000))])),
   };
   writeFileSync(join(data_dir, "bridge-check.json"), JSON.stringify(result));
+
+  // What run.sh asks of the notices set ahead: one due so many milliseconds from now, or the same one shown again.
+  const request_file = join(data_dir, "alarm-request.json");
+  if (existsSync(request_file)) {
+    const request = JSON.parse(readFileSync(request_file, "utf8")) as { in_ms?: number; again_at?: number };
+    rmSync(request_file);
+    if (request.in_ms !== undefined) {
+      const at = Date.now() + request.in_ms;
+      // Shown by the alarm alone, since this daemon shows nothing itself.
+      keep_giving_scheduled_notices({ notify: () => undefined, due: (after, until) => (at > after && at <= until ? [{ key: "alarm-check", title: "Alarm check", body: "Set ahead of time", at }] : []) });
+      writeFileSync(join(data_dir, "alarm-check.json"), JSON.stringify({ at }));
+    } else {
+      const answered = await settle(bridge.call("notice.show", { key: "alarm-check", title: "Alarm shown twice", body: "", url: "", urgency: "normal", at: request.again_at }));
+      writeFileSync(join(data_dir, "alarm-again.json"), JSON.stringify({ answered }));
+    }
+  }
 }

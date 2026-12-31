@@ -19,7 +19,9 @@ final class PhoneNotices {
     private PhoneNotices() {}
 
     static void register(DaemonBridge bridge) {
-        bridge.handle("notice.show", PhoneNotices::show);
+        // One with the moment it fell due may have been shown by its alarm already.
+        bridge.handle("notice.show", (context, args) -> args.has("at") ? NoticeAlarms.show_once(context, args) : show(context, args));
+        bridge.handle("notice.schedule", (context, args) -> NoticeAlarms.schedule(context, args.getJSONArray("notices")));
         bridge.handle("notice.cancel", (context, args) -> {
             manager(context).cancel(args.optString("key"), 0);
             return true;
@@ -27,7 +29,7 @@ final class PhoneNotices {
     }
 
     // Shows {key, title, body, url, urgency}; answers whether Android lets the app show notifications at all.
-    private static Object show(Context context, JSONObject args) {
+    static boolean show(Context context, JSONObject args) {
         NotificationManager manager = manager(context);
         String urgency = args.optString("urgency", "normal");
         Notification.Builder builder;
@@ -64,7 +66,7 @@ final class PhoneNotices {
         return NotificationManager.IMPORTANCE_DEFAULT;
     }
 
-    private static NotificationManager manager(Context context) {
+    static NotificationManager manager(Context context) {
         return (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
     }
 }

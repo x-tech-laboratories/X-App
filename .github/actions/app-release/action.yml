@@ -34,8 +34,7 @@ runs:
       run: |
         version="$(jq -r .version package.json)"
         tag="v$version.$GITHUB_RUN_NUMBER"
-        name="$(jq -r '.appName // empty' capacitor.config.json 2>/dev/null || true)"
-        name="${name:-$(jq -r .name package.json)}"
+        name="$("$GITHUB_ACTION_PATH/app_name.sh")"
         shopt -s nullglob
         files=(packages/*)
         if [ ${#files[@]} -eq 0 ]; then

@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import fastify from "fastify";
 
 import { Notifier } from "../agent/desktop_notify.ts";
+import { keep_notices_ahead, type NoticesAhead } from "../agent/scheduled_notices.ts";
 import { AccountStore, holds_accounts, move_accounts } from "../server/account_store.ts";
 import { create_certificate_trust } from "../certificates.ts";
 import { create_local_mcp, type LocalMcp } from "../electron/mcp.ts";
@@ -30,6 +31,7 @@ import type { App } from "./define.ts";
 import { mcp_tools, register_host_tables, type HostReach } from "./host_tables.ts";
 import { add_folder_transfer_plugins, with_plugin_installs } from "./plugin_installs.ts";
 import { folder_file_store } from "../node_file_store.ts";
+import { notice_horizon_ms, soonest_notices } from "../phone_notices.ts";
 import { register_synced_files } from "../server/synced_file_route.ts";
 import { notice_event, notice_withdrawn_event, notice_is_on, read_desktop_settings, type AppNotice, type DaemonMethods, type DesktopSettings } from "./protocol.ts";
 import { create_remote_access, type RemoteAccess } from "./remote_access.ts";
@@ -72,11 +74,16 @@ export interface DaemonOptions {
   // Shows a notice on this computer's screen, and takes one back by its key; notify-send unless a test hands in its own.
   show_notice?: (notice: AppNotice) => void;
   withdraw_notice?: (key: string) => void;
+  // Replaces the notices the system shows by itself at their moment, on a host that sleeps, such as a phone; none are handed over unless set.
+  schedule_notices?: (notices: AheadNotice[]) => Promise<unknown>;
   // Listens for servers of the app on the local network; a test hands in its own.
   find_servers?: typeof find_servers;
   // Takes or lets go of what the host needs to hear the local network, such as Android's multicast lock; nothing unless set.
   hold_multicast?: (held: boolean) => Promise<void>;
 }
+
+// A notice the system shows by itself at its moment.
+export type AheadNotice = Omit<AppNotice, "kind"> & { at: number };
 
 export interface Daemon {
   // Stops the app's services, sync, the socket and the database, then runs on_stopped; a second call does nothing.
@@ -100,8 +107,16 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // The app's services once started, which answer its host tables and hear of every change.
   let services: HostServices = no_services;
 
+  // Hands the notices still to come to the system, where the host asks for them.
+  let notices_ahead: NoticesAhead | null = null;
+
   // Every window's event stream, told when the data changed or sync's status moved.
-  const changes = new EventStream({ change_data: data_change_text(app, opened.database, (change) => services.after_change?.(change)) });
+  const changes = new EventStream({
+    change_data: data_change_text(app, opened.database, (change) => {
+      notices_ahead?.changed();
+      services.after_change?.(change);
+    }),
+  });
 
   // Server certificates the user trusted, such as a home server's self-signed one, handed to Node's own fetch.
   const certificates = create_certificate_trust({ file: join(profile, "trusted-certificates.json"), use_in_node: true });
@@ -313,6 +328,8 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     stopping ??= (async () => {
       clearInterval(unused_timer);
       stop_watching();
+      // Before the services stop, so the last change reaches the system and what it holds still shows.
+      await notices_ahead?.stop();
       await remote?.stop();
       await services.stop();
       sync.stop();
@@ -345,6 +362,19 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   sync.start();
   await local_mcp?.start();
   stop_watching = watch_outside_changes(opened.database, () => changes.announce_change());
+
+  const { schedule_notices } = options;
+  if (schedule_notices) {
+    notices_ahead = keep_notices_ahead({
+      horizon_ms: notice_horizon_ms,
+      choose: (notices): AheadNotice[] => {
+        const switches = read_desktop();
+        return soonest_notices(notices.filter(({ kind }) => kind === undefined || notice_is_on(kind, switches)), 0).map(({ key, title, body, url = "", urgency = "normal", at }) => ({ key, title, body, url, urgency, at }));
+      },
+      hand_over: schedule_notices,
+      on_error: (error) => console.error(`${app.id} notifications: ${error instanceof Error ? error.message : String(error)}`),
+    });
+  }
 
   if (options.services) {
     services = await options.services({

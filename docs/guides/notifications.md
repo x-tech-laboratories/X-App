@@ -9,7 +9,7 @@ sidebar:
 
 A notification tells the user something while the app is not in front of them, such as a reminder that fell due or a
 run that failed. The app's services decide when to send one; X-App shows it on the desktop, passes it to a server's
-channels, and hands a phone's notices to Android ahead of time.
+channels, and hands a phone's scheduled notices to Android ahead of time.
 
 The Application Standard's
 [features page](https://x-tech-laboratories.github.io/standards/application/features/) has the rules for notifications.
@@ -61,7 +61,8 @@ notice back wherever it shows.
   switch.
 - **Server**: shows nothing itself. It sends the notice through every channel in its config's `notify_channels`, and
   the pages and phones working on it show it.
-- **Phone**: a phone has no daemon, so the app hands Android its notices ahead of time (below).
+- **Phone**: an app's own [daemon on the phone](the-phone.md) shows it as an Android notification, by the same switch, and
+  hands its scheduled notices to Android ahead of time (below). An app without a daemon there does that from its page.
 
 ## Server channels
 
@@ -89,10 +90,51 @@ which raises ntfy's priority and sets Apprise's type. An app can also use these 
 settings reader (`ntfy_settings`, `webhook_settings`, `mail_settings`, `apprise_urls`) and a sender, and
 `server/notify/channels` has a `Notifier` whose `send` reaches a list of channels.
 
-## Phone notices
+## Scheduled notices
 
-On a phone the app's `StartPhoneServices` (from `app/web/android`) calls `keep_phone_notices` from `phone_notices` with
-the app's own Capacitor `LocalNotifications`. X-Tasks does this for its reminders:
+A notice that falls due at a set moment, such as a reminder, comes from `keep_giving_scheduled_notices`
+(`agent/scheduled_notices`) in the app's services. The same code runs on a computer and on the phone:
+
+```ts
+import { keep_giving_scheduled_notices } from "@x-tech-laboratories/x-app/agent/scheduled_notices";
+
+const stop = keep_giving_scheduled_notices({
+  profile: host.profile,
+  notify: ({ url = "", ...notice }) => host.notify({ kind: "reminder", url, ...notice }),
+  // The app's own: every reminder falling after one moment and by the other, however far apart.
+  due: (after, until) => reminders_between(host.database(), after, until).map(({ note, at }) => ({
+    key: `reminder:${note.id}`, title: note.title, body: "Due now", url: `x-notes://notes/${note.id}`, kind: "reminder", at,
+  })),
+});
+```
+
+A timer does not wake a sleeping phone, so the phone's daemon also hands Android every notice that names its moment `at`:
+the soonest 64 of the next 14 days. An app does three things for it, and has no phone code of its own:
+
+- `due` gives each notice its `at`, with a `body` that reads right at that moment.
+- `due` answers for any span, since the daemon also asks for the days to come. X-App leaves out what is too late itself.
+- `notify` passes `at` on, so the phone knows a notice its alarm has shown already.
+
+The daemon reads the notices again half a second after each change, on this device or from another, and at each check, and
+hands the set over when it differs, and once more before it stops. A notice whose `kind` has its switch off is left out. Android then shows each at its
+moment, asleep or not, with no daemon running, and keeps the set through a restart and an update of the app. A key and
+moment show once, whether the alarm or the daemon came first. A notice's `urgency` counts for its alarm too, so a
+`critical` one rings as an urgent notice. A notice missed while the phone was off shows when it
+starts, up to half a day late.
+
+A daemon keeps the time zone it started in. A reminder at nine o'clock therefore still rings at nine o'clock of the old
+zone after a journey, until the daemon starts again and hands the set over afresh.
+
+`x-app-android` declares what this needs: on Android 13 and later the exact-alarm permission is granted at install, on
+Android 12 the user can take it away in Android's settings. Without it Android rings within its own margin. Taking it away
+also stops the app and drops the alarm that was set, so nothing rings until the phone restarts or the app is opened.
+Force-stopping the app in Android's settings drops its alarms until it is opened again. The first set handed over also takes back the alarms
+`@capacitor/local-notifications` left behind, so an app that moves to its daemon drops the plugin and does nothing else.
+
+## Phone notices from a page
+
+On a phone where the app runs no daemon, its `StartPhoneServices` (from `app/web/android`) calls `keep_phone_notices` from `phone_notices` with
+the app's own Capacitor `LocalNotifications`:
 
 ```ts
 import { LocalNotifications } from "@capacitor/local-notifications";

@@ -19,6 +19,9 @@
 #    open and a revoke, seen by the page and by the daemon.
 # 8. Data an older version kept in the page: a new daemon takes it over, starts again on it, and the app draws it.
 # 9. The notification question refused: it comes once, and the app draws with its daemon running.
+# 10. A notice set ahead: its alarm outlives an update of the app and the end of the daemon, is set again when the phone has
+#     started, and rings while the phone sleeps with neither the app nor its daemon running. The next daemon does not show
+#     the same notice again, and sets a new one though the file they are kept in is damaged.
 # Every step also fails on an uncaught error in the page's console or a crash of the app.
 set -uo pipefail
 
@@ -343,5 +346,101 @@ record "Android asks to show notifications" "asked" "$(tap "${DIALOG}/permission
 # A second question would hold the page back, so the app would not be drawn.
 check_page 9-refused "refused once, the app draws with its daemon running" "Note: kept in the page" 180
 record_none "Android's question is on the screen again" "$(sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -F GrantPermissionsActivity | head -n1)"
+
+# ── 10. A notice set ahead ───────────────────────────────────────────────────
+
+# wait_for_file <file> <seconds>: a file the test's daemon writes in its data folder.
+wait_for_file() {
+  local text=""
+  for _ in $(seq "$2"); do
+    text=$(app_file "x-app-data/$1")
+    if [ -n "${text}" ]; then break; fi
+    sleep 1
+  done
+  printf '%s' "${text}"
+}
+# ask_daemon <json>: what the test's daemon does at its next start.
+ask_daemon() {
+  adb shell am force-stop "${APP}"
+  adb shell "echo '$1' > /data/data/${APP}/files/x-app-data/alarm-request.json && chmod 666 /data/data/${APP}/files/x-app-data/alarm-request.json"
+  open_app
+}
+# Told to stop, since Android starts a daemon that was killed again; the app's own process ends first, or its page would start one.
+end_app_and_daemon() {
+  local port token
+  for process in $(sh_ pidof "${APP}"); do sh_ kill "${process}"; done
+  for _ in $(seq 90); do
+    port=$(app_file x-app-daemon-run/daemon.json | grep -o '"port":[0-9]*' | cut -d: -f2)
+    token=$(app_file x-app-daemon-run/daemon.json | grep -o '"token":"[0-9a-f]*"' | cut -d'"' -f4)
+    adb forward tcp:18765 "tcp:${port:-1}" > /dev/null
+    if curl -sf -m 10 -X POST -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '[]' http://127.0.0.1:18765/api/daemon/stop_daemon > /dev/null; then break; fi
+    sleep 1
+  done
+  for _ in $(seq 30); do
+    if [ -z "$(sh_ pidof "${APP}:daemon")" ]; then break; fi
+    sleep 1
+  done
+}
+# The app's waiting alarm: Android prints "RTC_WAKEUP #1: Alarm{... <package>}" and under it "tag=*walarm*:<action>".
+alarm_line() { sh_ dumpsys alarm | awk -v app=" ${APP}}" '/Alarm\{/ { own = index($0, app); next } own && /^ *tag=.*xlibs\.NOTICE_ALARM/ { print; exit } { own = 0 }'; }
+# wait_for_alarm <seconds>
+wait_for_alarm() {
+  local line=""
+  for _ in $(seq "$1"); do
+    line=$(alarm_line)
+    if [ -n "${line}" ]; then break; fi
+    sleep 1
+  done
+  printf '%s' "${line:-no alarm}"
+}
+
+adb shell pm grant "${APP}" "${NOTIFICATIONS}"
+ask_daemon '{"in_ms":300000}'
+at=$(wait_for_file alarm-check.json 180 | grep -oE '[0-9]+')
+record "Android holds an alarm for the notice set ahead" "NOTICE_ALARM" "$(wait_for_alarm 15)" must
+adb install -r "${APK}" | tail -n1
+record "the alarm is there after an update of the app" "NOTICE_ALARM" "$(wait_for_alarm 15)" must
+# The daemon that ran before the update runs again after it.
+end_app_and_daemon
+record "the alarm is there after the daemon stopped" "NOTICE_ALARM" "$(alarm_line)" must
+# A restart of the phone, without one: a force-stop drops the app's alarms as a restart does, and the receiver alone is told that the phone started.
+adb shell am force-stop "${APP}"
+for _ in $(seq 15); do
+  if [ -z "$(alarm_line)" ]; then break; fi
+  sleep 1
+done
+record_none "an alarm is left after the force-stop" "$(alarm_line)"
+adb shell am broadcast --include-stopped-packages -a android.intent.action.BOOT_COMPLETED -n "${APP}/com.xtechlaboratories.xlibs.NoticeAlarms" > /dev/null
+record "the alarm is set again when the phone has started" "NOTICE_ALARM" "$(wait_for_alarm 15)" must
+adb shell dumpsys battery unplug > /dev/null
+adb shell input keyevent KEYCODE_SLEEP
+adb shell dumpsys deviceidle force-idle > /dev/null
+record_none "the notice shows before its moment" "$(sh_ dumpsys notification --noredact | grep -o 'Alarm check' | head -n1)"
+rang=""
+while [ "$(sh_ date +%s)" -lt $((${at:-0} / 1000 + 30)) ]; do
+  rang=$(sh_ dumpsys notification --noredact | grep -o 'Alarm check' | head -n1)
+  if [ -n "${rang}" ]; then break; fi
+  sleep 1
+done
+record "the notice rang within 30 seconds of its moment while the phone slept" "Alarm check" "${rang:-not shown}" must
+record "seconds after its moment" "0 to 30" "$(($(sh_ date +%s) - ${at:-0} / 1000))"
+record_none "Node ran when it rang" "$(sh_ dumpsys activity services "${APP}" | grep -F 'DaemonService' | head -n1)"
+adb shell dumpsys deviceidle unforce > /dev/null
+adb shell dumpsys battery reset > /dev/null
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+save_log 10-alarm
+
+ask_daemon "{\"again_at\":${at:-0}}"
+record "the next daemon asks to show the same notice" '"answered":true' "$(wait_for_file alarm-again.json 180)" must
+sleep 3
+record_none "the notice was shown twice" "$(sh_ dumpsys notification --noredact | grep -o 'Alarm shown twice' | head -n1)"
+
+# As a power loss could leave it.
+adb shell am force-stop "${APP}"
+adb shell "echo '{\"waiting\":[1' > /data/data/${APP}/no_backup/x-app-notices.json"
+ask_daemon '{"in_ms":3600000}'
+record "a daemon that finds the file damaged sets its notices again" "NOTICE_ALARM" "$(wait_for_alarm 180)" must
+save_log 10-damaged
 
 finish
