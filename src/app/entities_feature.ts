@@ -18,7 +18,7 @@ import { install_saves_made, note_save_made, save_made } from "./saves_made.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export interface KeptRecord {
+export interface KeptEntity {
   // Its name in calls and links, and in the plural for the calls of one there are many of.
   name: string;
   plural: string;
@@ -46,7 +46,7 @@ export interface KeptRecord {
   item_fields?: (row: Record<string, unknown>) => Omit<ItemFields, "id" | "kind" | "changed_at">;
 }
 
-export interface RecordsFeatureOptions {
+export interface EntitiesFeatureOptions {
   // Whose steps the migrations count as.
   id: string;
   migrations: readonly MigrationStep[];
@@ -61,7 +61,7 @@ export interface RecordsFeatureOptions {
   history_item_id_description?: string;
 }
 
-export interface RecordsFeature extends Feature {
+export interface EntitiesFeature extends Feature {
   // Each record described as data, for the widgets and pages that show it.
   entities: Readonly<Record<string, ListedEntity | SingleEntity>>;
   // What differs between the live tables and the records.
@@ -75,7 +75,7 @@ export interface RecordsFeature extends Feature {
 type Row = Record<string, unknown> & { id: string };
 
 interface Part {
-  record: KeptRecord;
+  record: KeptEntity;
   tables: Feature["tables"];
   methods: Record<string, StoreMethod>;
   api: Record<string, ApiSpec<Record<string, StoreMethod>>[string]>;
@@ -95,7 +95,7 @@ const before_history = new Date(0).toISOString();
 
 // ── One kind of record ───────────────────────────────────────────────────────
 
-function many_part(record: KeptRecord): Part {
+function many_part(record: KeptEntity): Part {
   const { name, plural, label, table, fields } = record;
   const described = { name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? "id", ...(record.plural_label ? { plural_label: record.plural_label } : {}) };
   const entity = define_entity(described);
@@ -117,7 +117,7 @@ function many_part(record: KeptRecord): Part {
 const longest_save_id = 100;
 const bad_request = (message: string): Error => Object.assign(new Error(message), { statusCode: 400 });
 
-function single_part(record: KeptRecord): Part {
+function single_part(record: KeptEntity): Part {
   const { name, label, table, fields } = record;
   const text_field = record.body;
   if (!text_field || !Object.hasOwn(fields, text_field)) throw new Error(`${name} needs a text field that is its body.`);
@@ -195,11 +195,11 @@ function single_part(record: KeptRecord): Part {
 
 // ── Records that are part of another ─────────────────────────────────────────
 
-const column_of = ({ fields }: KeptRecord, key: string): string => fields[key]!.column ?? key;
+const column_of = ({ fields }: KeptEntity, key: string): string => fields[key]!.column ?? key;
 
 // The record each part belongs to, by the part's name.
-function owners_of(records: readonly KeptRecord[]): Map<string, KeptRecord> {
-  const owners = new Map<string, KeptRecord>();
+function owners_of(records: readonly KeptEntity[]): Map<string, KeptEntity> {
+  const owners = new Map<string, KeptEntity>();
   for (const record of records) {
     if (record.part_of === undefined) continue;
     const field = Object.hasOwn(record.fields, record.part_of) ? record.fields[record.part_of]! : undefined;
@@ -209,7 +209,7 @@ function owners_of(records: readonly KeptRecord[]): Map<string, KeptRecord> {
   }
   for (const record of records) {
     const above = new Set<string>();
-    for (let at: KeptRecord | undefined = record; at; at = owners.get(at.name)) {
+    for (let at: KeptEntity | undefined = record; at; at = owners.get(at.name)) {
       if (above.has(at.name)) throw new Error(`${record.name} is part of itself.`);
       above.add(at.name);
     }
@@ -218,10 +218,10 @@ function owners_of(records: readonly KeptRecord[]): Map<string, KeptRecord> {
 }
 
 // The rows one record's history keeps, its parts' below it, and the tables whose writes change it.
-function kept_with(root: KeptRecord, records: readonly KeptRecord[], owners: ReadonlyMap<string, KeptRecord>): { levels: ItemLevel[]; watches: HistoryWatch[] } {
+function kept_with(root: KeptEntity, records: readonly KeptEntity[], owners: ReadonlyMap<string, KeptEntity>): { levels: ItemLevel[]; watches: HistoryWatch[] } {
   const levels: ItemLevel[] = [{ table: root.table, column: "id" }];
   const watches: HistoryWatch[] = [{ table: root.table, item_columns: ["id"] }];
-  const add_parts = (owner: KeptRecord, level: number, root_id: (owner_id: string) => string): void => {
+  const add_parts = (owner: KeptEntity, level: number, root_id: (owner_id: string) => string): void => {
     for (const part of records.filter((each) => owners.get(each.name) === owner)) {
       const column = column_of(part, part.part_of!);
       levels.push({ table: part.table, column, from: { level, column: "id" } });
@@ -235,7 +235,7 @@ function kept_with(root: KeptRecord, records: readonly KeptRecord[], owners: Rea
 
 // ── The feature ──────────────────────────────────────────────────────────────
 
-export function records_feature(records: readonly KeptRecord[], options: RecordsFeatureOptions): RecordsFeature {
+export function entities_feature(records: readonly KeptEntity[], options: EntitiesFeatureOptions): EntitiesFeature {
   const parts = records.map((record) => (record.single ? single_part(record) : many_part(record)));
   const owners = owners_of(records);
   // A part of another record is in that one's history, and is no item of its own.

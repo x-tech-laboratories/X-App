@@ -4,12 +4,12 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-import { define_app, define_records } from "../src/app/manifest.ts";
+import { define_app, define_entities } from "../src/app/manifest.ts";
 import { build_app } from "../src/app/manifest_app.ts";
 import { set_page_api } from "../src/app/web/page.ts";
 import { SyncedImage } from "../src/app/web/pictures.ts";
 import { category_feature_methods, read_categories } from "../src/category_store.ts";
-import { record_data_set, record_data_source, run_card, type ChartCard } from "../src/dashboard.ts";
+import { entity_data_set, entity_data_source, run_card, type ChartCard } from "../src/dashboard.ts";
 import { check_picture } from "../src/sync_files.ts";
 import { plain_text } from "../src/web/markdown_text.ts";
 import { SparkCard } from "../src/web/react/charts.tsx";
@@ -40,9 +40,9 @@ describe("check_picture", () => {
   });
 });
 
-describe("record_data_set and record_data_source", () => {
-  it("derives chartable fields and loads DataRows from a RecordSpec", async () => {
-    const records = define_records({
+describe("entity_data_set and entity_data_source", () => {
+  it("derives chartable fields and loads DataRows from an EntitySpec", async () => {
+    const records = define_entities({
       workout: {
         label: "Workout",
         fields: {
@@ -54,11 +54,11 @@ describe("record_data_set and record_data_source", () => {
         },
       },
     });
-    const set = record_data_set("workout", records.workout);
+    const set = entity_data_set("workout", records.workout);
     expect(set.time_field).toBe("date");
     expect(set.fields.map((field) => `${field.id}:${field.kind}`)).toEqual(["date:time", "name:text", "sets:number", "done:text"]);
 
-    const source = record_data_source("workout", records.workout, async () => [
+    const source = entity_data_source("workout", records.workout, async () => [
       { id: "1", date: "2026-11-10", name: "Push", sets: 12, done: true, notes: "# ignored" },
       { id: "2", date: "2026-11-11", name: "Pull", sets: 15, done: false, notes: "" },
     ]);
@@ -112,7 +112,7 @@ describe("category_feature_methods", () => {
 
 describe("hybrid history, item_fields, and automatic synced_file collection", () => {
   it("merges extra_history_kinds, respects history/item hooks, and collects synced_file hashes", () => {
-    const records = define_records({
+    const records = define_entities({
       photo: {
         label: "Photo",
         table: "photos",
@@ -141,7 +141,7 @@ describe("hybrid history, item_fields, and automatic synced_file collection", ()
       data_name: "demo data",
       server_example: "https://demo.example.org",
       ports: { server: 7800, sync: 23999 },
-      records,
+      entities: records,
       synced_files: { folder: "photos" },
       extra_history_kinds: [
         {

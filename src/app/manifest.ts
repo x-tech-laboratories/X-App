@@ -1,4 +1,4 @@
-// An app as one object: who it is, the records it keeps, its commands, pages and widgets, and its own functions under
+// An app as one object: who it is, the entities it declares, its commands, pages and widgets, and its own functions under
 // where they run (the daemon, the server, the page) and what runs them (a schedule, a change, a key). define_app only
 // takes the object, so nothing here runs anything: X-App's build (app_build) writes each host's entry from it and leaves
 // out of each what only another host runs (config/manifest_split), so one file can hold them all.
@@ -25,26 +25,26 @@ import type { AppRoutes, HostContext, ServedTable } from "./services.ts";
 import type { AppPage, AppPages } from "./web/settings_page.tsx";
 import type { WidgetSpec } from "./widgets.ts";
 
-// ── Records ──────────────────────────────────────────────────────────────────
+// ── Entities ────────────────────────────────────────────────────────────────
 
-export interface RecordField extends EntityField {
+export interface ManifestField extends EntityField {
   // What an empty text shows, such as "Write anything".
   placeholder?: string;
   // Marks a text column that holds a synced_files SHA-256 hash so referenced_files can collect it automatically.
   synced_file?: boolean;
 }
 
-type RecordFields = Readonly<Record<string, RecordField>>;
+type ManifestFields = Readonly<Record<string, ManifestField>>;
 
-// One kind of record; its key in the manifest is its name in calls, such as "task" for list_tasks and add_task.
-export interface RecordSpec {
+// One kind of entity; its key in the manifest is its name in calls, such as "task" for list_tasks and add_task.
+export interface EntitySpec {
   // Its name on screen, such as "Task", and the plural where English's usual endings get it wrong.
   label: string;
   plural_label?: string;
   // Its name in the plural in calls, and its table; the name and an s unless set.
   plural?: string;
   table?: string;
-  fields: RecordFields;
+  fields: ManifestFields;
   // The app keeps only one of it, there from the start, such as a scratchpad: it has get_ and update_ alone.
   single?: boolean;
   // The text field that is its content, for search, snippets and the text other programs read; a single record needs one.
@@ -75,21 +75,21 @@ export interface RecordSpec {
   item_fields?: (row: Record<string, unknown>) => Omit<ItemFields, "id" | "kind" | "changed_at">;
 }
 
-export type Records = Readonly<Record<string, RecordSpec>>;
+export type Entities = Readonly<Record<string, EntitySpec>>;
 
-type PluralOf<Name extends string, Spec extends RecordSpec> = Spec["plural"] extends string ? Spec["plural"] : `${Name}s`;
-type RowOf<Spec extends RecordSpec> = EntityRecord<{ -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] }>;
-type ChangesOf<Spec extends RecordSpec> = EntityChanges<{ -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] }>;
+type PluralOf<Name extends string, Spec extends EntitySpec> = Spec["plural"] extends string ? Spec["plural"] : `${Name}s`;
+type RowOf<Spec extends EntitySpec> = EntityRecord<{ -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] }>;
+type ChangesOf<Spec extends EntitySpec> = EntityChanges<{ -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] }>;
 // The values of the fields add_ takes, in their order.
-type ValuesOf<Spec extends RecordSpec, Keys extends readonly string[]> = { -readonly [Index in keyof Keys]: RowOf<Spec>[Keys[Index] & keyof RowOf<Spec>] };
-type AddedOf<Spec extends RecordSpec> = Spec["add_with"] extends infer Keys extends readonly string[] ? ValuesOf<Spec, Keys> : [];
+type ValuesOf<Spec extends EntitySpec, Keys extends readonly string[]> = { -readonly [Index in keyof Keys]: RowOf<Spec>[Keys[Index] & keyof RowOf<Spec>] };
+type AddedOf<Spec extends EntitySpec> = Spec["add_with"] extends infer Keys extends readonly string[] ? ValuesOf<Spec, Keys> : [];
 
-interface SingleTools<Spec extends RecordSpec> {
+interface SingleTools<Spec extends EntitySpec> {
   get: () => RowOf<Spec>;
   update: (changes: ChangesOf<Spec>, typed_on?: readonly string[] | null, save_id?: string | null) => void;
 }
 
-interface ListedTools<Spec extends RecordSpec> {
+interface ListedTools<Spec extends EntitySpec> {
   list: (where?: Partial<RowOf<Spec>>) => RowOf<Spec>[];
   get: (id: string) => RowOf<Spec>;
   add: (...values: AddedOf<Spec>) => string;
@@ -97,22 +97,22 @@ interface ListedTools<Spec extends RecordSpec> {
   remove: (id: string) => void;
 }
 
-// A record's calls by the record, such as records.task.update(id, { done: true }).
-export type RecordTools<Kept extends Records> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : ListedTools<Kept[Name]> };
+// An entity's calls, such as entities.task.update(id, { done: true }).
+export type EntityTools<Kept extends Entities> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : ListedTools<Kept[Name]> };
 
-// The calls a record offers outside the app's own commands, which may make every one.
-type OfferedOf<Spec extends RecordSpec> = Spec["calls"] extends readonly (infer Call extends EntityCall)[] ? Call : EntityCall;
-export type OfferedTools<Kept extends Records> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : Pick<ListedTools<Kept[Name]>, OfferedOf<Kept[Name]>> };
+// The calls an entity offers outside the app's own commands, which may make every one.
+type OfferedOf<Spec extends EntitySpec> = Spec["calls"] extends readonly (infer Call extends EntityCall)[] ? Call : EntityCall;
+export type OfferedTools<Kept extends Entities> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : Pick<ListedTools<Kept[Name]>, OfferedOf<Kept[Name]>> };
 
 // The same calls by the names every program knows them by, such as update_task.
-type NamedCalls<Name extends string, Spec extends RecordSpec> = Spec["single"] extends true
+type NamedCalls<Name extends string, Spec extends EntitySpec> = Spec["single"] extends true
   ? { [Key in `get_${Name}`]: SingleTools<Spec>["get"] } & { [Key in `update_${Name}`]: SingleTools<Spec>["update"] }
   : { [Call in OfferedOf<Spec> as Call extends "list" ? `list_${PluralOf<Name, Spec>}` : `${Call}_${Name}`]: ListedTools<Spec>[Call] };
 
 type UnionToIntersection<Union> = (Union extends unknown ? (value: Union) => void : never) extends (value: infer All) => void ? All : never;
 type Bound<Methods> = { [Key in keyof Methods]: Methods[Key] extends (database: SqlDatabase, ...args: infer Args) => infer Result ? (...args: Args) => Result : never };
 
-type RecordCalls<Kept extends Records> = UnionToIntersection<{ [Name in keyof Kept & string]: NamedCalls<Name, Kept[Name]> }[keyof Kept & string]>;
+type EntityCalls<Kept extends Entities> = UnionToIntersection<{ [Name in keyof Kept & string]: NamedCalls<Name, Kept[Name]> }[keyof Kept & string]>;
 
 // ── Commands ─────────────────────────────────────────────────────────────────
 
@@ -137,14 +137,14 @@ type OptionalKeys<Taken extends Takes> = { [Key in keyof Taken]: Taken[Key] exte
 
 export type ArgumentsOf<Taken extends Takes> = { [Key in Exclude<keyof Taken, OptionalKeys<Taken>>]: KindOf<Taken[Key]> } & { [Key in OptionalKeys<Taken>]?: KindOf<Taken[Key]> };
 
-// What a command works with: the database and the records in it, on whichever host was asked.
-export interface CommandTools<Kept extends Records> {
+// What a command works with: the database and the entities in it, on whichever host was asked.
+export interface CommandTools<Kept extends Entities> {
   database: SqlDatabase;
-  records: RecordTools<Kept>;
+  entities: EntityTools<Kept>;
 }
 
 // A call of the app's own. One whose name starts with list_, get_, search_, lookup_ or export_ only reads.
-export interface CommandSpecOf<Kept extends Records, Taken extends Takes, Result> {
+export interface CommandSpecOf<Kept extends Entities, Taken extends Takes, Result> {
   // What it does, in words a person or a model reads before using it.
   does: string;
   takes?: Taken;
@@ -156,26 +156,26 @@ export interface CommandSpecOf<Kept extends Records, Taken extends Takes, Result
 }
 
 // Handed to commands, so that each command's arguments are typed from what it takes.
-export type MakeCommand<Kept extends Records> = <const Taken extends Takes = Record<never, never>, Result = unknown>(spec: CommandSpecOf<Kept, Taken, Result>) => CommandSpecOf<Kept, Taken, Result>;
+export type MakeCommand<Kept extends Entities> = <const Taken extends Takes = Record<never, never>, Result = unknown>(spec: CommandSpecOf<Kept, Taken, Result>) => CommandSpecOf<Kept, Taken, Result>;
 
 type CommandArguments<Taken extends Takes> = keyof Taken extends never ? [] : Record<never, never> extends ArgumentsOf<Taken> ? [args?: ArgumentsOf<Taken>] : [args: ArgumentsOf<Taken>];
 
 type CommandCalls<Commands> = { [Name in keyof Commands]: Commands[Name] extends CommandSpecOf<infer _Kept, infer Taken, infer Result> ? (...args: CommandArguments<Taken>) => Result : never };
 
 // Every call the app answers, as its own functions make them.
-export type Calls<Kept extends Records, Commands> = RecordCalls<Kept> & CommandCalls<Commands> & Bound<SettingsMethods>;
+export type Calls<Kept extends Entities, Commands> = EntityCalls<Kept> & CommandCalls<Commands> & Bound<SettingsMethods>;
 
 type Asked<Table> = { [Key in keyof Table]: Table[Key] extends (...args: infer Args) => infer Result ? (...args: Args) => Promise<Awaited<Result>> : Table[Key] extends object ? Asked<Table[Key]> : never };
 
 // ── The daemon and the server ────────────────────────────────────────────────
 
-export interface DaemonTools<Kept extends Records, AppCalls> {
+export interface DaemonTools<Kept extends Entities, AppCalls> {
   // Which host runs it: "desktop" for a computer's or a phone's own daemon, "server" for the web server.
   host: HostContext["kind"];
   commands: AppCalls;
-  records: OfferedTools<Kept>;
+  entities: OfferedTools<Kept>;
   // The same calls made as another caller, such as calls_as("engine") for the app's own assistant; the ones above are the page's.
-  calls_as: (caller: Caller) => { commands: AppCalls; records: OfferedTools<Kept> };
+  calls_as: (caller: Caller) => { commands: AppCalls; entities: OfferedTools<Kept> };
   notify: (notice: AppNotice) => void;
   withdraw: (key: string) => void;
   // The rest of what the host gives, such as its folder, config, synced files and other devices.
@@ -189,11 +189,11 @@ export interface ScheduleSpec<Tools> {
   run: (tools: Tools) => unknown;
 }
 
-type RecordOf<Event extends string, Kept extends Records> = Event extends `${infer Name}.${string}` ? (Name extends keyof Kept ? Name : never) : never;
+type EntityOf<Event extends string, Kept extends Entities> = Event extends `${infer Name}.${string}` ? (Name extends keyof Kept ? Name : never) : never;
 
-// Runs after a record was added or changed, whoever did it and on whichever device, and after one was removed.
-type OnEvents<Kept extends Records, Tools> = {
-  [Event in `${keyof Kept & string}.changed`]?: (tools: Tools, record: RowOf<Kept[RecordOf<Event, Kept>]>) => unknown;
+// Runs after an entity was added or changed, whoever did it and on whichever device, and after one was removed.
+type OnEvents<Kept extends Entities, Tools> = {
+  [Event in `${keyof Kept & string}.changed`]?: (tools: Tools, record: RowOf<Kept[EntityOf<Event, Kept>]>) => unknown;
 } & { [Event in `${keyof Kept & string}.removed`]?: (tools: Tools, id: string) => unknown };
 
 export type StopService = () => unknown;
@@ -207,7 +207,7 @@ export interface ServiceHooks {
   after_restore?: () => unknown;
 }
 
-export interface HostPart<Kept extends Records, Tools> {
+export interface HostPart<Kept extends Entities, Tools> {
   schedules?: Readonly<Record<string, ScheduleSpec<Tools>>>;
   on?: OnEvents<Kept, Tools>;
   // oxlint-disable-next-line typescript/no-invalid-void-type -- a service gives back what stops it, its hooks or nothing
@@ -220,16 +220,16 @@ export interface HostPart<Kept extends Records, Tools> {
 
 // ── The page ─────────────────────────────────────────────────────────────────
 
-export interface PageTools<Kept extends Records, AppCalls> {
+export interface PageTools<Kept extends Entities, AppCalls> {
   commands: Asked<AppCalls>;
-  records: Asked<OfferedTools<Kept>>;
+  entities: Asked<OfferedTools<Kept>>;
   // Opens a page by its route, such as "task/12".
   open: (route: string) => void;
 }
 
 export interface PageSpec<Shows extends string> {
   label: string;
-  // A record by its name, "history" for the latest changes to every record, or one of web.views.
+  // An entity by its name, "history" for the latest changes to every entity, or one of web.views.
   shows: Shows | "history";
   subtitle?: string;
   icon?: IconGlyph;
@@ -245,7 +245,7 @@ export interface PageSpec<Shows extends string> {
 export type PageParts = Pick<AppPage, "use_badge" | "use_items" | "children" | "title" | "view_key" | "settings" | "dashboard">;
 
 export interface WebPart<Views extends string, Tools> extends Partial<Omit<AppPages, "app" | "pages" | "phone_services" | "phone_notifications">> {
-  // The app's own components, for what no record's page shows; each is given the route's parts after its page.
+  // The app's own components, for what no entity's page shows; each is given the route's parts after its page.
   views?: Readonly<Record<Views, (tools: Tools, parts: readonly string[]) => ReactNode>>;
   // More of a page by its id in pages, such as { inbox: { use_badge: use_unread } }.
   page_parts?: Readonly<Record<string, PageParts>>;
@@ -283,7 +283,7 @@ export interface AppIdentity {
 type KeptOptions = Partial<Omit<AppOptions<readonly Feature[]>, keyof AppIdentity | "version" | "features" | "commands" | "widgets" | "local_mcp" | "phone" | "desktop" | "security_headers">>;
 
 export interface ManifestWidget<Shows extends string> extends Omit<WidgetSpec, "id" | "shows">, Pick<EntityWidget, "fields" | "filter" | "sort" | "limit" | "empty"> {
-  // The record it shows; one without is drawn by web.widget_views.
+  // The entity it shows; one without is drawn by web.widget_views.
   shows?: Shows;
 }
 
@@ -296,8 +296,8 @@ export interface AndroidPart {
   handlers?: readonly string[];
   permissions?: readonly string[];
   components?: readonly string[];
-  // Where text shared from another app goes, such as { record: "note", field: "title" }, or false for an app that takes none; the first page's record that one text is enough for unless set.
-  shared_text?: false | { record: string; field: string };
+  // Where text shared from another app goes, such as { entity: "note", field: "title" }, or false for an app that takes none; the first page's entity that one text is enough for unless set.
+  shared_text?: false | { entity: string; field: string };
 }
 
 export interface PackagePart {
@@ -311,7 +311,7 @@ export interface PackagePart {
   nix?: Readonly<Record<string, unknown>>;
 }
 
-export interface ManifestParts<Kept extends Records, AppCalls, Views extends string> {
+export interface ManifestParts<Kept extends Entities, AppCalls, Views extends string> {
   pages: Readonly<Record<string, PageSpec<(keyof Kept & string) | Views>>>;
   widgets?: Readonly<Record<string, ManifestWidget<keyof Kept & string>>>;
   // Runs in the app's daemon wherever that is: on a computer, on a phone and in the web server.
@@ -328,43 +328,43 @@ export interface ManifestParts<Kept extends Records, AppCalls, Views extends str
   dev?: { seed?: (tools: { commands: AppCalls; database: SqlDatabase }) => void; server_config?: Readonly<Record<string, unknown>> };
   // Features written with define_feature, for an app moving onto the manifest a part at a time.
   features?: readonly Feature[];
-  // Additional non-id item history kinds merged alongside manifest records' generated history.
+  // Additional non-id item history kinds merged alongside manifest entities' generated history.
   extra_history_kinds?: readonly HistoryItemKind[];
   // Custom item_id parameter description for list_item_history / restore_version.
   history_item_id_description?: string;
 }
 
-// oxlint-disable typescript/no-explicit-any -- any app's manifest, with records and calls X-App cannot know
+// oxlint-disable typescript/no-explicit-any -- any app's manifest, with entities and calls X-App cannot know
 export type Manifest = AppIdentity &
-  KeptOptions & { records?: Records; commands?: (command: any) => Readonly<Record<string, CommandSpecOf<any, any, unknown>>>; web?: WebPart<string, any> } & Omit<ManifestParts<any, any, string>, "pages"> & {
+  KeptOptions & { entities?: Entities; commands?: (command: any) => Readonly<Record<string, CommandSpecOf<any, any, unknown>>>; web?: WebPart<string, any> } & Omit<ManifestParts<any, any, string>, "pages"> & {
     pages: Readonly<Record<string, PageSpec<string>>>;
   };
 // oxlint-enable typescript/no-explicit-any
 
 // ── Parts kept in files of their own ─────────────────────────────────────────
 
-// Records and commands apart from the manifest, whose types functions in other files take, as it imports those files.
-export function define_records<const Kept extends Records>(records: Kept): Kept {
-  return records;
+// Entities and commands apart from the manifest, whose types functions in other files take, as it imports those files.
+export function define_entities<const Kept extends Entities>(entities: Kept): Kept {
+  return entities;
 }
 
-export function define_commands<Kept extends Records, Commands>(_records: Kept, commands: (command: MakeCommand<Kept>) => Commands): (command: MakeCommand<Kept>) => Commands {
+export function define_commands<Kept extends Entities, Commands>(_entities: Kept, commands: (command: MakeCommand<Kept>) => Commands): (command: MakeCommand<Kept>) => Commands {
   return commands;
 }
 
 type CommandsMade<Made> = [Made] extends [never] ? Record<never, never> : Made extends (...args: never[]) => infer Commands ? Commands : Record<never, never>;
 
-// What a view and a shortcut, and what a daemon's function, is handed: PageToolsOf<typeof records, typeof commands>.
-export type PageToolsOf<Kept extends Records, Made = never> = PageTools<Kept, Calls<Kept, CommandsMade<Made>>>;
-export type DaemonToolsOf<Kept extends Records, Made = never> = DaemonTools<Kept, Calls<Kept, CommandsMade<Made>>>;
+// What a view and a shortcut, and what a daemon's function, is handed: PageToolsOf<typeof entities, typeof commands>.
+export type PageToolsOf<Kept extends Entities, Made = never> = PageTools<Kept, Calls<Kept, CommandsMade<Made>>>;
+export type DaemonToolsOf<Kept extends Entities, Made = never> = DaemonTools<Kept, Calls<Kept, CommandsMade<Made>>>;
 
 // ── define_app ───────────────────────────────────────────────────────────────
 
 // The app as one object, where a wrong field, argument, event, call or page name fails to compile.
-export function define_app<const Kept extends Records = Record<never, never>, Commands = Record<never, never>, Views extends string = never>(
+export function define_app<const Kept extends Entities = Record<never, never>, Commands = Record<never, never>, Views extends string = never>(
   manifest: AppIdentity &
     KeptOptions & {
-      records?: Kept;
+      entities?: Kept;
       commands?: (command: MakeCommand<Kept>) => Commands;
       web?: WebPart<string, PageTools<NoInfer<Kept>, Calls<NoInfer<Kept>, NoInfer<Commands>>>> & { views?: Readonly<Record<Views, unknown>> };
     } & ManifestParts<NoInfer<Kept>, Calls<NoInfer<Kept>, NoInfer<Commands>>, NoInfer<Views>>,
@@ -397,8 +397,8 @@ export function names_of_manifest(manifest: Pick<Manifest, "id" | "env_prefix" |
   };
 }
 
-// A record's names in calls and in the database.
-export function names_of_record(name: string, spec: RecordSpec): { plural: string; table: string } {
+// An entity's names in calls and in the database.
+export function names_of_entity(name: string, spec: EntitySpec): { plural: string; table: string } {
   const plural = spec.plural ?? `${name}s`;
   return { plural, table: spec.table ?? plural };
 }

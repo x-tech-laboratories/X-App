@@ -562,7 +562,7 @@ export function clean_page_dashboards(value: unknown): PageDashboards {
 
 // ── Entity data sets ─────────────────────────────────────────────────────────
 
-export interface RecordDataSetOptions {
+export interface EntityDataSetOptions {
   id?: string;
   label?: string;
   omit?: readonly string[];
@@ -577,7 +577,7 @@ export interface ChartableField {
   options?: readonly string[];
 }
 
-export interface ChartableRecord {
+export interface ChartableEntity {
   label: string;
   plural_label?: string;
   fields: Readonly<Record<string, ChartableField>>;
@@ -588,8 +588,8 @@ function field_label(key: string, field: ChartableField): string {
   return key.replace(/_/g, " ").replace(/^\w/, (ch) => ch.toUpperCase());
 }
 
-// Derives a dashboard DataSet from a manifest RecordSpec or entity fields so any entity can be charted declaratively.
-export function record_data_set(name: string, spec: ChartableRecord, options: RecordDataSetOptions = {}): DataSet {
+// Derives a dashboard DataSet from a manifest EntitySpec or entity fields so any entity can be charted declaratively.
+export function entity_data_set(name: string, spec: ChartableEntity, options: EntityDataSetOptions = {}): DataSet {
   const omitted = new Set(options.omit ?? []);
   const overrides = options.field_overrides ?? {};
   const fields: DataField[] = [];
@@ -637,13 +637,13 @@ export function to_data_row(row: Readonly<Record<string, unknown>>, fields: read
 }
 
 // Pairs a derived record DataSet with a loader into a ready-to-use dashboard DataSource.
-export function record_data_source(
+export function entity_data_source(
   name: string,
-  spec: ChartableRecord,
+  spec: ChartableEntity,
   load: () => Promise<readonly Readonly<Record<string, unknown>>[]>,
-  options: RecordDataSetOptions = {},
+  options: EntityDataSetOptions = {},
 ): DataSet & { load: () => Promise<DataRow[]> } {
-  const set = record_data_set(name, spec, options);
+  const set = entity_data_set(name, spec, options);
   return {
     ...set,
     load: async () => (await load()).map((row) => to_data_row(row, set.fields)),

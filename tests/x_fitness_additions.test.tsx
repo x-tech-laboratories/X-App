@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Tests for the 6 generic X-App additions: legacy history.keep_days migration, synced picture helpers, declarative
-// RecordSpec.indexes, unified ID-based category tree/store/select/manager, CountdownBar + play_chime, and
+// EntitySpec.indexes, unified ID-based category tree/store/select/manager, CountdownBar + play_chime, and
 // scheduled_notices with DaemonTools.notify + profile cursor.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { keep_giving_scheduled_notices } from "../packages/agent/src/scheduled_notices.ts";
 import { categories as categories_schema, category_parent, category_position } from "../src/api_schemas.ts";
 import { define_app } from "../src/app/define.ts";
-import { record_tables } from "../src/app/record_tables.ts";
+import { entity_tables } from "../src/app/entity_tables.ts";
 import { resolve_picture, store_picture } from "../src/app/web/pictures.ts";
 import { set_page_api } from "../src/app/web/page.ts";
 import {
@@ -67,10 +67,10 @@ describe("legacy history.keep_days migration", () => {
   });
 });
 
-describe("declarative RecordSpec.indexes", () => {
+describe("declarative EntitySpec.indexes", () => {
   it("creates named Drizzle indexes from manifest records", () => {
-    const tables = record_tables({
-      records: {
+    const tables = entity_tables({
+      entities: {
         workout: {
           label: "Workout",
           fields: {

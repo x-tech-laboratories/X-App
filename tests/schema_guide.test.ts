@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { build_app, call_tools } from "../src/app/manifest_app.ts";
 import { conformance_findings } from "../src/app/conformance.ts";
-import { record_tables } from "../src/app/record_tables.ts";
+import { entity_tables } from "../src/app/entity_tables.ts";
 import chores from "./examples/chores.tsx";
 
 const guide = readFileSync("docs/guides/schema.md", "utf8");
@@ -50,8 +50,8 @@ const sorted = (keys: string[]): string[] => [...new Set(keys)].toSorted();
 
 const cases: [string, string[], string[]][] = [
   ["identity", ["## Who the app is"], keys_of("AppIdentity")],
-  ["records", ["## Records"], keys_of("RecordSpec")],
-  ["fields", ["### Fields"], [...keys_of("EntityField", "src/entity.ts"), ...keys_of("RecordField")]],
+  ["entities", ["## Entities"], keys_of("EntitySpec")],
+  ["fields", ["### Fields"], [...keys_of("EntityField", "src/entity.ts"), ...keys_of("ManifestField")]],
   ["field types", ["### Field types"], named(find("src/entity.ts", "FieldType"))],
   ["commands", ["## Commands"], keys_of("CommandSpecOf")],
   ["pages", ["## Pages"], keys_of("PageSpec")],
@@ -89,7 +89,7 @@ describe("the guide's example", () => {
       chores: "CREATE TABLE chores (id text PRIMARY KEY NOT NULL, title text NOT NULL, room_id text, effort text DEFAULT 'small' NOT NULL, due text, done integer DEFAULT 0 NOT NULL, notes text DEFAULT '' NOT NULL)",
       steps: "CREATE TABLE steps (id text PRIMARY KEY NOT NULL, chore_id text NOT NULL REFERENCES chores(id) ON DELETE CASCADE, text text NOT NULL)",
     })[table]!);
-    expect(Object.keys(record_tables(chores))).toEqual(["rooms", "chores", "steps"]);
+    expect(Object.keys(entity_tables(chores))).toEqual(["rooms", "chores", "steps"]);
     const app = build_app(chores, { version: "1.0.0", migrations: [{ name: "1", statements }] });
     const database = new DatabaseSync(":memory:");
     app.open_store(database);

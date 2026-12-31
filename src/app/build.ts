@@ -18,7 +18,7 @@ import { read_migrations } from "../drizzle_migrations.ts";
 import { is_single } from "./entity_widgets.ts";
 import { app_link } from "./links.ts";
 import { launcher_actions_of_manifest, names_of_manifest, type Manifest } from "./manifest.ts";
-import { build_app, kept_records } from "./manifest_app.ts";
+import { build_app, kept_entities } from "./manifest_app.ts";
 import type { WidgetSpec } from "./widgets.ts";
 
 // ── The app's files ──────────────────────────────────────────────────────────
@@ -178,14 +178,14 @@ export function entry_files(manifest: Manifest, manifest_path: string, has_style
     "preload.js": `${start("preload", up, ['import { contextBridge, ipcRenderer } from "electron";', `import { run_preload } from "${x_app}/app/preload";`])}run_preload(app, { contextBridge, ipcRenderer });\n`,
     "seed.js": `${start("seed", up, [`import { call_tools } from "${x_app}/app/manifest_app";`, `import { run_seed } from "${x_app}/app/seed";`])}if (!manifest.dev?.seed) throw new Error(manifest.name + " has no dev.seed.");\nrun_seed(app, (calls, database) => manifest.dev.seed({ commands: call_tools(manifest, calls).commands, database }));\n`,
     "schema.js": [
-      "// Written by X-App from the app's records, for drizzle-kit to write their migrations from.",
+      "// Written by X-App from the app's entities, for drizzle-kit to write their migrations from.",
       "",
-      `import { record_tables } from "${x_app}/app/record_tables";`,
+      `import { entity_tables } from "${x_app}/app/entity_tables";`,
       "",
       `import manifest from "${up}${manifest_path}?${host_query}=facts";`,
       "",
-      "const tables = record_tables(manifest);",
-      ...kept_records(manifest).map(({ table }) => `export const ${table} = tables.${table};`),
+      "const tables = entity_tables(manifest);",
+      ...kept_entities(manifest).map(({ table }) => `export const ${table} = tables.${table};`),
       "",
     ].join("\n"),
     "drizzle.config.ts": `export default ${JSON.stringify({ dialect: "sqlite", schema: "./out/schema/schema.js", out: `./${migrations_folder}` })};\n`,
@@ -252,14 +252,14 @@ export function shared_text_link(app_folder: string, manifest: Manifest): string
   const takers = Object.values(manifest.pages).flatMap(({ shows }) => {
     const entity = Object.hasOwn(entities, shows) ? entities[shows]! : undefined;
     if (!entity) return [];
-    const add_with = manifest.records?.[shows]?.add_with ?? [];
+    const add_with = manifest.entities?.[shows]?.add_with ?? [];
     const needed = is_single(entity) ? [entity.text_field] : add_with;
     // The links take a record only when they give everything it is added with, and a share gives one text.
     const field = needed.length === 1 && ["text", "markdown"].includes(entity.fields[needed[0]!]!.type) ? needed[0]! : null;
     return field ? [{ record: shows, field }] : [];
   });
-  const taker = wanted ? takers.find(({ record, field }) => record === wanted.record && field === wanted.field) : takers[0];
-  if (wanted && !taker) throw new Error(`android.shared_text names ${wanted.record}.${wanted.field}, but no page shows a record that this one text is enough to add.`);
+  const taker = wanted ? takers.find(({ record, field }) => record === wanted.entity && field === wanted.field) : takers[0];
+  if (wanted && !taker) throw new Error(`android.shared_text names ${wanted.entity}.${wanted.field}, but no page shows a record that this one text is enough to add.`);
   return taker ? `${app_link(names_of_manifest(manifest).link_scheme, `${taker.record}/add`)}?${taker.field}=` : null;
 }
 

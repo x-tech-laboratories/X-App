@@ -14,7 +14,7 @@ export default define_app({
   ports: { server: 7850, sync: 27851 },
   server_example: "https://chores.example.org",
 
-  records: {
+  entities: {
     room: {
       label: "Room",
       add_with: ["name"],
@@ -51,7 +51,7 @@ export default define_app({
     finish_chore: command({
       does: "Marks a chore done.",
       takes: { id: "text" },
-      run: ({ records }, { id }) => records.chore.update(id, { done: true }),
+      run: ({ entities }, { id }) => entities.chore.update(id, { done: true }),
     }),
   }),
 
@@ -77,7 +77,7 @@ export default define_app({
 
   daemon: {
     schedules: {
-      tidy: { cron: "0 3 * * *", run: ({ records }) => records.chore.list({ done: 1 }).forEach((chore) => records.chore.remove(chore.id)) },
+      tidy: { cron: "0 3 * * *", run: ({ entities }) => entities.chore.list({ done: 1 }).forEach((chore) => entities.chore.remove(chore.id)) },
     },
     on: {
       "chore.changed": ({ notify }, chore) => {

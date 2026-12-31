@@ -12,8 +12,8 @@ import type { DrizzleMigration } from "../drizzle.ts";
 import type { SqlDatabase } from "../sql.ts";
 import { is_file_name } from "../sync_files.ts";
 import { define_app, define_feature, type App, type Feature, type StoreMethod } from "./define.ts";
-import { names_of_manifest, names_of_record, type ArgumentKind, type ArgumentSpec, type CommandSpecOf, type HostPart, type Manifest, type ScheduleSpec, type ServiceHooks, type StopService, type Takes } from "./manifest.ts";
-import { records_feature, type KeptRecord, type RecordsFeature } from "./records_feature.ts";
+import { names_of_manifest, names_of_entity, type ArgumentKind, type ArgumentSpec, type CommandSpecOf, type HostPart, type Manifest, type ScheduleSpec, type ServiceHooks, type StopService, type Takes } from "./manifest.ts";
+import { entities_feature, type KeptEntity, type EntitiesFeature } from "./entities_feature.ts";
 import type { AppRoutes, HostContext, HostServices, ServedTable, StartServices } from "./services.ts";
 import type { WidgetSpec } from "./widgets.ts";
 
@@ -32,19 +32,19 @@ type AnyCommand = CommandSpecOf<any, Takes, unknown>;
 // oxlint-disable-next-line typescript/no-explicit-any -- each app's own records and calls
 type AnyPart = HostPart<any, any>;
 
-// ── Records ──────────────────────────────────────────────────────────────────
+// ── Entities ─────────────────────────────────────────────────────────────────
 
-export function kept_records(manifest: Pick<Manifest, "records">): KeptRecord[] {
-  return Object.entries(manifest.records ?? {}).map(([name, spec]) => ({ ...spec, name, ...names_of_record(name, spec) }));
+export function kept_entities(manifest: Pick<Manifest, "entities">): KeptEntity[] {
+  return Object.entries(manifest.entities ?? {}).map(([name, spec]) => ({ ...spec, name, ...names_of_entity(name, spec) }));
 }
 
-export function records_of(manifest: Manifest, migrations: readonly DrizzleMigration[]): RecordsFeature {
+export function records_of(manifest: Manifest, migrations: readonly DrizzleMigration[]): EntitiesFeature {
   const names = names_of_manifest(manifest);
   const extra = manifest.features ?? [];
   const include_history = !extra.some((feature) => Object.hasOwn(feature.methods, "list_item_history"));
   const include_items = !extra.some((feature) => Object.hasOwn(feature.methods, "list_item_kinds"));
   const claimed_tables = new Set(extra.flatMap((feature) => feature.tables.map((table) => table.name)));
-  return records_feature(kept_records(manifest), {
+  return entities_feature(kept_entities(manifest), {
     id: names.migrations_owner,
     link_scheme: names.link_scheme,
     migrations: migrations.map((migration) => migration.statements),
@@ -56,11 +56,11 @@ export function records_of(manifest: Manifest, migrations: readonly DrizzleMigra
   });
 }
 
-// Each record's calls by the record, made through whatever makes the app's calls by name.
-export function record_tools(manifest: Pick<Manifest, "records">, call: (name: string, args: unknown[]) => unknown): Record<string, AnyCalls> {
+// Each entity's calls, made through whatever makes the app's calls by name.
+export function entity_tools(manifest: Pick<Manifest, "entities">, call: (name: string, args: unknown[]) => unknown): Record<string, AnyCalls> {
   const made = (name: string): AnyCall => (...args) => call(name, args);
   return Object.fromEntries(
-    kept_records(manifest).map(({ name, plural, single }): [string, AnyCalls] => [
+    kept_entities(manifest).map(({ name, plural, single }): [string, AnyCalls] => [
       name,
       single
         ? { get: made(`get_${name}`), update: made(`update_${name}`) }
@@ -96,10 +96,10 @@ export function commands_of(manifest: Pick<Manifest, "commands">): Record<string
 }
 
 // The app's commands as a feature: programs give their arguments in order or by name, as they do any call's.
-function commands_feature(manifest: Manifest, records: RecordsFeature): Feature {
+function commands_feature(manifest: Manifest, records: EntitiesFeature): Feature {
   const commands = commands_of(manifest);
   const taken = Object.keys(commands).filter((name) => Object.hasOwn(records.methods, name));
-  if (taken.length > 0) throw new Error(`${manifest.name}'s command ${taken.join(", ")} has the name of a call its records already have.`);
+  if (taken.length > 0) throw new Error(`${manifest.name}'s command ${taken.join(", ")} has the name of a call its entities already have.`);
   const methods: Record<string, StoreMethod> = {};
   const api: ApiSpec<Record<string, StoreMethod>> = {};
   for (const [name, command] of Object.entries(commands)) {
@@ -109,7 +109,7 @@ function commands_feature(manifest: Manifest, records: RecordsFeature): Feature 
       if (typeof command.run !== "function") throw new Error(`${name} runs in ${manifest.name}'s daemon, not here.`);
       const args = Object.fromEntries(params.map((param, index) => [param.name, given[index]]).filter(([, value]) => value !== undefined));
       const run_record: (call: string, call_args: unknown[]) => unknown = (call, call_args) => (records.own_calls[call] as unknown as AnyCall)(database, ...call_args);
-      return command.run({ database, records: record_tools(manifest, run_record) as never }, args as never);
+      return command.run({ database, entities: entity_tools(manifest, run_record) as never }, args as never);
     };
     api[name] = { description: command.does, params, ...(command.destructive ? { destructive: true } : {}), ...(command.page_only ? { page_only: true } : {}) };
   }
@@ -117,7 +117,7 @@ function commands_feature(manifest: Manifest, records: RecordsFeature): Feature 
 }
 
 // The app's calls as its own functions make them: a command takes one object of arguments, any other call its own list.
-export function call_tools(manifest: Manifest, calls: AnyCalls): { commands: AnyCalls; records: Record<string, AnyCalls> } {
+export function call_tools(manifest: Manifest, calls: AnyCalls): { commands: AnyCalls; entities: Record<string, AnyCalls> } {
   const own = commands_of(manifest);
   return {
     commands: new Proxy(calls, {
@@ -127,20 +127,20 @@ export function call_tools(manifest: Manifest, calls: AnyCalls): { commands: Any
         return call !== undefined && command !== undefined ? (args: Record<string, unknown> = {}) => call(...positional_args({ params: params_of(command) }, args)) : call;
       },
     }),
-    records: record_tools(manifest, (name, args) => calls[name]!(...args)),
+    entities: entity_tools(manifest, (name, args) => calls[name]!(...args)),
   };
 }
 
 // ── The app ──────────────────────────────────────────────────────────────────
 
 // The keys only the manifest has, which define_app is not given.
-const manifest_keys = ["description", "ports", "migrations_owner", "records", "commands", "pages", "widgets", "daemon", "server", "web", "desktop", "android", "package", "security", "dev", "features", "extra_history_kinds", "history_item_id_description"] as const;
+const manifest_keys = ["description", "ports", "migrations_owner", "entities", "commands", "pages", "widgets", "daemon", "server", "web", "desktop", "android", "package", "security", "dev", "features", "extra_history_kinds", "history_item_id_description"] as const;
 
-// Collects every synced_files hash from columns marked synced_file: true in manifest records and their recent history snapshots.
-export function referenced_record_files(manifest: Pick<Manifest, "records">, records: Pick<RecordsFeature, "histories_by_kind">): (database: SqlDatabase) => string[] {
-  const specs = Object.entries(manifest.records ?? {}).flatMap(([name, spec]) => {
+// Collects every synced_files hash from columns marked synced_file: true in manifest entities and their recent history snapshots.
+export function referenced_entity_files(manifest: Pick<Manifest, "entities">, records: Pick<EntitiesFeature, "histories_by_kind">): (database: SqlDatabase) => string[] {
+  const specs = Object.entries(manifest.entities ?? {}).flatMap(([name, spec]) => {
     const columns = Object.entries(spec.fields).filter(([, field]) => field.synced_file).map(([key, field]) => field.column ?? key);
-    return columns.length ? [{ name, table: names_of_record(name, spec).table, columns }] : [];
+    return columns.length ? [{ name, table: names_of_entity(name, spec).table, columns }] : [];
   });
   return (database) => {
     const refs = new Set<string>();
@@ -160,18 +160,18 @@ export function referenced_record_files(manifest: Pick<Manifest, "records">, rec
   };
 }
 
-function widgets_of(manifest: Manifest, records: RecordsFeature): WidgetSpec[] {
+function widgets_of(manifest: Manifest, records: EntitiesFeature): WidgetSpec[] {
   return Object.entries(manifest.widgets ?? {}).map(([id, { shows, fields, filter, sort, limit, empty, ...widget }]) => {
     if (!shows) return { ...widget, id };
     const entity = records.entities[shows];
-    if (!entity) throw new Error(`${manifest.name}'s widget ${id} shows ${shows}, which is none of its records.`);
-    const spec = manifest.records![shows]!;
+    if (!entity) throw new Error(`${manifest.name}'s widget ${id} shows ${shows}, which is none of its entities.`);
+    const spec = manifest.entities![shows]!;
     const says = empty ?? (spec.body ? spec.fields[spec.body]?.placeholder : undefined);
     return { ...widget, id, shows: { entity, ...(fields ? { fields } : {}), ...(filter ? { filter } : {}), ...(sort ? { sort } : {}), ...(limit === undefined ? {} : { limit }), ...(says ? { empty: says } : {}) } };
   });
 }
 
-export type ManifestApp = App & Readonly<Pick<RecordsFeature, "entities" | "schema_problems" | "own_calls" | "histories_by_kind">>;
+export type ManifestApp = App & Readonly<Pick<EntitiesFeature, "entities" | "schema_problems" | "own_calls" | "histories_by_kind">>;
 
 export function build_app(manifest: Manifest, { version, migrations }: BuiltParts): ManifestApp {
   const names = names_of_manifest(manifest);
@@ -180,7 +180,7 @@ export function build_app(manifest: Manifest, { version, migrations }: BuiltPart
   const headers = manifest.security?.headers ?? (images ? { content_security_policy: { "img-src": ["'self'", "data:", "blob:", ...images] } } : undefined);
   const kept = Object.fromEntries(Object.entries(manifest).filter(([key]) => !(manifest_keys as readonly string[]).includes(key)));
   const synced_files = manifest.synced_files
-    ? { ...manifest.synced_files, referenced: manifest.synced_files.referenced ?? referenced_record_files(manifest, records) }
+    ? { ...manifest.synced_files, referenced: manifest.synced_files.referenced ?? referenced_entity_files(manifest, records) }
     : undefined;
   const app = define_app({
     ...(kept as Pick<Manifest, "id" | "name" | "summary" | "instructions" | "data_name" | "server_example">),
@@ -262,7 +262,7 @@ export function host_services(manifest: Manifest, app: ManifestApp, on_error: (m
 
     // ── Changes ──
 
-    const tables = new Map(kept_records(manifest).map((record) => [record.table, record]));
+    const tables = new Map(kept_entities(manifest).map((record) => [record.table, record]));
     const listens = parts.some((part) => Object.keys(part.on ?? {}).length > 0);
     const position = () => app.sync_engine.read_state(context.database());
     let seen = listens ? position() : null;

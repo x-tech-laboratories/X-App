@@ -15,7 +15,7 @@ function sync() { log(hostname()); return send(); }
 const shared = 5;
 export default define_app({
   id: "x-notes",
-  records: { task: { limit: shared } },
+  entities: { task: { limit: shared } },
   commands: (command) => ({ finish: command({ does: "Finishes.", takes: { id: "text" }, run: () => mail.finish(shared) }) }),
   web: { views: { deck: () => Deck({ kind: type_of() }) } },
   daemon: { schedules: { sync: { every: "15m", run: sync } } },

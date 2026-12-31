@@ -166,7 +166,7 @@ export default define_app({
   server_example: "https://${names.short}.example.org",
 
   // After a change to a record's fields, npm run db:generate writes the migration.
-  records: {
+  entities: {
     note: {
       label: "Note",
       add_with: ["title"],
@@ -243,10 +243,10 @@ const notes_migration_files: Record<string, string> = {
 // What the new app's AGENTS.md opens with, for the app to go on from.
 const about_app = (names: Names): string => `# Instructions for AI agents
 
-${names.name} is one object, in \`src/app.ts\`: its records, commands, pages and widgets, and its own functions under where they
+${names.name} is one object, in \`src/app.ts\`: its entities, commands, pages and widgets, and its own functions under where they
 run. X-App makes the tables, calls, pages, entry points and build configs from it, so the app has none of those files;
 \`npm run facts\` writes \`app.json\` after a change to its names or ports, and \`npm run db:generate\` a migration after a
-change to its records. Move a part into a file of its own only where that reads better.
+change to its entities. Move a part into a file of its own only where that reads better.
 
 `;
 

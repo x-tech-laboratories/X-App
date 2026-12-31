@@ -1,6 +1,6 @@
 ---
 title: The app's schema
-description: Every key of the one define_app object, its records, field types, commands, pages, widgets and functions, with what each means and its default.
+description: Every key of the one define_app object, its entities, field types, commands, pages, widgets and functions, with what each means and its default.
 sidebar:
   order: 1.6
 ---
@@ -31,7 +31,7 @@ export default define_app({
   ports: { server: 7850, sync: 27851 },
   server_example: "https://chores.example.org",
 
-  records: {
+  entities: {
     room: {
       label: "Room",
       add_with: ["name"],
@@ -68,7 +68,7 @@ export default define_app({
     finish_chore: command({
       does: "Marks a chore done.",
       takes: { id: "text" },
-      run: ({ records }, { id }) => records.chore.update(id, { done: true }),
+      run: ({ entities }, { id }) => entities.chore.update(id, { done: true }),
     }),
   }),
 
@@ -94,7 +94,7 @@ export default define_app({
 
   daemon: {
     schedules: {
-      tidy: { cron: "0 3 * * *", run: ({ records }) => records.chore.list({ done: 1 }).forEach((chore) => records.chore.remove(chore.id)) },
+      tidy: { cron: "0 3 * * *", run: ({ entities }) => entities.chore.list({ done: 1 }).forEach((chore) => entities.chore.remove(chore.id)) },
     },
     on: {
       "chore.changed": ({ notify }, chore) => {
@@ -135,9 +135,9 @@ The other names come from the id. An app older than the one object gives the nam
 | `link_scheme` | The scheme of its links. | `x-notes` |
 | `migrations_owner` | The name `migrations/` is counted under in the database. | `notes` |
 
-## Records
+## Entities
 
-`records` holds each kind of record under its name in calls. `chore` gives `list_chores`, `get_chore`, `add_chore`,
+`entities` holds each kind of entity under its name in calls. `chore` gives `list_chores`, `get_chore`, `add_chore`,
 `update_chore` and `remove_chore`, the synced table `chores`, a history, the [item calls](./items.md) other programs
 read, and a page and widgets that can show it.
 
@@ -152,7 +152,7 @@ read, and a page and widgets that can show it.
 | `order` | How `list_` orders them, as SQL. | `id` |
 | `body` | The text field that is its content, for search and snippets. A `single` record needs one. | None |
 | `single` | The app keeps only one, there from the start. It has `get_` and `update_` alone, and no field may be `required`. | `false` |
-| `part_of` | The link field naming the record [it is part of](#records-that-are-part-of-another). | None |
+| `part_of` | The link field naming the entity [it is part of](#entities-that-are-part-of-another). | None |
 | `calls` | The calls the page and other programs may make, out of `list`, `get`, `add`, `update` and `remove`. The app's own commands may make every one. | All five |
 | `aliases` | Older names of its calls, kept for other programs, such as `{ delete_chore: "remove" }`. | None |
 | `indexes` | Named indexes on its columns, such as `{ chores_by_due: ["due"] }`. | None |
@@ -204,7 +204,7 @@ read, and a page and widgets that can show it.
 A value a field does not take is refused by `add_` and left out by `update_`. A `date` or `link` that is not `nullable`
 and has no `default` must be in `add_with`.
 
-### Records that are part of another
+### Entities that are part of another
 
 A chore's steps are records of their own, with their own table and calls, but a person thinks of them as the chore.
 `part_of` names the link that says so, which must have `on_delete: "cascade"`:
@@ -230,11 +230,11 @@ A table with no `id` of its own, such as one that only joins two others, is not 
 | `takes` | Its arguments: a kind, or `{ type, hint, optional }`. | None |
 | `destructive` | It deletes or overwrites data, so an MCP client asks first. | `false` |
 | `page_only` | Only the user may make it, at the app's own page. | `false` |
-| `run` | The function, given `{ database, records }` and the arguments as one object. | **required** |
+| `run` | The function, given `{ database, entities }` and the arguments as one object. | **required** |
 
 An argument's kinds are `text`, `number`, `integer`, `boolean`, `date` and `json`. A command whose name starts with
 `list_`, `get_`, `search_`, `lookup_` or `export_` only reads; any other is a write, kept in history and told to every
-page. It cannot take the name of a call its records offer, but may take one a record's `calls` leaves out.
+page. It cannot take the name of a call its entities offer, but may take one an entity's `calls` leaves out.
 
 ## Pages
 
@@ -305,8 +305,8 @@ Every one of these functions is given:
 | --- | --- |
 | `host` | `"desktop"` for a computer's or a phone's own daemon, `"server"` for the web server. |
 | `commands` | Every call the app answers. The app's own commands take one object of arguments. |
-| `records` | The same calls by record, such as `records.chore.update(id, { done: true })`. |
-| `calls_as` | `commands` and `records` again, made as another caller: `calls_as("engine")` for the app's own assistant or background work. The ones above are made as the page. |
+| `entities` | The same calls by entity, such as `entities.chore.update(id, { done: true })`. |
+| `calls_as` | `commands` and `entities` again, made as another caller: `calls_as("engine")` for the app's own assistant or background work. The ones above are made as the page. |
 | `notify`, `withdraw` | Shows a [notification](./notifications.md), and takes one back by its key. |
 | `context` | The rest of what the host gives, its [`HostContext`](./services-and-jobs.md). |
 
@@ -332,7 +332,7 @@ Every one of these functions is given:
 | `exports_secrets` | Offers "Include keys and tokens" when settings are exported. |
 | `history_hint` | What the History setting's hint says is kept. |
 
-Views and shortcuts are given `commands` and `records`, whose calls answer with a promise here, and `open(route)`.
+Views and shortcuts are given `commands` and `entities`, whose calls answer with a promise here, and `open(route)`.
 
 ### More of a page
 
@@ -369,7 +369,7 @@ What a page says with a function goes in `web.page_parts`, by the page's id, so 
 | `handlers` | The app's own Java handlers for the daemon's bridge. | None |
 | `permissions` | Android permissions it asks for. | None |
 | `components` | Components added to Android's manifest. | None |
-| `shared_text` | Where [text from other apps](./the-phone.md#text-from-other-apps) goes, such as `{ record: "note", field: "title" }`, or `false` to take none. | The first page's record that one text is enough to add |
+| `shared_text` | Where [text from other apps](./the-phone.md#text-from-other-apps) goes, such as `{ entity: "note", field: "title" }`, or `false` to take none. | The first page's entity that one text is enough to add |
 
 `package` is for the Linux packages and Nix:
 
@@ -430,14 +430,14 @@ These work as they did in the older `define_app`, each covered by its guide.
 ## Moving an older app
 
 `features` takes parts written with `define_feature`, as they are, so an app moves onto the object at once and turns
-them into `records` and `commands` one at a time. [The guide](./manifest.md#moving-an-app-onto-it) has the steps. For
+them into `entities` and `commands` one at a time. [The guide](./manifest.md#moving-an-app-onto-it) has the steps. For
 data already on people's devices:
 
-- **Names.** `table`, `column`, `plural` and `aliases` keep a record on the table and the calls it has.
-- **Migrations.** `migrations_owner` is the id of the feature the records were, so its released steps count as run.
+- **Names.** `table`, `column`, `plural` and `aliases` keep an entity on the table and the calls it has.
+- **Migrations.** `migrations_owner` is the id of the feature the entities were, so its released steps count as run.
 - **History.** `history_name` keeps the versions a device holds. Versions kept by `item_history_feature`, or by an
   entity with `history: true`, are read as they are. `extra_history_kinds` merges non-`id` tables (such as date- or
-  key-keyed tables) alongside manifest records, and `history_item_id_description` customises the `item_id` parameter
+  key-keyed tables) alongside manifest entities, and `history_item_id_description` customises the `item_id` parameter
   description. An app that shaped its versions itself with `create_history` keeps that feature.
 - **The phone.** Data an older version kept in its page moves to the daemon by itself; see
   [The phone](./the-phone.md#data-an-older-version-kept-in-the-page).
