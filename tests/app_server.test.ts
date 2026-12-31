@@ -496,6 +496,25 @@ describe("the services' ask_device on the server", { timeout: 30_000 }, () => {
   });
 });
 
+describe("a config whose announce_on_network is neither true nor false", () => {
+  it.each(["false", "off", 0, "", null])("stops the server starting when it is %j, naming the key and the value", async (value) => {
+    const folder = mkdtempSync(join(tmpdir(), "x-libs-app-mistyped-"));
+    const config = join(folder, "config.json");
+    writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), announce_on_network: value }));
+    const password_file = join(folder, "password.hash");
+    writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
+
+    const started = run_server(sample_app, {
+      web_folder: pathToFileURL(join(folder, "web")),
+      argv: ["--port", String(await free_port()), "--host", "127.0.0.1"],
+      env: { X_SAMPLE_CONFIG: config, X_SAMPLE_PASSWORD_HASH_FILE: password_file },
+    });
+
+    await expect(started).rejects.toThrow(`announce_on_network in the config must be true or false, not ${JSON.stringify(value)}.`);
+    expect(existsSync(join(folder, "data"))).toBe(false);
+  });
+});
+
 describe("a server's announce_on_network", { timeout: 30_000 }, () => {
   // The server's last words on the network go to the recording too, so it stops before the real sockets are back.
   afterEach(async () => {

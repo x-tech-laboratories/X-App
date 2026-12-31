@@ -554,7 +554,7 @@ interface ServerConfig {
   // The port this daemon's libp2p node listens on for other devices, TCP and UDP; the app's sync port unless set, or
   // <PREFIX>_PEER_PORT.
   sync_port?: number;
-  // False keeps the server silent on the local network, so devices connect at an address they were given; on unless set.
+  // False keeps the server silent on the local network, so devices connect at an address they were given; on unless set, and any value but true or false stops the start.
   announce_on_network?: boolean;
   // How long a session lasts unticked and with "Keep me signed in", in seconds.
   session_seconds?: number;
@@ -698,6 +698,9 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
   });
 
   const config = JSON.parse(readFileSync(server_config.values.config!, "utf8")) as ServerConfig;
+  // A mistyped value stops the start, since taking it as true would announce a server meant to be quiet.
+  const announce_setting: unknown = config.announce_on_network;
+  if (announce_setting !== undefined && typeof announce_setting !== "boolean") throw new Error(`announce_on_network in the config must be true or false, not ${JSON.stringify(announce_setting)}.`);
   const https = read_https_files(config, prefix, options.env ?? process.env);
   const database_path = resolve(config.database);
   const opened = open_app_database(app, database_path, resolve(config.backups_folder));

@@ -128,7 +128,8 @@ content's hash changed. A failed reload is reported and the watch goes on.
 
 ### A server that stays quiet on the network
 
-`"announce_on_network": false` silences everything the server says on the local network by itself. It then:
+`announce_on_network` takes only `true` or `false`, and any other value, such as `"false"` in quotes, stops the server
+starting. `"announce_on_network": false` silences everything the server says on the local network by itself. It then:
 
 - announces no sign-in address, so a device does not offer the server when signing in;
 - neither looks for the app's other devices over mDNS nor answers them, and announces no address for phones;
