@@ -2,6 +2,7 @@ package com.xtechlaboratories.xlibs;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.net.http.X509TrustManagerExtensions;
 import android.util.Base64;
 
@@ -17,6 +18,7 @@ import org.json.JSONObject;
 
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URI;
 import java.net.URL;
 import java.security.KeyStore;
 import java.security.MessageDigest;
@@ -212,8 +214,10 @@ public class CertificatesPlugin extends Plugin {
 
     // Connects without checking the certificate, only to read it; nothing is sent over the connection.
     static JSObject check(Context context, String address) throws Exception {
-        URL url = new URL(address);
-        if (!url.getProtocol().equals("https")) return null;
+        Uri asked = Uri.parse(address);
+        if (!"https".equalsIgnoreCase(asked.getScheme())) return null;
+        // Only the host and port count, and a path may hold characters that URI refuses.
+        URL url = URI.create("https://" + asked.getEncodedAuthority()).toURL();
         String host = url.getHost();
         int port = url.getPort() == -1 ? 443 : url.getPort();
 
@@ -307,7 +311,7 @@ public class CertificatesPlugin extends Plugin {
             try {
                 JSObject found = check(getContext(), address);
                 if (found == null) {
-                    call.reject(new URL(address).getHost() + " no longer shows a certificate that needs trusting");
+                    call.reject(URI.create(address).toURL().getHost() + " no longer shows a certificate that needs trusting");
                     return;
                 }
                 JSONObject leaf = found.getJSONArray("chain").getJSONObject(0);

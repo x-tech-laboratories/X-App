@@ -69,6 +69,14 @@ describe("parse_filter_query", () => {
     expect(parsed.terms.map((term) => term.source)).toEqual(['title:"so what"', "title:/live at/", "blues"]);
   });
 
+  test("ends the last term at the end of the text, also after a space or inside a quote left open", () => {
+    const pieces = (text: string) => parse(text).terms.map(({ start, end, source }) => ({ start, end, source }));
+
+    expect(pieces("")).toEqual([]);
+    expect(pieces("so what ")).toEqual([{ start: 0, end: 2, source: "so" }, { start: 3, end: 7, source: "what" }]);
+    expect(pieces('blues title:"so what ')).toEqual([{ start: 0, end: 5, source: "blues" }, { start: 6, end: 21, source: 'title:"so what ' }]);
+  });
+
   test("finds a set field's values whatever their case, exactly or by what they contain", () => {
     expect(parse("genre=jazz").node).toEqual(leaf("genre", "any", ["Jazz"]));
     expect(parse("genre:jazz").node).toEqual(leaf("genre", "any", ["Jazz", "Acid Jazz"]));
