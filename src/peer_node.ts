@@ -190,7 +190,8 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
   ];
   // A phone opens no router port; loaded only where used, as its SSDP library reads a package.json no bundle carries.
   const upnp = options.port !== null && options.open_router_port !== false && !is_phone_node() ? (await import("@libp2p/upnp-nat")).uPnPNAT() : null;
-  const webrtc = webrtc_module ? [webrtc_module.webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`) })] : [];
+  // The empty list keeps the transport from asking its default public STUN servers, which WebRTC-Direct does not need as the address dialled is known.
+  const webrtc = webrtc_module ? [webrtc_module.webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`), rtcConfiguration: { iceServers: [] } })] : [];
   const local_discovery = options.local_discovery !== false;
   // Made stopped and then started, so a listen that fails (a port another program holds) stops whatever the node had
   // opened already, rather than leaving its other sockets bound.
