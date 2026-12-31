@@ -6,7 +6,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import { clean_page_dashboards, type Dashboard, type PageDashboards, type RecordDataSetOptions } from "../../dashboard.ts";
+import { clean_page_dashboards, type Dashboard, type PageDashboards, type EntityDataSetOptions } from "../../dashboard.ts";
 import type { AccountPrefsClient } from "../../web/react/account_prefs.ts";
 import { use_account_pref } from "../../web/react/account_prefs.ts";
 import { Dashboards, type DataSource, type ReadyCardKind } from "../../web/react/dashboard.tsx";
@@ -17,16 +17,16 @@ import { data_watch } from "./page.ts";
 
 // ── Declaring ────────────────────────────────────────────────────────────────
 
-export interface RecordDashboardSource extends RecordDataSetOptions {
-  record: string;
-  // Optional custom loader; defaults to the record's generated list_<plural> call.
+export interface EntityDashboardSource extends EntityDataSetOptions {
+  entity: string;
+  // Optional custom loader; defaults to the entity's generated list_<plural> call.
   load?: () => Promise<readonly Readonly<Record<string, unknown>>[]>;
 }
 
 export interface PageDashboard {
   data_sources?: DataSource[];
-  // Manifest record names (or source specs) automatically turned into chartable DataSources.
-  records?: readonly (string | RecordDashboardSource)[];
+  // Manifest entity names (or source specs) automatically turned into chartable DataSources.
+  entities?: readonly (string | EntityDashboardSource)[];
   ready_cards?: ReadyCardKind[];
   // The dashboard a person starts with and Reset puts back, such as the charts the page showed before; empty unless set.
   initial?: () => Dashboard;

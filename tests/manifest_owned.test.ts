@@ -1,4 +1,4 @@
-// Records that are part of another, calls a record keeps to the app's own commands, and history an older version named
+// Entities that are part of another, calls an entity keeps to the app's own commands, and history an older version named
 // or shaped its own way.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { create_history } from "../src/history.ts";
-import { define_app, type Manifest, type Records } from "../src/app/manifest.ts";
+import { define_app, type Manifest, type Entities } from "../src/app/manifest.ts";
 import { manifest_findings } from "../src/app/manifest_checks.ts";
 import { build_app } from "../src/app/manifest_app.ts";
 
@@ -23,7 +23,7 @@ const records = {
   workout: { label: "Workout", add_with: ["name"], fields: { name: title } },
   exercise: { label: "Exercise", add_with: ["workout_id", "name"], part_of: "workout_id", fields: { workout_id: link("workouts"), name: title } },
   set: { label: "Set", add_with: ["exercise_id", "reps"], part_of: "exercise_id", fields: { exercise_id: link("exercises"), reps: { type: "integer", hint: "" } } },
-} as const satisfies Records;
+} as const satisfies Entities;
 
 const statements = [
   "CREATE TABLE workouts (id text PRIMARY KEY NOT NULL, name text NOT NULL)",
@@ -31,8 +31,8 @@ const statements = [
   "CREATE TABLE sets (id text PRIMARY KEY NOT NULL, exercise_id text NOT NULL REFERENCES exercises(id) ON DELETE CASCADE, reps integer DEFAULT 0 NOT NULL)",
 ];
 
-const make = (kept: Records, more: Partial<Manifest> = {}): Manifest => ({
-  ...define_app({ id: "x-gym", name: "X-Gym", description: "", summary: "", instructions: "", data_name: "workouts", ports: { server: 7800, sync: 27801 }, server_example: "", records: kept, pages: {} }),
+const make = (kept: Entities, more: Partial<Manifest> = {}): Manifest => ({
+  ...define_app({ id: "x-gym", name: "X-Gym", description: "", summary: "", instructions: "", data_name: "workouts", ports: { server: 7800, sync: 27801 }, server_example: "", entities: kept, pages: {} }),
   ...more,
 });
 
@@ -84,12 +84,12 @@ describe("a record under another of its kind", () => {
 });
 
 describe("calls and aliases", () => {
-  const photo = { photo: { label: "Photo", add_with: ["day"], calls: ["list", "remove"], aliases: { delete_photo: "remove" }, fields: { day: title } } } as const satisfies Records;
+  const photo = { photo: { label: "Photo", add_with: ["day"], calls: ["list", "remove"], aliases: { delete_photo: "remove" }, fields: { day: title } } } as const satisfies Entities;
   const steps = ["CREATE TABLE photos (id text PRIMARY KEY NOT NULL, day text NOT NULL)"];
 
   it("offers only the calls named, with every one there for a command that takes a left out call's name", () => {
     const heard: unknown[] = [];
-    const manifest = make(photo, { commands: () => ({ add_photo: { does: "Adds a photo.", takes: { day: "text" }, run: ({ records: kept }: { records: { photo: { add: (day: string) => string; get: (id: string) => unknown } } }, { day }: { day: string }) => (heard.push(day), kept.photo.get(kept.photo.add(day))) } }) as never });
+    const manifest = make(photo, { commands: () => ({ add_photo: { does: "Adds a photo.", takes: { day: "text" }, run: ({ entities: kept }: { entities: { photo: { add: (day: string) => string; get: (id: string) => unknown } } }, { day }: { day: string }) => (heard.push(day), kept.photo.get(kept.photo.add(day))) } }) as never });
     const { app, calls } = opened(manifest, steps);
     const made = calls.add_photo!("2026-12-27") as { id: string };
     expect(heard).toEqual(["2026-12-27"]);
@@ -116,7 +116,7 @@ describe("calls and aliases", () => {
 });
 
 describe("history from an older version", () => {
-  const day = { day: { label: "Day", add_with: ["name"], history_name: "journal_day", fields: { name: { ...title, column: "title" } } } } as const satisfies Records;
+  const day = { day: { label: "Day", add_with: ["name"], history_name: "journal_day", fields: { name: { ...title, column: "title" } } } } as const satisfies Entities;
   const steps = ["CREATE TABLE days (id text PRIMARY KEY NOT NULL, title text NOT NULL)"];
 
   it("reads and restores versions kept under the older name, as an entity's fields alone", () => {

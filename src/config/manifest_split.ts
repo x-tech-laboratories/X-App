@@ -11,7 +11,7 @@ import type { Plugin } from "vite";
 
 export type ManifestHost = "page" | "daemon" | "server" | "window" | "preload" | "seed" | "facts";
 
-// What each host leaves out; "facts" is what the build itself reads: names, records and pages, with no function.
+// What each host leaves out; "facts" is what the build itself reads: names, entities and pages, with no function.
 export const left_out: Readonly<Record<ManifestHost, readonly string[]>> = {
   page: ["daemon", "server", "desktop", "dev", "upgrade_layout"],
   daemon: ["web", "server", "desktop", "dev"],

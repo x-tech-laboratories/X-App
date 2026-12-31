@@ -28,14 +28,14 @@ const manifest: Manifest = define_app({
   data_name: "notes",
   ports: { server: 7800, sync: 27801 },
   server_example: "https://notes.example.org",
-  records: {
+  entities: {
     task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "" }, place: { type: "text", hint: "" } } },
     pad: { label: "Pad", single: true, body: "text", fields: { text: { type: "text", hint: "", placeholder: "Write anything" } } },
   },
-  commands: (command) => ({ get_task_count: command({ does: "Counts the tasks.", run: ({ records }) => records.task.list().length }) }),
+  commands: (command) => ({ get_task_count: command({ does: "Counts the tasks.", run: ({ entities }) => entities.task.list().length }) }),
   pages: { chores: { label: "Chores", shows: "task", subtitle: "What is left to do." }, pad: { label: "Pad", shows: "pad", in_sidebar: false }, deck: { label: "Deck", shows: "deck" }, history: { label: "History", shows: "history" } },
   web: {
-    views: { deck: ({ commands, records, open }, parts) => <button type="button" onClick={async () => open(`${parts[0]}/${await commands.get_task_count()}/${(await records.task.list()).length}`)}>Deal</button> },
+    views: { deck: ({ commands, entities, open }, parts) => <button type="button" onClick={async () => open(`${parts[0]}/${await commands.get_task_count()}/${(await entities.task.list()).length}`)}>Deal</button> },
     shortcuts: { "ctrl+k": (tools) => void shortcut(typeof tools.commands.get_task_count) },
     default_page: "deck",
   },
@@ -91,7 +91,7 @@ describe("manifest_pages", () => {
     expect(pages.pages.find((page) => page.id === "pad")!.view_key!(["a"])).toBe("");
   });
 
-  it("gives the app's own view its commands, records and the route's parts", async () => {
+  it("gives the app's own view its commands, entities and the route's parts", async () => {
     const { bound, view } = open_page();
     bound.add_task!("Wash up");
     view("deck", ["left"]);
@@ -113,10 +113,10 @@ describe("manifest_pages", () => {
     expect(() => manifest_pages({ ...manifest, web: { page_parts: { lost: {} } } }, app)).toThrow("web.page_parts names lost, which is none of its pages");
   });
 
-  it("picks a link from the records it points at, and offers only what the record's calls allow", async () => {
+  it("picks a link from the entities it points at, and offers only what the entity's calls allow", async () => {
     const linked: Manifest = {
       ...manifest,
-      records: {
+      entities: {
         task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "" } } },
         note: { label: "Note", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "" }, task_id: { type: "link", to: "tasks", nullable: true, hint: "" } } },
         photo: { label: "Photo", add_with: ["day"], calls: ["list"], fields: { day: { type: "text", title: true, hint: "" } } },
@@ -142,6 +142,6 @@ describe("manifest_pages", () => {
   });
 
   it("refuses a page that shows nothing the app has", () => {
-    expect(() => manifest_pages({ ...manifest, pages: { lost: { label: "Lost", shows: "lost" } } }, app)).toThrow("which is none of its records or views");
+    expect(() => manifest_pages({ ...manifest, pages: { lost: { label: "Lost", shows: "lost" } } }, app)).toThrow("which is none of its entities or views");
   });
 });

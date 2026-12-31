@@ -28,13 +28,13 @@ const make = (more: Partial<Manifest> = {}): Manifest => ({
     data_name: "notes and tasks",
     ports: { server: 7800, sync: 27801, mcp: 3920 },
     server_example: "https://notes.example.org",
-    records: {
+    entities: {
       task: { label: "Task", add_with: ["title"], body: "notes", order: "title", fields: { title: { type: "text", required: true, title: true, hint: "Its title." }, done: { type: "boolean", hint: "Whether it is done." }, notes: { type: "markdown", hint: "Notes on it." } } },
       pad: { label: "Pad", single: true, body: "text", fields: { text: { type: "markdown", hint: "What it says.", placeholder: "Write anything" } } },
     },
     commands: (command) => ({
-      finish_task: command({ does: "Marks a task done.", takes: { note: { type: "text", hint: "What to add.", optional: true }, id: "text" }, run: ({ records }, { id, note }) => (records.task.update(id, { done: true, ...(note ? { notes: note } : {}) }), id) }),
-      get_task_count: command({ does: "Counts the tasks.", run: ({ records }) => records.task.list().length }),
+      finish_task: command({ does: "Marks a task done.", takes: { note: { type: "text", hint: "What to add.", optional: true }, id: "text" }, run: ({ entities }, { id, note }) => (entities.task.update(id, { done: true, ...(note ? { notes: note } : {}) }), id) }),
+      get_task_count: command({ does: "Counts the tasks.", run: ({ entities }) => entities.task.list().length }),
     }),
     pages: { tasks: { label: "Tasks", shows: "task" } },
     widgets: { pad: { name: "Pad", shows: "pad", sizes: ["fill"], places: ["sidebar"] } },
@@ -116,7 +116,7 @@ describe("build_app", () => {
 
   it("shows a record in a widget, empty as its field says", () => {
     expect(opened(make()).app.widgets).toEqual([expect.objectContaining({ id: "pad", shows: expect.objectContaining({ empty: "Write anything", entity: expect.objectContaining({ name: "pad" }) }) })]);
-    expect(() => opened(make({ widgets: { pad: { name: "Pad", shows: "nothing", sizes: ["fill"], places: ["sidebar"] } } }))).toThrow("which is none of its records");
+    expect(() => opened(make({ widgets: { pad: { name: "Pad", shows: "nothing", sizes: ["fill"], places: ["sidebar"] } } }))).toThrow("which is none of its entities");
   });
 
   it("passes the Application Standard's checks", async () => {
@@ -200,7 +200,7 @@ describe("services", () => {
   it("makes the app's calls as the caller asked for, kept in history and told of as any other", async () => {
     const callers: string[] = [];
     const heard: string[] = [];
-    type Made = { commands: Calls; records: Record<string, Calls> };
+    type Made = { commands: Calls; entities: Record<string, Calls> };
     let tools!: Made & { calls_as: (caller: Caller) => Made };
     const commands: Manifest["commands"] = (command) => ({ note_caller: command({ does: "Notes who calls.", run: () => void callers.push(current_caller()) }) });
     const { app, calls, services } = await hosted(make({ commands, daemon: { on: { "task.changed": (_tools: unknown, task: { title: string }) => heard.push(task.title) } as never, services: { assistant: (given) => void (tools = given as never) } } }));
@@ -210,7 +210,7 @@ describe("services", () => {
     calls.note_caller!();
     expect(callers).toEqual(["engine", "page", "page"]);
 
-    engine.records.task!.add!("Wash up");
+    engine.entities.task!.add!("Wash up");
     await services.stop();
     expect(heard).toEqual(["Wash up"]);
     expect(calls.list_recent_changes!(10)).toEqual([expect.objectContaining({ kind: "task", item_name: "Wash up" })]);

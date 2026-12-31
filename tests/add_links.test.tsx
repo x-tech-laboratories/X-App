@@ -16,7 +16,7 @@ import { append_markdown } from "../src/web/markdown_text.ts";
 const manifest = define_app({
   id: "x-list", name: "X-List", description: "Lists", summary: "Serves X-List.", instructions: "Holds lists.", data_name: "lists",
   ports: { server: 7801, sync: 27802 }, server_example: "https://list.example.org",
-  records: {
+  entities: {
     task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "" }, count: { type: "integer", hint: "" }, urgent: { type: "boolean", hint: "" }, due: { type: "date", nullable: true, hint: "" }, state: { type: "choice", options: ["open", "done"], hint: "" }, extra: { type: "json", hint: "" } } },
     pad: { label: "Pad", single: true, body: "text", fields: { text: { type: "markdown", hint: "" }, color: { type: "text", hint: "" } } },
   },

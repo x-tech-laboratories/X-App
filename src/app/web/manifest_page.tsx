@@ -3,10 +3,10 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { record_data_source } from "../../dashboard.ts";
+import { entity_data_source } from "../../dashboard.ts";
 import { use_shortcuts, type Shortcut } from "../../web/react/shortcuts.ts";
 import { is_single, type ListedEntity } from "../entity_widgets.ts";
-import { names_of_record, type Manifest, type PageSpec, type PageTools, type WebPart } from "../manifest.ts";
+import { names_of_entity, type Manifest, type PageSpec, type PageTools, type WebPart } from "../manifest.ts";
 import { call_tools, type ManifestApp } from "../manifest_app.ts";
 import { entity_link_add, type LinkAdd } from "./add_links.tsx";
 import { HistoryView } from "./item_history.tsx";
@@ -30,7 +30,7 @@ export function page_tools(manifest: Manifest): Tools {
 
 // ── Pages ────────────────────────────────────────────────────────────────────
 
-const offers_list = (manifest: Manifest, { name }: ListedEntity): boolean => manifest.records![name]!.calls?.includes("list") !== false;
+const offers_list = (manifest: Manifest, { name }: ListedEntity): boolean => manifest.entities![name]!.calls?.includes("list") !== false;
 
 // What the page shows, and how it sits in the window where that is not as any page does.
 function shown_by(manifest: Manifest, app: ManifestApp, id: string, page: PageSpec<string>, tools: Tools): Pick<AppPage, "view" | "view_key" | "contained"> {
@@ -38,8 +38,8 @@ function shown_by(manifest: Manifest, app: ManifestApp, id: string, page: PageSp
   if (own) return { view: (parts) => own(tools, parts) };
   if (page.shows === "history") return { view: () => <HistoryView {...(page.label === "History" ? {} : { title: page.label })} {...(page.subtitle ? { subtitle: page.subtitle } : {})} /> };
   const entity = app.entities[page.shows];
-  if (!entity) throw new Error(`${manifest.name}'s page ${id} shows ${page.shows}, which is none of its records or views.`);
-  const spec = manifest.records![page.shows]!;
+  if (!entity) throw new Error(`${manifest.name}'s page ${id} shows ${page.shows}, which is none of its entities or views.`);
+  const spec = manifest.entities![page.shows]!;
   if (is_single(entity)) {
     const placeholder = spec.fields[entity.text_field]!.placeholder;
     return text_page({ name: entity.name, label: page.label, field: entity.text_field, ...(placeholder ? { placeholder } : {}) });
@@ -54,29 +54,29 @@ function link_adds_of(manifest: Manifest, app: ManifestApp): Record<string, Link
   return Object.fromEntries(
     Object.entries(manifest.pages).flatMap(([id, page]) => {
       const entity = Object.hasOwn(app.entities, page.shows) ? app.entities[page.shows] : undefined;
-      const add_with = manifest.records?.[page.shows]?.add_with ?? [];
+      const add_with = manifest.entities?.[page.shows]?.add_with ?? [];
       return entity && (is_single(entity) || add_with.length > 0) ? [[page.shows, entity_link_add(entity, id, add_with)]] : [];
     }),
   );
 }
 
-// Expands declarative dashboard.records entries into DataSources backed by each record's list call.
+// Expands declarative dashboard.entities entries into DataSources backed by each entity's list call.
 function resolve_dashboard(manifest: Manifest, dashboard: PageDashboard | undefined): PageDashboard | undefined {
-  if (!dashboard?.records?.length) return dashboard;
-  const from_records = dashboard.records.map((entry) => {
-    const spec_entry = typeof entry === "string" ? { record: entry } : entry;
-    const record = manifest.records?.[spec_entry.record];
-    if (!record) throw new Error(`${manifest.name}'s dashboard names record ${spec_entry.record}, which is not in records.`);
-    const { plural } = names_of_record(spec_entry.record, record);
-    const { record: _name, load, ...options } = spec_entry;
+  if (!dashboard?.entities?.length) return dashboard;
+  const from_entities = dashboard.entities.map((entry) => {
+    const spec_entry = typeof entry === "string" ? { entity: entry } : entry;
+    const spec = manifest.entities?.[spec_entry.entity];
+    if (!spec) throw new Error(`${manifest.name}'s dashboard names entity ${spec_entry.entity}, which is not in entities.`);
+    const { plural } = names_of_entity(spec_entry.entity, spec);
+    const { entity: _name, load, ...options } = spec_entry;
     const loader = load ?? (async () => {
       const fn = (calls() as unknown as Record<string, (() => Promise<readonly Readonly<Record<string, unknown>>[]>) | undefined>)[`list_${plural}`];
-      if (!fn) throw new Error(`${manifest.name}'s dashboard needs list_${plural} (add "list" to ${spec_entry.record}.calls or pass a custom load).`);
+      if (!fn) throw new Error(`${manifest.name}'s dashboard needs list_${plural} (add "list" to ${spec_entry.entity}.calls or pass a custom load).`);
       return fn();
     });
-    return record_data_source(spec_entry.record, record, loader, options);
+    return entity_data_source(spec_entry.entity, spec, loader, options);
   });
-  return { ...dashboard, data_sources: [...from_records, ...(dashboard.data_sources ?? [])] };
+  return { ...dashboard, data_sources: [...from_entities, ...(dashboard.data_sources ?? [])] };
 }
 
 export function manifest_pages(manifest: Manifest, app: ManifestApp): AppPages & { app: ManifestApp } {

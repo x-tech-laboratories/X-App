@@ -1,6 +1,6 @@
 ---
 title: An app as one object
-description: The manifest, an app's records, commands, pages, widgets and functions in one define_app object, and what X-App makes from it.
+description: The manifest, an app's entities, commands, pages, widgets and functions in one define_app object, and what X-App makes from it.
 sidebar:
   order: 1.5
 ---
@@ -26,7 +26,7 @@ export default define_app({
   ports: { server: 7830, sync: 27831, mcp: 3924 },
   server_example: "https://pad.example.org",
 
-  records: {
+  entities: {
     pad: {
       label: "Pad",
       single: true,
@@ -43,14 +43,14 @@ The app has no entry points and no build configs. The other names it is known by
 `x-pad://`, come from its id; an app older than the manifest gives its own in `env_prefix`, `database_file`,
 `backup_prefix`, `link_scheme` and `migrations_owner`.
 
-## Records
+## Entities
 
-Each key of `records` is one kind of record, named as its calls name it. `task` gives `list_tasks`, `get_task`,
+Each key of `entities` is one kind of entity, named as its calls name it. `task` gives `list_tasks`, `get_task`,
 `add_task`, `update_task` and `remove_task`, the table `tasks`, a history and the item calls other programs read.
 
-Each says its `label`, its `fields` and, for most, which of them `add_` takes, `add_with`. A record can also be the only
+Each says its `label`, its `fields` and, for most, which of them `add_` takes, `add_with`. An entity can also be the only
 one of its kind (`single`), or part of another whose history then keeps it (`part_of`). [The app's
-schema](./schema.md#records) lists every key, field type and default.
+schema](./schema.md#entities) lists every key, field type and default.
 
 `npm run db:generate` writes a migration into `migrations/` after a change to the fields. The build reads that folder,
 so nothing imports it.
@@ -65,7 +65,7 @@ commands: (command) => ({
   finish_task: command({
     does: "Marks a task done.",
     takes: { id: "text", note: { type: "text", hint: "What to add to its notes.", optional: true } },
-    run: ({ records, database }, { id }) => records.task.update(id, { done: true }),
+    run: ({ entities, database }, { id }) => entities.task.update(id, { done: true }),
   }),
 }),
 ```
@@ -80,7 +80,7 @@ object, `commands.finish_task({ id })`.
 daemon: {
   schedules: {
     sync_from_caldav: { every: "15m", run: ({ commands }) => read_calendar(commands) },
-    tidy: { cron: "0 3 * * *", run: ({ records }) => remove_old(records) },
+    tidy: { cron: "0 3 * * *", run: ({ entities }) => remove_old(entities) },
   },
   on: {
     "task.changed": ({ notify }, task) => remind(notify, task),
@@ -101,7 +101,7 @@ web: {
 
 - **`daemon`** runs wherever the app's daemon does: on a computer, on a phone and in the web server. `host` says which.
 - **`server`** takes the same parts and runs in the web server alone, beside `daemon`'s.
-- **`web`** is the page: `views` for what no record's page shows, `page_parts` for what a page says with a function, such
+- **`web`** is the page: `views` for what no entity's page shows, `page_parts` for what a page says with a function, such
   as its badge, `shortcuts`, and the rest of what `render_app` takes, such as `use_chrome` and `default_page`.
 - **`desktop`** is the window and tray: `default_size`, `min_size`, `tray` and `external_schemes`.
 - **`android`** is the phone's side: `shared_text`, where [text from other apps](./the-phone.md#text-from-other-apps) goes,
@@ -118,16 +118,16 @@ was stopped is not told of. A service starts with the daemon, and what it gives 
 the log and the rest carry on, except that a `before_restore` that throws refuses the restore. Every device's daemon
 runs them, so work that must happen once, such as writing to an outside calendar, has to bear being done by two devices.
 
-Each function is handed `commands`, every call the app answers, and `records`, the same calls by record. In the page
+Each function is handed `commands`, every call the app answers, and `entities`, the same calls by entity. In the page
 they answer with a promise. The daemon's also get `notify`, `withdraw`, `context`, the whole
 [`HostContext`](./services-and-jobs.md), and `calls_as`, which gives the same calls made as another caller, such as
 `calls_as("engine").commands.finish_task({ id })` for the app's own assistant.
 
 ## Pages and widgets
 
-`pages` lists the sidebar in order. `shows` names a record, `"history"` or one of `web.views`. A record's page is its
-table with its form, where a link is picked from the records it points at, or for a `single` one its text, saving
-itself. A [widget](./widgets.md) shows a record the same
+`pages` lists the sidebar in order. `shows` names an entity, `"history"` or one of `web.views`. An entity's page is its
+table with its form, where a link is picked from the entities it points at, or for a `single` one its text, saving
+itself. A [widget](./widgets.md) shows an entity the same
 way, with `fields`, `filter`, `sort` and `limit`.
 
 ## One file or many
@@ -142,17 +142,17 @@ Two rules let the build see the parts:
 - `src/app.ts` exports it as its default.
 
 Move a part to a file of its own where that reads better; how the app runs does not change. A function in its own file
-takes its types from the records and commands, so those are in files of their own by then too:
+takes its types from the entities and commands, so those are in files of their own by then too:
 
 ```ts
-// src/records.ts
-export const records = define_records({ task: { … } });
+// src/entities.ts
+export const entities = define_entities({ task: { … } });
 // src/commands.ts
-export const commands = define_commands(records, (command) => ({ … }));
+export const commands = define_commands(entities, (command) => ({ … }));
 // src/deck.tsx
-export function deck({ commands }: PageToolsOf<typeof records, typeof commands>) { … }
+export function deck({ commands }: PageToolsOf<typeof entities, typeof commands>) { … }
 // src/app.ts
-export default define_app({ …, records, commands, web: { views: { deck } } });
+export default define_app({ …, entities, commands, web: { views: { deck } } });
 ```
 
 Write them with those functions: `define_commands` is how the page's build finds commands in another file and leaves
@@ -171,7 +171,7 @@ X-App does the work of these files, and uses one the app has instead of its own:
 | --- | --- |
 | `config.example.json` | [The server's config](#the-servers-config) comes from the manifest. |
 | `config/vitest.config.ts` | `x-app test` runs on X-App's preset, with the [coverage floor](./testing.md#the-coverage-floor) in `package.json`. |
-| `tests/conformance.test.ts` | `x-app test` adds the test: `manifest_findings(app)`, which checks the app against the Application Standard, its migrations against its records, and `app.json`. |
+| `tests/conformance.test.ts` | `x-app test` adds the test: `manifest_findings(app)`, which checks the app against the Application Standard, its migrations against its entities, and `app.json`. |
 | `config/conformance-baseline.json` | [The baseline](./checks-and-releases.md#the-baseline) is empty. |
 | `nix/shell.nix` | `nix develop ./nix` gives the same shell. |
 | `resources/icon.png` | The desktop build draws it from `resources/icon.svg` into `out/main/icon.png`. |
@@ -249,7 +249,7 @@ what else a config takes. The file `<PREFIX>_CONFIG` names wins over it, and so 
 | `x-app dev [desktop\|web\|server]` | Runs one while it is being worked on. |
 | `x-app test [--coverage]` | Runs the app's tests and X-App's checks of the app, with any of Vitest's own options and file names. |
 | `x-app config` | Prints the server's whole default config. |
-| `x-app db` | Writes a migration for what changed in the records. |
+| `x-app db` | Writes a migration for what changed in the entities. |
 | `x-app files [--check] [--replace <path>]` | Writes [the files X-App keeps](#the-files-x-app-writes), or lists those that differ. |
 | `x-app facts [--check]` | Writes `app.json`, or checks it is current. |
 | `x-app seed <file> [--reset]` | Makes a development database from `dev.seed`. |
@@ -260,17 +260,17 @@ The entries and packagers' configs it writes are in `out/entries/`, made afresh 
 ## Moving an app onto it
 
 An app on `define_app` from `app/define` keeps working. It moves by giving `features` its `define_feature` parts as they
-are, then turning them into `records` and `commands` one at a time. The other options of the older `define_app`, such as
+are, then turning them into `entities` and `commands` one at a time. The other options of the older `define_app`, such as
 `settings`, `synced_files` and `host_tables`, are given as they were.
 
 - A feature kept in `features` keeps its own migrations and its own count of them.
-- `records` count their migrations under `migrations_owner`, so an app whose records were one feature gives that
+- `entities` count their migrations under `migrations_owner`, so an app whose entities were one feature gives that
   feature's id.
-- A record keeps the names it has on people's devices with `table`, `column`, `aliases` and `history_name`; see
+- An entity keeps the names it has on people's devices with `table`, `column`, `aliases` and `history_name`; see
   [Moving an older app](./schema.md#moving-an-older-app).
 
 ## Modules
 
-- `@x-tech-laboratories/x-app` (`app/manifest`): `define_app`, `define_records`, `define_commands`, `PageToolsOf`, `DaemonToolsOf`
+- `@x-tech-laboratories/x-app` (`app/manifest`): `define_app`, `define_entities`, `define_commands`, `PageToolsOf`, `DaemonToolsOf`
 - `app/manifest_checks`: `manifest_findings`
 - `app_files`: `app_files`, `files_behind`

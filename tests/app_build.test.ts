@@ -24,7 +24,7 @@ const app: Manifest = define_app({
   data_name: "notes",
   ports: { server: 7790, sync: 27791 },
   server_example: "https://notes.example.org",
-  records: { note: { label: "Note", fields: { text: { type: "text", hint: "It." } } } },
+  entities: { note: { label: "Note", fields: { text: { type: "text", hint: "It." } } } },
   pages: { notes: { label: "Notes", shows: "note" } },
   security: { images_from: ["https:"] },
   android: { permissions: ["android.permission.READ_SMS"] },
@@ -184,7 +184,7 @@ describe("text another app shares", () => {
   const notes = (add_with: string[], android: Manifest["android"] = {}): Manifest => ({
     ...app,
     android,
-    records: {
+    entities: {
       note: { label: "Note", add_with, fields: { text: { type: "text", hint: "It." }, title: { type: "text", hint: "Its title." }, done: { type: "boolean", hint: "Whether it is done." } } },
       pad: { label: "Pad", single: true, body: "words", fields: { words: { type: "markdown", hint: "What it says." } } },
     },
@@ -198,8 +198,8 @@ describe("text another app shares", () => {
   });
 
   it("goes where the manifest says, or nowhere", () => {
-    expect(shared_text_link(folder, notes(["title"], { shared_text: { record: "pad", field: "words" } }))).toBe("x-media-notes://pad/add?words=");
+    expect(shared_text_link(folder, notes(["title"], { shared_text: { entity: "pad", field: "words" } }))).toBe("x-media-notes://pad/add?words=");
     expect(shared_text_link(folder, notes(["title"], { shared_text: false }))).toBeNull();
-    expect(() => shared_text_link(folder, notes(["title"], { shared_text: { record: "note", field: "text" } }))).toThrow("note.text");
+    expect(() => shared_text_link(folder, notes(["title"], { shared_text: { entity: "note", field: "text" } }))).toThrow("note.text");
   });
 });

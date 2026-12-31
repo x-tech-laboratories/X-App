@@ -1,12 +1,12 @@
-// The manifest's types: every part is checked against the records, commands and views written before it, in one object.
+// The manifest's types: every part is checked against the entities, commands and views written before it, in one object.
 
 import { describe, expect, it } from "vitest";
 
-import { define_app, define_commands, define_records, type DaemonToolsOf, type PageToolsOf } from "../src/app/manifest.ts";
+import { define_app, define_commands, define_entities, type DaemonToolsOf, type PageToolsOf } from "../src/app/manifest.ts";
 
 const identity = { id: "x-notes", name: "X-Notes", description: "Notes", summary: "Serves notes.", instructions: "Holds notes.", data_name: "notes", ports: { server: 7800, sync: 27801 }, server_example: "https://notes.example.org" };
 
-const records = {
+const entities = {
   task: {
     label: "Task",
     add_with: ["title"],
@@ -16,16 +16,16 @@ const records = {
 } as const;
 
 describe("the manifest's types", () => {
-  it("types a function by the records and commands beside it", () => {
+  it("types a function by the entities and commands beside it", () => {
     const app = define_app({
       ...identity,
-      records: {
+      entities: {
         task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "Its title." }, done: { type: "boolean", hint: "Done." } } },
         pad: { label: "Pad", single: true, body: "text", fields: { text: { type: "markdown", hint: "What it says." } } },
       },
       commands: (command) => ({
-        finish_task: command({ does: "Marks a task done.", takes: { id: "text", note: { type: "text", optional: true } }, run: ({ records: kept }, { id, note }) => (kept.task.update(id, { done: true }), (note ?? "").length) }),
-        count_all: command({ does: "Counts the tasks.", run: ({ records: kept }) => kept.task.list().length }),
+        finish_task: command({ does: "Marks a task done.", takes: { id: "text", note: { type: "text", optional: true } }, run: ({ entities: kept }, { id, note }) => (kept.task.update(id, { done: true }), (note ?? "").length) }),
+        count_all: command({ does: "Counts the tasks.", run: ({ entities: kept }) => kept.task.list().length }),
       }),
       pages: { tasks: { label: "Tasks", shows: "task" }, deck: { label: "Deck", shows: "deck" }, history: { label: "History", shows: "history" } },
       widgets: { pad: { name: "Pad", shows: "pad", sizes: ["fill"], places: ["sidebar"] } },
@@ -33,7 +33,7 @@ describe("the manifest's types", () => {
         schedules: {
           tidy: {
             every: "15m",
-            run: ({ commands, records: kept }) => {
+            run: ({ commands, entities: kept }) => {
               const id: string = commands.add_task("Wash up");
               const length: number = commands.finish_task({ id });
               const total: number = commands.count_all();
@@ -43,7 +43,7 @@ describe("the manifest's types", () => {
               commands.finish_task({ id: 5 });
               // @ts-expect-error -- a call the app has not
               commands.missing();
-              // @ts-expect-error -- a field the record has not
+              // @ts-expect-error -- a field the entity has not
               kept.task.update(id, { nope: true });
               return text;
             },
@@ -57,57 +57,57 @@ describe("the manifest's types", () => {
             const total: number = calls_as("engine").commands.count_all();
             // @ts-expect-error -- a caller there is not
             calls_as("somebody");
-            return { before_restore: async () => total, after_restore: () => calls_as("engine").records.pad.get().text };
+            return { before_restore: async () => total, after_restore: () => calls_as("engine").entities.pad.get().text };
           },
         },
       },
-      web: { views: { deck: ({ commands }) => String(commands.count_all().then((count) => count + 1)) }, shortcuts: { "mod+n": async ({ records: kept }) => (await kept.task.list()).length } },
+      web: { views: { deck: ({ commands }) => String(commands.count_all().then((count) => count + 1)) }, shortcuts: { "mod+n": async ({ entities: kept }) => (await kept.task.list()).length } },
       dev: { seed: ({ commands }) => void commands.add_task("Water the plants") },
     });
     expect(app.id).toBe("x-notes");
   });
 
   it("refuses a name nothing in the app has", () => {
-    // @ts-expect-error -- a page of a record the app has not
-    define_app({ ...identity, records, pages: { tasks: { label: "Tasks", shows: "tsk" } } });
-    // @ts-expect-error -- a widget of a record the app has not
-    define_app({ ...identity, records, pages: {}, widgets: { pad: { name: "Pad", shows: "pd", sizes: ["fill"], places: ["sidebar"] } } });
-    // @ts-expect-error -- an event of a record the app has not
-    define_app({ ...identity, records, pages: {}, daemon: { on: { "tsk.changed": () => 1 } } });
+    // @ts-expect-error -- a page of an entity the app has not
+    define_app({ ...identity, entities, pages: { tasks: { label: "Tasks", shows: "tsk" } } });
+    // @ts-expect-error -- a widget of an entity the app has not
+    define_app({ ...identity, entities, pages: {}, widgets: { pad: { name: "Pad", shows: "pd", sizes: ["fill"], places: ["sidebar"] } } });
+    // @ts-expect-error -- an event of an entity the app has not
+    define_app({ ...identity, entities, pages: {}, daemon: { on: { "tsk.changed": () => 1 } } });
     // @ts-expect-error -- a service's hook there is not
-    define_app({ ...identity, records, pages: {}, daemon: { services: { jobs: () => ({ before_restoring: () => 1 }) } } });
+    define_app({ ...identity, entities, pages: {}, daemon: { services: { jobs: () => ({ before_restoring: () => 1 }) } } });
     // @ts-expect-error -- a command that says nothing of what it does
-    define_app({ ...identity, records, pages: {}, commands: (command) => ({ finish: command({ run: () => 1 }) }) });
-    expect(records.task.label).toBe("Task");
+    define_app({ ...identity, entities, pages: {}, commands: (command) => ({ finish: command({ run: () => 1 }) }) });
+    expect(entities.task.label).toBe("Task");
   });
 
-  it("types functions kept in files of their own by the records and commands kept in theirs", () => {
-    const kept = define_records({ task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, hint: "Its title." } } } });
-    const commands = define_commands(kept, (command) => ({ count_all: command({ does: "Counts the tasks.", run: ({ records: found }) => found.task.list().length }) }));
-    const sweep = (tools: DaemonToolsOf<typeof kept, typeof commands>): number => tools.records.task.add(String(tools.commands.count_all())).length;
+  it("types functions kept in files of their own by the entities and commands kept in theirs", () => {
+    const kept = define_entities({ task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, hint: "Its title." } } } });
+    const commands = define_commands(kept, (command) => ({ count_all: command({ does: "Counts the tasks.", run: ({ entities: found }) => found.task.list().length }) }));
+    const sweep = (tools: DaemonToolsOf<typeof kept, typeof commands>): number => tools.entities.task.add(String(tools.commands.count_all())).length;
     const deck = (tools: PageToolsOf<typeof kept, typeof commands>): string => {
       const count: Promise<number> = tools.commands.count_all();
       // @ts-expect-error -- a call the app has not
       tools.commands.missing?.();
       return String(count);
     };
-    const app = define_app({ ...identity, records: kept, commands, pages: { deck: { label: "Deck", shows: "deck" } }, daemon: { schedules: { sweep: { every: "1h", run: sweep } } }, web: { views: { deck } } });
+    const app = define_app({ ...identity, entities: kept, commands, pages: { deck: { label: "Deck", shows: "deck" } }, daemon: { schedules: { sweep: { every: "1h", run: sweep } } }, web: { views: { deck } } });
     expect(Object.keys(app.pages)).toEqual(["deck"]);
   });
 
-  it("types a record's calls by the ones it offers, each of them the app's own command's", () => {
+  it("types an entity's calls by the ones it offers, each of them the app's own command's", () => {
     const photo = { photo: { label: "Photo", add_with: ["day"], calls: ["list", "remove"], fields: { day: { type: "text", required: true, hint: "Its day." } } } } as const;
     define_app({
       ...identity,
-      records: photo,
-      commands: (command) => ({ add_photo: command({ does: "Adds a photo.", takes: { day: "text" }, run: ({ records: kept }, { day }) => kept.photo.add(day) }) }),
+      entities: photo,
+      commands: (command) => ({ add_photo: command({ does: "Adds a photo.", takes: { day: "text" }, run: ({ entities: kept }, { day }) => kept.photo.add(day) }) }),
       pages: { photos: { label: "Photos", shows: "photo", active_as: "photos" } },
       web: { page_parts: { photos: { title: ([id]) => id ?? null } } },
       dev: {
         seed: ({ commands }) => {
           const id: string = commands.add_photo({ day: "2026-12-27" });
           commands.remove_photo(id);
-          // @ts-expect-error -- a call the record leaves out
+          // @ts-expect-error -- a call the entity leaves out
           commands.update_photo?.(id, {});
         },
       },
@@ -116,6 +116,6 @@ describe("the manifest's types", () => {
   });
 
   it("types a view by the commands with no part before it", () => {
-    define_app({ ...identity, records, commands: (command) => ({ count_all: command({ does: "Counts.", run: () => 1 }) }), pages: { deck: { label: "Deck", shows: "deck" } }, web: { views: { deck: ({ commands }, parts) => String(commands.count_all().then((count) => count + parts.length)) } } });
+    define_app({ ...identity, entities, commands: (command) => ({ count_all: command({ does: "Counts.", run: () => 1 }) }), pages: { deck: { label: "Deck", shows: "deck" } }, web: { views: { deck: ({ commands }, parts) => String(commands.count_all().then((count) => count + parts.length)) } } });
   });
 });
