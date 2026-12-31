@@ -1,5 +1,7 @@
-import fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { connect } from "node:http2";
+
+import fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { register_open_cors } from "../../src/server/cors.ts";
 import { EventStream } from "../../src/server/events.ts";
 
@@ -7,6 +9,7 @@ let app: FastifyInstance;
 
 afterEach(async () => {
   await app?.close();
+  vi.useRealTimers();
 });
 
 async function open_stream(url: string): Promise<{ read: () => Promise<string>; close: () => void }> {
@@ -25,6 +28,88 @@ async function wait_for(check: () => boolean): Promise<void> {
   for (let tries = 0; tries < 100 && !check(); tries++) await new Promise((wake) => setTimeout(wake, 10));
   expect(check()).toBe(true);
 }
+
+// Serves a stream behind a check that waits to be released, as a slow sign-in does, and tells when each step is reached.
+async function listen_behind_check(options: FastifyServerOptions = {}) {
+  const arrived = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const left = Promise.withResolvers<void>();
+  const handled = Promise.withResolvers<void>();
+  app = fastify({ forceCloseConnections: true, ...options });
+  app.addHook("onRequest", async (request) => {
+    request.raw.once("close", () => left.resolve());
+    arrived.resolve();
+    await released.promise;
+  });
+  app.addHook("preHandler", async () => handled.resolve());
+  const stream = new EventStream({ heartbeat_ms: 60_000 });
+  stream.register(app);
+  const address = await app.listen({ port: 0, host: "127.0.0.1" });
+  // The stream's handler runs right after the last hook, so one turn of the event loop later it has run.
+  const let_through = async () => {
+    released.resolve();
+    await handled.promise;
+    await new Promise((wake) => setImmediate(wake));
+  };
+  return { stream, address, arrived: arrived.promise, left: left.promise, let_through };
+}
+
+// Opens the stream and returns how to hear its greeting and how to leave.
+const clients = {
+  "HTTP/1.1": (address: string) => {
+    const controller = new AbortController();
+    const greeting = fetch(`${address}/events`, { signal: controller.signal }).then(async (response) => {
+      await response.body!.getReader().read();
+    });
+    greeting.catch(() => {});
+    return { greeting, leave: () => controller.abort() };
+  },
+  "HTTP/2": (address: string) => {
+    const session = connect(address);
+    const request = session.request({ ":path": "/events" });
+    const greeting = new Promise<void>((heard) => request.once("data", () => heard()));
+    onTestFinished(() => session.destroy());
+    // Only the stream is left, as when one tab closes and the connection stays for the others.
+    return { greeting, leave: () => request.close() };
+  },
+};
+
+describe.each([
+  ["HTTP/1.1", {}],
+  ["HTTP/2", { http2: true } as FastifyServerOptions],
+] as const)("event stream over %s behind a slow check", (protocol, options) => {
+  it("keeps nothing for a client that left during the check", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const server = await listen_behind_check(options);
+    const client = clients[protocol](server.address);
+    await server.arrived;
+
+    client.leave();
+    await server.left;
+    await server.let_through();
+
+    expect(server.stream.client_count).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("serves a client that stayed, and drops it when it leaves later", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const server = await listen_behind_check(options);
+    const client = clients[protocol](server.address);
+    await server.arrived;
+
+    await server.let_through();
+    await client.greeting;
+    expect(server.stream.client_count).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
+
+    client.leave();
+    await server.left;
+    await new Promise((wake) => setImmediate(wake));
+    expect(server.stream.client_count).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
 
 describe("event stream", () => {
   it("greets each client with its id, announces changes to the others and ends with the app", async () => {

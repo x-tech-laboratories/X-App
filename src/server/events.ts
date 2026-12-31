@@ -93,6 +93,8 @@ export class EventStream {
       // Headers hooks set before the hijack, such as CORS, would be lost to writeHead, so they go out with the stream's own.
       const earlier = reply.getHeaders();
       reply.hijack();
+      // A client can leave while sign-in is still being checked, and its close event does not fire again for a later listener.
+      if (request.raw.socket.destroyed) return;
       const response = reply.raw;
       for (const [name, value] of Object.entries(earlier)) if (value !== undefined) response.setHeader(name, value);
       const id = randomUUID();
