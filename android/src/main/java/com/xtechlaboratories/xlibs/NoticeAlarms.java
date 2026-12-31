@@ -1,9 +1,6 @@
 package com.xtechlaboratories.xlibs;
 
-// The notices the daemon sets ahead of time: Android wakes the phone at each one's moment and this receiver shows it, with
-// no Node running. The set is kept on disk with what was already shown, so a restart of the phone or an update of the app
-// sets it again and nothing shows twice. One alarm is set at a time, for the soonest notice; the receiver runs in the
-// daemon's process, so the file has one writer.
+// Shows the notices the daemon set ahead, each when its alarm wakes the phone, with no Node running.
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
