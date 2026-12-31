@@ -16,6 +16,7 @@ import type { LocalMcpClient } from "../../local_mcp_protocol.ts";
 import type { PeerListeningClient, SyncDeviceClient } from "../../sync_protocol.ts";
 import { ApiError, refusal_message } from "../../web/api.ts";
 import { open_while_page_is_used } from "../../web/events.ts";
+import { open_shared_events } from "../../web/shared_events.ts";
 import { LoginNeeded } from "../../web/states.ts";
 import type { App, AppEvents, OutsideMethods } from "../define.ts";
 import type { RemoteAccessClient } from "../../remote_access_protocol.ts";
@@ -85,7 +86,7 @@ interface FollowedChanges {
 
 // A greeting after the first, or after a refused try, means changes may have been missed, so the page reloads too.
 // The stream is closed as the page is left, and opened again when the browser shows the kept page once more.
-function follow_changes(on_change: (change: DataChange | null) => void, on_client_id: (client_id: string) => void, named: NamedListeners, open_events: () => EventSource = () => new EventSource(events_path)): FollowedChanges {
+function follow_changes(on_change: (change: DataChange | null) => void, on_client_id: (client_id: string) => void, named: NamedListeners, open_events: () => EventSource = () => open_shared_events(events_path)): FollowedChanges {
   let may_have_missed = false;
   let current: EventSource | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;

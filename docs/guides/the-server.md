@@ -83,11 +83,14 @@ another address over plain HTTP says so at start, in one warning naming both way
 X-App makes by itself serves a desktop daemon's network address, as [The desktop](./the-desktop.md) describes.
 
 Over https the server, and a desktop daemon on its network address, speaks HTTP/2, and HTTP/1.1 to a client that asks
-for it, such as a WebSocket. Every open tab keeps an event stream open, and a browser opens at most six connections to
-a server over HTTP/1.1, so a seventh tab would wait; over HTTP/2 all tabs share one connection. Browsers speak HTTP/2
-only over https, so on plain HTTP the limit stays. Behind a reverse proxy, the proxy has to speak HTTP/2 to the browser
-for the same effect; it may go on speaking HTTP/1.1 to the server. An app's own route reads the host as `request.host`,
-since an HTTP/2 request may come without a `host` header.
+for it, such as a WebSocket. A browser opens at most six connections to a server over HTTP/1.1, and over HTTP/2 all
+tabs share one connection. Browsers speak HTTP/2 only over https. The tabs of an app share one event stream
+([`web/shared_events`](./page-state.md#calling-a-server-and-following-its-changes)), so many open tabs do not use up
+the six on plain HTTP either, except in a browser without `SharedWorker` (such as Chrome on Android before 148), where
+each tab keeps a stream of its own and a seventh tab would wait. Device streams and long downloads still count toward
+the six. Behind a reverse proxy, the proxy has to speak HTTP/2 to the browser for one shared connection; it may go on
+speaking HTTP/1.1 to the server. An app's own route reads the host as `request.host`, since an HTTP/2 request may come
+without a `host` header.
 
 ### Other config keys
 

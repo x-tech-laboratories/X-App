@@ -145,6 +145,45 @@ describe("event stream", () => {
     second.close();
   });
 
+  it("names the tab that made a change to its shared stream alone, and tells every other stream as ever", async () => {
+    app = fastify({ forceCloseConnections: true });
+    const stream = new EventStream({ heartbeat_ms: 60_000, change_data: () => "notes" });
+    stream.register(app);
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const shared = await open_stream(`${address}/events`);
+    const other = await open_stream(`${address}/events`);
+    const shared_id = /event: hello\ndata: (.+)\n/.exec(await shared.read())![1];
+    await other.read();
+
+    stream.announce_change(`${shared_id}.7\nevent: forged`);
+    expect(await shared.read()).toBe(`event: except_tab\ndata: ${JSON.stringify({ tab: "7\nevent: forged", event: "changed", data: "notes" })}\n\n`);
+    expect(await other.read()).toBe("event: changed\ndata: notes\n\n");
+
+    stream.announce_change("unknown.7");
+    expect(await shared.read()).toBe("event: changed\ndata: notes\n\n");
+    expect(await other.read()).toBe("event: changed\ndata: notes\n\n");
+    shared.close();
+    other.close();
+  });
+
+  it("says whether an open stream is of the asker's session, without opening another", async () => {
+    app = fastify({ forceCloseConnections: true });
+    const stream = new EventStream({ heartbeat_ms: 60_000 });
+    stream.register(app);
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const controller = new AbortController();
+    const opened = await fetch(`${address}/events`, { headers: { cookie: "session=one" }, signal: controller.signal });
+    const id = /event: hello\ndata: (.+)\n/.exec(new TextDecoder().decode((await opened.body!.getReader().read()).value))![1];
+    const ask = async (stream_id: string, headers: Record<string, string>) => (await fetch(`${address}/events?same_session_as=${stream_id}`, { headers })).status;
+
+    expect(await ask(id!, { cookie: "session=one" })).toBe(204);
+    expect(await ask(id!, { cookie: "session=two" })).toBe(409);
+    expect(await ask(id!, { cookie: "session=one", authorization: "Bearer two" })).toBe(409);
+    expect(await ask("unknown", { cookie: "session=one" })).toBe(409);
+    expect(stream.client_count).toBe(1);
+    controller.abort();
+  });
+
   it("sends nameless events to chosen clients and no greeting when asked", async () => {
     app = fastify({ forceCloseConnections: true });
     const stream = new EventStream({ hello_event: null, retry_ms: 5000, heartbeat_ms: 60_000 });
