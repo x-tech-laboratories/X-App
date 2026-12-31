@@ -336,9 +336,11 @@ public class DaemonService extends Service {
         }
     }
 
+    private static final SecureRandom random = new SecureRandom();
+
     private static String new_token() {
         byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
+        random.nextBytes(bytes);
         StringBuilder text = new StringBuilder();
         for (byte each : bytes) text.append(String.format("%02x", each));
         return text.toString();

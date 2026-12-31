@@ -9,8 +9,9 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.os.Build;
 import android.util.Log;
+
+import androidx.core.content.ContextCompat;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -148,8 +149,6 @@ final class PhonePermissions {
                 bridge.emit("permission.changed", states(app, declared(app), null));
             }
         };
-        IntentFilter filter = new IntentFilter(CHANGED);
-        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        else app.registerReceiver(receiver, filter);
+        ContextCompat.registerReceiver(app, receiver, new IntentFilter(CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 }

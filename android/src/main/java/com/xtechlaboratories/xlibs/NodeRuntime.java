@@ -146,7 +146,7 @@ public final class NodeRuntime {
 
     private static byte[] unhex(String text) {
         byte[] bytes = new byte[text.length() / 2];
-        for (int at = 0; at < bytes.length; at++) bytes[at] = (byte) Integer.parseInt(text.substring(2 * at, 2 * at + 2), 16);
+        for (int at = 0; at < bytes.length; at++) bytes[at] = (byte) (Character.digit(text.charAt(2 * at), 16) << 4 | Character.digit(text.charAt(2 * at + 1), 16));
         return bytes;
     }
 }

@@ -21,6 +21,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.stream.LongStream;
 
 // x-app-android writes a class for each widget that names its id, since Android tells widgets apart by their class.
 public abstract class HomeWidget extends AppWidgetProvider {
@@ -78,9 +79,18 @@ public abstract class HomeWidget extends AppWidgetProvider {
     // Edits
     // ========================================================================
 
+    // The id in an edit's file name, or none when the number is too long to be one.
+    private static LongStream edit_id(String name) {
+        try {
+            return LongStream.of(Long.parseLong(name));
+        } catch (NumberFormatException too_long) {
+            return LongStream.empty();
+        }
+    }
+
     private static long[] edit_ids(Context context) {
         String[] names = edits_folder(context).list((folder, name) -> name.matches("\\d+"));
-        return names == null ? new long[0] : Arrays.stream(names).mapToLong(Long::parseLong).sorted().toArray();
+        return names == null ? new long[0] : Arrays.stream(names).flatMapToLong(HomeWidget::edit_id).sorted().toArray();
     }
 
     // The ticks changed and not saved yet, oldest first, as HomeEdit in app/home_widgets.ts.

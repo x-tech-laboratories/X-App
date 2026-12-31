@@ -19,6 +19,7 @@ import android.util.Log;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -34,7 +35,7 @@ import org.json.JSONObject;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Iterator;
@@ -77,9 +78,8 @@ public class PhoneDaemonPlugin extends Plugin {
                 notifyListeners("install", event);
             }
         };
-        IntentFilter filter = new IntentFilter(INSTALL_STATUS);
-        if (Build.VERSION.SDK_INT >= 33) getContext().registerReceiver(install_receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        else getContext().registerReceiver(install_receiver, filter);
+        // Heard only from this app and the system; the installer answers through this app's own PendingIntent.
+        ContextCompat.registerReceiver(getContext(), install_receiver, new IntentFilter(INSTALL_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
     @Override
@@ -152,7 +152,7 @@ public class PhoneDaemonPlugin extends Plugin {
         params.setAppPackageName(NodeRuntime.PACKAGE);
         int id = installer.createSession(params);
         try (PackageInstaller.Session session = installer.openSession(id)) {
-            HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+            HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
             connection.setInstanceFollowRedirects(true);
             connection.setConnectTimeout(30_000);
             connection.setReadTimeout(60_000);

@@ -66,7 +66,11 @@ if (argv[0] === "auth" && argv[1] === "status") {
     else {
       const body = JSON.parse(input());
       if (argv[2] === "POST") hooks.push({ id: hooks.length + 1, ...body });
-      else Object.assign(hooks.find((hook) => String(hook.id) === hook_id) ?? fail("gh: Not Found (HTTP 404)"), body);
+      else {
+        const hook = hooks.find((each) => String(each.id) === hook_id);
+        if (!hook) fail("gh: Not Found (HTTP 404)");
+        Object.assign(hook, body);
+      }
       process.stdout.write("{}");
     }
   } else if (argv[0] === "api") {

@@ -63,15 +63,14 @@ function split_terms(text: string): Piece[] {
   let start = -1;
   let closing: string | null = null;
 
-  for (let index = 0; index <= text.length; index++) {
-    const character = text[index];
-    const at_end = index === text.length;
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index]!;
 
-    if (closing !== null && !at_end) {
+    if (closing !== null) {
       if (character === closing) closing = null;
       continue;
     }
-    if (at_end || /\s/.test(character!)) {
+    if (/\s/.test(character)) {
       if (start >= 0) pieces.push({ start, end: index, source: text.slice(start, index) });
       start = -1;
       continue;
@@ -81,6 +80,7 @@ function split_terms(text: string): Piece[] {
     if (character === '"') closing = '"';
     else if (character === "/" && (before === ":" || before === "=")) closing = "/";
   }
+  if (start >= 0) pieces.push({ start, end: text.length, source: text.slice(start) });
   return pieces;
 }
 
