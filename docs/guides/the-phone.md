@@ -189,7 +189,8 @@ public class BatteryHandlers implements DaemonBridge.Handlers {
 `x-app-android` copies the Java into the Android project. A release build's shrinker keeps every class implementing
 `DaemonBridge.Handlers`, which X-App's Android module asks for in its keep rules (`android/consumer-rules.pro`), so an
 app writes none for them. A listed class that cannot be loaded is an error in Android's log naming it. The handlers run in the daemon's process, not the page's.
-X-App's own handlers are `bridge.echo`, `bridge.emit`, `bridge.handlers`, `device.info`, `wifi.multicast_lock` and
+X-App's own handlers are `bridge.echo`, `bridge.emit`, `bridge.handlers`, `device.info`, `wifi.multicast_lock`, `notice.show`,
+`notice.cancel`, `notice.schedule` (which replaces the [notices set ahead of time](notifications.md#scheduled-notices)) and
 [`permission.state`](#asking-for-a-permission);
 the daemon takes the multicast lock itself, since finding devices on the network needs it, and holds none while
 [Find devices on this network](../connecting.md#find-devices-on-this-network) is off.
@@ -247,9 +248,11 @@ daemon, which read the states again at their next start.
 
 ## Work while the app is closed
 
-Without the daemon above, what must reach the user while the app is closed is handed to Android ahead of time.
-`render_app`'s `phone_services` loads the app's own phone work, only on a phone. X-Tasks hands Android its reminders
-with `keep_phone_notices`:
+The daemon above hands Android its [scheduled notices](notifications.md#scheduled-notices) ahead of time, so they ring while
+the phone sleeps or the daemon is stopped, with no phone code in the app.
+
+Without the daemon, the page hands them over. `render_app`'s `phone_services` loads the app's own phone work, only on a
+phone, and `keep_phone_notices` gives Android the app's reminders:
 
 ```ts
 import { LocalNotifications } from "@capacitor/local-notifications";

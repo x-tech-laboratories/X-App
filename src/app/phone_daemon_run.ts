@@ -16,6 +16,7 @@ import { open_phone_bridge, type PhoneBridge } from "../phone_bridge.ts";
 import { has_token, start_options, write_port_file } from "../phone_daemon_start.ts";
 import type { PhoneDaemonHealth } from "../phone_daemon_protocol.ts";
 import type { DeviceKind } from "../sync_protocol.ts";
+import type { AheadNotice } from "./daemon.ts";
 import type { App } from "./define.ts";
 import type { HomeWidgetsApp } from "./home_widgets.ts";
 import { keep_page_data, place_page_data, type PageData } from "./phone_page_data.ts";
@@ -118,17 +119,18 @@ interface PhoneStartOptions {
   argv: readonly string[];
   env: NodeJS.ProcessEnv;
   // daemon.ts's start_daemon, handed in so this file and that one do not import each other.
-  start: (app: App, options: { database_path: string; socket_path: string; on_stopped: () => void; keep_running: boolean; device_kind: DeviceKind; services?: StartServices; routes?: AppRoutes; show_notice?: (notice: AppNotice) => void; withdraw_notice?: (key: string) => void; hold_multicast?: (held: boolean) => Promise<void> }) => Promise<{ shut_down: () => Promise<void> } | null>;
+  start: (app: App, options: { database_path: string; socket_path: string; on_stopped: () => void; keep_running: boolean; device_kind: DeviceKind; services?: StartServices; routes?: AppRoutes; show_notice?: (notice: AppNotice) => void; withdraw_notice?: (key: string) => void; schedule_notices?: (notices: AheadNotice[]) => Promise<unknown>; hold_multicast?: (held: boolean) => Promise<void> }) => Promise<{ shut_down: () => Promise<void> } | null>;
   services?: StartServices;
   routes?: AppRoutes;
 }
 
-// The daemon's notices as Android notifications, through the bridge's notice.show and notice.cancel.
-export function phone_notices(bridge: PhoneBridge, app_id: string): { show_notice: (notice: AppNotice) => void; withdraw_notice: (key: string) => void } {
+// The daemon's notices as Android notifications, through the bridge's notice.show and notice.cancel, and the ones still to come as Android's own alarms, through notice.schedule.
+export function phone_notices(bridge: PhoneBridge, app_id: string): { show_notice: (notice: AppNotice) => void; withdraw_notice: (key: string) => void; schedule_notices: (notices: AheadNotice[]) => Promise<unknown> } {
   const failed = (error: unknown): void => console.error(`${app_id} notifications: ${error instanceof Error ? error.message : String(error)}`);
   return {
-    show_notice: (notice) => void bridge.call("notice.show", { key: notice.key, title: notice.title, body: notice.body, url: notice.url, urgency: notice.urgency ?? "normal" }).catch(failed),
+    show_notice: (notice) => void bridge.call("notice.show", { key: notice.key, title: notice.title, body: notice.body, url: notice.url, urgency: notice.urgency ?? "normal", ...(notice.at === undefined ? {} : { at: notice.at }) }).catch(failed),
     withdraw_notice: (key) => void bridge.call("notice.cancel", { key }).catch(failed),
+    schedule_notices: (notices) => bridge.call("notice.schedule", { notices }),
   };
 }
 

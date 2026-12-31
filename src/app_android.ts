@@ -140,6 +140,22 @@ export const phone_daemon_permissions = [
   "android.permission.CHANGE_WIFI_MULTICAST_STATE",
 ];
 
+// Exact alarms for the notices the daemon sets ahead: granted at install from Android 13 on, and on Android 12, where the other permission is unknown, by the older one.
+const notice_alarm_permissions = [
+  { name: "android.permission.USE_EXACT_ALARM", limit: "" },
+  { name: "android.permission.SCHEDULE_EXACT_ALARM", limit: ' android:maxSdkVersion="32"' },
+];
+
+// Shows the notices set ahead; in the daemon's process, so one process alone writes the file they are kept in.
+const notice_alarms_receiver = `        <receiver android:name="com.xtechlaboratories.xlibs.NoticeAlarms" android:exported="false" android:process=":daemon">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+`;
+
 const min_runtime_meta = "com.xtechlaboratories.xlibs.NODE_RUNTIME_MIN_VERSION";
 const bridge_handlers_meta = "com.xtechlaboratories.xlibs.BRIDGE_HANDLERS";
 // The permissions the page may ask for, which PhonePermissions reads.
@@ -176,9 +192,17 @@ function set_block(manifest: string, id: string, anchor: RegExp, indent: string,
   return cleared.replace(anchor, (found) => `${indent}${open}\n${content}${indent}${close}\n${found}`);
 }
 
+// What the notices set ahead need, in marked blocks, so an Android project made before gets them too; a permission the app declares itself is left to it.
+function apply_notice_alarms(manifest: string): string {
+  const before_application = /^[ \t]*<application\b/m;
+  const cleared = set_block(manifest, "notice-alarm-permissions", before_application, "    ", "");
+  const permissions = notice_alarm_permissions.filter(({ name }) => !cleared.includes(`android:name="${name}"`)).map(({ name, limit }) => `    <uses-permission android:name="${name}"${limit} />\n`).join("");
+  return set_block(set_block(cleared, "notice-alarm-permissions", before_application, "    ", permissions), "notice-alarms", /^[ \t]*<\/application>/m, "        ", notice_alarms_receiver);
+}
+
 // The app's own permissions and components from its config, in marked blocks that each run writes afresh.
 function apply_app_manifest_parts(manifest: string, config: PhoneDaemonConfig): string {
-  const permissions = (config.permissions ?? []).filter((name) => !phone_daemon_permissions.includes(name)).map((name) => `    <uses-permission android:name="${name}" />\n`).join("");
+  const permissions = (config.permissions ?? []).filter((name) => !phone_daemon_permissions.includes(name) && !notice_alarm_permissions.some((permission) => permission.name === name)).map((name) => `    <uses-permission android:name="${name}" />\n`).join("");
   const components = (config.components ?? []).map((element) => `${element.trim().split("\n").map((line) => (line.trim() === "" ? "" : `        ${line}`)).join("\n")}\n`).join("");
   const with_permissions = set_block(manifest, "app-permissions", /^[ \t]*<application\b/m, "    ", permissions);
   return set_block(with_permissions, "app-components", /^[ \t]*<\/application>/m, "        ", components);
@@ -203,7 +227,9 @@ export function apply_phone_daemon_manifest(app_folder: string, config: PhoneDae
   manifest = set_meta(manifest, min_runtime_meta, config.minRuntimeVersion ? String(config.minRuntimeVersion) : null);
   manifest = set_meta(manifest, bridge_handlers_meta, config.handlers?.length ? config.handlers.join(",") : null);
   manifest = set_meta(manifest, app_permissions_meta, config.permissions?.length ? config.permissions.join(",") : null);
+  // After the app's own, whose block may still hold an exact-alarm permission that this run takes out of it.
   manifest = apply_app_manifest_parts(manifest, config);
+  manifest = apply_notice_alarms(manifest);
   if (manifest === before) return false;
   writeFileSync(manifest_file, manifest);
   return true;

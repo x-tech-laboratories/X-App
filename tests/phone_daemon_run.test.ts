@@ -97,6 +97,21 @@ describe("phone notices", () => {
       ["notice.cancel", { key: "ring" }],
     ]);
   });
+
+  it("hands Android the notices still to come, and names the moment of one that fell due", async () => {
+    const calls: [string, unknown][] = [];
+    const bridge: PhoneBridge = { call: async <T>(name: string, args?: Record<string, unknown>) => (calls.push([name, args]), true as T), on: () => () => {}, close: () => {} };
+    const notices = phone_notices(bridge, "x-control");
+    const lunch = { key: "lunch", title: "Lunch", body: "Now", url: "", urgency: "critical" as const, at: 5000 };
+
+    await notices.schedule_notices([lunch]);
+    notices.show_notice({ kind: "reminder", ...lunch });
+
+    expect(calls).toEqual([
+      ["notice.schedule", { notices: [lunch] }],
+      ["notice.show", lunch],
+    ]);
+  });
 });
 
 // ============================================================================

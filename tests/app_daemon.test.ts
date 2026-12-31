@@ -9,11 +9,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { this_device } from "../src/permission_store.ts";
-import { start_daemon, type Daemon, type DaemonOptions } from "../src/app/daemon.ts";
+import { start_daemon, type Daemon, type AheadNotice, type DaemonOptions } from "../src/app/daemon.ts";
 import { run_phone_daemon } from "../src/app/phone_daemon_run.ts";
 import type { HostContext } from "../src/app/services.ts";
 import { call_daemon, DAEMON_RUNNER_VARIABLE, follow_daemon_events, is_answering } from "../src/local_daemon.ts";
 import type { PeerListening, SyncStatus } from "../src/sync_protocol.ts";
+import { keep_giving_scheduled_notices } from "../src/agent/scheduled_notices.ts";
 import { define_app } from "../src/app/define.ts";
 import { sample_app, sample_app_options, sample_app_with_mcp } from "./app/sample_app.ts";
 import { announcements_begun, device_service, has_network, phone_service, record_datagrams, sign_in_service } from "./helpers/datagrams.ts";
@@ -132,6 +133,40 @@ describe("app daemon", { timeout: 30_000 }, () => {
     expect(context!.declared_tokens()).toEqual([]);
     expect(seen).toEqual(["start desktop", "before restore", "after restore", "stop with 1 notes"]);
     expect(existsSync(join(folder, "sample-index.db"))).toBe(true);
+  });
+
+  it("hands the system the scheduled notices still to come, by the switch of their kind, again when a change arrives", async () => {
+    const at = Date.now() + 3_600_000;
+    const sets: AheadNotice[][] = [];
+    let stop_giving = (): void => undefined;
+    const app = define_app({ ...sample_app_options, desktop_settings: { notify_done: { default: true, label: "Tell when a job is done" } } });
+    await start_daemon(app, {
+      database_path: join(folder, "sample.db"), socket_path, on_stopped: () => undefined, default_peer_port: 0,
+      // As slow as a bridge call, so a stop that does not wait for the set ends before it arrives.
+      schedule_notices: async (notices) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        sets.push(notices);
+      },
+      services: (given) => {
+        const titles = () => given.database().prepare("SELECT title FROM notes ORDER BY title").all() as { title: string }[];
+        stop_giving = keep_giving_scheduled_notices({
+          notify: () => undefined,
+          due: () => [...titles().map(({ title }) => ({ key: title, title, body: "", urgency: "critical" as const, at })), { key: "off", title: "Off", body: "", kind: "done", at }],
+        });
+        return { stop: () => stop_giving() };
+      },
+    }).then((daemon) => running.push(daemon!));
+    await call_daemon(socket_path, "/api/daemon/set_desktop_setting", ["notify_done", false]);
+
+    await call_daemon(socket_path, "/api/call/add_note", ["Groceries"]);
+    await until(() => sets.at(-1)?.some(({ key }) => key === "Groceries") === true);
+
+    expect(sets.at(-1)).toEqual([{ key: "Groceries", title: "Groceries", body: "", url: "", urgency: "critical", at }]);
+
+    // A change just before the daemon stops still reaches the phone, and what it holds stays there.
+    await call_daemon(socket_path, "/api/call/add_note", ["Bread"]);
+    await running.pop()!.shut_down();
+    expect(sets.at(-1)?.map(({ key }) => key)).toEqual(["Bread", "Groceries"]);
   });
 
   it("answers its own MCP endpoint's settings when the app serves one, off until turned on, and not otherwise", async () => {

@@ -98,7 +98,8 @@ The services own their timers. X-App gives the parts around them:
 - `agent/scheduled_notices`: `keep_giving_scheduled_notices({ notifier, due, read_checked_until, write_checked_until })`
   checks every `check_ms` (30 seconds unless set) and shows what fell due since the last check. Kept in the database,
   the moment reached lets a notice missed while the daemon was stopped show when it starts, up to `most_late_ms` (half
-  a day) late. It returns the function that stops it.
+  a day) late. A phone's daemon also [sets them ahead of time](notifications.md#scheduled-notices). It returns the function
+  that stops it.
 - `idle_watch`: `step_idle_watch(watch, now, idle_seconds, threshold_seconds, poll_milliseconds)`, fed the desktop
   window's `get_idle_seconds`, hands back an `AwaySpan` once someone comes back from a stretch away, such as to ask
   whether a running timer keeps that time. Start from `fresh_idle_watch`.

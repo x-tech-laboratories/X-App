@@ -170,6 +170,8 @@ export interface AppNotice {
   url: string;
   // How much it asks for attention; "normal" unless set.
   urgency?: "low" | "normal" | "critical";
+  // The moment it fell due, in milliseconds since 1970, for one that was set ahead of time: a phone shows the same key and moment only once.
+  at?: number;
 }
 
 // The named event a host sends its pages with each notice.
