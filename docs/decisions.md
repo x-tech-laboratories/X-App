@@ -710,6 +710,12 @@ listening port, as before 0.221.0, and logs that it is not listening and why. A 
 still holds after it. A daemon started again as a new process, as a listening change does, gets the port as soon as the
 old process has ended.
 
+The cause is a stop flag that libdatachannel 0.24.6 never initialises, fixed in 0.24.7
+([libdatachannel #1662](https://github.com/paullouisageneau/libdatachannel/pull/1662)). A STUN request to a port a
+stopped listener still holds crashes the process, and node-datachannel's `cleanup()` does not release it.
+node-datachannel has no release with the fix yet
+([node-datachannel #479](https://github.com/murat-dogan/node-datachannel/pull/479)).
+
 **Ruled out.** Waiting in `stop()` until the port is free: it is never freed while the process runs. Closing the leaked
 descriptor from JavaScript, again: libjuice's thread still polls it. Reusing libp2p's listener for the next node: the
 leaked registry keeps the old listener's callback, so a new one cannot register. Patching node-datachannel in

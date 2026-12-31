@@ -92,7 +92,8 @@ export const sample_app_options = {
   data_name: "notes",
   database_file: "sample.db",
   backup_prefix: "sample",
-  ports: { server: 7790, peer: 27791 },
+  // The sync port is no X-Tech app's, so a device linked to a real app never reaches a test's node.
+  ports: { server: 7790, peer: 17791 },
   server_example: "https://notes.example.org",
   features: [notes_feature],
   settings: { currency: { default: "USD" } },
