@@ -40,6 +40,7 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     invite_device: async () => status(),
     answer_invite: async () => status(),
     set_device_addresses: async () => status(),
+    set_announce_on_network: async () => status(),
     ask_device: async () => { throw new Error("asks nothing"); },
     get_request: async () => null,
     open_stream: async () => ({ end: { state: "unreachable", reason: "opens nothing" } }), send_to_stream: async () => {}, receive_from_stream: async () => ({ parts: [] }), close_stream: async () => {}, cancel_stream: async () => {},
@@ -601,7 +602,7 @@ test("the code for a phone holds only the addresses a phone can dial, IPv4 first
 });
 
 test("a server that stays quiet on the network says how to link instead of looking for devices", async () => {
-  render(<><SyncSettings device={device_with(() => ({ ...off, quiet: true }))} /><Dialogs /></>);
+  render(<><SyncSettings device={device_with(() => ({ ...off, kind: "always_on", quiet: true }))} /><Dialogs /></>);
 
   fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
 
@@ -611,7 +612,7 @@ test("a server that stays quiet on the network says how to link instead of looki
 });
 
 test("a server that stays quiet on the network shows finding a device automatically as off, and saves without changing it", async () => {
-  const status: SyncStatus = { ...off, state: "idle", quiet: true, peers: [{ ...desktop, address_list: ["192.168.1.5"], find_automatically: true }] };
+  const status: SyncStatus = { ...off, state: "idle", kind: "always_on", quiet: true, peers: [{ ...desktop, address_list: ["192.168.1.5"], find_automatically: true }] };
   const saved: unknown[] = [];
   const device = device_with(() => status, { set_device_addresses: async (id, addresses, automatic) => (saved.push([id, addresses, automatic]), status) });
   render(<><SyncSettings device={device} /><Dialogs /><ContextMenus /></>);
@@ -645,5 +646,84 @@ test("offers no code for a phone where the app gave no link scheme, and looks fo
   await screen.findByText("Found on this network");
   screen.getByText(/^Looking for devices…/);
   expect(screen.queryByRole("button", { name: "Show a code for a phone" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
+// ── Finding devices on this network ──────────────────────────────────────────
+
+const find_devices = { name: "Find devices on this network", hidden: true };
+
+test("offers no switch for finding devices where the host decides, such as a server", async () => {
+  render(<><SyncSettings device={device_with(() => ({ ...off, kind: "always_on", quiet: true }))} /><Dialogs /></>);
+
+  await screen.findByText("Only on this device");
+  expect(screen.queryByRole("switch", find_devices)).toBeNull();
+});
+
+test("turns finding devices on this network off and on again", async () => {
+  let status: SyncStatus = { ...off, kind: "computer", quiet_can_change: true };
+  const chosen: boolean[] = [];
+  const set_announce_on_network = async (on: boolean) => {
+    chosen.push(on);
+    const { quiet: _quiet, ...others } = status;
+    return (status = on ? others : { ...others, quiet: true });
+  };
+  render(<><SyncSettings device={device_with(() => status, { set_announce_on_network })} /><Dialogs /></>);
+
+  const find_switch = await screen.findByRole("switch", find_devices);
+  expect(find_switch.closest("details")!.querySelector("summary")!.textContent).toContain("Advanced");
+  expect(find_switch.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(find_switch);
+  await waitFor(() => expect(screen.getByRole("switch", find_devices).getAttribute("aria-checked")).toBe("false"));
+  fireEvent.click(screen.getByRole("switch", find_devices));
+  await waitFor(() => expect(screen.getByRole("switch", find_devices).getAttribute("aria-checked")).toBe("true"));
+  expect(chosen).toEqual([false, true]);
+});
+
+test("says why finding devices could not be changed, and leaves the switch as it was", async () => {
+  const device = device_with(() => ({ ...off, quiet_can_change: true }), { set_announce_on_network: async () => { throw new Error("The disk is full."); } });
+  render(<><SyncSettings device={device} /><Dialogs /><Toasts /></>);
+
+  fireEvent.click(await screen.findByRole("switch", find_devices));
+  await screen.findByText(/The disk is full\./);
+  expect(screen.getByRole("switch", find_devices).getAttribute("aria-checked")).toBe("true");
+});
+
+const scan_code = "scan the code a computer or server shows";
+const type_address = "enter the other device's IP address or name";
+const this_code = "let a phone scan this computer's code";
+const starts_again = "starts the app's background part again";
+
+test.each([
+  { on: "a computer", status: { kind: "computer" as const, addresses: [desk_tcp] }, says: [type_address, this_code, starts_again], leaves_out: [scan_code] },
+  { on: "a phone with its own daemon", status: { kind: "phone" as const, addresses: [desk_tcp] }, says: [type_address], leaves_out: [scan_code, this_code, starts_again] },
+  { on: "a phone's page", status: { kind: "phone" as const, addresses: [] }, says: [scan_code], leaves_out: [type_address, this_code, starts_again] },
+])("says what to do instead of finding devices on $on", async ({ status, says, leaves_out }) => {
+  render(<><SyncSettings device={device_with(() => ({ ...off, ...status, quiet_can_change: true }))} /><Dialogs /></>);
+
+  const row = (await screen.findByText(/^Your devices find each other here by themselves\./)).textContent!;
+  for (const text of [...says, "through a relay", "Edit…"]) expect(row).toContain(text);
+  for (const text of leaves_out) expect(row).not.toContain(text);
+});
+
+test.each([
+  { on: "a computer", status: { kind: "computer" as const, addresses: [desk_tcp] }, says: /^This app is set to stay quiet.*Enter the other device's address below, or this device's address on that device\.$/ },
+  { on: "a phone's page", status: { kind: "phone" as const, addresses: [] }, says: /^This app is set to stay quiet.*Scan the code a computer or server shows under Link a device\.$/ },
+])("kept quiet, $on says in the link dialog how to link", async ({ status, says }) => {
+  render(<><SyncSettings device={device_with(() => ({ ...off, ...status, quiet: true, quiet_can_change: true }))} /><Dialogs /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Link a device" }));
+  await screen.findByText(says);
+  expect(screen.queryByText(/Looking for devices/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+});
+
+test("kept quiet, a computer says it is this app that finds no device automatically", async () => {
+  const status: SyncStatus = { ...off, state: "idle", kind: "computer", quiet: true, quiet_can_change: true, peers: [{ ...desktop, address_list: ["192.168.1.5"] }] };
+  render(<><SyncSettings device={device_with(() => status)} /><Dialogs /><ContextMenus /></>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "More for Desktop" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
+  await screen.findByText(/^Off, as this app is set to stay quiet on the network\./);
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 });

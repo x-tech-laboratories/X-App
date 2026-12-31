@@ -88,6 +88,8 @@ export interface PhoneMeshOptions {
   app: string;
   peer: () => WireAnswerer & Pick<SyncPeer, "found_peer">;
   plugin?: LanDiscoveryPlugin;
+  // False starts it without looking for daemons and servers on the local network.
+  look_on_network?: boolean;
   // A test hands in its own; the page's kept key and node unless set.
   key?: () => Promise<PrivateKey>;
   make_node?: (key: PrivateKey) => Promise<Libp2p>;
@@ -98,6 +100,8 @@ export interface PhoneMesh {
   stop: () => Promise<void>;
   // Where other devices reach this phone: through the daemons it keeps a relay reservation on, once it has one.
   addresses: () => string[];
+  // Looks for daemons and servers on the local network, or stops looking and forgets the servers found.
+  set_look_on_network: (on: boolean) => Promise<void>;
   // The app's servers announcing themselves on this network.
   found_servers: () => FoundServer[];
   // The peer ID other devices know this phone by; empty before it started.
@@ -115,11 +119,13 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
   let call: WireFetch | null = null;
   let stop_serving: (() => Promise<void>) | null = null;
   let handles: Promise<PluginListenerHandle>[] = [];
+  let looking = options.look_on_network !== false;
   // Settles once the node is up or failed to start, so a call made while the page starts waits for it.
   let started: Promise<void> | null = null;
 
   // A daemon's announcement carries the WebRTC-Direct address a page can dial in its TXT record.
   function found(service: FoundServiceEvent): void {
+    if (!looking) return;
     const txt = service.txt ?? {};
     if (service.type.includes("x-app-server")) {
       if (txt.app === options.app && typeof txt.address === "string" && txt.address.startsWith("https://")) servers.set(service.name, { name: service.name, address: txt.address });
@@ -130,6 +136,34 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
     }
   }
 
+  function remove_listeners(): void {
+    for (const handle of handles) void handle.then((each) => each.remove(), () => {});
+    handles = [];
+  }
+
+  const may_look = (): boolean => looking && node !== null;
+
+  // Starts looking on the local network, unless it is to stay quiet, looks already or has no node to reach what it finds.
+  async function look(): Promise<void> {
+    if (!may_look() || handles.length > 0) return;
+    handles = [plugin.addListener("found", found), plugin.addListener("lost", (service) => void servers.delete(service.name))];
+    const settled = await Promise.allSettled(handles);
+    const refused = settled.find((each) => each.status === "rejected");
+    if (refused) {
+      remove_listeners();
+      throw refused.reason;
+    }
+    // Asked again, as it may have been told to stop while the listeners were added.
+    if (may_look()) await plugin.discover({ types: [daemon_type(options.app), server_type] });
+  }
+
+  async function stop_looking(): Promise<void> {
+    if (handles.length === 0) return;
+    remove_listeners();
+    servers.clear();
+    await plugin.stop_discovering();
+  }
+
   return {
     start() {
       started = (async () => {
@@ -137,22 +171,20 @@ export function phone_mesh(options: PhoneMeshOptions): PhoneMesh {
         node = await (options.make_node ?? make_page_node)(key);
         call = wire_fetch(node, options.app);
         stop_serving = await serve_wire(node, options.app, options.peer());
-        handles = [plugin.addListener("found", found), plugin.addListener("lost", (service) => void servers.delete(service.name))];
-        const settled = await Promise.allSettled(handles);
-        const refused = settled.find((each) => each.status === "rejected");
-        if (refused) throw refused.reason;
-        await plugin.discover({ types: [daemon_type(options.app), server_type] });
+        await look();
       })();
       return started;
     },
     async stop() {
-      await Promise.allSettled([plugin.stop_discovering(), stop_serving?.()]);
-      for (const handle of handles) void handle.then((each) => each.remove(), () => {});
-      handles = [];
+      await Promise.allSettled([stop_looking(), stop_serving?.()]);
       const stopping = node;
       node = null;
       call = null;
       await stopping?.stop();
+    },
+    async set_look_on_network(on) {
+      looking = on;
+      await (on ? look() : stop_looking());
     },
     // Relayed addresses only, as a page answers nothing directly until a relay has introduced the caller; the plain relayed
     // ones first, since a daemon has no browser WebRTC to take the others with.

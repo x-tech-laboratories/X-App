@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createSocket } from "node:dgram";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,11 +10,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { this_device } from "../src/permission_store.ts";
 import { start_daemon, type Daemon, type DaemonOptions } from "../src/app/daemon.ts";
+import { run_phone_daemon } from "../src/app/phone_daemon_run.ts";
 import type { HostContext } from "../src/app/services.ts";
 import { call_daemon, DAEMON_RUNNER_VARIABLE, follow_daemon_events, is_answering } from "../src/local_daemon.ts";
-import type { PeerListening } from "../src/sync_protocol.ts";
+import type { PeerListening, SyncStatus } from "../src/sync_protocol.ts";
 import { define_app } from "../src/app/define.ts";
 import { sample_app, sample_app_options, sample_app_with_mcp } from "./app/sample_app.ts";
+import { announcements_begun, device_service, has_network, phone_service, record_datagrams, sign_in_service } from "./helpers/datagrams.ts";
+
+// Android's side of the bridge, which only notes what it is asked.
+const bridge_calls = vi.hoisted(() => [] as [string, unknown][]);
+vi.mock("../src/phone_bridge.ts", async (original) => ({
+  ...(await original<object>()),
+  open_phone_bridge: () => ({ call: async (name: string, args: unknown) => void bridge_calls.push([name, args]), on: () => () => undefined, close: () => undefined }),
+}));
 
 // ============================================================================
 // Helpers
@@ -253,5 +262,199 @@ describe("app daemon", { timeout: 30_000 }, () => {
     const program = spawn(process.execPath, ["tests/app/daemon_main.ts"], { env: { ...process.env, X_SAMPLE_DB: "" }, stdio: "ignore" });
 
     expect(await new Promise((resolve) => program.once("exit", resolve))).toBe(2);
+  });
+});
+
+// ============================================================================
+// Finding devices on this network
+// ============================================================================
+
+describe("a daemon's switch for finding devices on this network", { timeout: 40_000 }, () => {
+  const real_versions = Object.getOwnPropertyDescriptor(process, "versions")!;
+  const listening_file = () => join(folder, "sync-listening.json");
+  const save_choice = (announce_on_network: boolean) => writeFileSync(listening_file(), JSON.stringify({ announce_on_network }));
+  const call_device = (name: string, ...args: unknown[]) => call_daemon(socket_path, `/api/device/${name}`, args);
+  const read_status = () => call_device("get_sync_status") as Promise<SyncStatus>;
+  const waiting = { timeout: 15_000, interval: 50 };
+
+  // The daemon's last words on the network go to the recording too, so it stops before the real sockets are back.
+  afterEach(async () => {
+    for (const daemon of running.splice(0)) await daemon.shut_down();
+    vi.restoreAllMocks();
+    Object.defineProperty(process, "versions", real_versions);
+  });
+
+  // The options run_phone_daemon gives a phone's daemon, which then starts as on a phone, without WebRTC and router ports.
+  async function phone_options(): Promise<Partial<DaemonOptions>> {
+    let given: Partial<DaemonOptions> = {};
+    bridge_calls.splice(0);
+    vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    Object.defineProperty(process, "versions", { ...real_versions, value: { ...process.versions, mobile: "test" } });
+    await run_phone_daemon({
+      app: sample_app, argv: [], env: { X_APP_DAEMON_TOKEN: "t".repeat(64), X_APP_DATA_DIR: folder, X_APP_ID: sample_app.id, X_APP_BRIDGE_FD: "9" },
+      start: async (_app, options) => {
+        given = options;
+        throw new Error("only the options are wanted");
+      },
+    });
+    return { ...given, socket_path, database_path: join(folder, "sample.db"), on_stopped: () => undefined };
+  }
+
+  it("on, as with nothing saved: a computer looks for devices, servers and a router, and announces itself for phones", async () => {
+    const { sent, bound_ports } = record_datagrams();
+    await start();
+    await call_device("list_found_servers");
+    // With only loopback neither a router search nor the announcement for phones comes, which only time can show.
+    if (!has_network) await announcements_begun();
+
+    await vi.waitFor(() => {
+      expect(sent.some((datagram) => datagram.includes(device_service))).toBe(true);
+      expect(sent.some((datagram) => datagram.includes(sign_in_service))).toBe(true);
+      expect(sent.some((datagram) => datagram.includes(phone_service))).toBe(has_network);
+      expect(sent.some((datagram) => datagram.startsWith("M-SEARCH"))).toBe(has_network);
+      expect(bound_ports).toContain(5353);
+      expect(bound_ports.includes(1900)).toBe(has_network);
+    }, waiting);
+    expect(await read_status()).toMatchObject({ quiet_can_change: true });
+    expect((await read_status()).quiet).toBeUndefined();
+  });
+
+  it("off: a computer sends no datagram, takes no UDP port to hear one, and still lets devices connect", async () => {
+    save_choice(false);
+    const { sent, bound_ports } = record_datagrams();
+    await start();
+    const servers = await call_device("list_found_servers");
+    await announcements_begun();
+
+    expect(sent).toEqual([]);
+    expect(bound_ports).toEqual([]);
+    expect(servers).toEqual([]);
+    expect(await read_status()).toMatchObject({ quiet: true, quiet_can_change: true });
+    expect(await call_daemon(socket_path, "/api/peer_listening/get_peer_listening", [])).toMatchObject({ on: true, error: "" });
+  });
+
+  it("turned off while the daemon runs, silences it at once and after a restart, until turned on again", async () => {
+    const { sent, bound_ports } = record_datagrams();
+    const daemon = await start();
+    await call_device("list_found_servers");
+    await vi.waitFor(() => expect(sent.some((datagram) => datagram.includes(sign_in_service))).toBe(true), waiting);
+
+    const turned_off = await call_device("set_announce_on_network", false);
+    sent.splice(0);
+    bound_ports.splice(0);
+    await announcements_begun();
+    const while_off = [...sent];
+    await daemon.shut_down();
+    running.splice(0);
+    await start();
+    await announcements_begun();
+    const after_restart = [...sent];
+    const ports_while_off = [...bound_ports];
+    const turned_on = (await call_device("set_announce_on_network", true)) as SyncStatus;
+
+    expect(turned_off).toMatchObject({ quiet: true });
+    expect(while_off).toEqual([]);
+    expect(after_restart).toEqual([]);
+    expect(ports_while_off).toEqual([]);
+    expect(turned_on.quiet).toBeUndefined();
+    await vi.waitFor(() => expect(sent.some((datagram) => datagram.includes(device_service))).toBe(true), waiting);
+  });
+
+  it("starts no search for servers while off, stops one it started when turned off, and starts anew when turned on", async () => {
+    record_datagrams();
+    save_choice(false);
+    const stop = vi.fn();
+    const find_servers = vi.fn(() => ({ list: () => [{ name: "Home server", address: "https://notes.example.org/" }], stop }));
+    await start({ find_servers });
+
+    expect(await call_device("list_found_servers")).toEqual([]);
+    expect(find_servers).not.toHaveBeenCalled();
+    await call_device("set_announce_on_network", true);
+    expect(await call_device("list_found_servers")).toHaveLength(1);
+    expect(find_servers).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+    await call_device("set_announce_on_network", false);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(await call_device("list_found_servers")).toEqual([]);
+    await call_device("set_announce_on_network", true);
+    await call_device("list_found_servers");
+    expect(find_servers).toHaveBeenCalledTimes(2);
+  });
+
+  it("on: a phone's daemon holds Android's multicast lock and looks for devices and servers, with no router search or announcement for phones", async () => {
+    const options = await phone_options();
+    const { sent } = record_datagrams();
+    await start(options);
+    await call_device("list_found_servers");
+    await announcements_begun();
+
+    expect(bridge_calls).toEqual([["wifi.multicast_lock", { held: true }]]);
+    expect(sent.some((datagram) => datagram.includes(device_service))).toBe(true);
+    expect(sent.some((datagram) => datagram.includes(sign_in_service))).toBe(true);
+    expect(sent.filter((datagram) => datagram.startsWith("M-SEARCH") || datagram.includes(phone_service))).toEqual([]);
+    expect(await read_status()).toMatchObject({ kind: "phone", quiet_can_change: true });
+  });
+
+  it("off: a phone's daemon leaves the multicast lock alone and sends nothing; turning it on takes the lock, and off lets it go", async () => {
+    save_choice(false);
+    const options = await phone_options();
+    const { sent, bound_ports } = record_datagrams();
+    await start(options);
+    await call_device("list_found_servers");
+    await announcements_begun();
+
+    expect(bridge_calls).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(bound_ports).toEqual([]);
+    await call_device("set_announce_on_network", true);
+    expect(bridge_calls).toEqual([["wifi.multicast_lock", { held: true }]]);
+    await call_device("set_announce_on_network", false);
+    expect(bridge_calls.slice(1)).toEqual([["wifi.multicast_lock", { held: false }]]);
+  });
+
+  it("turned off when the sync node cannot start again, still stops the search for servers, lets the lock go and says what failed", async () => {
+    const options = await phone_options();
+    record_datagrams();
+    const stop = vi.fn();
+    await start({ ...options, find_servers: () => ({ list: () => [], stop }) });
+    await call_device("list_found_servers");
+    // A folder where the node's key was, so every start of the node fails.
+    rmSync(join(folder, "sync-peer-key"));
+    mkdirSync(join(folder, "sync-peer-key"));
+
+    await expect(call_device("set_announce_on_network", false)).rejects.toThrow("EISDIR");
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(bridge_calls).toEqual([["wifi.multicast_lock", { held: true }], ["wifi.multicast_lock", { held: false }]]);
+    expect(await read_status()).toMatchObject({ quiet: true });
+  });
+
+  it.each([{ choices: [true, false] }, { choices: [true, false, true] }])("follows the last of the choices $choices made while the first waits for the multicast lock", async ({ choices }) => {
+    save_choice(false);
+    const { sent, bound_ports } = record_datagrams();
+    const stop = vi.fn();
+    const find_servers = vi.fn(() => ({ list: () => [], stop }));
+    const held: boolean[] = [];
+    let give_lock = (): void => undefined;
+    const lock_given = new Promise<void>((resolve) => (give_lock = resolve));
+    await start({ find_servers, hold_multicast: (hold) => (held.push(hold), hold ? lock_given : Promise.resolve()) });
+
+    const answers: Promise<unknown>[] = [];
+    for (const [index, on] of choices.entries()) {
+      answers.push(call_device("set_announce_on_network", on));
+      await vi.waitFor(() => expect(held).toHaveLength(index + 1), waiting);
+    }
+    give_lock();
+    await Promise.all(answers);
+    await call_device("list_found_servers");
+    await announcements_begun();
+
+    const last = choices.at(-1)!;
+    expect(JSON.parse(readFileSync(listening_file(), "utf8"))).toEqual({ announce_on_network: last });
+    expect(held).toEqual(choices);
+    expect(sent.some((datagram) => datagram.includes(device_service))).toBe(last);
+    expect(bound_ports.includes(5353)).toBe(last);
+    expect(find_servers).toHaveBeenCalledTimes(last ? 1 : 0);
   });
 });

@@ -1,8 +1,8 @@
 // The Sync section every app that syncs shows in its settings, as Syncthing's GUI shows its devices: whether this device
 // is synced, its name (which the user may change) and device ID, requests from devices asking to link with the codes to
 // compare, the other devices of the group with what sort each is, how it is reached and when it last synced, and a
-// button that links a device found on the network or at an address. The switch that lets other devices connect and the
-// port sit under Advanced. Linked copies merge value by value, the newest write winning, so nothing asks which copy to
+// button that links a device found on the network or at an address. The switches that let other devices connect and
+// find devices on the network, and the port, sit under Advanced. Linked copies merge value by value, the newest write winning, so nothing asks which copy to
 // keep. It pairs with sync_peer, which runs wherever the app keeps its database: a desktop daemon, a headless daemon or
 // a phone's page. SyncButton is the same status as a sidebar row that syncs on a click.
 
@@ -209,10 +209,11 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
   const on_phone_page = status.kind === "phone" && status.addresses.every(is_relayed_address);
   // The whole of linking happens in one dialog, from picking the device to what it may do here.
   const open_link_flow = (start?: { tracked: LinkTracked; known: string[] }) => open_dialog((close) => (
-    <LinkFlowDialog device={device} in_group={has_peers} on_phone={on_phone_page} quiet={status.quiet === true} phone_code={phone_code} certificates={certificates} data_name={data_name} on_close={close} on_status={set_status}
+    <LinkFlowDialog device={device} in_group={has_peers} on_phone={on_phone_page} quiet_hint={status.quiet ? quiet_hint_for(status.kind, on_phone_page) : null} phone_code={phone_code} certificates={certificates} data_name={data_name} on_close={close} on_status={set_status}
       {...(permissions ? { permissions, on_access_change: keep_entry } : {})} {...(start ? { start } : {})} />
   ));
   const link_a_device = () => open_link_flow();
+  const set_announce_on_network = (on: boolean) => void device.set_announce_on_network(on).then(set_status, (error: unknown) => toast(error_text(error), { tone: "bad" }));
   const own_addresses = plain_addresses(status.addresses);
 
   return (
@@ -234,9 +235,14 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
       <SettingRow label={<strong>Devices</strong>} hint={has_peers ? undefined : "No other devices yet."}>
         <button type="button" className="accent" onClick={link_a_device}>Link a device</button>
       </SettingRow>
-      {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} peers={status.peers} on_edit={() => open_dialog((close) => <DeviceDialog device={device} peer={peer} quiet={status.quiet === true} on_close={close} on_status={set_status} />)} on_remove={() => remove(peer)} {...(permissions ? { access: access_of(peer)! } : {})} />)}
+      {status.peers.map((peer) => <PeerRow key={peer.device} peer={peer} peers={status.peers} on_edit={() => open_dialog((close) => <DeviceDialog device={device} peer={peer} quiet_host={status.quiet ? quiet_host_name(status.kind) : null} on_close={close} on_status={set_status} />)} on_remove={() => remove(peer)} {...(permissions ? { access: access_of(peer)! } : {})} />)}
       <FormGroup summary="Advanced">
         {extra}
+        {status.quiet_can_change && (
+          <SettingRow label="Find devices on this network" hint={find_devices_hint(status.kind, on_phone_page)} as_label>
+            <Switch label="Find devices on this network" checked={!status.quiet} on_change={set_announce_on_network} />
+          </SettingRow>
+        )}
         <SettingRow label="Device ID" hint={format_device_id(status.device)}>
           <CopyButton text={status.device} label="Copy device ID" />
         </SettingRow>
@@ -251,6 +257,28 @@ export function SyncSettings({ device, subscribe, data_name = "data", extra, cer
   );
 }
 
+// ── Quiet on the network ─────────────────────────────────────────────────────
+
+const quiet_host_name = (kind: DeviceKind | undefined): string => (kind === "always_on" ? "this server" : "this app");
+
+// What the switch does, and how to link and stay linked with it off, in what this kind of device can do.
+function find_devices_hint(kind: DeviceKind | undefined, on_phone_page: boolean): string {
+  const link_by = on_phone_page
+    ? "To link, scan the code a computer or server shows."
+    : kind === "phone" ? "To link, enter the other device's IP address or name." : "To link, enter the other device's IP address or name, or let a phone scan this computer's code.";
+  const restarts = kind === "phone" ? "" : " A change starts the app's background part again.";
+  return `Your devices find each other here by themselves. Off, this app neither looks for devices and servers nor shows itself on the network. ${link_by} Linked devices are still reached at the addresses known or through a relay; if one's address changes, enter the new one under Edit… in its row.${restarts}`;
+}
+
+// What the link dialog says in place of the devices found, as none are looked for.
+function quiet_hint_for(kind: DeviceKind | undefined, on_phone_page: boolean): string {
+  const host = kind === "always_on" ? "This server" : "This app";
+  const link_by = on_phone_page
+    ? "Scan the code a computer or server shows under Link a device."
+    : `Enter the other device's address below, or ${kind === "always_on" ? "this server's" : "this device's"} address on that device.`;
+  return `${host} is set to stay quiet on the network, so it looks for no devices. ${link_by}`;
+}
+
 // ── Another device's addresses ───────────────────────────────────────────────
 
 // An address may break after a colon or a slash on a narrow screen, and nowhere else.
@@ -263,7 +291,9 @@ const two_columns = { gridTemplateColumns: "minmax(0, 1fr) auto" } as const;
 
 // A device's addresses, tried in order from the top, and whether it is also found automatically, as Syncthing lets a
 // device be given; they stay on this device.
-function DeviceDialog({ device, peer, quiet, on_close, on_status }: { device: SyncDeviceClient; peer: PeerStatus; quiet: boolean; on_close: () => void; on_status: (status: SyncStatus) => void }) {
+function DeviceDialog({ device, peer, quiet_host, on_close, on_status }: { device: SyncDeviceClient; peer: PeerStatus; quiet_host: string | null; on_close: () => void; on_status: (status: SyncStatus) => void }) {
+  // Set, such as "this server", where it stays quiet on the network.
+  const quiet = quiet_host !== null;
   const [addresses, set_addresses] = useState(peer.address_list ?? []);
   const [automatic, set_automatic] = useState(peer.find_automatically !== false);
   const [typed, set_typed] = useState("");
@@ -306,9 +336,9 @@ function DeviceDialog({ device, peer, quiet, on_close, on_status }: { device: Sy
 
   const subtitle = [peer.kind ? kind_text[peer.kind] : "", `Device ID ${format_device_id(peer.device)}`].filter(Boolean).join(" · ");
   const automatic_label = addresses.length === 0 ? "Find it automatically" : "Also find it automatically";
-  // A quiet server shows the switch off but saves the earlier choice, which also covers addresses other devices pass on.
+  // A quiet device shows the switch off but saves the earlier choice, which also covers addresses other devices pass on.
   const automatic_hint = quiet
-    ? `Off, as this server is set to stay quiet on the network.${automatic ? " Addresses your other devices know are still tried." : ""}`
+    ? `Off, as ${quiet_host} is set to stay quiet on the network.${automatic ? " Addresses your other devices know are still tried." : ""}`
     : addresses.length === 0 ? "Looks for it on this network, and asks your other devices where they last reached it." : "Tried after the addresses above: looks for it on this network, and asks your other devices.";
   return (
     <Dialog title={peer.name} subtitle={subtitle} on_close={on_close} form={{ on_submit: () => void save(), submit_label: "Save", submit_disabled: busy }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
@@ -520,14 +550,13 @@ interface PhoneCode {
 }
 
 const LINK_POLL_MS = 1000;
-const quiet_hint = "This server is set to stay quiet on the network, so it looks for no devices. Enter the other device's address below, or this server's address on that device.";
 
 interface LinkFlowProps {
   device: SyncDeviceClient;
   in_group: boolean;
   on_phone: boolean;
-  // The host looks for no devices on the network, so the dialog says how to link instead.
-  quiet: boolean;
+  // How to link where the host looks for no devices on the network; null where it looks.
+  quiet_hint: string | null;
   phone_code: PhoneCode | null;
   certificates: CertificateClient | undefined;
   data_name: string;
@@ -541,7 +570,7 @@ interface LinkFlowProps {
 }
 
 // Linking in one dialog, each step in place of the last: pick or type the device, wait, compare, then its access.
-function LinkFlowDialog({ device, in_group, on_phone, quiet, phone_code, certificates, data_name, permissions, on_access_change, start, on_close, on_status }: LinkFlowProps) {
+function LinkFlowDialog({ device, in_group, on_phone, quiet_hint, phone_code, certificates, data_name, permissions, on_access_change, start, on_close, on_status }: LinkFlowProps) {
   const [step, set_step] = useState<LinkStep>(start ? { step: "follow", ...start } : { step: "choose" });
   const [status, set_status] = useState<SyncStatus | null>(null);
   const [address, set_address] = useState("");
@@ -737,7 +766,7 @@ function LinkFlowDialog({ device, in_group, on_phone, quiet, phone_code, certifi
     <Dialog title="Link a device" subtitle={in_group ? "Pick the device to invite. It then asks to join your devices, and both show a code to compare." : "Pick one of your devices. Both then show a code to compare."} on_close={on_close} form={{ on_submit: submit, ...(typing ? { submit_label: in_group ? "Invite" : "Ask to link" } : {}), submit_disabled: busy || address.trim() === "" }} buttons={<button type="button" onClick={on_close}>Cancel</button>}>
       <h3 className="settings-heading">Found on this network</h3>
       {found.length === 0
-        ? <p className="muted">{quiet ? quiet_hint : "Looking for devices… A device shows here once it runs this app on the same network and lets other devices connect."}</p>
+        ? <p className="muted">{quiet_hint ?? "Looking for devices… A device shows here once it runs this app on the same network and lets other devices connect."}</p>
         : (
           <ul className="result-list" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-3)" }}>
             {found.map((each) => (

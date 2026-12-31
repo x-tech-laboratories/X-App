@@ -526,6 +526,8 @@ export interface SyncStatus {
   addresses: string[];
   // It neither looks for devices on the local network nor shows itself there; missing otherwise.
   quiet?: boolean;
+  // Whether the user may change that here, as set_announce_on_network does; missing where the host sets it, such as a server's config.
+  quiet_can_change?: boolean;
   peers: PeerStatus[];
   last_synced_at: string;
   // How many rows this device changed that some paired device has not had yet.
@@ -655,6 +657,8 @@ export interface SyncDeviceMethods {
   set_device_addresses: (device: string, addresses: string[], find_automatically: boolean) => SyncStatus;
   // Gives this device the name the others list it by; kept on this device and passed on to the group.
   rename_device: (name: string) => SyncStatus;
+  // Whether this device shows itself and looks for others on the local network; kept on this device, and refused where the host sets it.
+  set_announce_on_network: (on: boolean) => Promise<SyncStatus>;
   // Asks another device to run one of the app's commands, sent at once, waiting as long as its scope says or the shorter wait given, such as "10s".
   ask_device: (device: string, command: string, args?: unknown, wait?: string) => RequestView;
   // A request's state, with the opened result or reason on the device that asked; null for one not kept here.
@@ -695,6 +699,7 @@ export const sync_device_method_names = [
   "invite_device",
   "answer_invite",
   "set_device_addresses",
+  "set_announce_on_network",
   "ask_device",
   "get_request",
   ...stream_method_names,

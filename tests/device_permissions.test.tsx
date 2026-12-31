@@ -68,7 +68,7 @@ function device_with(status: () => SyncStatus, overrides: Partial<SyncDeviceClie
     sign_in_to_server: answer, sign_out_of_server: answer, list_found_servers: async () => [], cancel_server_sign_in: answer,
     start_server_sign_in: async () => ({ address: "", code: "", link: "", expires_at: "", error: "" }),
     start_linking: answer, answer_link: answer, accept_link: answer, cancel_link: answer, list_found_devices: async () => [], rename_device: answer,
-    invite_device: answer, answer_invite: answer, set_device_addresses: answer,
+    invite_device: answer, answer_invite: answer, set_device_addresses: answer, set_announce_on_network: answer,
     ask_device: async () => { throw new Error("asks nothing"); }, get_request: async () => null,
     open_stream: async () => ({ end: { state: "unreachable", reason: "opens nothing" } }), send_to_stream: async () => {}, receive_from_stream: async () => ({ parts: [] }), close_stream: async () => {}, cancel_stream: async () => {},
     ...overrides,

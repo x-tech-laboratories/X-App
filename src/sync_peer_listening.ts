@@ -2,9 +2,9 @@
 // any member may pass a link request or changes on. Sync with other daemons runs over the daemon's libp2p node
 // (peer_node): with the setting on, the node listens on the port, on TCP for daemons and WebRTC-Direct for phones, and
 // relays for devices no one can reach; off, it only reaches out. Either way it finds the app's other daemons on the
-// local network by mDNS, unless announce_on_network is false. The node's peer ID, made once from a key kept beside the
-// data, is what the Sync section shows for the other device's user to check. The setting belongs to this computer, so
-// it is kept in a file beside the database, never synced.
+// local network by mDNS, unless announce_on_network is false, set by the host or by the user. The node's peer ID, made
+// once from a key kept beside the data, is what the Sync section shows for the other device's user to check. The
+// settings belong to this computer, so they are kept in a file beside the database, never synced.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -29,7 +29,7 @@ export interface PeerListeningOptions {
   default_port: number;
   // A port the system set, such as <PREFIX>_PEER_PORT from NixOS: it wins over the saved one and the page can't change it.
   fixed_port?: number;
-  // False leaves out all that is said or looked for on the local network: mDNS, the announcement for phones and UPnP.
+  // False stops mDNS, the phone announcement and UPnP; set, it wins over the user's saved choice, which starts on.
   announce_on_network?: boolean;
   // Where the node's key is kept, "sync-peer-key" beside the setting's file unless set.
   key_file?: string;
@@ -49,12 +49,30 @@ interface SavedListening {
 
 export type PeerListeningControl = ReturnType<typeof keep_listening_for_peers>;
 
+// ── The file ─────────────────────────────────────────────────────────────────
+
+type ListeningFile = Partial<SavedListening & { announce_on_network: boolean }>;
+
+// A missing or damaged file reads as empty, so each setting has its default.
+export function read_listening_file(file: string): ListeningFile {
+  try {
+    return existsSync(file) ? ((JSON.parse(readFileSync(file, "utf8")) as ListeningFile | null) ?? {}) : {};
+  } catch {
+    return {};
+  }
+}
+
+// Writes the settings given and leaves the others in the file as they are.
+export function save_listening_file(file: string, changes: ListeningFile): void {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ ...read_listening_file(file), ...changes }, null, 2));
+}
+
 // ── Listening ────────────────────────────────────────────────────────────────
 
 export function keep_listening_for_peers(options: PeerListeningOptions) {
   const start_node = options.start_node ?? start_daemon_node;
   const key_file = options.key_file ?? join(dirname(options.file), "sync-peer-key");
-  const quiet = options.announce_on_network === false;
   let node: DaemonNode | null = null;
   let announcer: Pick<Bonjour, "publish" | "destroy"> | null = null;
   let error = "";
@@ -64,14 +82,14 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
   // A missing or damaged file reads as on, on the default port; only a saved "off" keeps the port closed.
   // A port the system set wins over the saved one.
   function read_saved(): SavedListening {
-    const fixed = options.fixed_port;
-    try {
-      const saved = existsSync(options.file) ? (JSON.parse(readFileSync(options.file, "utf8")) as Partial<SavedListening>) : {};
-      const port = Number.isInteger(saved.port) && saved.port! > 0 && saved.port! < 65536 ? saved.port! : options.default_port;
-      return { on: saved.on !== false, port: fixed ?? port };
-    } catch {
-      return { on: true, port: fixed ?? options.default_port };
-    }
+    const saved = read_listening_file(options.file);
+    const port = Number.isInteger(saved.port) && saved.port! > 0 && saved.port! < 65536 ? saved.port! : options.default_port;
+    return { on: saved.on !== false, port: options.fixed_port ?? port };
+  }
+
+  // Whether this device shows itself and looks for others on the local network; only a plain "off" keeps it quiet.
+  function announces_on_network(): boolean {
+    return options.announce_on_network ?? read_listening_file(options.file).announce_on_network !== false;
   }
 
   async function close(): Promise<void> {
@@ -87,6 +105,7 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
   async function apply(wait_ms = 0): Promise<void> {
     await close();
     const saved = read_saved();
+    const quiet = !announces_on_network();
     error = "";
     const peer = options.peer();
     const base = { app: options.app, key_file, answerer: peer, on_found: (addresses: string[]) => peer.found_peer(addresses), on_lost: (peer_id: string) => peer.lost_peer(peer_id), ...(quiet ? { local_discovery: false, open_router_port: false } : {}) };
@@ -108,14 +127,35 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
         node = await start_node({ ...base, port: null });
       }
     }
-    announce_for_phones();
+    if (!quiet) announce_for_phones();
+  }
+
+  // One at a time, so a change made while the node starts ends with the node the newest settings ask for.
+  let applying: Promise<void> = Promise.resolve();
+  function apply_in_turn(wait_ms = 0): Promise<void> {
+    applying = applying.catch(() => undefined).then(() => apply(wait_ms));
+    return applying;
+  }
+
+  // Applies what was just saved: by starting the process again where the host does so, else in place.
+  async function apply_change(): Promise<void> {
+    if (!options.restart) return apply_in_turn();
+    // Answered before the process goes, with what it starts again on.
+    restarting = true;
+    setTimeout(options.restart, 0);
+  }
+
+  async function set_announce_on_network(on: boolean): Promise<void> {
+    if (on === announces_on_network()) return;
+    save_listening_file(options.file, { announce_on_network: on });
+    await apply_change();
   }
 
   // A phone finds daemons through Android's NsdManager, which keeps one value per TXT key and so loses all but one of
   // the addresses libp2p's own mDNS lists; this announces the one a phone can use, WebRTC-Direct on an IPv4 address.
   function announce_for_phones(): void {
     const webrtc = addresses().find((address) => address.startsWith("/ip4/") && address.includes("/webrtc-direct/"));
-    if (!node || !webrtc || quiet) return;
+    if (!node || !webrtc) return;
     announcer = (options.bonjour ?? (() => new Bonjour()))();
     const port = Number(/\/udp\/(\d+)\//.exec(webrtc)![1]);
     announcer.publish({ name: `${options.app}-${node.peer_id.slice(-12)}`, type: `${options.app}-sync`, protocol: "udp", port, txt: { app: options.app, webrtc } });
@@ -150,18 +190,11 @@ export function keep_listening_for_peers(options: PeerListeningOptions) {
       const next: SavedListening = { on, port: port ?? read_saved().port };
       // Below 1024 a port needs root, so only the registered and dynamic ports may be picked; the default sits in sync_port_range.
       if (!Number.isInteger(next.port) || next.port < 1024 || next.port > 65535) throw new Error("the port must be a whole number from 1024 to 65535");
-      mkdirSync(dirname(options.file), { recursive: true });
-      writeFileSync(options.file, JSON.stringify(next, null, 2));
-      if (options.restart) {
-        // Answered before the process goes, with what it starts again on.
-        restarting = true;
-        setTimeout(options.restart, 0);
-        return { ...get_peer_listening(), addresses: [], error: "" };
-      }
-      await apply();
-      return get_peer_listening();
+      save_listening_file(options.file, next);
+      await apply_change();
+      return restarting ? { ...get_peer_listening(), addresses: [], error: "" } : get_peer_listening();
     },
   };
 
-  return { start: () => apply(options.wait_for_port_ms ?? 0), stop: close, addresses, fetch, open_wire, methods };
+  return { start: () => apply_in_turn(options.wait_for_port_ms ?? 0), stop: close, addresses, fetch, open_wire, methods, announces_on_network, set_announce_on_network };
 }

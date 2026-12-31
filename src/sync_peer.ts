@@ -90,7 +90,9 @@ export interface SyncPeerOptions {
   // Where other devices can reach this one, such as "https://192.168.1.5:3920/"; none when it only reaches out.
   addresses?: () => string[];
   // Set where the host keeps off the local network, so the page says how to link instead of looking for devices.
-  quiet?: boolean;
+  quiet?: boolean | (() => boolean);
+  // Keeps the host off the local network or lets it back on, for the user's switch; the host decides alone unless set.
+  set_announce_on_network?: (on: boolean) => Promise<void>;
   // Runs whenever changes from elsewhere land in the database, or files they name arrive.
   on_remote_change?: () => void;
   // Servers of this app found on the local network, such as from `find_servers`; none unless set.
@@ -399,6 +401,10 @@ export function create_sync_peer(options: SyncPeerOptions) {
     return link;
   }
 
+  function is_quiet(): boolean {
+    return typeof options.quiet === "function" ? options.quiet() : options.quiet === true;
+  }
+
   function get_status(): SyncStatus {
     const peers: PeerStatus[] = active_peers().map((peer) => {
       const link = link_of(peer.device);
@@ -414,7 +420,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
     const last_synced_at = peers.map((peer) => peer.last_synced_at).sort().at(-1) ?? "";
     const error = state === "idle" || state === "syncing" ? "" : (peers.find((peer) => peer.error)?.error ?? "");
     const pending_changes = engine.count_unsent_rows(database(), peers.map((peer) => peer.device));
-    return { state, device: me, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}), addresses: addresses(), ...(options.quiet ? { quiet: true } : {}), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views(), invites: invite_views() };
+    return { state, device: me, name: device_name(), ...(options.device_kind ? { kind: options.device_kind } : {}), addresses: addresses(), ...(is_quiet() ? { quiet: true } : {}), ...(options.set_announce_on_network ? { quiet_can_change: true } : {}), peers, last_synced_at, pending_changes, error, server: server_summary(), server_sign_in: browser_sign_in ? { ...browser_sign_in.shown } : null, links: link_views(), invites: invite_views() };
   }
 
   function set_link(device: string, changes: Partial<Link>): void {
@@ -1240,6 +1246,16 @@ export function create_sync_peer(options: SyncPeerOptions) {
     return get_status();
   }
 
+  // Shows this device on the local network and looks for others there, or keeps off it; devices found before are offered no more.
+  async function set_announce_on_network(on: boolean): Promise<SyncStatus> {
+    if (typeof on !== "boolean") throw new Error("Finding devices on this network is either on or off.");
+    if (!options.set_announce_on_network) throw new Error("Whether this device is found on the network is set where it runs, such as in a server's config.");
+    await options.set_announce_on_network(on);
+    if (is_quiet()) strangers.clear();
+    options.on_status?.(get_status());
+    return get_status();
+  }
+
   // Gives this device a name of the user's choosing, which reaches the group with the next exchange.
   function rename_device(name: string): SyncStatus {
     const trimmed = name.trim();
@@ -1979,7 +1995,7 @@ export function create_sync_peer(options: SyncPeerOptions) {
 
   const list_found_servers = (): FoundServer[] => options.found_servers?.() ?? [];
 
-  return { device: me, start, stop, sync_now, ask_device, get_request: read_request_view, open_stream, answer_stream, run_requests, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, hello, found_address, found_peer, lost_peer, answer, is_known: (device: string): boolean => find_peer(device) !== undefined };
+  return { device: me, start, stop, sync_now, ask_device, get_request: read_request_view, open_stream, answer_stream, run_requests, get_status, create_pairing_code, pair_device, remove_device, sign_in_to_server, start_server_sign_in, cancel_server_sign_in, sign_out_of_server, list_found_servers, start_linking, answer_link, accept_link, cancel_link, list_found_devices, rename_device, invite_device, answer_invite, set_device_addresses, set_announce_on_network, hello, found_address, found_peer, lost_peer, answer, is_known: (device: string): boolean => find_peer(device) !== undefined };
 }
 
 // The calls a device answers for its page, under the names every app's bridge uses.
@@ -2004,6 +2020,7 @@ export function sync_device_methods(peer: SyncPeer): SyncDeviceMethods {
     invite_device: peer.invite_device,
     answer_invite: peer.answer_invite,
     set_device_addresses: peer.set_device_addresses,
+    set_announce_on_network: peer.set_announce_on_network,
     ask_device: peer.ask_device,
     get_request: peer.get_request,
     ...page_streams(peer.open_stream),

@@ -79,7 +79,8 @@ the foreground service) is part of every app's Android build.
   apps reach them. An upgrade, an import and a copy that sync is about to replace are backed up first.
 - **Sync**: the page runs a libp2p node of its own (`phone_mesh`). It reaches the app's daemons over WebRTC-Direct,
   keeps a relay reservation on one so the other devices reach the phone through it, and finds daemons and servers on
-  the local network through Android's network service discovery. A computer's code, scanned with the camera, opens the
+  the local network through Android's network service discovery, unless
+  [Find devices on this network](../connecting.md#find-devices-on-this-network) is off. A computer's code, scanned with the camera, opens the
   app on a link that starts linking with that computer. How devices link is in
   [Connecting devices](../connecting.md).
 - **Certificates**: servers the user chose to trust, such as one with a self-signed certificate, are kept by the
@@ -114,8 +115,9 @@ What X-App then does on the phone:
   once each time the app opens; the daemon starts whatever the answer, its notification hidden when refused. The
   daemon keeps the app's database in the app's data folder and runs whether or not a page is open
   (`app/phone_daemon_run`).
-- **Syncs from the daemon**: its sync node dials and listens on TCP, finds the app's other devices on the network and
-  is reached through a relay. WebRTC-Direct and UPnP are left out on the phone. The other devices list it as a phone,
+- **Syncs from the daemon**: its sync node dials and listens on TCP, finds the app's other devices on the network,
+  unless [Find devices on this network](../connecting.md#find-devices-on-this-network) is off, and is reached through a
+  relay. WebRTC-Direct and UPnP are left out on the phone. The other devices list it as a phone,
   a tablet too, as devices know no kind of their own for one.
 - **Makes the page its interface**: the page keeps no data. It sends every call, file and event stream to the daemon
   over http on `127.0.0.1`, at a port the system picks, with a token made for that start in every request
@@ -189,7 +191,8 @@ public class BatteryHandlers implements DaemonBridge.Handlers {
 app writes none for them. A listed class that cannot be loaded is an error in Android's log naming it. The handlers run in the daemon's process, not the page's.
 X-App's own handlers are `bridge.echo`, `bridge.emit`, `bridge.handlers`, `device.info`, `wifi.multicast_lock` and
 [`permission.state`](#asking-for-a-permission);
-the daemon takes the multicast lock itself at its start, since finding devices on the network needs it.
+the daemon takes the multicast lock itself, since finding devices on the network needs it, and holds none while
+[Find devices on this network](../connecting.md#find-devices-on-this-network) is off.
 
 ### Asking for a permission
 

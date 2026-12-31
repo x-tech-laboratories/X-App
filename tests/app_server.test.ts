@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { Socket as DatagramSocket } from "node:dgram";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -23,6 +22,7 @@ import { hash_password } from "../src/server/passwords.ts";
 import { file_sync_storage } from "../src/sync_file_storage.ts";
 import { create_sync_peer } from "../src/sync_peer.ts";
 import { sample_app, sample_app_options } from "./app/sample_app.ts";
+import { announcements_begun as settle, device_service, has_network, record_datagrams, sign_in_service } from "./helpers/datagrams.ts";
 
 // ============================================================================
 // Helpers
@@ -523,25 +523,17 @@ describe("a server's announce_on_network", { timeout: 30_000 }, () => {
     vi.restoreAllMocks();
   });
 
-  // Starts a server with a sync address and the real announcements, recording each UDP port bound and each datagram, none of which leaves.
-  async function start_recorded(announce_on_network?: boolean) {
-    const sent: string[] = [];
-    const bound_ports: unknown[] = [];
-    const bind = DatagramSocket.prototype.bind as (this: DatagramSocket, ...args: unknown[]) => DatagramSocket;
-    vi.spyOn(DatagramSocket.prototype, "bind").mockImplementation(function (this: DatagramSocket, ...args: unknown[]) {
-      const [first] = args;
-      bound_ports.push(typeof first === "object" && first !== null ? (first as { port?: number }).port : first);
-      return bind.apply(this, args);
-    });
-    vi.spyOn(DatagramSocket.prototype, "send").mockImplementation((...args: unknown[]) => {
-      sent.push(Buffer.from(args[0] as Uint8Array).toString("latin1"));
-      const done = args.at(-1);
-      if (typeof done === "function") queueMicrotask(() => done(null, 0));
-    });
+  // Starts a syncing server with real announcements, recording its UDP; saved is the choice a computer's switch left.
+  async function start_recorded(announce_on_network?: boolean, saved?: boolean) {
+    const { sent, bound_ports } = record_datagrams();
     const folder = mkdtempSync(join(tmpdir(), "x-libs-app-quiet-"));
     const config = join(folder, "config.json");
     const sync_port = await free_port();
     writeFileSync(config, JSON.stringify({ database: join(folder, "data", "sample.db"), backups_folder: join(folder, "backups"), sync_address: "https://notes.example.org/api/", sync_port, announce_on_network }));
+    if (saved !== undefined) {
+      mkdirSync(join(folder, "data"));
+      writeFileSync(join(folder, "data", "sync-listening.json"), JSON.stringify({ announce_on_network: saved }));
+    }
     const password_file = join(folder, "password.hash");
     writeFileSync(password_file, `admin:${hash_password(test_password)}\n`);
 
@@ -553,20 +545,14 @@ describe("a server's announce_on_network", { timeout: 30_000 }, () => {
     return { sent, bound_ports, sync_port };
   }
 
-  // Long enough for each announcement and search to begin, as they all have in the tests with the setting on.
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 1500));
-  // Service names as an mDNS packet holds them, each part after its length.
-  const sign_in_service = "x-app-server\x04_tcp";
-  const device_service = "_x-sample\x04_udp";
-  // A router is searched for on each address other devices could reach, so not where there is only loopback.
-  const has_network = Object.values(networkInterfaces()).flat().some((each) => each && !each.internal && !/^(169\.254\.|fe80)/.test(each.address));
-
-  // What the server tells its page of itself, signed in as the owner.
-  async function read_status(): Promise<{ quiet?: boolean }> {
+  // Calls the server's sync as its page does, signed in as the owner.
+  async function call_sync(name: string, ...args: unknown[]) {
     const signed_in = await running!.server.inject({ method: "POST", url: "/api/login", payload: { password: test_password } });
     const headers = { cookie: signed_in.cookies.map((each) => `${each.name}=${each.value}`).join("; ") };
-    return (await running!.server.inject({ method: "POST", url: "/api/sync/get_sync_status", payload: [], headers })).json();
+    return running!.server.inject({ method: "POST", url: `/api/sync/${name}`, payload: args, headers });
   }
+
+  const read_status = async (): Promise<{ quiet?: boolean; quiet_can_change?: boolean }> => (await call_sync("get_sync_status")).json();
 
   it.each([true, undefined])("announces its sign-in, looks for devices and searches for a router when it is %s", async (setting) => {
     const { sent, bound_ports } = await start_recorded(setting);
@@ -618,6 +604,23 @@ describe("a server's announce_on_network", { timeout: 30_000 }, () => {
     expect(bound_ports.filter((port) => port !== sync_port)).toEqual([]);
     expect(connected).toBe(true);
     expect((await read_status()).quiet).toBe(true);
+  });
+
+  it("decides alone: a saved choice changes nothing either way, and its page can change neither", async () => {
+    const announcing = await start_recorded(undefined, false);
+    await vi.waitFor(() => expect(announcing.sent.some((datagram) => datagram.includes(device_service))).toBe(true), { timeout: 15_000, interval: 50 });
+    const status = await read_status();
+    const refused = await call_sync("set_announce_on_network", false);
+    await running!.stop();
+    vi.restoreAllMocks();
+    const quiet = await start_recorded(false, true);
+    await settle();
+
+    expect(status.quiet).toBeUndefined();
+    expect(status.quiet_can_change).toBeUndefined();
+    expect(refused.statusCode).toBeGreaterThanOrEqual(400);
+    expect(refused.body).toContain("set where it runs");
+    expect(quiet.sent).toEqual([]);
   });
 });
 

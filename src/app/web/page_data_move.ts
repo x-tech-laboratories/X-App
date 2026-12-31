@@ -10,6 +10,7 @@ import { toast } from "../../web/react/toasts.tsx";
 import type { App } from "../define.ts";
 import type { PageDataPlace } from "../phone_page_data.ts";
 import { bytes_to_base64 } from "./hosts.ts";
+import { announce_on_network_key } from "./phone_storage_keys.ts";
 
 // ── The page's storage ───────────────────────────────────────────────────────
 
@@ -72,19 +73,23 @@ export async function move_page_data(app: Pick<App, "id" | "database_file">, { c
   const bytes = await files.read(app.database_file);
   if (!bytes) return null;
 
-  const keys = { peers: `${app.id}-sync-peers`, peer_key: `${app.id}-peer-key` };
+  const keys = { peers: `${app.id}-sync-peers`, peer_key: `${app.id}-peer-key`, announce_on_network: announce_on_network_key(app.id) };
   // Taken before, by a start that ended before the page's copy was removed.
   let { taken } = await ask(connection, "/page_data");
+  // The page's choice to stay quiet, which goes once the daemon has started again on it, so a start that failed is tried again when the page next opens.
+  let needs_restart = storage.getItem(keys.announce_on_network) === "false";
   if (!taken) {
     for (let offset = 0; offset < bytes.length; offset += part_bytes) await ask(connection, "/page_data/part", { offset, base64: bytes_to_base64(bytes.subarray(offset, offset + part_bytes)) });
     const given = Object.fromEntries(Object.entries(keys).flatMap(([name, key]) => (storage.getItem(key) === null ? [] : [[name, storage.getItem(key)]])));
     ({ taken } = await ask(connection, "/page_data/take", given));
     // The daemon puts it in place as it starts, and says so only then.
-    if (taken === "in_use") ({ taken } = await ask(await restart(), "/page_data"));
-    if (!taken) throw new Error("the daemon started again without it");
+    needs_restart ||= taken === "in_use";
   }
-  await files.remove_all();
+  if (needs_restart) ({ taken } = await ask(await restart(), "/page_data"));
+  if (!taken) throw new Error("the daemon started again without it");
+  // The keys first, so a database that cannot be removed does not start the daemon again each time the page opens.
   for (const key of Object.values(keys)) storage.removeItem(key);
+  await files.remove_all();
   return taken;
 }
 

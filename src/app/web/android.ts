@@ -27,6 +27,7 @@ import type { App } from "../define.ts";
 import { bytes_of_base64 } from "../outside_fetch.ts";
 import { added_plugins_key, plugin_installs_table_name, plugins_changed_event, type PluginInstallMethods } from "../plugin_installs_table.ts";
 import { desktop_plugin_base, type DataChange, type PageApi } from "../protocol.ts";
+import { announce_on_network_key } from "./phone_storage_keys.ts";
 
 // ── Api ──────────────────────────────────────────────────────────────────────
 
@@ -66,8 +67,8 @@ export interface PhoneOptions {
   folder?: BackupFolderPlugin;
   // The app's own work beside its calls, started once the database is open.
   services?: StartPhoneServices;
-  // Where an older version kept the backup schedule; the page's own localStorage unless a test hands in its own.
-  storage?: Pick<Storage, "getItem" | "removeItem">;
+  // Where the page keeps whether it looks for devices on the network, and an older version kept the backup schedule; the page's own localStorage unless a test hands in its own.
+  storage?: Pick<Storage, "getItem" | "removeItem"> & Partial<Pick<Storage, "setItem">>;
   // Answers other devices and finds them on the network; X-App's XLibsPeerListener unless a test hands in its own.
   peer_listener?: LanDiscoveryPlugin;
   // Fetches a plugin zip from a web address; the global fetch unless a test hands in its own.
@@ -185,9 +186,17 @@ export async function android_api(app: App, options: PhoneOptions = {}): Promise
   app.know_import_backup(() => database.connection, back_up_before_replace);
   // The phone's libp2p node reaches the app's daemons and takes calls they relay while the app is open, and the plugin
   // finds daemons and servers on the network.
-  const mesh = phone_mesh({ app: app.id, peer: () => sync, ...(options.peer_listener ? { plugin: options.peer_listener } : {}) });
+  const kept_choices = options.storage ?? page_storage();
+  let announce_on_network = kept_choices?.getItem(announce_on_network_key(app.id)) !== "false";
+  const mesh = phone_mesh({ app: app.id, peer: () => sync, look_on_network: announce_on_network, ...(options.peer_listener ? { plugin: options.peer_listener } : {}) });
   const sync = create_sync_peer({
     app: app.id, require_peer_schema: app.require_peer_schema === true, engine: app.sync_engine, database: () => database.connection, storage, device_name: `${app.name} on Android`, device_kind: "phone", sync_port: app.ports.peer, on_remote_change: announce,
+    quiet: () => !announce_on_network,
+    set_announce_on_network: async (on) => {
+      kept_choices?.setItem?.(announce_on_network_key(app.id), String(on));
+      announce_on_network = on;
+      await mesh.set_look_on_network(on);
+    },
     addresses: () => mesh.addresses(), found_servers: () => mesh.found_servers(), peer_fetch: (address, path, init) => mesh.fetch(address, path, init), peer_stream: (address, signal) => mesh.open_wire(address, signal),
     ...(synced ? { files: { store: synced, referenced: app.synced_files!.referenced } } : {}),
     // A phone asks other devices but runs no command itself.

@@ -763,7 +763,8 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
     peer: (): SyncPeer => sync!, app: app.id, file: join(dirname(database_path), "sync-listening.json"),
     default_port: fixed_port ?? app.ports.peer,
     ...(fixed_port !== undefined ? { fixed_port } : {}),
-    ...(quiet ? { announce_on_network: false } : {}),
+    // Always given, so only the config decides, never a saved file.
+    announce_on_network: !quiet,
   });
 
   // The config's sync section, read again whenever the file changes; null where it has none, which links as before.
