@@ -4,8 +4,7 @@ import { Socket as DatagramSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 import { vi } from "vitest";
 
-// Records until vi.restoreAllMocks(). Port 0 is left out, as libp2p binds it only to find a free port for WebRTC-Direct,
-// whose own sockets are node-datachannel's and do not pass here.
+// Records until vi.restoreAllMocks(), skipping port 0: libp2p binds it only to find node-datachannel a port.
 export function record_datagrams(): { sent: string[]; bound_ports: unknown[] } {
   const sent: string[] = [];
   const bound_ports: unknown[] = [];

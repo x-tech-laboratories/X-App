@@ -29,8 +29,7 @@ export interface PeerListeningOptions {
   default_port: number;
   // A port the system set, such as <PREFIX>_PEER_PORT from NixOS: it wins over the saved one and the page can't change it.
   fixed_port?: number;
-  // False leaves out all that is said or looked for on the local network: mDNS, the announcement for phones and UPnP.
-  // Set, it wins over the saved choice, as a server's config does; the user's own choice, on until turned off, unless set.
+  // False stops mDNS, the phone announcement and UPnP; set, it wins over the user's saved choice, which starts on.
   announce_on_network?: boolean;
   // Where the node's key is kept, "sync-peer-key" beside the setting's file unless set.
   key_file?: string;

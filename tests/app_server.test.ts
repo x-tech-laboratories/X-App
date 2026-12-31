@@ -523,8 +523,7 @@ describe("a server's announce_on_network", { timeout: 30_000 }, () => {
     vi.restoreAllMocks();
   });
 
-  // Starts a server with a sync address and the real announcements, recording each UDP port bound and each datagram, none
-  // of which leaves; saved is the choice a computer's switch would have left beside the database.
+  // Starts a syncing server with real announcements, recording its UDP; saved is the choice a computer's switch left.
   async function start_recorded(announce_on_network?: boolean, saved?: boolean) {
     const { sent, bound_ports } = record_datagrams();
     const folder = mkdtempSync(join(tmpdir(), "x-libs-app-quiet-"));

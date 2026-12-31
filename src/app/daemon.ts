@@ -119,8 +119,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   // The app's synced files, such as covers, kept beside the database.
   const files = app.synced_files ? folder_file_store(join(profile, app.synced_files.folder)) : null;
 
-  // Servers of the app announcing themselves on this network, for the sign-in to offer; it starts listening for them
-  // the first time the page asks, and keeps listening until the daemon stops or is set to stay quiet on the network.
+  // The app's servers on this network, listened for from the sign-in's first ask until the daemon stops or goes quiet.
   let servers: ReturnType<typeof find_servers> | null = null;
 
   // The user's last choice, which wins over an earlier one still waiting for the multicast lock or the node.
