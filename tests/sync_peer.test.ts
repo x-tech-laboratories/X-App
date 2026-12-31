@@ -1206,3 +1206,45 @@ describe("what each side of a link allows the other", () => {
     expect(read_holder(phone.database, desktop.peer.device)?.template).toBe("full_access");
   });
 });
+
+// ── Quiet on the network ─────────────────────────────────────────────────────
+
+describe("the choice to stay quiet on the local network", () => {
+  // A device that hears of another on the network, with a switch that only keeps what was chosen.
+  function switchable() {
+    const network = new Network();
+    const other = device(network, "Laptop", null);
+    let quiet = false;
+    const set_announce_on_network = vi.fn(async (on: boolean) => void (quiet = !on));
+    const on_status = vi.fn();
+    const { peer } = device(network, "Desktop", null, { quiet: () => quiet, set_announce_on_network, on_status, peer_fetch: async () => new Response(JSON.stringify(other.peer.hello())) });
+    return { peer, set_announce_on_network, on_status };
+  }
+
+  it("is shown in the status, tells the page, and forgets the devices found on the network", async () => {
+    const { peer, on_status } = switchable();
+    peer.found_peer(["/ip4/192.168.1.7/tcp/3920/p2p/12D3KooWOther"]);
+    await vi.waitFor(() => expect(peer.list_found_devices()).toMatchObject([{ name: "Laptop" }]));
+    on_status.mockClear();
+
+    const turned_off = await sync_device_methods(peer).set_announce_on_network(false);
+
+    expect(turned_off).toMatchObject({ quiet: true, quiet_can_change: true });
+    expect(on_status).toHaveBeenLastCalledWith(expect.objectContaining({ quiet: true }));
+    expect(peer.list_found_devices()).toEqual([]);
+    expect((await peer.set_announce_on_network(true)).quiet).toBeUndefined();
+  });
+
+  it.each(["false", 0, null, undefined])("refuses %j, which is neither on nor off", async (value) => {
+    const { peer, set_announce_on_network } = switchable();
+    await expect(peer.set_announce_on_network(value as never)).rejects.toThrow("either on or off");
+    expect(set_announce_on_network).not.toHaveBeenCalled();
+  });
+
+  it("is refused where the host decides, as a server's config does", async () => {
+    const { peer } = device(new Network(), "Home server", null, { quiet: true });
+    expect(peer.get_status()).toMatchObject({ quiet: true });
+    expect(peer.get_status().quiet_can_change).toBeUndefined();
+    await expect(peer.set_announce_on_network(true)).rejects.toThrow("set where it runs");
+  });
+});

@@ -127,8 +127,9 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
 - **Finding each other.** By mDNS on the local network (libp2p's, on the service tag `_<app>._udp`), so a device that moved is
   reached again with no one typing an address. A phone, whose page cannot send mDNS, finds daemons through Android's
   NsdManager, on the `_<app>-sync._udp` service each daemon also announces with its WebRTC-Direct address. Every address a
-  device has is tried in turn. A server whose config sets `announce_on_network: false` does none of this and opens no
-  router port: it is reached at its address or through a code for a phone (see
+  device has is tried in turn. A desktop or phone app turns this off with
+  [a switch](#find-devices-on-this-network). A server whose config sets `announce_on_network: false` does none of this
+  and opens no router port: it is reached at its address or through a code for a phone (see
   [A server that stays quiet on the network](guides/the-server.md#a-server-that-stays-quiet-on-the-network)).
 - **Addresses you give a device.** As in Syncthing, Edit… in a device's ⋯ menu takes a list of addresses tried in order
   from the top (an IP address, IP:port, a name or a name and port; without a port the app's sync port is used, and the
@@ -146,8 +147,10 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   drift apart. On NixOS both sides come from the module: `services.<app>.syncPort` for the headless daemon (one more
   peer, as a Syncthing install on a home server is) and `programs.<app>.syncPort` for the desktop app, whose package is
   wrapped to set `<PREFIX>_PEER_PORT`; each `openFirewall` opens its port on TCP and UDP, the desktop's mDNS too.
-  A change to the switch or the port starts the desktop daemon again (`set_peer_listening` answers `restarting`, and
-  Settings reads the setting again once it is back), since node-datachannel keeps a WebRTC-Direct UDP socket bound
+  A change to the port, to "Let other devices connect" or to
+  [Find devices on this network](#find-devices-on-this-network) starts the desktop daemon again (for the first two
+  `set_peer_listening` answers `restarting`, and Settings reads the setting again once it is back), since
+  node-datachannel keeps a WebRTC-Direct UDP socket bound
   until its process ends; a starting daemon waits up to 5 seconds for a port the one it replaces still holds, and the
   programs it starts, such as `notify-send --wait`, get none of its descriptors. A headless daemon applies the change
   in place, so its old UDP port stays bound until it restarts. A node started again in the same process on a port that
@@ -160,6 +163,29 @@ Sync between daemons runs on js-libp2p (`peer_node`, `peer_wire`); see the decis
   daemon's web UI) has nothing to do with this; the two share no ports or credentials. That side lives in Daemon
   settings: which daemon a window talks to, and "Let other web UIs reach this daemon", always https, with the daemon's
   own certificate trusted on first use by its fingerprint.
+
+### Find devices on this network
+
+A desktop or phone app has this switch in Settings, under Sync, Advanced. It is on unless turned off. The choice belongs
+to the one device: it is kept over restarts and never synced. Off, the app:
+
+- announces nothing on the local network and answers nothing there;
+- looks for no devices or servers, so none are offered;
+- looks for no router, so UPnP opens no port;
+- on a phone, lets go of the multicast lock.
+
+It still reaches linked devices at the addresses known or through a relay. What a person does instead:
+
+- **Link from a computer**: enter the other device's IP address or name, or let a phone scan this computer's code.
+- **Link from a phone**: with [a daemon of its own](guides/the-phone.md#the-apps-own-daemon), enter the other device's
+  IP address or name; without one, scan the code a computer or server shows, so two such phones are linked through a
+  computer or a server.
+- **When a linked device's address changes**: enter the new one under Edit… in its row.
+- **Reach a computer away from home**: forward its sync port on the router by hand, TCP and UDP, or use a server with a
+  `sync_address`.
+
+A server has no switch: [its config decides](guides/the-server.md#a-server-that-stays-quiet-on-the-network). An app's
+own services are not covered.
 
 ## Addresses on screen
 
@@ -230,7 +256,8 @@ One section in Settings, named Sync, replaces Connections and Sync:
   Tailscale's list of machines.
 - **Server**: "Signed in to stream.example.org" with Sign out, or Sign in to a server.
 - **Link a device**: the button from the previous section.
-- **Advanced**, folded: "Sync with your devices, no server", "Let other devices connect", the port, trusted
+- **Advanced**, folded: "Sync with your devices, no server", "Let other devices connect",
+  ["Find devices on this network"](#find-devices-on-this-network), the port, trusted
   certificates, the Device ID, and this device's addresses as `IP:port` with Copy.
 
 `SyncButton` stays in the sidebar's foot.

@@ -7,6 +7,7 @@ import { add_folder_plugins } from "../src/app/web/folder_plugins.ts";
 import { base64_of_bytes } from "../src/app/outside_fetch.ts";
 import { plugin_installs_table_name, plugins_changed_event, type PluginInstallMethods } from "../src/app/plugin_installs_table.ts";
 import type { BackupFolderPlugin } from "../src/phone_backups.ts";
+import type { LanDiscoveryPlugin } from "../src/phone_mesh.ts";
 import { create_plugin_host } from "../src/plugins.ts";
 import type { FileStore } from "../src/web/sqlite_wasm.ts";
 import { define_app } from "../src/app/define.ts";
@@ -107,6 +108,30 @@ describe("phone host", { timeout: 30_000 }, () => {
     expect(await api.backup_folder!.choose()).toBe("Documents");
     expect(await api.device!.get_sync_status()).toMatchObject({ peers: [] });
     expect(await api.backups!.get_backup_schedule()).toEqual({ automatic: true, to_keep: 14 });
+  });
+
+  it("looks for devices on the network until the switch turns it off, which the page keeps for its next start", async () => {
+    const plugin = () => ({ discover: vi.fn(async () => {}), stop_discovering: vi.fn(async () => {}), addListener: vi.fn(async () => ({ remove: async () => {} })) });
+    const [first, second] = [plugin(), plugin()];
+    const open = (peer_listener: ReturnType<typeof plugin>) => android_api(sample_app, { files: memory_files(), folder: fake_folder(), lifecycle: fake_lifecycle(), peer_listener: peer_listener as unknown as LanDiscoveryPlugin });
+
+    const api = await open(first);
+    expect(await api.device!.get_sync_status()).toMatchObject({ quiet_can_change: true });
+    expect((await api.device!.get_sync_status()).quiet).toBeUndefined();
+    await vi.waitFor(() => expect(first.discover).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    expect(await api.device!.set_announce_on_network(false)).toMatchObject({ quiet: true });
+    expect(first.stop_discovering).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem("x-sample-announce-on-network")).toBe("false");
+
+    const later = await open(second);
+    expect(await later.device!.get_sync_status()).toMatchObject({ quiet: true, quiet_can_change: true });
+    // Longer than the first start took to begin looking.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(second.addListener).not.toHaveBeenCalled();
+    expect(second.discover).not.toHaveBeenCalled();
+    expect((await later.device!.set_announce_on_network(true)).quiet).toBeUndefined();
+    await vi.waitFor(() => expect(second.discover).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    expect(localStorage.getItem("x-sample-announce-on-network")).toBe("true");
   });
 
   it("asks to link with the computer whose code the camera scanned, at the addresses its link holds", async () => {

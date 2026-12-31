@@ -152,6 +152,9 @@ A window can also work on another daemon chosen under Settings → Connections (
 with this device's token, and certificates the user chose to trust are kept per host (`certificates`). How devices
 and daemons find and link to each other is in [Connecting devices](../connecting.md).
 
+Settings, under Sync, Advanced, has [Find devices on this network](../connecting.md#find-devices-on-this-network),
+which turned off keeps the app quiet on the local network. A change starts the daemon again.
+
 ## A main process of the app's own
 
 The `electron/*` modules take Electron's own objects as arguments, so X-App does not depend on Electron, and an app

@@ -74,6 +74,8 @@ export interface DaemonOptions {
   withdraw_notice?: (key: string) => void;
   // Listens for servers of the app on the local network; a test hands in its own.
   find_servers?: typeof find_servers;
+  // Takes or lets go of what the host needs to hear the local network, such as Android's multicast lock; nothing unless set.
+  hold_multicast?: (held: boolean) => Promise<void>;
 }
 
 export interface Daemon {
@@ -118,12 +120,36 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
   const files = app.synced_files ? folder_file_store(join(profile, app.synced_files.folder)) : null;
 
   // Servers of the app announcing themselves on this network, for the sign-in to offer; it starts listening for them
-  // the first time the page asks, and keeps listening until the daemon stops.
+  // the first time the page asks, and keeps listening until the daemon stops or is set to stay quiet on the network.
   let servers: ReturnType<typeof find_servers> | null = null;
+
+  // The user's last choice, which wins over an earlier one still waiting for the multicast lock or the node.
+  let last_choice: boolean | null = null;
+
+  async function set_announce_on_network(on: boolean): Promise<void> {
+    last_choice = on;
+    if (on) {
+      await options.hold_multicast?.(true);
+      if (last_choice === on) await listening.set_announce_on_network(on);
+      return;
+    }
+    try {
+      await listening.set_announce_on_network(on);
+    } finally {
+      // Let go of even when the node did not start again, unless it was turned on meanwhile.
+      if (last_choice === on) {
+        servers?.stop();
+        servers = null;
+        await options.hold_multicast?.(false);
+      }
+    }
+  }
 
   // This computer is one sync peer among the devices, reaching out to the ones it is paired with.
   const sync = create_sync_peer({
-    found_servers: () => (servers ??= (options.find_servers ?? find_servers)({ app: app.id })).list(),
+    quiet: () => !listening.announces_on_network(),
+    set_announce_on_network,
+    found_servers: () => (listening.announces_on_network() ? (servers ??= (options.find_servers ?? find_servers)({ app: app.id })).list() : []),
     app: app.id,
     require_peer_schema: app.require_peer_schema === true,
     engine: app.sync_engine,
@@ -315,6 +341,7 @@ export async function start_daemon(app: App, options: DaemonOptions): Promise<Da
     throw error;
   }
 
+  if (listening.announces_on_network()) await options.hold_multicast?.(true);
   await listening.start();
   sync.start();
   await local_mcp?.start();

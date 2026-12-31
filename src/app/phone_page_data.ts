@@ -10,6 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { read_listening_file, save_listening_file } from "../sync_peer_listening.ts";
 import type { App } from "./define.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -17,10 +18,11 @@ import type { App } from "./define.ts";
 // Where the page's data ended up: in the daemon's use, or among its backups because the daemon had data of its own.
 export type PageDataPlace = "in_use" | "kept_as_backup";
 
-// What the page kept beside its database: its keys and paired devices, and its libp2p key in base64.
+// What the page kept beside its database: its keys and paired devices, its libp2p key in base64, and "false" where the user kept it quiet on the local network.
 export interface PageKeys {
   peers?: string;
   peer_key?: string;
+  announce_on_network?: string;
 }
 
 export interface PageData {
@@ -84,6 +86,7 @@ const files_of = (database_path: string) => {
     mark: join(folder, "page-data.json"),
     peers: join(folder, "sync-peers.json"),
     peer_key: join(folder, "sync-peer-key"),
+    listening: join(folder, "sync-listening.json"),
   };
 };
 
@@ -100,6 +103,12 @@ function put_keys(files: ReturnType<typeof files_of>, { peers, peer_key }: PageK
   if (peer_key !== undefined) write_private(files.peer_key, Buffer.from(peer_key, "base64"));
 }
 
+// Keeps the daemon quiet on the local network where the page was, unless a choice was already saved here; the daemon follows it from its next start.
+function put_quiet_choice(files: ReturnType<typeof files_of>, { announce_on_network }: PageKeys): void {
+  if (announce_on_network !== "false" || typeof read_listening_file(files.listening).announce_on_network === "boolean") return;
+  save_listening_file(files.listening, { announce_on_network: false });
+}
+
 // ── At the start ─────────────────────────────────────────────────────────────
 
 // Puts the page's database in place before the daemon opens it, unless the daemon's was written to since it was taken.
@@ -107,8 +116,10 @@ export function place_page_data(app: App, database_path: string): void {
   const files = files_of(database_path);
   if (!existsSync(files.waiting)) return;
   const place: PageDataPlace = !existsSync(database_path) || is_unused(app, database_path) ? "in_use" : "kept_as_backup";
+  const keys = existsSync(files.keys) ? (JSON.parse(readFileSync(files.keys, "utf8")) as PageKeys) : {};
+  put_quiet_choice(files, keys);
   if (place === "in_use") {
-    if (existsSync(files.keys)) put_keys(files, JSON.parse(readFileSync(files.keys, "utf8")) as PageKeys);
+    put_keys(files, keys);
     clear_logs(database_path);
     renameSync(files.waiting, database_path);
   }
@@ -161,7 +172,10 @@ export function keep_page_data(app: App, database_path: string): PageData {
       if (place === "in_use") {
         write_private(files.keys, JSON.stringify(keys));
         renameSync(files.sent, files.waiting);
-      } else writeFileSync(files.mark, JSON.stringify({ taken: place }));
+      } else {
+        put_quiet_choice(files, keys);
+        writeFileSync(files.mark, JSON.stringify({ taken: place }));
+      }
       rmSync(files.sent, { force: true });
       return place;
     },

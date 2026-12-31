@@ -56,7 +56,8 @@ async function answer_page_data(page_data: PageData, incoming: IncomingMessage, 
       const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
       const peers = text(body.peers);
       const peer_key = text(body.peer_key);
-      return reply(200, { taken: page_data.take({ ...(peers === undefined ? {} : { peers }), ...(peer_key === undefined ? {} : { peer_key }) }) });
+      const announce_on_network = text(body.announce_on_network);
+      return reply(200, { taken: page_data.take({ ...(peers === undefined ? {} : { peers }), ...(peer_key === undefined ? {} : { peer_key }), ...(announce_on_network === undefined ? {} : { announce_on_network }) }) });
     }
     reply(404, { error: "no such call" });
   } catch (error) {
@@ -117,7 +118,7 @@ interface PhoneStartOptions {
   argv: readonly string[];
   env: NodeJS.ProcessEnv;
   // daemon.ts's start_daemon, handed in so this file and that one do not import each other.
-  start: (app: App, options: { database_path: string; socket_path: string; on_stopped: () => void; keep_running: boolean; device_kind: DeviceKind; services?: StartServices; routes?: AppRoutes; show_notice?: (notice: AppNotice) => void; withdraw_notice?: (key: string) => void }) => Promise<{ shut_down: () => Promise<void> } | null>;
+  start: (app: App, options: { database_path: string; socket_path: string; on_stopped: () => void; keep_running: boolean; device_kind: DeviceKind; services?: StartServices; routes?: AppRoutes; show_notice?: (notice: AppNotice) => void; withdraw_notice?: (key: string) => void; hold_multicast?: (held: boolean) => Promise<void> }) => Promise<{ shut_down: () => Promise<void> } | null>;
   services?: StartServices;
   routes?: AppRoutes;
 }
@@ -128,6 +129,17 @@ export function phone_notices(bridge: PhoneBridge, app_id: string): { show_notic
   return {
     show_notice: (notice) => void bridge.call("notice.show", { key: notice.key, title: notice.title, body: notice.body, url: notice.url, urgency: notice.urgency ?? "normal" }).catch(failed),
     withdraw_notice: (key) => void bridge.call("notice.cancel", { key }).catch(failed),
+  };
+}
+
+// Takes or lets go of Android's multicast lock through the bridge; without it Android drops the multicast sync's mDNS needs.
+export function phone_multicast(bridge: Pick<PhoneBridge, "call">, app_id: string): (held: boolean) => Promise<void> {
+  return async (held) => {
+    try {
+      await bridge.call("wifi.multicast_lock", { held });
+    } catch (error) {
+      console.error(`${app_id} daemon: the multicast lock was not ${held ? "taken" : "let go"}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 }
 
@@ -156,9 +168,8 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
   try {
     const given = start_options(options.argv, options.env);
     const paths = phone_daemon_paths(given.data_dir, app.id);
-    // The bridge first, so the app's services find it; Android passes multicast, which sync's mDNS needs, only under a lock.
+    // The bridge first, so the app's services find it.
     const bridge = given.bridge_fd === undefined ? null : open_phone_bridge(given.bridge_fd);
-    await bridge?.call("wifi.multicast_lock", { held: true }).catch((error: unknown) => console.error(`${app.id} daemon: no multicast lock: ${error instanceof Error ? error.message : String(error)}`));
     let front: TokenFront | null = null;
     let stop_widgets = (): void => undefined;
     const on_stopped = (): void => {
@@ -168,7 +179,7 @@ export async function run_phone_daemon(options: PhoneStartOptions): Promise<void
     };
     // What an older version kept in its page, taken since the last start.
     place_page_data(app, paths.database_path);
-    const daemon = await options.start(app, { ...paths, keep_running: true, device_kind: "phone", on_stopped, ...(bridge ? phone_notices(bridge, app.id) : {}), ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
+    const daemon = await options.start(app, { ...paths, keep_running: true, device_kind: "phone", on_stopped, ...(bridge ? { ...phone_notices(bridge, app.id), hold_multicast: phone_multicast(bridge, app.id) } : {}), ...(options.services ? { services: options.services } : {}), ...(options.routes ? { routes: options.routes } : {}) });
     if (!daemon) {
       console.error(`${app.id} daemon: another daemon already answers on ${paths.socket_path}`);
       process.exit(1);

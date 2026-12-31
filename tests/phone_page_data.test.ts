@@ -1,7 +1,7 @@
 // The data an older version of a phone app kept in its page, handed to its own daemon: the page's side against the phone's
 // token front, with a small daemon behind it that opens the database as the real one does.
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -180,6 +180,62 @@ describe("a page's data", () => {
     expect(await move_page_data(app, { connection, ...old_page(["Milk"]), restart: written })).toBe("kept_as_backup");
     expect(await call("list_notes")).toEqual(["Welcome", "Written since"]);
     expect(backups()).toHaveLength(1);
+  });
+
+  // Where the page's data ends, by what happened to the daemon's own before and after it was taken.
+  const written_since = async (): Promise<PhoneDaemonConnection> => (await call("add_note", "Written since"), restart());
+  const moves = [
+    { ends: "in_use", in_daemon: "nothing", again: () => restart() },
+    { ends: "kept_as_backup", in_daemon: "a note", again: () => restart() },
+    { ends: "kept_as_backup", in_daemon: "a note written while it was moved", again: written_since },
+  ];
+
+  it.each(moves.flatMap((move) => [undefined, true, false].map((saved) => ({ ...move, saved }))))("ends $ends with $in_daemon in the daemon, whose saved choice $saved wins over the page's to stay quiet", async ({ ends, in_daemon, again, saved }) => {
+    const file = join(folder, "data/sync-listening.json");
+    if (saved !== undefined) writeFileSync(file, JSON.stringify({ port: 4000, announce_on_network: saved }));
+    if (in_daemon === "a note") await call("add_note", "Before");
+    const page = old_page(["Milk"]);
+    page.saved.set("x-old-notes-announce-on-network", "false");
+
+    expect(await move_page_data(app, { connection, restart: again, ...page })).toBe(ends);
+
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(saved === undefined ? { announce_on_network: false } : { port: 4000, announce_on_network: saved });
+    // Started again, so a daemon that announced follows the choice at once.
+    expect(starts).toBe(2);
+    expect(page.saved.size).toBe(0);
+  });
+
+  it.each(["nothing", "a note"])("starts a daemon that held %s again when the page next opens, after a failed start left it announcing", async (in_daemon) => {
+    if (in_daemon === "a note") await call("add_note", "Before");
+    const page = old_page(["Milk"]);
+    page.saved.set("x-old-notes-announce-on-network", "false");
+    const failing = async (): Promise<PhoneDaemonConnection> => Promise.reject(new Error("the daemon did not stop"));
+
+    await expect(move_page_data(app, { connection, restart: failing, ...page })).rejects.toThrow("did not stop");
+    expect(starts).toBe(1);
+    await move_page_data(app, { connection, restart, ...page });
+
+    expect(starts).toBe(2);
+    expect(page.saved.size).toBe(0);
+    expect(await call("list_notes")).toEqual(in_daemon === "a note" ? ["Before", "Welcome"] : ["Milk", "Welcome"]);
+  });
+
+  it("starts the daemon again only once when the page's database cannot be removed", async () => {
+    const page = old_page(["Milk"]);
+    page.saved.set("x-old-notes-announce-on-network", "false");
+    const files: PageFiles = { ...page.files, remove_all: async () => Promise.reject(new Error("blocked")) };
+
+    for (let openings = 0; openings < 3; openings += 1) await expect(move_page_data(app, { connection, restart, storage: page.storage, files })).rejects.toThrow("blocked");
+
+    expect(starts).toBe(2);
+    expect(await call("list_notes")).toEqual(["Milk", "Welcome"]);
+  });
+
+  it.each([undefined, "true"])("saves no choice for a page that was not quiet, which kept %s", async (kept) => {
+    const page = old_page(["Milk"]);
+    if (kept !== undefined) page.saved.set("x-old-notes-announce-on-network", kept);
+    await move_page_data(app, { connection, restart, ...page });
+    expect(existsSync(join(folder, "data/sync-listening.json"))).toBe(false);
   });
 
   it("is nothing to a page that kept none", async () => {

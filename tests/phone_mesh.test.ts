@@ -16,15 +16,16 @@ import type { PeerHello, PeerIdentity, PeerRecord, PeerStorage } from "../src/sy
 
 function fake_plugin() {
   const listeners: Record<string, (event: FoundServiceEvent) => void> = {};
+  const removed = vi.fn(async () => {});
   const plugin: LanDiscoveryPlugin = {
     discover: vi.fn(async () => {}),
     stop_discovering: vi.fn(async () => {}),
     addListener: vi.fn(async (event: string, listener: (event: FoundServiceEvent) => void) => {
       listeners[event] = listener;
-      return { remove: async () => {} };
+      return { remove: removed };
     }) as never,
   };
-  return { plugin, emit: (event: string, service: FoundServiceEvent) => listeners[event]!(service) };
+  return { plugin, removed, emit: (event: string, service: FoundServiceEvent) => listeners[event]!(service) };
 }
 
 function answerer(name: string) {
@@ -114,6 +115,40 @@ describe("the phone's mesh", () => {
     emit("found", { name: "Home server", type: "_x-app-server._tcp", txt: { app: "x-test", address: "https://tasks.example.org/" } });
     emit("found", { name: "Other app", type: "_x-app-server._tcp", txt: { app: "x-other", address: "https://other.example.org/" } });
     expect(mesh.found_servers()).toEqual([{ name: "Home server", address: "https://tasks.example.org/" }]);
+  });
+
+  it("kept quiet, asks Android to look for nothing until told to look", async () => {
+    const { plugin } = fake_plugin();
+    const mesh = phone_mesh({ app: "x-test", peer: () => answerer("phone"), plugin, look_on_network: false, key: () => generateKeyPair("Ed25519") });
+    await mesh.start();
+    stops.push(() => mesh.stop());
+
+    expect(plugin.addListener).not.toHaveBeenCalled();
+    expect(plugin.discover).not.toHaveBeenCalled();
+    await mesh.set_look_on_network(true);
+    expect(plugin.discover).toHaveBeenCalledTimes(1);
+    expect(plugin.discover).toHaveBeenCalledWith({ types: ["_x-test-sync._udp", "_x-app-server._tcp"] });
+  });
+
+  it("told to be quiet, stops Android's search, forgets the servers found and takes in no more", async () => {
+    const peer = answerer("phone");
+    const { plugin, removed, emit } = fake_plugin();
+    const mesh = phone_mesh({ app: "x-test", peer: () => peer, plugin, key: () => generateKeyPair("Ed25519") });
+    await mesh.start();
+    stops.push(() => mesh.stop());
+    const server = { name: "Home server", type: "_x-app-server._tcp", txt: { app: "x-test", address: "https://tasks.example.org/" } };
+    emit("found", server);
+    expect(mesh.found_servers()).toHaveLength(1);
+
+    await mesh.set_look_on_network(false);
+    emit("found", server);
+    emit("found", { name: "desktop", type: "_x-test-sync._udp", txt: { app: "x-test", webrtc: "/ip4/192.168.1.5/udp/3920/webrtc-direct/certhash/uEiAbc/p2p/12D3KooWDesktop" } });
+
+    expect(plugin.stop_discovering).toHaveBeenCalledTimes(1);
+    expect(removed).toHaveBeenCalledTimes(2);
+    expect(mesh.found_servers()).toEqual([]);
+    expect(peer.found_peer).not.toHaveBeenCalled();
+    expect(plugin.discover).toHaveBeenCalledTimes(1);
   });
 });
 

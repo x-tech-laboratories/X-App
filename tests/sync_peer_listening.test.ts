@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -162,6 +162,92 @@ describe("keep_listening_for_peers", () => {
     await control.start();
     expect(start_node).toHaveBeenCalledTimes(3);
     expect(control.methods.get_peer_listening()).toMatchObject({ on: true, port: 3920, error: "" });
+    await control.stop();
+  });
+});
+
+describe("the saved choice to stay quiet on the local network", () => {
+  const save = (file: string, text: string) => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  };
+  const read = (file: string) => JSON.parse(readFileSync(file, "utf8")) as unknown;
+
+  it("off, starts a node without mDNS or a router port and announces nothing for phones", async () => {
+    const { file, control, start_node, published } = setup();
+    save(file, JSON.stringify({ announce_on_network: false }));
+    await control.start();
+
+    expect(control.announces_on_network()).toBe(false);
+    expect(start_node.mock.calls.map(([options]) => [options.port, options.local_discovery, options.open_router_port])).toEqual([[3920, false, false]]);
+    expect(published).toEqual([]);
+    await control.stop();
+  });
+
+  it("is applied at once, and kept with the port when either changes and by a later start", async () => {
+    const { file, control, start_node, published } = setup();
+    await control.start();
+    expect(existsSync(file)).toBe(false);
+
+    await control.set_announce_on_network(false);
+    await control.methods.set_peer_listening(true, 4000);
+    expect(start_node.mock.calls.map(([options]) => [options.port, options.local_discovery, options.open_router_port])).toEqual([[3920, undefined, undefined], [3920, false, false], [4000, false, false]]);
+    expect(published).toHaveLength(1);
+    expect(read(file)).toEqual({ announce_on_network: false, on: true, port: 4000 });
+    const later = keep_listening_for_peers({ peer: () => ({}) as SyncPeer, app: "x-test", file, default_port: 3920 });
+    expect(later.announces_on_network()).toBe(false);
+
+    await control.set_announce_on_network(true);
+    expect(start_node.mock.lastCall![0]).not.toHaveProperty("local_discovery");
+    expect(start_node.mock.lastCall![0]).not.toHaveProperty("open_router_port");
+    expect(published).toHaveLength(2);
+    expect(read(file)).toEqual({ announce_on_network: true, on: true, port: 4000 });
+    await control.stop();
+  });
+
+  it.each(["not json", "null", "{}", '{"announce_on_network":"false"}', '{"announce_on_network":0}'])("reads as on from a file holding %s", async (text) => {
+    const { file, control, published } = setup();
+    save(file, text);
+    await control.start();
+
+    expect(control.announces_on_network()).toBe(true);
+    expect(published).toHaveLength(1);
+    await control.stop();
+  });
+
+  it.each([true, false])("gives way to %s from the host, such as a server's config", async (announce_on_network) => {
+    const { file, control, published } = setup(false, undefined, { announce_on_network });
+    save(file, JSON.stringify({ announce_on_network: !announce_on_network }));
+    await control.start();
+
+    expect(control.announces_on_network()).toBe(announce_on_network);
+    expect(published).toHaveLength(announce_on_network ? 1 : 0);
+    await control.stop();
+  });
+
+  it("starts the process again to apply a change, and not when nothing changes", async () => {
+    const restart = vi.fn();
+    const { file, control, start_node } = setup(false, undefined, { restart });
+    await control.start();
+    await control.set_announce_on_network(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(restart).not.toHaveBeenCalled();
+
+    await control.set_announce_on_network(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(start_node).toHaveBeenCalledTimes(1);
+    expect(read(file)).toEqual({ announce_on_network: false });
+    await control.stop();
+  });
+
+  it("changed while the node starts, ends with what was chosen last", async () => {
+    const { control, start_node, stopped, published } = setup();
+    await Promise.all([control.start(), control.set_announce_on_network(false), control.set_announce_on_network(true), control.set_announce_on_network(false)]);
+
+    expect(start_node.mock.lastCall![0]).toMatchObject({ local_discovery: false, open_router_port: false });
+    expect(stopped).toHaveBeenCalledTimes(start_node.mock.calls.length - 1);
+    expect(published).toEqual([]);
     await control.stop();
   });
 });

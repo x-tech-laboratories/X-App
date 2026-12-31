@@ -147,7 +147,8 @@ others as before. What a person does instead:
   device, since no device finds the new one by itself. A phone takes an IP address there, not a name.
 - **Reach it away from home**: forward the sync port on the router, TCP and UDP, or set a `sync_address`.
 
-It covers this server alone: the app's desktop and phone apps still look for each other. An app's own services are not
+It covers this server alone: a desktop or phone app has
+[a switch of its own](../connecting.md#find-devices-on-this-network). An app's own services are not
 covered either; one that announces something reads `context.config.announce_on_network` first.
 
 ## Accounts and signing in
