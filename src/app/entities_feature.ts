@@ -41,6 +41,8 @@ export interface KeptEntity {
   must_exist?: boolean;
   // add_ takes the record's id from its caller, first.
   given_id?: boolean;
+  // The fields that form the record's key, in place of an id; it then has no history and is no item.
+  key?: readonly string[];
   indexes?: Readonly<Record<string, readonly string[]>>;
   history_name?: string;
   history?: boolean;
@@ -101,7 +103,11 @@ const before_history = new Date(0).toISOString();
 
 function many_part(record: KeptEntity): Part {
   const { name, plural, label, table, fields } = record;
-  const described = { name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? "id", ...(record.plural_label ? { plural_label: record.plural_label } : {}), ...(record.must_exist ? { must_exist: true } : {}), ...(record.given_id ? { given_id: true } : {}) };
+  if (record.key && record.part_of !== undefined) throw new Error(`${name} has a key, so it cannot be part_of ${record.part_of}: a history keeps its parts by id.`);
+  if (record.key && record.history) throw new Error(`${name} has a key, so it cannot be history: true: versions are kept by id.`);
+  if (record.key && record.item) throw new Error(`${name} has a key, so it cannot be item: true: an item is named by its id.`);
+  const key_order = (record.key ?? []).map((key) => fields[key]?.column ?? key).join(", ");
+  const described = { name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? (key_order || "id"), ...(record.key ? { key: record.key } : {}), ...(record.plural_label ? { plural_label: record.plural_label } : {}), ...(record.must_exist ? { must_exist: true } : {}), ...(record.given_id ? { given_id: true } : {}) };
   const entity = define_entity(described);
   // The same record with only what it offers, so a command may take the name of a call left out.
   const offered = record.calls || record.aliases ? define_entity({ ...described, ...(record.calls ? { calls: record.calls } : {}), ...(record.aliases ? { aliases: record.aliases } : {}) }) : entity;
@@ -123,6 +129,7 @@ const bad_request = (message: string): Error => Object.assign(new Error(message)
 
 function single_part(record: KeptEntity): Part {
   const { name, label, table, fields } = record;
+  if (record.key) throw new Error(`${name} is the only one kept, under its name as its id, so it cannot have a key`);
   const text_field = record.body;
   if (!text_field || !Object.hasOwn(fields, text_field)) throw new Error(`${name} needs a text field that is its body.`);
   const unfilled = Object.keys(fields).filter((key) => fields[key]!.required);
@@ -250,10 +257,14 @@ function kept_with(root: KeptEntity, records: readonly KeptEntity[], owners: Rea
 // ── The feature ──────────────────────────────────────────────────────────────
 
 export function entities_feature(records: readonly KeptEntity[], options: EntitiesFeatureOptions): EntitiesFeature {
+  for (const record of records) {
+    const link = Object.keys(record.fields).find((key) => record.fields[key]!.type === "link" && records.some((each) => each.key && each.table === record.fields[key]!.to));
+    if (link !== undefined) throw new Error(`${record.name}'s ${link} links to ${record.fields[link]!.to}, whose records have a key and no id, so no link can name one.`);
+  }
   const parts = records.map((record) => (record.single ? single_part(record) : many_part(record)));
   const owners = owners_of(records);
   // A part of another record is in that one's history, and is no item of its own.
-  const items_kept = parts.filter(({ record }) => !owners.has(record.name));
+  const items_kept = parts.filter(({ record }) => !owners.has(record.name) && !record.key);
 
   // ── History ──
 

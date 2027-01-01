@@ -208,6 +208,58 @@ describe("the manifest's types", () => {
     expect(routed.route.given_id).toBe(true);
   });
 
+  it("types the calls and the record of an entity with a key by that key", () => {
+    const keyed = {
+      task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, hint: "Its title." } } },
+      task_tag: { label: "Task tag", key: ["task_id", "rank"], add_with: ["note"], fields: { task_id: { type: "link", to: "tasks", hint: "The task." }, rank: { type: "integer", required: true, hint: "Its rank." }, note: { type: "text", hint: "A note." } } },
+    } as const;
+    define_app({
+      ...identity,
+      entities: keyed,
+      commands: (command) => ({
+        tag_first: command({
+          does: "Tags the first task.",
+          run: ({ entities: kept }) => {
+            const task = kept.task.add("Water");
+            kept.task_tag.add(task, 1, "first");
+            const rank: number = kept.task_tag.get(task, 1).rank;
+            kept.task_tag.update(task, 1, { note: "changed" });
+            kept.task_tag.remove(task, 1);
+            // @ts-expect-error -- a record with a key has no id
+            const id: string | undefined = kept.task_tag.list({ task_id: task })[0]?.id;
+            // @ts-expect-error -- every field of the key is given
+            kept.task_tag.get(task);
+            // @ts-expect-error -- the key comes first, in its order
+            kept.task_tag.add("first", task, 1);
+            // @ts-expect-error -- update_ takes no field of the key
+            kept.task_tag.update(task, 1, { rank: 2 });
+            // @ts-expect-error -- add_ gives back no id
+            const added: string = kept.task_tag.add(task, 2, "second");
+            return [rank, added, id].length;
+          },
+        }),
+      }),
+      pages: { tasks: { label: "Tasks", shows: "task" } },
+    });
+    define_app({
+      ...identity,
+      entities: { ...keyed, pair: { label: "Pair", key: ["one", "two"], fields: { one: { type: "text", required: true, hint: "One." }, two: { type: "text", required: true, hint: "Two." } } } },
+      commands: (command) => ({
+        // @ts-expect-error -- an entity whose fields are all part of its key has no update_
+        pair_up: command({ does: "Pairs.", run: ({ entities: kept }) => kept.pair.update("a", "b", {}) }),
+      }),
+      daemon: {
+        on: {
+          "task.changed": (_tools, task) => task.title,
+          // @ts-expect-error -- an entity with a key has no events
+          "task_tag.changed": () => undefined,
+        },
+      },
+      pages: { tasks: { label: "Tasks", shows: "task" } },
+    });
+    expect(keyed.task_tag.key).toEqual(["task_id", "rank"]);
+  });
+
   it("types a view by the commands with no part before it", () => {
     define_app({ ...identity, entities, commands: (command) => ({ count_all: command({ does: "Counts.", run: () => 1 }) }), pages: { deck: { label: "Deck", shows: "deck" } }, web: { views: { deck: ({ commands }, parts) => String(commands.count_all().then((count) => count + parts.length)) } } });
   });

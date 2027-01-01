@@ -4,7 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { $Type, BuildColumns } from "drizzle-orm";
-import { integer, real, sqliteTable, text, type AnySQLiteColumn, type SQLiteColumnBuilder, type SQLiteTableExtraConfigValue, type SQLiteTableWithColumns } from "drizzle-orm/sqlite-core";
+import { integer, primaryKey, real, sqliteTable, text, type AnySQLiteColumn, type SQLiteColumnBuilder, type SQLiteTableExtraConfigValue, type SQLiteTableWithColumns } from "drizzle-orm/sqlite-core";
 
 import { column_default, type EntityField } from "./entity.ts";
 
@@ -46,7 +46,8 @@ type UntypedColumnOf<Field extends EntityField> = Field["required"] extends true
 // A choice's column holds one of its options, so rows read from it are typed as those options.
 type ColumnOf<Field extends EntityField> = Field extends { type: "choice"; options: readonly (infer Option extends string)[] } ? $Type<UntypedColumnOf<Field>, Option> : UntypedColumnOf<Field>;
 
-export type EntityColumns<Fields extends Readonly<Record<string, EntityField>>> = { id: ReturnType<typeof id_column> } & { -readonly [Key in keyof Fields]: ColumnOf<Fields[Key]> };
+// A table has an id column unless its entity names the fields that form its key.
+export type EntityColumns<Fields extends Readonly<Record<string, EntityField>>, KeyFields extends readonly string[] = []> = (KeyFields extends readonly [] ? { id: ReturnType<typeof id_column> } : unknown) & { -readonly [Key in keyof Fields]: ColumnOf<Fields[Key]> };
 
 function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
   const name = field.column ?? key;
@@ -87,12 +88,13 @@ export interface DrizzleTableOptions {
 }
 
 // The entity's table for Drizzle's queries and drizzle-kit's migrations.
-export function drizzle_table<const Table extends string, const Fields extends Readonly<Record<string, EntityField>>>(
-  entity: { table: Table; fields: Fields },
+export function drizzle_table<const Table extends string, const Fields extends Readonly<Record<string, EntityField>>, const KeyFields extends readonly string[] = []>(
+  entity: { table: Table; fields: Fields; key?: KeyFields },
   options: DrizzleTableOptions = {},
-): SQLiteTableWithColumns<{ name: Table; schema: undefined; columns: BuildColumns<Table, EntityColumns<Fields>, "sqlite">; dialect: "sqlite"; isAlias: false }> {
+): SQLiteTableWithColumns<{ name: Table; schema: undefined; columns: BuildColumns<Table, EntityColumns<Fields, KeyFields>, "sqlite">; dialect: "sqlite"; isAlias: false }> {
+  const key_fields: readonly string[] = entity.key ?? [];
   const built = Object.entries(entity.fields).map(([key, field]) => {
-    const column = column_of(key, field);
+    const column = key_fields.length === 1 && key_fields[0] === key ? column_of(key, field).primaryKey() : column_of(key, field);
     const target = options.references?.[key];
     if (field.type === "link" && field.on_delete === "cascade") {
       if (!target) throw new Error(`${entity.table}.${key} cascades on delete; give its target column in references`);
@@ -100,6 +102,8 @@ export function drizzle_table<const Table extends string, const Fields extends R
     }
     return [key, column];
   });
-  const columns = { id: id_column(), ...Object.fromEntries(built) } as EntityColumns<Fields>;
-  return sqliteTable(entity.table, columns, options.extra);
+  const columns = { ...(entity.key ? {} : { id: id_column() }), ...Object.fromEntries(built) } as EntityColumns<Fields, KeyFields>;
+  // A key of several fields is the table's primary key, over its columns in the key's order.
+  const extra = key_fields.length > 1 ? (table: Record<string, AnySQLiteColumn>) => [primaryKey({ columns: key_fields.map((key) => table[key]!) as [AnySQLiteColumn, ...AnySQLiteColumn[]] }), ...(options.extra?.(table) ?? [])] : options.extra;
+  return sqliteTable(entity.table, columns, extra);
 }

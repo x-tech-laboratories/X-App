@@ -220,7 +220,8 @@ token scope, they stay as aliases of the generated calls for a stated period.
 Built, each for the entity or field that asks for it: text with `not_blank: true` is trimmed and refused when empty; a
 text field with `created: true` holds the time `add_` added the record, and one with `changed: true` the time it was
 last changed; a choice is typed as its options and refuses any other value; an entity with `given_id: true` has `add_`
-take the record's id from its caller; a boolean or JSON field with `parsed: true` is
+take the record's id from its caller; an entity with a `key` is kept under those fields in place of an id, in its table,
+its calls and sync, and has no page, widget, history or item; a boolean or JSON field with `parsed: true` is
 read and written as true or false, or as the value itself, and a JSON one with a `check` refuses a value of another
 shape; nullable text with `blank_as_null: true` is trimmed and stored as null when empty; `remove_` on a tree takes the
 records under the one removed; and an entity with `must_exist: true` has `update_` and

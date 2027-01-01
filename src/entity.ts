@@ -219,7 +219,7 @@ export function plural_of(label: string): string {
   return `${label}s`;
 }
 
-export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string, GivenId extends boolean = false> {
+export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string, GivenId extends boolean = false, Key extends readonly (keyof Fields & string)[] = []> {
   // The record's name in calls, such as "budget_transaction", and in their plural, such as "budget_transactions".
   name: Name;
   plural: Plural;
@@ -247,6 +247,8 @@ export interface EntityOptions<Name extends string, Plural extends string, Field
   must_exist?: boolean;
   // add_ takes the record's id from its caller, first, where it otherwise makes one; it refuses a blank id and one a record has.
   given_id?: GivenId;
+  // The fields that form the record's key, in order, in place of an id: the table's primary key, which get_, update_ and remove_ take and add_ takes first.
+  key?: Key;
 }
 
 // A choice is one of its options where they are declared as literals, and any text where they are not.
@@ -258,21 +260,30 @@ type StoredOf<Field extends EntityField> = Field["type"] extends "number" | "int
 type CheckedOf<Field extends EntityField> = Field extends { check: (value: unknown) => value is infer Shape } ? Shape | (Field["nullable"] extends true ? null : never) : unknown;
 type ValueOf<Field extends EntityField> = Field["parsed"] extends true ? (Field["type"] extends "boolean" ? boolean : Field["type"] extends "json" ? CheckedOf<Field> : StoredOf<Field>) : StoredOf<Field>;
 
-export type EntityRecord<Fields extends Record<string, EntityField>> = { id: string } & { [Key in keyof Fields]: ValueOf<Fields[Key]> };
+// A record has an id unless its entity names the fields that form its key.
+type Unkeyed = readonly [];
+export type EntityRecord<Fields extends Record<string, EntityField>, KeyFields extends readonly string[] = []> = (KeyFields extends Unkeyed ? { id: string } : unknown) & { [Key in keyof Fields]: ValueOf<Fields[Key]> };
+
+// What names one record in a call: its id, or the values of its key's fields in their order.
+export type EntityKey<Fields extends Record<string, EntityField>, KeyFields extends readonly string[] = []> = KeyFields extends Unkeyed ? [id: string] : { -readonly [Index in keyof KeyFields]: ValueOf<Fields[KeyFields[Index] & keyof Fields]> };
 
 // What update_ takes: the fields it may change, any of them.
-export type EntityChanges<Fields extends Record<string, EntityField>> = { [Key in keyof Fields as Fields[Key]["writable"] extends false ? never : Fields[Key]["created"] extends true ? never : Fields[Key]["changed"] extends true ? never : Key]?: ValueOf<Fields[Key]> | (Fields[Key]["type"] extends "boolean" ? boolean : never) };
+export type EntityChanges<Fields extends Record<string, EntityField>, KeyFields extends readonly string[] = []> = { [Key in keyof Fields as Fields[Key]["writable"] extends false ? never : Fields[Key]["created"] extends true ? never : Fields[Key]["changed"] extends true ? never : Key extends KeyFields[number] ? never : Key]?: ValueOf<Fields[Key]> | (Fields[Key]["type"] extends "boolean" ? boolean : never) };
 
-// What add_ takes: the values of the fields it is added with, after its id where the caller gives that.
+// What add_ takes: the values of the fields it is added with, after its id where the caller gives that, or after its key.
 type AddedWith<Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[]> = { [Index in keyof AddWith]: ValueOf<Fields[AddWith[Index]]> };
 export type EntityAdded<Values extends readonly unknown[], GivenId extends boolean> = GivenId extends true ? [id: string, ...values: Values] : Values;
 
-type Calls<Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], GivenId extends boolean = false> = {
-  list: (database: SqlDatabase, where?: Partial<EntityRecord<Fields>>) => EntityRecord<Fields>[];
-  get: (database: SqlDatabase, id: string) => EntityRecord<Fields>;
-  add: (database: SqlDatabase, ...values: EntityAdded<AddedWith<Fields, AddWith>, GivenId>) => string;
-  update: (database: SqlDatabase, id: string, changes: EntityChanges<Fields>) => void;
-  remove: (database: SqlDatabase, id: string) => void;
+export type EntityAddedAt<Fields extends Record<string, EntityField>, Values extends readonly unknown[], GivenId extends boolean, KeyFields extends readonly string[]> = KeyFields extends Unkeyed ? EntityAdded<Values, GivenId> : [...EntityKey<Fields, KeyFields>, ...Values];
+// add_ gives back the id it made or was given; a record with a key has none.
+export type EntityAddResult<KeyFields extends readonly string[]> = KeyFields extends Unkeyed ? string : void;
+
+type Calls<Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], GivenId extends boolean = false, KeyFields extends readonly string[] = []> = {
+  list: (database: SqlDatabase, where?: Partial<EntityRecord<Fields, KeyFields>>) => EntityRecord<Fields, KeyFields>[];
+  get: (database: SqlDatabase, ...key: EntityKey<Fields, KeyFields>) => EntityRecord<Fields, KeyFields>;
+  add: (database: SqlDatabase, ...values: EntityAddedAt<Fields, AddedWith<Fields, AddWith>, GivenId, KeyFields>) => EntityAddResult<KeyFields>;
+  update: (database: SqlDatabase, ...key_and_changes: [...EntityKey<Fields, KeyFields>, EntityChanges<Fields, KeyFields>]) => void;
+  remove: (database: SqlDatabase, ...key: EntityKey<Fields, KeyFields>) => void;
   move: (database: SqlDatabase, id: string, position?: number | null, ...under: MovedUnder<Fields>) => void;
 };
 
@@ -285,13 +296,16 @@ export type MovedUnder<Fields extends Record<string, EntityField>> = [TreeKey<Fi
 
 type Offered<Call extends EntityCall, Only extends EntityCall, Key extends string> = Call extends Only ? Key : never;
 
-export type EntityMethods<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string, GivenId extends boolean = false> = {
-  [Key in Offered<"list", Only, `list_${Plural}`>]: Calls<Fields, AddWith, GivenId>["list"];
-} & { [Key in Offered<"get", Only, `get_${Name}`>]: Calls<Fields, AddWith, GivenId>["get"] } & { [Key in Offered<"add", Only, `add_${Name}`>]: Calls<Fields, AddWith, GivenId>["add"] } & {
-  [Key in Offered<"update", Only, `update_${Name}`>]: Calls<Fields, AddWith, GivenId>["update"];
-} & { [Key in Offered<"remove", Only, `remove_${Name}`>]: Calls<Fields, AddWith, GivenId>["remove"] } & {
-  [Key in IsOrdered<Fields, Order> extends true ? Offered<"move", Only, `move_${Name}`> : never]: Calls<Fields, AddWith, GivenId>["move"];
-} & { [Alias in keyof Aliases]: Calls<Fields, AddWith, GivenId>[Aliases[Alias]] };
+// Whether the entity has update_: not when every field is part of its key, which leaves nothing to change.
+export type HasUpdate<Fields extends Record<string, EntityField>, KeyFields extends readonly string[] = []> = KeyFields extends Unkeyed ? true : [Exclude<keyof Fields, KeyFields[number]>] extends [never] ? false : true;
+
+export type EntityMethods<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string, GivenId extends boolean = false, KeyFields extends readonly string[] = []> = {
+  [Key in Offered<"list", Only, `list_${Plural}`>]: Calls<Fields, AddWith, GivenId, KeyFields>["list"];
+} & { [Key in Offered<"get", Only, `get_${Name}`>]: Calls<Fields, AddWith, GivenId, KeyFields>["get"] } & { [Key in Offered<"add", Only, `add_${Name}`>]: Calls<Fields, AddWith, GivenId, KeyFields>["add"] } & {
+  [Key in HasUpdate<Fields, KeyFields> extends true ? Offered<"update", Only, `update_${Name}`> : never]: Calls<Fields, AddWith, GivenId, KeyFields>["update"];
+} & { [Key in Offered<"remove", Only, `remove_${Name}`>]: Calls<Fields, AddWith, GivenId, KeyFields>["remove"] } & {
+  [Key in IsOrdered<Fields, Order> extends true ? Offered<"move", Only, `move_${Name}`> : never]: Calls<Fields, AddWith, GivenId, KeyFields>["move"];
+} & { [Alias in keyof Aliases]: Calls<Fields, AddWith, GivenId, KeyFields>[Aliases[Alias]] };
 
 type Method = (database: SqlDatabase, ...args: never[]) => unknown;
 
@@ -304,25 +318,57 @@ export function define_entity<
   const Only extends EntityCall = EntityCall,
   const Order extends string = string,
   const GivenId extends boolean = false,
->(options: EntityOptions<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId>) {
+  const KeyFields extends readonly (keyof Fields & string)[] = [],
+>(options: EntityOptions<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId, KeyFields>) {
   type Row = EntityRecord<Fields>;
   const { name, plural, label, table, fields } = options;
   const keys = Object.keys(fields) as (keyof Fields & string)[];
   const column_of = (key: string): string => fields[key]!.column ?? key;
-  const select = ["id", ...keys.map((key) => (column_of(key) === key ? key : `${column_of(key)} AS ${key}`))].join(", ");
   const label_of = (key: string): string => fields[key]!.label ?? sentence_case(key);
+
+  // ── Key ──
+
+  const key: readonly string[] = options.key ?? [];
+  const keyed = options.key !== undefined;
+  if (keyed) {
+    if (key.length === 0) throw new Error(`${name}'s key is empty: name the fields that form it, or leave key out for an id.`);
+    key.forEach((each, index) => {
+      if (!Object.hasOwn(fields, each)) throw new Error(`${name}'s key names ${each}, which is not one of its fields.`);
+      if (key.indexOf(each) !== index) throw new Error(`${name}'s key names ${each} twice.`);
+      const field = fields[each]!;
+      if (field.nullable) throw new Error(`${name}'s ${each} is part of its key, so it cannot be nullable.`);
+      if (!["text", "integer", "link", "choice"].includes(field.type)) throw new Error(`${name}'s ${each} is part of its key, so it must be text, an integer, a link or a choice.`);
+      if (field.created || field.changed || field.writable === false) throw new Error(`${name}'s ${each} is part of its key, so it cannot be created: true, changed: true or writable: false.`);
+      if ((options.add_with as readonly string[]).includes(each)) throw new Error(`add_${name} takes ${each} first, as part of the key, so add_with cannot name it`);
+    });
+    if (options.history) throw new Error(`${name} has a key, so it cannot keep history: versions are kept by id.`);
+    if (options.given_id) throw new Error(`${name} has a key, which add_${name} takes, so it cannot be given_id: true.`);
+    const tree = keys.find((each) => fields[each]!.tree);
+    if (tree !== undefined) throw new Error(`${name} has a key, so ${tree} cannot be tree: true: a tree's link holds an id.`);
+    const own = keys.find((each) => fields[each]!.type === "link" && fields[each]!.to === table);
+    if (own !== undefined) throw new Error(`${name}'s ${own} links to ${table}, whose records have a key and no id, so no link can name one.`);
+    if (order_field({ fields, order: options.order }) !== undefined) throw new Error(`${name} has a key, so its order cannot be a field holding each record's place: move_ names a record by id.`);
+  }
+  const key_fields = new Set(key);
+  const key_columns = keyed ? key.map(column_of) : ["id"];
+  const by_key = key_columns.map((column) => `${column} = ?`).join(" AND ");
+  const key_of = (args: readonly unknown[]): SqlValue[] => args.slice(0, key_columns.length) as SqlValue[];
+  const shown_key = (at: readonly SqlValue[]): string => at.map(String).join("/");
+  const select = [...(keyed ? [] : ["id"]), ...keys.map((key) => (column_of(key) === key ? key : `${column_of(key)} AS ${key}`))].join(", ");
   const a_label = `${/^[aeiou]/i.test(label) ? "an" : "a"} ${label.toLowerCase()}`;
 
   // ── Schema ──
 
   const reference = (field: EntityField) => (field.type === "link" && field.on_delete === "cascade" && field.to ? ` REFERENCES ${field.to}(id) ON DELETE CASCADE` : "");
-  const create_sql = `CREATE TABLE ${table} (\n  id TEXT PRIMARY KEY,\n${keys.map((key) => `  ${column_of(key)} ${column_sql(fields[key]!)}${reference(fields[key]!)}`).join(",\n")}\n)`;
+  // A key of one field is that column's primary key, and one of several is the table's.
+  const primary = (each: string): string => (key.length === 1 && each === key[0] ? " PRIMARY KEY" : "");
+  const create_sql = `CREATE TABLE ${table} (\n${keyed ? "" : "  id TEXT PRIMARY KEY,\n"}${keys.map((each) => `  ${column_of(each)} ${column_sql(fields[each]!)}${primary(each)}${reference(fields[each]!)}`).join(",\n")}${key.length > 1 ? `,\n  PRIMARY KEY (${key_columns.join(", ")})` : ""}\n)`;
 
   // What differs between the live table and the definition; none means the entity adopts the table as it is.
   function schema_problems(database: SqlDatabase): string[] {
     const live = new Map(
       database.prepare(`PRAGMA table_info(${table})`).all().map((row) => {
-        const column = row as { name: string; type: string; notnull: number; dflt_value: string | null };
+        const column = row as { name: string; type: string; notnull: number; dflt_value: string | null; pk: number };
         return [column.name, column] as const;
       }),
     );
@@ -334,16 +380,19 @@ export function define_entity<
         problems.push(`${table} has no column ${column_of(key)}`);
         continue;
       }
-      const sql = `${column.type}${column.notnull ? " NOT NULL" : ""}${column.dflt_value === null ? "" : ` DEFAULT ${column.dflt_value}`}`;
+      // A table made by hand may leave NOT NULL off a key column, which its calls never write null to.
+      const sql = `${column.type}${column.notnull || (keyed && column.pk > 0) ? " NOT NULL" : ""}${column.dflt_value === null ? "" : ` DEFAULT ${column.dflt_value}`}`;
       if (sql.toUpperCase() !== column_sql(fields[key]!).toUpperCase()) problems.push(`${table}.${column.name} is ${sql}, not ${column_sql(fields[key]!)}`);
     }
+    const live_key = [...live.values()].filter((column) => column.pk > 0).sort((one, other) => one.pk - other.pk).map((column) => column.name);
+    if (keyed && live_key.join(", ") !== key_columns.join(", ")) problems.push(`${table}'s primary key is ${live_key.join(", ") || "not set"}, not ${key_columns.join(", ")}`);
     return problems;
   }
 
   // ── Calls ──
 
-  function find(database: SqlDatabase, id: string): Row | null {
-    const row = database.prepare(`SELECT ${select} FROM ${table} WHERE id = ?`).get(id);
+  function find(database: SqlDatabase, ...at: SqlValue[]): Row | null {
+    const row = database.prepare(`SELECT ${select} FROM ${table} WHERE ${by_key}`).get(...at);
     return row ? ({ ...(row as object) } as Row) : null;
   }
 
@@ -398,8 +447,8 @@ export function define_entity<
 
   // The value list_ filters a field by, as it is stored.
   function stored_filter(key: string, value: unknown): SqlValue {
-    const field = fields[key]!;
-    if (!field.parsed || value === null) return value as SqlValue;
+    const field = fields[key];
+    if (!field?.parsed || value === null) return value as SqlValue;
     return field.type === "boolean" ? (value ? 1 : 0) : JSON.stringify(value);
   }
 
@@ -477,40 +526,54 @@ export function define_entity<
   }
 
   const list = (database: SqlDatabase, where: Partial<Record<keyof Fields & string, SqlValue>> = {}): Row[] => {
-    const named = Object.entries(where).filter(([key]) => key in fields);
-    const filter = named.length === 0 ? "" : ` WHERE ${named.map(([key]) => `${column_of(key)} IS ?`).join(" AND ")}`;
+    const named = Object.entries(where).filter(([each]) => each in fields || (each === "id" && !keyed));
+    const filter = named.length === 0 ? "" : ` WHERE ${named.map(([each]) => `${each in fields ? column_of(each) : "id"} IS ?`).join(" AND ")}`;
     const order = position_key === undefined ? options.order : `${position_column}, id`;
     return database.prepare(`SELECT ${select} FROM ${table}${filter} ORDER BY ${order}`).all(...named.map(([key, value]) => stored_filter(key, value))).map((row) => shown({ ...(row as object) } as Row));
   };
 
-  function existing(database: SqlDatabase, id: string): Row {
-    const row = find(database, id);
-    if (!row) throw new Error(`No ${label.toLowerCase()} ${id}`);
+  function existing(database: SqlDatabase, ...at: SqlValue[]): Row {
+    const row = find(database, ...at);
+    if (!row) throw new Error(`No ${label.toLowerCase()} ${shown_key(at)}`);
     return row;
   }
 
-  const get = (database: SqlDatabase, id: string): Row => shown(existing(database, id));
+  const get = (database: SqlDatabase, ...args: unknown[]): Row => shown(existing(database, ...key_of(args)));
 
   // The fields add_ takes must each be a value the field takes; the rest start as their columns' defaults.
   const add = (database: SqlDatabase, ...taken: readonly SqlValue[]): string => {
-    const values = options.given_id ? taken.slice(1) : taken;
-    const id = options.given_id ? taken[0] : crypto.randomUUID();
-    if (typeof id !== "string" || id.trim() === "") throw new Error(`${label} needs an id`);
-    if (options.given_id && find(database, id)) throw new Error(`There is already ${a_label} ${id}`);
-    const columns = ["id"];
-    const stored: SqlValue[] = [id];
+    const values = keyed ? taken.slice(key.length) : options.given_id ? taken.slice(1) : taken;
+    const id = keyed ? undefined : options.given_id ? taken[0] : crypto.randomUUID();
+    const columns: string[] = [];
+    const stored: SqlValue[] = [];
     const given = new Map<string, SqlValue>();
-    options.add_with.forEach((key, index) => {
-      refuse_unlisted(key, values[index]);
-      refuse_unfit(key, values[index]);
-      const value = accepted(database, fields[key]!, values[index]);
-      if (value === undefined) throw new Error(fields[key]!.type === "date" ? `Not a day: ${String(values[index])}` : `Not a ${label_of(key).toLowerCase()}: ${String(values[index])}`);
-      refuse_blank(key, value);
-      check_link(database, key, value);
-      columns.push(column_of(key));
+    const take = (each: string, taken_value: SqlValue | undefined): void => {
+      refuse_unlisted(each, taken_value);
+      refuse_unfit(each, taken_value);
+      const value = accepted(database, fields[each]!, taken_value);
+      if (value === undefined) throw new Error(fields[each]!.type === "date" ? `Not a day: ${String(taken_value)}` : `Not a ${label_of(each).toLowerCase()}: ${String(taken_value)}`);
+      refuse_blank(each, value);
+      check_link(database, each, value);
+      columns.push(column_of(each));
       stored.push(value);
-      given.set(key, value);
-    });
+      given.set(each, value);
+    };
+    if (keyed) {
+      key.forEach((each, index) => {
+        const value = taken[index];
+        if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) throw new Error(`${label} needs its ${label_of(each).toLowerCase()}`);
+        // Sync names a record by its key values joined with /, so one holding a / could pass for another record.
+        if (key.length > 1 && typeof value === "string" && value.includes("/")) throw new Error(`${label_of(each)} cannot contain /, which separates the values of ${a_label}'s key`);
+        take(each, value);
+      });
+      if (find(database, ...stored)) throw new Error(`There is already ${a_label} ${shown_key(stored)}`);
+    } else {
+      if (typeof id !== "string" || id.trim() === "") throw new Error(`${label} needs an id`);
+      if (options.given_id && find(database, id)) throw new Error(`There is already ${a_label} ${id}`);
+      columns.push("id");
+      stored.push(id);
+    }
+    options.add_with.forEach((each, index) => take(each, values[index]));
     const now = new Date().toISOString();
     for (const key of [...created_keys, ...changed_keys]) {
       columns.push(column_of(key));
@@ -523,18 +586,21 @@ export function define_entity<
       stored.push(last_place(database, scope));
     }
     database.prepare(`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...stored);
-    return id;
+    return id as string;
   };
 
   // Only the fields given change, so two devices changing different fields of one record both keep theirs.
-  const update = (database: SqlDatabase, id: string, changes: Partial<Record<keyof Fields & string, unknown>>): void => {
+  const update = (database: SqlDatabase, ...args: unknown[]): void => {
+    const at = key_of(args);
+    const id = at[0] as string;
+    const changes = args[key_columns.length] as Partial<Record<keyof Fields & string, unknown>>;
     const columns: [string, SqlValue][] = [];
-    const before = options.must_exist ? existing(database, id) : tree_key === undefined && position_key === undefined ? null : find(database, id);
+    const before = options.must_exist ? existing(database, ...at) : tree_key === undefined && position_key === undefined ? null : find(database, ...at);
     const scope = before ? scope_of(before) : [];
     for (const [key, value] of Object.entries(changes)) {
       const field = fields[key];
       if (!field || value === undefined) continue;
-      if (!is_changed(field)) throw new Error(`${label_of(key)} is not changed this way`);
+      if (!is_changed(field) || key_fields.has(key)) throw new Error(`${label_of(key)} is not changed this way`);
       refuse_unlisted(key, value);
       refuse_unfit(key, value);
       const stored = accepted(database, field, value);
@@ -548,7 +614,7 @@ export function define_entity<
     if (columns.length === 0) return;
     const stamped = stamps(new Date().toISOString());
     columns.push(...stamped);
-    const write = (): void => void database.prepare(`UPDATE ${table} SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`).run(...columns.map(([, value]) => value), id);
+    const write = (): void => void database.prepare(`UPDATE ${table} SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE ${by_key}`).run(...columns.map(([, value]) => value), ...at);
     const left = before ? scope_of(before) : [];
     if (!scope.some((value, index) => value !== left[index])) return write();
     const carried = shared_keys.filter((key) => scope[scope_keys.indexOf(key)] !== left[scope_keys.indexOf(key)]).map((key): [string, SqlValue] => [column_of(key), scope[scope_keys.indexOf(key)]!]);
@@ -570,10 +636,12 @@ export function define_entity<
     });
   };
 
-  const remove = (database: SqlDatabase, id: string): void => {
-    if (options.must_exist) existing(database, id);
-    const erase = database.prepare(`DELETE FROM ${table} WHERE id = ?`);
-    if (tree_key === undefined) return void erase.run(id);
+  const remove = (database: SqlDatabase, ...args: unknown[]): void => {
+    const at = key_of(args);
+    const id = at[0] as string;
+    if (options.must_exist) existing(database, ...at);
+    const erase = database.prepare(`DELETE FROM ${table} WHERE ${by_key}`);
+    if (tree_key === undefined) return void erase.run(...at);
     if (!find(database, id)) return;
     // A tree's record goes with those under it, the deepest first, each by the same delete, so history and sync see every one.
     as_one(database, () => {
@@ -606,7 +674,8 @@ export function define_entity<
     });
   };
 
-  const by_call = { list, get, add, update, remove, ...(position_key === undefined ? {} : { move }) };
+  const has_update = !keyed || key.length < keys.length;
+  const by_call = { list, get, add, ...(has_update ? { update } : {}), remove, ...(position_key === undefined ? {} : { move }) };
   const call_names: Record<Exclude<EntityCall, "move">, string> & { move?: string } = {
     list: `list_${plural}`,
     get: `get_${name}`,
@@ -619,7 +688,8 @@ export function define_entity<
   // ── API ──
 
   const id_param = { name: "id", schema: { type: "string", description: `The ${label.toLowerCase()}'s id.` } };
-  const writable = keys.filter((key) => is_changed(fields[key]!));
+  const key_params = keyed ? key.map((each) => ({ name: each, schema: { ...field_schema(fields[each]!), ...(fields[each]!.type === "text" || fields[each]!.type === "link" ? { minLength: 1 } : {}) } })) : [id_param];
+  const writable = keys.filter((each) => is_changed(fields[each]!) && !key_fields.has(each));
   const lower = label.toLowerCase();
   const labels_of = (chosen: readonly string[]): string => chosen.map((key) => label_of(key).toLowerCase()).join(" and ");
   const blank_note = (taken: readonly string[]): string => {
@@ -636,7 +706,8 @@ export function define_entity<
   const listed_keys = (taken: readonly string[]): boolean => taken.some((key) => fields[key]!.type === "choice");
   const given_note = options.given_id ? ` Its id is the one given, which is refused when it is blank or ${a_label} has it already.` : "";
   const given_param = options.given_id ? [{ name: "id", schema: { type: "string", minLength: 1, description: `The id the ${lower} is given, one no ${lower} has.` } }] : [];
-  const missing_note = options.must_exist ? ` The call is refused with "No ${lower} <id>" when no ${lower} has that id.` : "";
+  const key_note = ` Its ${labels_of(key)} ${key.length === 1 ? "is" : "together are"} its key, which is refused when blank or when ${a_label} has it already.${key.length > 1 ? " A text value of the key that contains / is refused." : ""}`;
+  const missing_note = !options.must_exist ? "" : keyed ? ` The call is refused with "No ${lower} <${key.join("/")}>" when there is no such ${lower}.` : ` The call is refused with "No ${lower} <id>" when no ${lower} has that id.`;
   const parsed_note = (whose: string): string =>
     (["boolean", "json"] as const)
       .map((type) => [type, parsed_keys.filter((key) => fields[key]!.type === type)] as const)
@@ -661,28 +732,29 @@ export function define_entity<
       description: `Lists the ${plural.replaceAll("_", " ")}, those whose fields equal the values given.${parsed_note(`Each ${lower}'s`)}`,
       params: [{ name: "where", optional: true, schema: { type: "object", description: "Fields and the value each must have.", properties: Object.fromEntries(keys.map((key) => [key, field_schema(fields[key]!)])) } }],
     },
-    get: { description: `Gives one ${label.toLowerCase()}.${parsed_note("Its")}`, params: [id_param] },
+    get: { description: `Gives one ${label.toLowerCase()}.${parsed_note("Its")}`, params: key_params },
     add: {
-      description: `Adds ${a_label}; set its other fields with ${call_names.update}. Gives back its id.${given_note}${position_key === undefined ? "" : ` It goes last among ${among}.`}${blank_note(options.add_with)}${unfit_note(options.add_with)}${created_note}${changed_note}`,
-      params: [...given_param, ...options.add_with.map((key) => ({ name: key, schema: field_schema(fields[key]!) }))],
+      description: `Adds ${a_label}${has_update ? `; set its other fields with ${call_names.update}` : ""}.${keyed ? key_note : " Gives back its id."}${given_note}${position_key === undefined ? "" : ` It goes last among ${among}.`}${blank_note(options.add_with)}${unfit_note(options.add_with)}${created_note}${changed_note}`,
+      params: [...(keyed ? key_params : given_param), ...options.add_with.map((key) => ({ name: key, schema: field_schema(fields[key]!) }))],
     },
     update: {
       description: `Changes ${a_label}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.${carries}${blank_note(writable)}${unfit_note(writable)}${changed_keys.length === 0 ? "" : `${changed_note.slice(0, -1)}, unless it changes nothing.`}${missing_note}`,
-      params: [id_param, { name: "changes", schema: { type: "object", description: `Only the fields given change; a value the field does not take is ignored${writable.some((key) => fields[key]!.check) ? ", except one that has not the shape its field holds, which refuses the call" : ""}${listed_keys(writable) ? ", except one that is not among a choice's options, which refuses the call" : ""}.`, properties: Object.fromEntries(writable.map((key) => [key, field_schema(fields[key]!)])) } }],
+      params: [...key_params, { name: "changes", schema: { type: "object", description: `Only the fields given change; a value the field does not take is ignored${writable.some((key) => fields[key]!.check) ? ", except one that has not the shape its field holds, which refuses the call" : ""}${listed_keys(writable) ? ", except one that is not among a choice's options, which refuses the call" : ""}.`, properties: Object.fromEntries(writable.map((key) => [key, field_schema(fields[key]!)])) } }],
     },
-    remove: { description: `Deletes ${a_label}${tree_key === undefined ? "" : `, and every ${lower} under it`}.${missing_note}`, params: [id_param], destructive: true },
+    remove: { description: `Deletes ${a_label}${tree_key === undefined ? "" : `, and every ${lower} under it`}.${missing_note}`, params: key_params, destructive: true },
     ...(position_key === undefined ? {} : { move: move_spec }),
   };
 
   const methods: Record<string, Method> = {};
   const api: Record<string, MethodSpec> = {};
   const offered: readonly EntityCall[] = options.calls ?? (Object.keys(by_call) as EntityCall[]);
-  const unfilled = Object.keys(fields).filter((key) => fields[key]!.required && key !== position_key && !fields[key]!.created && !fields[key]!.changed && !(options.add_with as readonly string[]).includes(key));
-  const left_blank = keys.filter((key) => fields[key]!.not_blank && !fields[key]!.nullable && !(options.add_with as readonly string[]).includes(key) && column_default(fields[key]!) === "");
+  const unfilled = Object.keys(fields).filter((key) => fields[key]!.required && key !== position_key && !key_fields.has(key) && !fields[key]!.created && !fields[key]!.changed && !(options.add_with as readonly string[]).includes(key));
+  const left_blank = keys.filter((key) => fields[key]!.not_blank && !key_fields.has(key) && !fields[key]!.nullable && !(options.add_with as readonly string[]).includes(key) && column_default(fields[key]!) === "");
   if (offered.includes("add") && left_blank.length > 0) throw new Error(`add_${name} must take ${left_blank.join(", ")}, which is not_blank: true and would be added empty`);
   if (offered.includes("add") && unfilled.length > 0) throw new Error(`add_${name} must take ${unfilled.join(", ")}, which every ${label.toLowerCase()} needs`);
   if (position_key !== undefined && (options.add_with as readonly string[]).includes(position_key)) throw new Error(`add_${name} puts ${a_label} last itself, so it cannot take ${position_key}`);
   const named: readonly EntityCall[] = [...offered, ...Object.values(options.aliases ?? {})];
+  if (!has_update && named.includes("update")) throw new Error(`${name} has no update_${name}: every one of its fields is part of its key`);
   if (position_key === undefined && named.includes("move")) throw new Error(`${name} has no move_${name}: its order names no field that holds each ${lower}'s place, a number with writable: false`);
   for (const call of offered) {
     methods[call_names[call]!] = by_call[call as "list"] as Method;
@@ -696,7 +768,7 @@ export function define_entity<
   // ── Sync and history ──
 
   if (options.device_column !== undefined && !Object.hasOwn(fields, options.device_column)) throw new Error(`${name}'s device_column ${options.device_column} is not one of its fields.`);
-  const synced_table: SyncedTable = { name: table, key_columns: ["id"], ...(options.device_column === undefined ? {} : { device_column: column_of(options.device_column) }) };
+  const synced_table: SyncedTable = { name: table, key_columns, ...(options.device_column === undefined ? {} : { device_column: column_of(options.device_column) }) };
 
   const history = options.history
     ? create_history<Row>({
@@ -726,9 +798,10 @@ export function define_entity<
     create_sql,
     schema_problems,
     call_names,
-    methods: methods as unknown as EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId>,
-    api: api as Record<keyof EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId> & string, MethodSpec>,
+    methods: methods as unknown as EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId, KeyFields>,
+    api: api as Record<keyof EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId, KeyFields> & string, MethodSpec>,
     ...(options.given_id ? { given_id: true } : {}),
+    ...((keyed ? { key: options.key } : {}) as { key?: KeyFields }),
     synced_table,
     history,
     // The record's name on screen, from its title field.
@@ -744,10 +817,13 @@ export type Entity = ReturnType<typeof define_entity<string, string, Record<stri
 
 // ── Migrations ───────────────────────────────────────────────────────────────
 
+type Migrated = Pick<Entity, "table" | "fields"> & { key?: readonly string[] };
+
 // The migration step from one version of an entity to the next, written at development time and committed like a
-// hand-written one. Only new fields are written here; a removed, renamed or retyped field needs a written step.
-export function entity_migration(before: Pick<Entity, "table" | "fields">, after: Pick<Entity, "table" | "fields">): string {
+// hand-written one. Only new fields are written here; a removed, renamed or retyped field or another key needs a written step.
+export function entity_migration(before: Migrated, after: Migrated): string {
   if (before.table !== after.table) throw new Error(`${before.table} became ${after.table}: write that migration by hand`);
+  if ((before.key ?? []).join() !== (after.key ?? []).join()) throw new Error(`${after.table}'s key changed: write that migration by hand`);
   const column = (field: EntityField, key: string) => field.column ?? key;
   const steps: string[] = [];
   for (const [key, field] of Object.entries(before.fields)) {

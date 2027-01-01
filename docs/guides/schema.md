@@ -147,7 +147,7 @@ read, and a page and widgets that can show it.
 | `plural_label` | The plural on screen. | The usual English ending |
 | `plural` | The plural in calls. | The name and an `s` |
 | `table` | Its table. | `plural` |
-| `fields` | Its [fields](#fields), by key. Every record also has an `id`. | **required** |
+| `fields` | Its [fields](#fields), by key. Every record also has an `id`, unless the entity has a `key`. | **required** |
 | `add_with` | The fields `add_` takes, in order. Every `required` field is among them. | None |
 | `order` | How `list_` orders them, as SQL; or the field holding each record's place, which [keeps them in an order](#entities-kept-in-an-order). | `id` |
 | `body` | The text field that is its content, for search and snippets. A `single` record needs one. | None |
@@ -157,6 +157,7 @@ read, and a page and widgets that can show it.
 | `aliases` | Older names of its calls, kept for other programs, such as `{ delete_chore: "remove" }`. | None |
 | `must_exist` | `update_` and `remove_` refuse an id no record has, with `No chore <id>` as `get_` does. Without it they do nothing for such an id. A `single` record, which is always there, cannot ask for it. | `false` |
 | `given_id` | `add_` takes the record's id from its caller, as its first value before those of `add_with`, where it otherwise makes one: `add_chore("bins", "Take out the bins")`. It refuses an id that is not text or is blank, with `Chore needs an id`, and one a record already has, with `There is already a chore bins`, so it never writes over a record. The record takes its place in an order or a tree as any other. The page has no Add button and no adding link for such an entity, since a form has no id to give: a command of the app adds its records. A `single` record, which is never added, cannot ask for it. | `false` |
+| `key` | The fields that form the record's key, one or more, in place of the generated `id`: `key: ["chore_id", "tag"]`. The table has no `id` column, and its primary key is these fields' columns in this order (one field: that column's primary key), which `create_sql`, `schema_problems` and `drizzle_table` agree on, so a table an app already keeps under such a key is adopted as it is. `get_`, `update_` and `remove_` take the key's values in its order where they otherwise take an id, and `add_` takes them first, before the values of `add_with`, which names none of them: `add_chore_tag("c1", "garden", "a note")`. `add_` gives back nothing, refuses a key value that is missing or blank, with `Chore tag needs its tag`, and a key a record already has, with `There is already a chore tag c1/garden`, so it never writes over a record. With a key of several fields it also refuses a text value of the key that contains `/`, with `Tag cannot contain /, which separates the values of a chore tag's key`, since sync names a record by its key values joined with `/`; a key of one field takes any text. `update_` refuses a field of the key, with `Tag is not changed this way`: a record is given another key by removing it and adding it again. An entity whose fields are all part of its key has no `update_`. A key field is `text`, `integer`, `link` or `choice`, not `nullable`, and may itself be named `id`. Sync exchanges the records by the same key. Refused with a `key`: `given_id`, `history: true`, `item: true`, `single`, `part_of`, a `tree` link, an `order` naming a place field (so no `move_`), and any link, of this entity or another, to its table, since a link holds one id. Such an entity is kept in no history and is no item, has no events (`on` takes no `<record>.changed` or `<record>.removed` for it), and no page or widget may show it, except a page drawn by a view of the app's own under its name: the app reads and writes it through its calls and commands. `entity_migration` writes no step that gives an entity a key or another key: that migration is written by hand. | None |
 | `indexes` | Named indexes on its columns, such as `{ chores_by_due: ["due"] }`. | None |
 | `history_name` | Its history's name in the database, where an older version chose another. | `<name>_history` |
 | `history` | Set `false` to omit this record from automatic item history. | `true` |
@@ -374,7 +375,7 @@ parts and runs in the web server alone, beside `daemon`'s.
 | Key | What it says |
 | --- | --- |
 | `schedules` | Work done over and over, each by its name. |
-| `on` | Functions run after a change, by event: `<record>.changed` is given the record, `<record>.removed` its id. |
+| `on` | Functions run after a change, by event: `<record>.changed` is given the record, `<record>.removed` its id. An entity with a `key` has no events. |
 | `services` | Work that runs as long as the host does. Each starts with it and may give back a function that stops it, or its hooks. |
 | `tables` | What answers the app's `host_tables`, by name. |
 | `routes` | The app's own [routes](./services-and-jobs.md) beside its calls. Only one of `daemon` and `server` may have them. |

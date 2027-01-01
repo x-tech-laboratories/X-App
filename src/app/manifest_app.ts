@@ -61,7 +61,7 @@ export function records_of(manifest: Manifest, migrations: readonly DrizzleMigra
 export function entity_tools(manifest: Pick<Manifest, "entities">, call: (name: string, args: unknown[]) => unknown): Record<string, AnyCalls> {
   const made = (name: string): AnyCall => (...args) => call(name, args);
   return Object.fromEntries(
-    kept_entities(manifest).map(({ name, plural, single, fields, order }): [string, AnyCalls] => [
+    kept_entities(manifest).map(({ name, plural, single, fields, order, key }): [string, AnyCalls] => [
       name,
       single
         ? { get: made(`get_${name}`), update: made(`update_${name}`) }
@@ -69,7 +69,7 @@ export function entity_tools(manifest: Pick<Manifest, "entities">, call: (name: 
             list: made(`list_${plural}`),
             get: made(`get_${name}`),
             add: made(`add_${name}`),
-            update: made(`update_${name}`),
+            ...(key?.length === Object.keys(fields).length ? {} : { update: made(`update_${name}`) }),
             remove: made(`remove_${name}`),
             ...(order_field({ fields, order }) === undefined ? {} : { move: made(`move_${name}`) }),
           },
@@ -173,6 +173,7 @@ function widgets_of(manifest: Manifest, records: EntitiesFeature): WidgetSpec[] 
     if (!shows) return { ...widget, id };
     const entity = records.entities[shows];
     if (!entity) throw new Error(`${manifest.name}'s widget ${id} shows ${shows}, which is none of its entities.`);
+    if (manifest.entities![shows]!.key) throw new Error(`${manifest.name}'s widget ${id} shows ${shows}, which has a key: a widget shows only records with an id.`);
     const spec = manifest.entities![shows]!;
     const says = empty ?? (spec.body ? spec.fields[spec.body]?.placeholder : undefined);
     return { ...widget, id, shows: { entity, ...(fields ? { fields } : {}), ...(filter ? { filter } : {}), ...(sort ? { sort } : {}), ...(limit === undefined ? {} : { limit }), ...(says ? { empty: says } : {}) } };
@@ -184,6 +185,9 @@ export type ManifestApp = App & Readonly<Pick<EntitiesFeature, "entities" | "sch
 export function build_app(manifest: Manifest, { version, migrations }: BuiltParts): ManifestApp {
   const names = names_of_manifest(manifest);
   const records = records_of(manifest, migrations);
+  for (const [id, page] of Object.entries(manifest.pages)) {
+    if (manifest.entities?.[page.shows]?.key && !Object.hasOwn(manifest.web?.views ?? {}, page.shows)) throw new Error(`${manifest.name}'s page ${id} shows ${page.shows}, which has a key: a page shows only records with an id.`);
+  }
   const images = manifest.security?.images_from;
   const headers = manifest.security?.headers ?? (images ? { content_security_policy: { "img-src": ["'self'", "data:", "blob:", ...images] } } : undefined);
   const kept = Object.fromEntries(Object.entries(manifest).filter(([key]) => !(manifest_keys as readonly string[]).includes(key)));
@@ -273,6 +277,9 @@ export function host_services(manifest: Manifest, app: ManifestApp, on_error: (m
     const tables = new Map(kept_entities(manifest).map((record) => [record.table, record]));
     const listens = parts.some((part) => Object.keys(part.on ?? {}).length > 0);
     const position = () => app.sync_engine.read_state(context.database());
+    for (const event of parts.flatMap((part) => Object.keys(part.on ?? {}))) {
+      if (manifest.entities?.[event.split(".")[0]!]?.key) throw new Error(`${manifest.name} listens to ${event}, but ${event.split(".")[0]} has a key, and only records with an id have events.`);
+    }
     let seen = listens ? position() : null;
     // Handlers run one after another, in the order the changes came.
     let handled: Promise<unknown> = Promise.resolve();
@@ -292,7 +299,7 @@ export function host_services(manifest: Manifest, app: ManifestApp, on_error: (m
       seen = now;
       for (const { table, row_key } of app.sync_engine.changed_rows_since(context.database(), since)) {
         const record = tables.get(table);
-        if (!record) continue;
+        if (!record || record.key) continue;
         const is_kept = context.database().prepare(`SELECT 1 FROM ${record.table} WHERE id = ?`).get(row_key) !== undefined;
         const row = is_kept ? (app.own_calls[`get_${record.name}`] as unknown as AnyCall)(context.database(), ...(record.single ? [] : [row_key])) : undefined;
         if (row) tell(`${record.name}.changed`, row);

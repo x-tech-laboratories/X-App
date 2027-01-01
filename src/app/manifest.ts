@@ -8,7 +8,7 @@
 import type { ReactNode } from "react";
 
 import type { Caller } from "../caller.ts";
-import type { EntityAdded, EntityCall, EntityChanges, EntityField, EntityRecord, IsOrdered, MovedUnder } from "../entity.ts";
+import type { EntityAddedAt, EntityAddResult, EntityCall, EntityChanges, EntityField, EntityKey, EntityRecord, HasUpdate, IsOrdered, MovedUnder } from "../entity.ts";
 import type { ItemFields } from "../items.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { SettingsMethods } from "../settings.ts";
@@ -61,6 +61,8 @@ export interface EntitySpec {
   must_exist?: boolean;
   // add_ takes the record's id from its caller, first, and refuses a blank one and one a record has; the page then has no Add button for it.
   given_id?: boolean;
+  // The fields that form the record's key, in order, in place of an id, such as ["task_id", "tag_id"]: get_, update_ and remove_ take their values, and add_ takes them first. It has no page, widget, history or item.
+  key?: readonly string[];
   // Older names of its calls, kept for programs that use them, such as { delete_task: "remove" }.
   aliases?: Readonly<Record<string, EntityCall>>;
   // Named indexes on its columns, such as { workouts_by_date: ["date"] }.
@@ -83,11 +85,13 @@ export type Entities = Readonly<Record<string, EntitySpec>>;
 
 type PluralOf<Name extends string, Spec extends EntitySpec> = Spec["plural"] extends string ? Spec["plural"] : `${Name}s`;
 type FieldsOf<Spec extends EntitySpec> = { -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] };
-type RowOf<Spec extends EntitySpec> = EntityRecord<FieldsOf<Spec>>;
-type ChangesOf<Spec extends EntitySpec> = EntityChanges<FieldsOf<Spec>>;
+type KeyOf<Spec extends EntitySpec> = Spec["key"] extends infer Keys extends readonly string[] ? Keys : [];
+type AtOf<Spec extends EntitySpec> = EntityKey<FieldsOf<Spec>, KeyOf<Spec>>;
+type RowOf<Spec extends EntitySpec> = EntityRecord<FieldsOf<Spec>, KeyOf<Spec>>;
+type ChangesOf<Spec extends EntitySpec> = EntityChanges<FieldsOf<Spec>, KeyOf<Spec>>;
 // The values of the fields add_ takes, in their order.
 type ValuesOf<Spec extends EntitySpec, Keys extends readonly string[]> = { -readonly [Index in keyof Keys]: RowOf<Spec>[Keys[Index] & keyof RowOf<Spec>] };
-type AddedOf<Spec extends EntitySpec> = EntityAdded<Spec["add_with"] extends infer Keys extends readonly string[] ? ValuesOf<Spec, Keys> : [], Spec["given_id"] extends true ? true : false>;
+type AddedOf<Spec extends EntitySpec> = EntityAddedAt<FieldsOf<Spec>, Spec["add_with"] extends infer Keys extends readonly string[] ? ValuesOf<Spec, Keys> : [], Spec["given_id"] extends true ? true : false, KeyOf<Spec>>;
 
 interface SingleTools<Spec extends EntitySpec> {
   get: () => RowOf<Spec>;
@@ -96,16 +100,16 @@ interface SingleTools<Spec extends EntitySpec> {
 
 interface PlainTools<Spec extends EntitySpec> {
   list: (where?: Partial<RowOf<Spec>>) => RowOf<Spec>[];
-  get: (id: string) => RowOf<Spec>;
-  add: (...values: AddedOf<Spec>) => string;
-  update: (id: string, changes: ChangesOf<Spec>) => void;
-  remove: (id: string) => void;
+  get: (...key: AtOf<Spec>) => RowOf<Spec>;
+  add: (...values: AddedOf<Spec>) => EntityAddResult<KeyOf<Spec>>;
+  update: (...key_and_changes: [...AtOf<Spec>, ChangesOf<Spec>]) => void;
+  remove: (...key: AtOf<Spec>) => void;
 }
 
 // Whether the entity is kept in an order, and so has move_.
 type OrderedOf<Spec extends EntitySpec> = Spec["order"] extends string ? IsOrdered<FieldsOf<Spec>, Spec["order"]> : false;
 type MoveTool<Spec extends EntitySpec> = { move: (id: string, position?: number | null, ...under: MovedUnder<FieldsOf<Spec>>) => void };
-type ListedTools<Spec extends EntitySpec> = PlainTools<Spec> & (OrderedOf<Spec> extends true ? MoveTool<Spec> : unknown);
+type ListedTools<Spec extends EntitySpec> = (HasUpdate<FieldsOf<Spec>, KeyOf<Spec>> extends true ? PlainTools<Spec> : Omit<PlainTools<Spec>, "update">) & (OrderedOf<Spec> extends true ? MoveTool<Spec> : unknown);
 
 // An entity's calls, such as entities.task.update(id, { done: true }).
 export type EntityTools<Kept extends Entities> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : ListedTools<Kept[Name]> };
@@ -201,10 +205,13 @@ export interface ScheduleSpec<Tools> {
 
 type EntityOf<Event extends string, Kept extends Entities> = Event extends `${infer Name}.${string}` ? (Name extends keyof Kept ? Name : never) : never;
 
+// The entities that have events: those whose records have an id.
+type Followed<Kept extends Entities> = { [Name in keyof Kept & string]: KeyOf<Kept[Name]> extends readonly [] ? Name : never }[keyof Kept & string];
+
 // Runs after an entity was added or changed, whoever did it and on whichever device, and after one was removed.
 type OnEvents<Kept extends Entities, Tools> = {
-  [Event in `${keyof Kept & string}.changed`]?: (tools: Tools, record: RowOf<Kept[EntityOf<Event, Kept>]>) => unknown;
-} & { [Event in `${keyof Kept & string}.removed`]?: (tools: Tools, id: string) => unknown };
+  [Event in `${Followed<Kept>}.changed`]?: (tools: Tools, record: RowOf<Kept[EntityOf<Event, Kept>]>) => unknown;
+} & { [Event in `${Followed<Kept>}.removed`]?: (tools: Tools, id: string) => unknown };
 
 export type StopService = () => unknown;
 

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { entity_widget_problem, read_widget_records, type EntityWidget } from "../src/app/entity_widgets.ts";
 import { single_entity_feature } from "../src/app/single_entity.ts";
 import { EntityWidgetView } from "../src/app/web/entity_widget.tsx";
+import { RecordsPage } from "../src/app/web/records_page.tsx";
 import { home_widget, markdown_rows, save_home_edit, type HomeEdit } from "../src/app/home_widgets.ts";
 import { start_home_screen, type HomeWidgetsPlugin } from "../src/app/web/home_screen.ts";
 import { data_watch, set_page_api } from "../src/app/web/page.ts";
@@ -86,6 +87,8 @@ describe("the records a widget shows", () => {
   it("must be of fields the entity has, and the one record takes no choice of any", () => {
     expect(entity_widget_problem(to_do)).toBeNull();
     expect(entity_widget_problem({ entity: chore, fields: ["due"] })).toContain("the field due");
+    expect(entity_widget_problem({ entity: { ...chore, key: ["title"] } })).toBe("shows Chore, whose records have a key and no id");
+    expect(() => RecordsPage({ entity: { ...chore, key: ["title"] }, add_with: [], title: "Chores" })).toThrow("Chore has a key: a page shows only records with an id.");
     expect(entity_widget_problem({ entity: chore, filter: leaf("due", "is", 0) })).toContain("the field due");
     expect(entity_widget_problem({ entity: chore, filter: leaf("done", "eq", 0) })).toContain("operator eq");
     expect(entity_widget_problem({ entity: chore, limit: 0 })).toContain("limit");

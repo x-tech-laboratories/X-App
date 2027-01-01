@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { conformance_findings, item_findings, read_only_findings } from "../src/app/conformance.ts";
 import { define_app, type Manifest } from "../src/app/manifest.ts";
-import { build_app, call_tools, host_routes, host_services, next_run } from "../src/app/manifest_app.ts";
+import { entity_tables } from "../src/app/entity_tables.ts";
+import { build_app, call_tools, host_routes, host_services, next_run, records_of } from "../src/app/manifest_app.ts";
+import { getTableConfig } from "../src/drizzle.ts";
 import { current_caller, type Caller } from "../src/caller.ts";
 import type { HostContext, HostServices } from "../src/app/services.ts";
 
@@ -46,16 +48,16 @@ const make = (more: Partial<Manifest> = {}): Manifest => ({
 
 type Calls = Record<string, (...args: unknown[]) => unknown>;
 
-function opened(manifest: Manifest) {
-  const app = build_app(manifest, { version: "1.2.3", migrations });
+function opened(manifest: Manifest, steps = migrations) {
+  const app = build_app(manifest, { version: "1.2.3", migrations: steps });
   const database = new DatabaseSync(":memory:");
   app.open_store(database);
   return { app, database, calls: app.bind_methods(() => database, () => undefined) as unknown as Calls };
 }
 
 // The daemon's side: every write is told to the services as a host does.
-async function hosted(manifest: Manifest, kind: HostContext["kind"] = "desktop") {
-  const { app, database } = opened(manifest);
+async function hosted(manifest: Manifest, kind: HostContext["kind"] = "desktop", steps = migrations) {
+  const { app, database } = opened(manifest, steps);
   const errors: string[] = [];
   let services: HostServices | null = null;
   const changed = (): void => services?.after_change?.(null);
@@ -187,6 +189,51 @@ describe("build_app", () => {
     expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, must_exist: true } } }))).toThrow("desk is there before anyone fills it in, so it cannot be must_exist: true");
   });
 
+  it("keeps an entity with a key by that key, in its calls, its table and sync, with no page, widget, history or item", async () => {
+    const hint = "What it is.";
+    const task_tag = { label: "Task tag", key: ["task_id", "tag"], add_with: ["note"], must_exist: true, fields: { task_id: { type: "link", to: "tasks", on_delete: "cascade", must_exist: true, hint }, tag: { type: "text", required: true, hint }, note: { type: "text", hint } } } as const;
+    const statements = ["CREATE TABLE task_tags (task_id text NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, tag text NOT NULL, note text DEFAULT '' NOT NULL, PRIMARY KEY (task_id, tag))"];
+    const manifest = make({ entities: { ...make().entities, task_tag } });
+    const with_tags = [...migrations, { name: "2_task_tags", statements }];
+    const app = build_app(manifest, { version: "1.2.3", migrations: with_tags });
+    const database = new DatabaseSync(":memory:");
+    app.open_store(database);
+    const calls = app.bind_methods(() => database, () => undefined) as unknown as Calls;
+    const tools = call_tools(manifest, calls).entities as unknown as Record<string, Calls>;
+    const task = calls.add_task!("Water the plants") as string;
+
+    expect(calls.add_task_tag!(task, "home", "first")).toBeUndefined();
+    tools.task_tag!.add!(task, "garden", "second");
+    expect(() => calls.add_task_tag!(task, "home", "again")).toThrow(`There is already a task tag ${task}/home`);
+    expect(() => calls.add_task_tag!("nobody", "home", "lost")).toThrow("No task nobody");
+    calls.update_task_tag!(task, "home", { note: "changed" });
+    expect(calls.get_task_tag!(task, "home")).toEqual({ task_id: task, tag: "home", note: "changed" });
+    expect(tools.task_tag!.list!()).toEqual([{ task_id: task, tag: "garden", note: "second" }, { task_id: task, tag: "home", note: "changed" }]);
+    calls.remove_task_tag!(task, "garden");
+    expect(() => calls.get_task_tag!(task, "garden")).toThrow(`No task tag ${task}/garden`);
+    expect((app.api_spec as Record<string, { params: { name: string }[] }>).update_task_tag!.params.map((param) => param.name)).toEqual(["task_id", "tag", "changes"]);
+    expect(app.schema_problems(database)).toEqual([]);
+
+    expect(records_of(manifest, with_tags).tables.find((table) => table.name === "task_tags")!.key_columns).toEqual(["task_id", "tag"]);
+    const table = getTableConfig(entity_tables(manifest).task_tags!);
+    expect(table.columns.map((column) => column.name)).toEqual(["task_id", "tag", "note"]);
+    expect(table.primaryKeys.map((primary) => primary.columns.map((column) => column.name))).toEqual([["task_id", "tag"]]);
+    expect([...app.histories_by_kind.keys()]).toEqual(["task", "pad"]);
+    expect(((await calls.list_item_kinds!()) as { kind: string }[]).map((each) => each.kind)).toEqual(["task", "pad"]);
+
+    const refused = (more: Partial<Manifest>) => () => build_app(make({ entities: { ...make().entities, task_tag }, ...more }), { version: "1.2.3", migrations: with_tags });
+    const entity = (more: object, others: object = {}) => ({ entities: { ...make().entities, task_tag: { ...task_tag, ...more }, ...others } }) as Partial<Manifest>;
+    expect(refused({ pages: { tags: { label: "Tags", shows: "task_tag" } } })).toThrow("X-Notes's page tags shows task_tag, which has a key: a page shows only records with an id.");
+    expect(refused({ widgets: { tags: { name: "Tags", shows: "task_tag", sizes: ["fill"], places: ["sidebar"] } } })).toThrow("X-Notes's widget tags shows task_tag, which has a key: a widget shows only records with an id.");
+    expect(refused(entity({ single: true, body: "note", must_exist: false }))).toThrow("task_tag is the only one kept, under its name as its id, so it cannot have a key");
+    expect(refused(entity({ part_of: "task_id" }))).toThrow("task_tag has a key, so it cannot be part_of task_id");
+    expect(refused(entity({ history: true }))).toThrow("task_tag has a key, so it cannot be history: true");
+    expect(refused(entity({ item: true }))).toThrow("task_tag has a key, so it cannot be item: true");
+    const own_view = { web: { views: { task_tag: () => null } }, pages: { tags: { label: "Tags", shows: "task_tag" } } } as unknown as Partial<Manifest>;
+    expect(refused(own_view)).not.toThrow();
+    expect(refused(entity({}, { vote: { label: "Vote", fields: { on: { type: "link", to: "task_tags", hint } } } }))).toThrow("vote's on links to task_tags, whose records have a key and no id, so no link can name one.");
+  });
+
   it("stamps a changed field, checks a choice and takes a given id, for the entity that asks", () => {
     const hint = "What it is.";
     const route = { label: "Route", add_with: ["name", "mode"], order: "position", given_id: true, fields: { name: { type: "text", required: true, hint }, mode: { type: "choice", options: ["auto", "ask"], hint }, position: { type: "integer", writable: false, hint }, updated_at: { type: "text", required: true, changed: true, hint } } } as const;
@@ -248,6 +295,23 @@ describe("events", () => {
     await settled();
     expect(heard).toEqual(["Wash up", "Dry up", id]);
     await services.stop();
+  });
+
+  it("has none for an entity with a key, whose writes go through beside another entity's handler", async () => {
+    const hint = "What it is.";
+    const entities = { ...make().entities, task_tag: { label: "Task tag", key: ["of", "tag"], add_with: [], fields: { of: { type: "text", required: true, hint }, tag: { type: "text", required: true, hint } } } } as Manifest["entities"];
+    const steps = [...migrations, { name: "2_task_tags", statements: ["CREATE TABLE task_tags (of text NOT NULL, tag text NOT NULL, PRIMARY KEY (of, tag))"] }];
+    const heard: unknown[] = [];
+    const { calls, services, errors } = await hosted(make({ entities, daemon: { on: { "task.changed": (_tools: unknown, task: { title: string }) => heard.push(task.title), "task.removed": (_tools: unknown, id: string) => heard.push(id) } as never } }), "desktop", steps);
+    calls.add_task!("Wash up");
+    calls.add_task_tag!("t1", "home");
+    calls.remove_task_tag!("t1", "home");
+    await settled();
+    expect(heard).toEqual(["Wash up"]);
+    expect(errors).toEqual([]);
+    expect(Object.keys(call_tools(make({ entities }), calls).entities.task_tag!)).toEqual(["list", "get", "add", "remove"]);
+    await services.stop();
+    await expect(hosted(make({ entities, daemon: { on: { "task_tag.changed": () => undefined } as never } }), "desktop", steps)).rejects.toThrow("X-Notes listens to task_tag.changed, but task_tag has a key, and only records with an id have events.");
   });
 
   it("lets a handler write, and is told of that too, without going round for ever", async () => {

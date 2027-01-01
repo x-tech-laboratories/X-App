@@ -55,7 +55,7 @@ function link_adds_of(manifest: Manifest, app: ManifestApp): Record<string, Link
     Object.entries(manifest.pages).flatMap(([id, page]) => {
       const entity = Object.hasOwn(app.entities, page.shows) ? app.entities[page.shows] : undefined;
       const add_with = manifest.entities?.[page.shows]?.add_with ?? [];
-      return entity && (is_single(entity) || (add_with.length > 0 && !entity.given_id)) ? [[page.shows, entity_link_add(entity, id, add_with)]] : [];
+      return entity && (is_single(entity) || (add_with.length > 0 && !entity.given_id && !entity.key)) ? [[page.shows, entity_link_add(entity, id, add_with)]] : [];
     }),
   );
 }

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { define_app } from "../src/app/manifest.ts";
+import { define_app, type Manifest } from "../src/app/manifest.ts";
 import { build_app } from "../src/app/manifest_app.ts";
 import type { PageApi } from "../src/app/protocol.ts";
 import { AppView } from "../src/app/web/app_page.tsx";
@@ -104,6 +104,17 @@ describe("a link that adds", () => {
     await follow(route);
     expect((await screen.findAllByText(new RegExp(`^This link .*${named}`))).length).toBeGreaterThan(0);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("has none for an entity with a key, which a view of the app's own draws", () => {
+    const keyed: Manifest = {
+      ...manifest,
+      entities: { cost: { label: "Cost", key: ["year"], add_with: ["amount"], fields: { year: { type: "integer", required: true, hint: "" }, amount: { type: "integer", hint: "" } } } },
+      pages: { costs: { label: "Costs", shows: "cost" } },
+      web: { views: { cost: () => <p>Costs</p> } },
+    };
+    const built = build_app(keyed, { version: "1.0.0", migrations: [{ name: "1", statements: ["CREATE TABLE costs (year integer PRIMARY KEY NOT NULL, amount integer DEFAULT 0 NOT NULL)"] }] });
+    expect(manifest_pages(keyed, built).link_adds).toEqual({});
   });
 });
 

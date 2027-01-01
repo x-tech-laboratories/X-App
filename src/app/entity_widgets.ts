@@ -18,6 +18,8 @@ export interface ListedEntity extends EntityShape {
   call_names: { list: string; get: string; update: string };
   // Its add_ takes an id from its caller, which no form or link gives.
   given_id?: boolean;
+  // Its records have a key and no id, so no page or widget shows them.
+  key?: readonly string[];
   // oxlint-disable-next-line typescript/no-explicit-any -- each entity's own record
   title_of: (record: any) => string;
 }
@@ -58,6 +60,7 @@ function catalogue_of(entity: EntityShape): FilterCatalogue {
 // Why the widget cannot be shown, such as a field its entity has not, or null when it can.
 export function entity_widget_problem({ entity, fields = [], filter, sort = [], limit }: EntityWidget): string | null {
   const unknown = [...fields, ...sort.map((key) => key.field), ...(filter ? referenced_fields(filter) : [])].find((field) => !Object.hasOwn(entity.fields, field));
+  if (!is_single(entity) && entity.key) return `shows ${entity.label}, whose records have a key and no id`;
   if (unknown !== undefined) return `names the field ${unknown}, which ${entity.label} has not`;
   if (is_single(entity) && (fields.length > 0 || filter || sort.length > 0 || limit !== undefined)) return `shows the one ${entity.label}, so it takes no fields, filter, sort or limit`;
   if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) return "needs a limit of at least 1";

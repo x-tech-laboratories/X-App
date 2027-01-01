@@ -55,6 +55,7 @@ async function read_link_choices(entity: ListedEntity, links: Readonly<Record<st
 }
 
 export function RecordsPage({ entity, add_with, calls: offered = ["list", "get", "add", "update", "remove"], has_history = true, links = no_links, title, subtitle }: RecordsPageProps) {
+  if (entity.key) throw new Error(`${entity.label} has a key: a page shows only records with an id.`);
   const stored = use_data(async () => {
     const [rows, choices] = await Promise.all([record_calls()[entity.call_names.list]!() as Promise<Row[]>, read_link_choices(entity, links)]);
     // The choices as text too, so the columns are made again only when a choice changed.
