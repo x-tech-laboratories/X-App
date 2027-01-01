@@ -19,7 +19,7 @@ import { circuitRelayServer, circuitRelayTransport } from "@libp2p/circuit-relay
 import { generateKeyPair, privateKeyFromProtobuf, privateKeyToProtobuf } from "@libp2p/crypto/keys";
 import { dcutr } from "@libp2p/dcutr";
 import { identify, identifyPush } from "@libp2p/identify";
-import type { Libp2p, PrivateKey } from "@libp2p/interface";
+import type { Libp2p, Listener, PrivateKey, Transport } from "@libp2p/interface";
 import { mdns } from "@libp2p/mdns";
 import { noise } from "@libp2p/noise";
 import { ping } from "@libp2p/ping";
@@ -171,6 +171,31 @@ async function load_webrtc_where_it_runs(app: string) {
   }
 }
 
+// The native close of each WebRTC-Direct socket a stopped node left open, kept so the socket is not garbage collected either.
+const closes_left_undone = new Set<() => Promise<void>>();
+
+// The WebRTC-Direct transport with listeners that leave their native socket open when they close. Closing it crashes the
+// process at the next STUN request to its port, until node-datachannel has libdatachannel 0.24.7; left open, a closed
+// listener refuses each request. The open socket keeps the process running, so a program ends with process.exit.
+function without_native_close<Components>(make_transport: (components: Components) => Transport): (components: Components) => Transport {
+  return (components) => {
+    const transport = make_transport(components);
+    const create_listener = transport.createListener.bind(transport);
+    transport.createListener = (options) => {
+      const listener = create_listener(options) as Listener & { stunServer?: { close: () => Promise<void> } };
+      const listen = listener.listen.bind(listener);
+      listener.listen = async (address) => {
+        await listen(address);
+        const socket = listener.stunServer!;
+        const close = socket.close;
+        socket.close = async () => void closes_left_undone.add(close);
+      };
+      return listener;
+    };
+    return transport;
+  };
+}
+
 export async function start_daemon_node(options: DaemonNodeOptions): Promise<DaemonNode> {
   const privateKey = await read_or_make_node_key(options.key_file);
   const host = options.host ?? "0.0.0.0";
@@ -191,7 +216,7 @@ export async function start_daemon_node(options: DaemonNodeOptions): Promise<Dae
   // A phone opens no router port; loaded only where used, as its SSDP library reads a package.json no bundle carries.
   const upnp = options.port !== null && options.open_router_port !== false && !is_phone_node() ? (await import("@libp2p/upnp-nat")).uPnPNAT() : null;
   // The empty list keeps the transport from asking its default public STUN servers, which WebRTC-Direct does not need as the address dialled is known.
-  const webrtc = webrtc_module ? [webrtc_module.webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`), rtcConfiguration: { iceServers: [] } })] : [];
+  const webrtc = webrtc_module ? [without_native_close(webrtc_module.webRTCDirect({ certificate: await kept_webrtc_certificate(`${options.key_file}.webrtc.json`), rtcConfiguration: { iceServers: [] } }))] : [];
   const local_discovery = options.local_discovery !== false;
   // Made stopped and then started, so a listen that fails (a port another program holds) stops whatever the node had
   // opened already, rather than leaving its other sockets bound.

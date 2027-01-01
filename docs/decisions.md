@@ -716,6 +716,10 @@ stopped listener still holds crashes the process, and node-datachannel's `cleanu
 node-datachannel has no release with the fix yet
 ([node-datachannel #479](https://github.com/murat-dogan/node-datachannel/pull/479)).
 
+Since 2027-01-01 a stopped node therefore leaves its WebRTC-Direct socket open, and a request to it is refused instead of
+crashing the process. The open socket keeps the process running, so `run_server` ends it with `process.exit` on SIGINT
+and SIGTERM. Both go once node-datachannel has the fix.
+
 **Ruled out.** Waiting in `stop()` until the port is free: it is never freed while the process runs. Closing the leaked
 descriptor from JavaScript, again: libjuice's thread still polls it. Reusing libp2p's listener for the next node: the
 leaked registry keeps the old listener's callback, so a new one cannot register. Patching node-datachannel in

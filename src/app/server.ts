@@ -891,6 +891,6 @@ export async function run_server(app: App, options: RunServerOptions): Promise<R
       opened.close();
       accounts_database.close();
     }));
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void stop());
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void stop().then(() => process.exit()));
   return { server, address, stop };
 }
