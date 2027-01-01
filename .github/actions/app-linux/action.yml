@@ -19,7 +19,7 @@ runs:
         ships="$("$GITHUB_ACTION_PATH/../app-release/ships.sh")"
         echo "ships=$ships" >> "$GITHUB_OUTPUT"
         if [ "$ships" = false ]; then echo "::notice::Only docs, tests, CI or Nix files changed since the latest release; nothing to build or publish."; fi
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       if: steps.ships.outputs.ships == 'true'
       with:
         node-version: 24
@@ -47,7 +47,7 @@ runs:
         # An app that is one manifest has no config of its own; build:desktop wrote it.
         [ -f "$CONFIG" ] || CONFIG=out/entries/electron-builder.json
         npx electron-builder --linux --publish never --config "$CONFIG"
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: steps.ships.outputs.ships == 'true'
       with:
         name: linux

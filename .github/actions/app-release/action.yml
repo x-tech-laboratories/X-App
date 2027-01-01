@@ -21,7 +21,7 @@ runs:
         ships="$("$GITHUB_ACTION_PATH/../app-release/ships.sh")"
         echo "ships=$ships" >> "$GITHUB_OUTPUT"
         if [ "$ships" = false ]; then echo "::notice::Only docs, tests, CI or Nix files changed since the latest release; nothing to build or publish."; fi
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       if: steps.ships.outputs.ships == 'true'
       with:
         path: packages

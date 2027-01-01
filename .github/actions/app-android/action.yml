@@ -31,7 +31,7 @@ runs:
         ships="$("$GITHUB_ACTION_PATH/../app-release/ships.sh")"
         echo "ships=$ships" >> "$GITHUB_OUTPUT"
         if [ "$ships" = false ]; then echo "::notice::Only docs, tests, CI or Nix files changed since the latest release; nothing to build or publish."; fi
-    - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       if: steps.ships.outputs.ships == 'true'
     - name: Build the release APK
       if: steps.ships.outputs.ships == 'true'
@@ -68,7 +68,7 @@ runs:
         apk="$(jq -r .name package.json).apk"
         cp android/app/build/outputs/apk/release/app-release*.apk "$apk"
         echo "APK=$apk" >> "$GITHUB_ENV"
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: steps.ships.outputs.ships == 'true'
       with:
         name: android
