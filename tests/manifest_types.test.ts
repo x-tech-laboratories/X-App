@@ -143,6 +143,32 @@ describe("the manifest's types", () => {
     expect(ordered.row.calls).toEqual(["list", "move"]);
   });
 
+  it("types a parsed field as the value it gives, and leaves a created field out of what update_ takes", () => {
+    const tagged = {
+      tag: { label: "Tag", add_with: ["name", "is_rule", "rule"], must_exist: true, fields: { name: { type: "text", required: true, not_blank: true, hint: "Its name." }, is_rule: { type: "boolean", parsed: true, hint: "Whether a rule gives it." }, rule: { type: "json", nullable: true, parsed: true, hint: "The rule." }, is_old: { type: "boolean", hint: "Whether it is old." }, created_at: { type: "text", required: true, created: true, hint: "When it was added." } } },
+    } as const;
+    define_app({
+      ...identity,
+      entities: tagged,
+      commands: (command) => ({
+        count_rules: command({
+          does: "Counts the tags a rule gives.",
+          run: ({ entities: kept }) => {
+            const [first] = kept.tag.list({ is_rule: true });
+            const is_rule: boolean | undefined = first?.is_rule;
+            const is_old: number | undefined = first?.is_old;
+            kept.tag.update(kept.tag.add("Invoices", true, { all: [] }), { is_rule: false, rule: ["a"] });
+            // @ts-expect-error -- the time a record was added is never changed
+            kept.tag.update("a", { created_at: "2027-01-01T00:00:00.000Z" });
+            return [is_rule, is_old].length;
+          },
+        }),
+      }),
+      pages: { tags: { label: "Tags", shows: "tag" } },
+    });
+    expect(tagged.tag.must_exist).toBe(true);
+  });
+
   it("types a view by the commands with no part before it", () => {
     define_app({ ...identity, entities, commands: (command) => ({ count_all: command({ does: "Counts.", run: () => 1 }) }), pages: { deck: { label: "Deck", shows: "deck" } }, web: { views: { deck: ({ commands }, parts) => String(commands.count_all().then((count) => count + parts.length)) } } });
   });

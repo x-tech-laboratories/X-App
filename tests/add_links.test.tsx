@@ -17,14 +17,14 @@ const manifest = define_app({
   id: "x-list", name: "X-List", description: "Lists", summary: "Serves X-List.", instructions: "Holds lists.", data_name: "lists",
   ports: { server: 7801, sync: 27802 }, server_example: "https://list.example.org",
   entities: {
-    task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "" }, count: { type: "integer", hint: "" }, urgent: { type: "boolean", hint: "" }, due: { type: "date", nullable: true, hint: "" }, state: { type: "choice", options: ["open", "done"], hint: "" }, extra: { type: "json", hint: "" } } },
+    task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, title: true, hint: "" }, count: { type: "integer", hint: "" }, urgent: { type: "boolean", hint: "" }, due: { type: "date", nullable: true, hint: "" }, state: { type: "choice", options: ["open", "done"], hint: "" }, extra: { type: "json", hint: "" }, made: { type: "text", created: true, hint: "" } } },
     pad: { label: "Pad", single: true, body: "text", fields: { text: { type: "markdown", hint: "" }, color: { type: "text", hint: "" } } },
   },
   pages: { tasks: { label: "Tasks", shows: "task" }, scratch: { label: "Scratch", shows: "pad" } },
 });
 const app = build_app(manifest, {
   version: "1.0.0",
-  migrations: [{ name: "1", statements: ["CREATE TABLE tasks (id text PRIMARY KEY NOT NULL, title text NOT NULL, count integer DEFAULT 0 NOT NULL, urgent integer DEFAULT 0 NOT NULL, due text, state text DEFAULT 'open' NOT NULL, extra text DEFAULT '[]' NOT NULL)", "CREATE TABLE pads (id text PRIMARY KEY NOT NULL, text text DEFAULT '' NOT NULL, color text DEFAULT '' NOT NULL)"] }],
+  migrations: [{ name: "1", statements: ["CREATE TABLE tasks (id text PRIMARY KEY NOT NULL, title text NOT NULL, count integer DEFAULT 0 NOT NULL, urgent integer DEFAULT 0 NOT NULL, due text, state text DEFAULT 'open' NOT NULL, extra text DEFAULT '[]' NOT NULL, made text DEFAULT '' NOT NULL)", "CREATE TABLE pads (id text PRIMARY KEY NOT NULL, text text DEFAULT '' NOT NULL, color text DEFAULT '' NOT NULL)"] }],
 });
 
 // The whole page on a store of its own, as the desktop app shows it.
@@ -95,6 +95,7 @@ describe("a link that adds", () => {
     ["#/task/add?title=A&count=1.5", "count"],
     ["#/task/add?title=A&due=soon", "due"],
     ["#/task/add?title=A&extra=%5B%5D", "extra"],
+    ["#/task/add?title=A&made=2020-01-01", "made"],
     ["#/task/add?title=A&__proto__=1", "__proto__"],
     ["#/pad/add?text=A&color=red", "color"],
     ["#/task/add?count=1", "title"],

@@ -217,6 +217,11 @@ writes the completions log) or `position`, is `writable: false`, so `update_` re
 ordinary call of the app's feature beside the entity. Where an app's existing call names are public, in MCP, REST or a
 token scope, they stay as aliases of the generated calls for a stated period.
 
+Built, each for the entity or field that asks for it: text with `not_blank: true` is trimmed and refused when empty; a
+text field with `created: true` holds the time `add_` added the record; a boolean or JSON field with `parsed: true` is
+read and written as true or false, or as the value itself; and an entity with `must_exist: true` has `update_` and
+`remove_` refuse an id no record has (see [Fields](guides/schema.md#fields)).
+
 **Field types.** The first ones cover what the apps already keep: text, markdown, number, money, boolean, date, date and
 time, duration, recurrence, choice, link, tags, category tree, child table (rows owned by a record), file
 (`synced_files`), colour and JSON. A field type brings its storage, its control, its cell and its filter operators, so a

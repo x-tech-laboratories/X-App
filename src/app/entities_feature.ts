@@ -5,7 +5,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import type { ApiSpec } from "../api_spec.ts";
-import { column_default, define_entity, type EntityCall, type EntityField } from "../entity.ts";
+import { column_default, define_entity, real_value, type EntityCall, type EntityField } from "../entity.ts";
 import type { History, HistoryWatch } from "../history.ts";
 import { clip_snippet, history_item_changes, item_calls, type ItemFields } from "../items.ts";
 import { in_transaction, type MigrationStep, type SqlDatabase } from "../sql.ts";
@@ -37,6 +37,8 @@ export interface KeptEntity {
   // The calls offered beyond the app's own commands, all unless set, and older names of them.
   calls?: readonly EntityCall[];
   aliases?: Readonly<Record<string, EntityCall>>;
+  // update_ and remove_ refuse an id no record has.
+  must_exist?: boolean;
   indexes?: Readonly<Record<string, readonly string[]>>;
   history_name?: string;
   history?: boolean;
@@ -97,7 +99,7 @@ const before_history = new Date(0).toISOString();
 
 function many_part(record: KeptEntity): Part {
   const { name, plural, label, table, fields } = record;
-  const described = { name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? "id", ...(record.plural_label ? { plural_label: record.plural_label } : {}) };
+  const described = { name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? "id", ...(record.plural_label ? { plural_label: record.plural_label } : {}), ...(record.must_exist ? { must_exist: true } : {}) };
   const entity = define_entity(described);
   // The same record with only what it offers, so a command may take the name of a call left out.
   const offered = record.calls || record.aliases ? define_entity({ ...described, ...(record.calls ? { calls: record.calls } : {}), ...(record.aliases ? { aliases: record.aliases } : {}) }) : entity;
@@ -124,8 +126,15 @@ function single_part(record: KeptEntity): Part {
   const unfilled = Object.keys(fields).filter((key) => fields[key]!.required);
   if (unfilled.length) throw new Error(`${name} is there before anyone fills it in, so ${unfilled.join(", ")} cannot be required`);
 
+  if (record.must_exist) throw new Error(`${name} is there before anyone fills it in, so it cannot be must_exist: true`);
+  const cleaned = Object.keys(fields).filter((key) => fields[key]!.not_blank);
+  if (cleaned.length) throw new Error(`${name} is saved as it is typed, so ${cleaned.join(", ")} cannot be not_blank: true`);
+  const timed = Object.keys(fields).filter((key) => fields[key]!.created);
+  if (timed.length) throw new Error(`${name} is never added, so ${timed.join(", ")} cannot be created: true`);
+
   const entity = define_entity({ name: "record", plural: "records", label, table, fields, add_with: [], order: "id" });
-  const defaults = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.nullable && field.default === undefined ? null : column_default(field)]));
+  const default_of = (field: EntityField): unknown => (field.parsed ? real_value(field, column_default(field)) : column_default(field));
+  const defaults = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.nullable && field.default === undefined ? null : default_of(field)]));
 
   // The row is made by the first change, not on opening, so a new device's empty record never syncs over a filled one.
   const rows = (database: SqlDatabase): Row[] => (entity.methods.list_records(database) as Row[]).filter((row) => row.id === name);
@@ -247,7 +256,7 @@ export function entities_feature(records: readonly KeptEntity[], options: Entiti
   const row_of = (part: Part, snapshot: Snapshot): Row => {
     const { record } = part;
     const kept = read_older(part, snapshot)[record.table]?.[0] ?? {};
-    return { id: String(kept.id ?? ""), ...Object.fromEntries(Object.entries(record.fields).map(([key, field]) => [key, kept[field.column ?? key]])) };
+    return { id: String(kept.id ?? ""), ...Object.fromEntries(Object.entries(record.fields).map(([key, field]) => [key, field.parsed ? real_value(field, kept[field.column ?? key]) : kept[field.column ?? key]])) };
   };
   // An older entity kept a version as its fields alone, not as rows by table.
   const read_older = ({ record }: Part, snapshot: Snapshot): Snapshot => {

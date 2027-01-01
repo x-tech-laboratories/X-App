@@ -57,6 +57,15 @@ describe("entity views", () => {
     expect(screen.getByRole("cell", { name: "3.30" })).toBeTruthy();
   });
 
+  it("leave out a field no form may set: one only its command writes, and the time the record was added", () => {
+    const fields = { title: { type: "text", title: true, hint: "" }, position: { type: "integer", writable: false, hint: "" }, created_at: { type: "text", required: true, created: true, hint: "" } } as const;
+    const entity = define_entity({ name: "tag", plural: "tags", label: "Tag", table: "tags", fields, add_with: ["title"], order: "position" });
+
+    expect(entity_columns(entity).map((column) => column.label)).toEqual(["Title"]);
+    expect(JSON.stringify(entity_form_spec(entity))).toContain("Title");
+    expect(JSON.stringify(entity_form_spec(entity))).not.toMatch(/Position|Created at/);
+  });
+
   it("make a form with the long text under its own heading at the end, edited with formatting", async () => {
     const on_save = vi.fn();
     render(<SpecForm spec={entity_form_spec<Item>(item, { fields: { shop_id: false } })} initial={{ ...bread, notes: "Sliced." }} on_save={on_save} on_cancel={() => {}} />);

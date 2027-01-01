@@ -70,6 +70,12 @@ export function entity_widget_problem({ entity, fields = [], filter, sort = [], 
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
+// A record's values as they are stored, which is what a filter and a sort compare: a parsed field's 1 or 0, or its JSON text.
+function stored_values(entity: EntityShape, record: WidgetRecord): Record<string, FilterScalar> {
+  const stored = (key: string, value: unknown): unknown => (!entity.fields[key]?.parsed || value === null ? value : entity.fields[key].type === "boolean" ? Number(value) : JSON.stringify(value));
+  return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, stored(key, value) as FilterScalar]));
+}
+
 type RecordCalls = Record<string, (...args: never[]) => Promise<unknown>>;
 
 // The records the widget shows now, read with the entity's own calls.
@@ -80,6 +86,6 @@ export async function read_widget_records({ entity, filter, sort, limit }: Entit
   if (!filter && !sort?.length) return records.slice(0, limit);
   const by_id = new Map(records.map((record) => [record.id, record]));
   const all = { op: "and" as const, children: [] };
-  const ids = select_ids(catalogue_of(entity), filter ?? all, records.map((record) => ({ id: record.id, values: record })), { now, ...(sort ? { sort } : {}) });
+  const ids = select_ids(catalogue_of(entity), filter ?? all, records.map((record) => ({ id: record.id, values: stored_values(entity, record) })), { now, ...(sort ? { sort } : {}) });
   return ids.slice(0, limit).map((id) => by_id.get(String(id))!);
 }

@@ -11,6 +11,7 @@ import type { ColumnSpec, FieldSpec, FormSpec } from "./spec_form.tsx";
 export interface EntityField {
   type: "text" | "markdown" | "number" | "integer" | "money" | "boolean" | "date" | "link" | "choice" | "json";
   writable?: boolean;
+  created?: boolean;
   title?: boolean;
   options?: readonly string[];
 }
@@ -35,6 +36,9 @@ export interface EntityViewOptions<Row> {
   after?: Record<string, (ColumnSpec<Row> | FieldSpec<Row>)[]>;
 }
 
+// Whether a form or a link may set the field: not one only its own command writes, nor the time its record was added.
+export const is_editable = (field: EntityField): boolean => field.writable !== false && !field.created;
+
 // ── Defaults ─────────────────────────────────────────────────────────────────
 
 function sentence(value: string): string {
@@ -44,7 +48,7 @@ function sentence(value: string): string {
 // The field kind a type draws as; a link draws only once the app gives its choices, a field only its command writes
 // stays off the form, markdown is form-only and edited with formatting, and a switch stays a live checkbox in a table.
 function default_of(key: string, field: EntityField, label: string, in_table: boolean): Record<string, unknown> | null {
-  if (field.writable === false) return null;
+  if (!is_editable(field)) return null;
   switch (field.type) {
     case "text":
       return { kind: "text", key, label };

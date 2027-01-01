@@ -9,6 +9,7 @@ import type { EntityField } from "../../entity.ts";
 import { is_day } from "../../dates.ts";
 import { append_markdown } from "../../web/markdown_text.ts";
 import { confirm_dialog } from "../../web/react/dialog.tsx";
+import { is_editable } from "../../web/react/entity_views.tsx";
 import { SettingRow } from "../../web/react/layout.tsx";
 import { use_route } from "../../web/react/shell.tsx";
 import { show_error, toast } from "../../web/react/toasts.tsx";
@@ -63,7 +64,7 @@ export function entity_link_add(entity: ListedEntity | SingleEntity, page: strin
       const values = Object.fromEntries(
         [...given].map(([key, text]) => {
           const field = Object.hasOwn(entity.fields, key) && !(is_single(entity) && key !== entity.text_field) ? entity.fields[key] : undefined;
-          const value = field && field.writable !== false ? field_value(field, text) : undefined;
+          const value = field && is_editable(field) ? field_value(field, text) : undefined;
           if (value === undefined) throw new Error(`This link gives ${label} something it does not take: ${key}.`);
           return [key, value];
         }),

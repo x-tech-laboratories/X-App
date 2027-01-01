@@ -131,6 +131,53 @@ describe("build_app", () => {
     expect(app.schema_problems(database)).toEqual([]);
   });
 
+  it("gives an entity what it asks for by name, and leaves every other entity's calls as they were", async () => {
+    const hint = "What it is.";
+    const item_fields = (row: Record<string, unknown>) => ({ title: `${String(row.name)} ${String(row.is_rule)}`, snippet: "" });
+    const tag_group = { label: "Tag group", add_with: ["name", "is_rule"], order: "position", must_exist: true, item_fields, fields: { name: { type: "text", required: true, not_blank: true, title: true, hint }, is_rule: { type: "boolean", parsed: true, hint }, position: { type: "integer", writable: false, hint }, created_at: { type: "text", required: true, created: true, hint } } } as const;
+    const tag = { label: "Tag", add_with: ["group_id", "name", "parent_id", "rule"], order: "position", must_exist: true, fields: { group_id: { type: "link", to: "tag_groups", on_delete: "cascade", must_exist: true, hint }, parent_id: { type: "link", to: "tags", nullable: true, tree: true, hint }, name: { type: "text", required: true, not_blank: true, title: true, hint }, rule: { type: "json", nullable: true, parsed: true, hint }, position: { type: "integer", writable: false, hint }, created_at: { type: "text", required: true, created: true, hint } } } as const;
+    const desk = { label: "Desk", single: true, body: "text", fields: { text: { type: "markdown", hint }, is_wide: { type: "boolean", parsed: true, hint } } } as const;
+    const statements = [
+      "CREATE TABLE tag_groups (id text PRIMARY KEY NOT NULL, name text NOT NULL, is_rule integer DEFAULT 0 NOT NULL, position integer DEFAULT 0 NOT NULL, created_at text NOT NULL)",
+      "CREATE TABLE tags (id text PRIMARY KEY NOT NULL, group_id text NOT NULL, parent_id text, name text NOT NULL, rule text, position integer DEFAULT 0 NOT NULL, created_at text NOT NULL)",
+      "CREATE TABLE desks (id text PRIMARY KEY NOT NULL, text text DEFAULT '' NOT NULL, is_wide integer DEFAULT 0 NOT NULL)",
+    ];
+    const manifest = make({ entities: { ...make().entities, tag_group, tag, desk } });
+    const app = build_app(manifest, { version: "1.2.3", migrations: [...migrations, { name: "2_tags", statements }] });
+    const database = new DatabaseSync(":memory:");
+    app.open_store(database);
+    const calls = app.bind_methods(() => database, () => undefined) as unknown as Calls;
+    const tools = call_tools(manifest, calls).entities as unknown as Record<string, Calls>;
+
+    const group = calls.add_tag_group!(" Work ", true) as string;
+    const first = calls.add_tag!(group, "First", null, null) as string;
+    const second = tools.tag!.add!(group, " Second ", first, { all: [] }) as string;
+    calls.move_tag!(second, 0, null);
+
+    expect(calls.get_tag_group!(group)).toMatchObject({ name: "Work", is_rule: true, position: 0, created_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as unknown });
+    expect(calls.list_tags!({ group_id: group })).toMatchObject([{ id: second, name: "Second", parent_id: null, rule: { all: [] }, position: 0 }, { id: first, rule: null, position: 1 }]);
+    expect(() => calls.add_tag!(group, "  ", null, null)).toThrow("Name cannot be empty");
+    expect(() => calls.update_tag!("zz", { name: "Third" })).toThrow("No tag zz");
+    expect(() => tools.tag_group!.remove!("zz")).toThrow("No tag group zz");
+    expect(() => calls.update_tag!(first, { created_at: "2020-01-01T00:00:00.000Z" })).toThrow("Created at is not changed this way");
+    const titles = (items: unknown) => (items as { kind: string; title?: string }[]).filter((item) => item.kind === "tag_group").map((item) => item.title);
+    expect(titles(await calls.search_items!("work"))).toEqual(["Work true"]);
+    expect(titles(await calls.list_item_changes!())).toEqual(["Work true"]);
+    expect(calls.get_desk!()).toMatchObject({ is_wide: false });
+    calls.update_desk!({ is_wide: true });
+    expect(calls.get_desk!()).toMatchObject({ is_wide: true });
+    expect((app.api_spec as Record<string, { description: string }>).remove_tag!.description).toBe('Deletes a tag. The call is refused with "No tag <id>" when no tag has that id.');
+    expect(app.schema_problems(database)).toEqual([]);
+    const task = calls.add_task!("  Water  ") as string;
+    calls.update_task!("zz", { done: true });
+    calls.remove_task!("zz");
+    expect(calls.get_task!(task)).toEqual({ id: task, title: "  Water  ", done: 0, notes: "" });
+    expect((app.api_spec as Record<string, { description: string }>).remove_task!.description).toBe("Deletes a task.");
+    expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, fields: { ...desk.fields, made: { type: "text", created: true, hint } } } } }))).toThrow("desk is never added, so made cannot be created: true");
+    expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, fields: { ...desk.fields, text: { type: "markdown", not_blank: true, hint } } } } }))).toThrow("desk is saved as it is typed, so text cannot be not_blank: true");
+    expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, must_exist: true } } }))).toThrow("desk is there before anyone fills it in, so it cannot be must_exist: true");
+  });
+
   it("refuses a command named as a record's call, and one whose function a build left out", () => {
     expect(() => opened(make({ commands: () => ({ add_task: { does: "Adds.", run: () => 1 } }) }))).toThrow("command add_task has the name of a call");
     const { calls } = opened(make({ commands: () => ({ finish: { does: "Finishes." } as never }) }));

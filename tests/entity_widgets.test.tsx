@@ -68,6 +68,21 @@ describe("the records a widget shows", () => {
     expect(await read_widget_records({ entity: pad.entity }, calls)).toEqual([{ id: "pad", text: "Milk" }]);
   });
 
+  it("are filtered and sorted by a parsed field as by any other", async () => {
+    const fields = { title: { type: "text", title: true, hint: "" }, done: { type: "boolean", parsed: true, hint: "" }, steps: { type: "json", parsed: true, hint: "" } } as const;
+    const entity = define_entity({ name: "job", plural: "jobs", label: "Job", table: "jobs", fields, add_with: ["title"], order: "title" });
+    const jobs = [{ id: "j1", title: "Dust", done: true, steps: ["b"] }, { id: "j2", title: "Mop", done: false, steps: ["a"] }, { id: "j3", title: "Wipe", done: true, steps: [] }];
+    const ids = async (widget: Omit<EntityWidget, "entity">) => ((await read_widget_records({ entity, ...widget }, { list_jobs: async () => jobs })) as { id: string }[]).map((record) => record.id);
+
+    expect(await ids({ filter: leaf("done", "is", 1) })).toEqual(["j1", "j3"]);
+    expect(await ids({ filter: leaf("done", "is", true) })).toEqual(["j1", "j3"]);
+    expect(await ids({ filter: leaf("done", "is", 0) })).toEqual(["j2"]);
+    expect(await ids({ filter: leaf("done", "is", false) })).toEqual(["j2"]);
+    expect(await ids({ sort: [{ field: "done" }, { field: "title", descending: true }] })).toEqual(["j2", "j3", "j1"]);
+    expect(await ids({ sort: [{ field: "steps" }] })).toEqual(["j2", "j1", "j3"]);
+    expect((await read_widget_records({ entity, filter: leaf("done", "is", 0) }, { list_jobs: async () => jobs }))[0]).toBe(jobs[1]);
+  });
+
   it("must be of fields the entity has, and the one record takes no choice of any", () => {
     expect(entity_widget_problem(to_do)).toBeNull();
     expect(entity_widget_problem({ entity: chore, fields: ["due"] })).toContain("the field due");

@@ -155,6 +155,7 @@ read, and a page and widgets that can show it.
 | `part_of` | The link field naming the entity [it is part of](#entities-that-are-part-of-another). | None |
 | `calls` | The calls the page and other programs may make, out of `list`, `get`, `add`, `update` and `remove`, and `move` for an entity [kept in an order](#entities-kept-in-an-order). The app's own commands may make every one. | All it has |
 | `aliases` | Older names of its calls, kept for other programs, such as `{ delete_chore: "remove" }`. | None |
+| `must_exist` | `update_` and `remove_` refuse an id no record has, with `No chore <id>` as `get_` does. Without it they do nothing for such an id. A `single` record, which is always there, cannot ask for it. | `false` |
 | `indexes` | Named indexes on its columns, such as `{ chores_by_due: ["due"] }`. | None |
 | `history_name` | Its history's name in the database, where an older version chose another. | `<name>_history` |
 | `history` | Set `false` to omit this record from automatic item history. | `true` |
@@ -186,6 +187,47 @@ read, and a page and widgets that can show it.
 | `synced_file` | Marks a text column that holds a `synced_files` SHA-256 hash so `referenced` collects it automatically. | `false` |
 | `column` | Its column, where that is not its key. | Its key |
 | `writable` | `false` refuses it in `update_` and leaves it off forms, for a field only a command writes. | `true` |
+| `not_blank` | A `text` or `markdown` field loses the spaces around it, and `add_` and `update_` refuse one left empty, with `Name cannot be empty`. The field must be in `add_with`, unless it is `nullable` or has a `default`, since `add_` would store it empty. A `single` record, saved as it is typed, cannot have one. | `false` |
+| `created` | A `text` field holds the time the record was added, as ISO 8601 text such as `2027-01-01T12:00:00.000Z`. `add_` sets it and cannot take it, `update_` refuses it, and it is left off forms. It may be `required` without being in `add_with`. A single record, which is never added, cannot have one. | `false` |
+| `parsed` | `list_` and `get_` give a `boolean` as `true` or `false` and a `json` as the value its text holds, such as a list, and `add_`, `update_` and the filter of `list_` take the same. The column is stored as before. Without it they give 1 or 0 and the text. | `false` |
+
+An entity has none of these unless it says so, and its table is the same either way. A tag group and its tags, kept in
+an order, use all of them together:
+
+```ts
+tag_group: {
+  label: "Tag group",
+  add_with: ["name", "is_rule", "is_single_choice"],
+  order: "position",
+  must_exist: true,
+  fields: {
+    name: { type: "text", required: true, not_blank: true, title: true, hint: "What the group is called." },
+    is_rule: { type: "boolean", parsed: true, hint: "Whether its tags are given by rules." },
+    is_single_choice: { type: "boolean", parsed: true, hint: "Whether a thing takes only one of its tags." },
+    position: { type: "integer", writable: false, hint: "Its place among the groups." },
+    created_at: { type: "text", required: true, created: true, hint: "When it was added." },
+  },
+},
+tag: {
+  label: "Tag",
+  add_with: ["group_id", "name", "parent_id", "rule"],
+  order: "position",
+  must_exist: true,
+  fields: {
+    group_id: { type: "link", to: "tag_groups", on_delete: "cascade", must_exist: true, hint: "The group it is in." },
+    parent_id: { type: "link", to: "tags", nullable: true, tree: true, hint: "The tag it sits under." },
+    name: { type: "text", required: true, not_blank: true, title: true, hint: "What the tag is called." },
+    rule: { type: "json", nullable: true, parsed: true, hint: "The rule that gives the tag, when it has one." },
+    position: { type: "integer", writable: false, hint: "Its place among the tags beside it." },
+    created_at: { type: "text", required: true, created: true, hint: "When it was added." },
+  },
+},
+```
+
+`add_tag(group_id, " Invoices ", null, { all: [] })` stores the name `Invoices`, the rule as JSON text and the time, and
+`get_tag` gives the rule back as `{ all: [] }`. A `parsed` `json` field always holds JSON, so a text given to it is
+stored as a JSON string, and `null` is taken only when the field is `nullable`. Text in the column that is not JSON is
+given as it is. A widget filters and sorts such a field by what is stored: 1 or 0, and the JSON text.
 
 ### Field types
 

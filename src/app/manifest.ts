@@ -57,6 +57,8 @@ export interface EntitySpec {
   part_of?: string;
   // The calls the page and other programs may make, all unless set, such as ["list", "remove"] where a command adds them.
   calls?: readonly EntityCall[];
+  // update_ and remove_ refuse an id no record has, as get_ does, where they would otherwise do nothing.
+  must_exist?: boolean;
   // Older names of its calls, kept for programs that use them, such as { delete_task: "remove" }.
   aliases?: Readonly<Record<string, EntityCall>>;
   // Named indexes on its columns, such as { workouts_by_date: ["date"] }.

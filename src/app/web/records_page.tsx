@@ -7,7 +7,7 @@ import { useMemo } from "react";
 
 import type { EntityCall } from "../../entity.ts";
 import type { ListedEntity } from "../entity_widgets.ts";
-import { entity_records, type FieldOverride } from "../../web/react/entity_views.tsx";
+import { entity_records, is_editable, type FieldOverride } from "../../web/react/entity_views.tsx";
 import { PageHeading } from "../../web/react/layout.tsx";
 import { SpecRecords } from "../../web/react/spec_form.tsx";
 import { Loaded } from "../../web/react/states.tsx";
@@ -64,7 +64,7 @@ export function RecordsPage({ entity, add_with, calls: offered = ["list", "get",
   const { form, ...drawn } = useMemo(() => entity_records<Row>(entity, { fields: JSON.parse(choices) as Record<string, FieldOverride> }), [entity, choices]);
   const can_edit = offered.includes("update");
   // A field add_ needs that no form may set is given only by a command.
-  const can_add = can_edit && offered.includes("add") && add_with.every((key) => entity.fields[key]?.writable !== false);
+  const can_add = can_edit && offered.includes("add") && add_with.every((key) => entity.fields[key] && is_editable(entity.fields[key]));
 
   async function save(row: Row, changes: Partial<Row>, adding: boolean): Promise<void> {
     if (!adding) return void (await record_calls()[entity.call_names.update]!(row.id, changes));

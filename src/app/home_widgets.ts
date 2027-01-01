@@ -9,7 +9,7 @@ import { item_link } from "../items.ts";
 import { create_autosaver, type Autosaver } from "../web/autosave.ts";
 import { escape_html, inline_html, markdown_blocks } from "../web/markdown_html.ts";
 import { set_task, task_marks } from "../web/markdown_text.ts";
-import { entity_columns, entity_words } from "../web/react/entity_views.tsx";
+import { entity_columns, entity_words, is_editable } from "../web/react/entity_views.tsx";
 import { shown_text } from "../web/shown_text.ts";
 import { is_single, read_widget_records, shown_entity, type EntityWidget, type ListedEntity, type WidgetRecord } from "./entity_widgets.ts";
 import type { WidgetSpec } from "./widgets.ts";
@@ -89,7 +89,7 @@ function record_row(widget: EntityWidget, entity: ListedEntity, record: WidgetRe
   const tick = tick_field(widget);
   const columns = entity_columns<WidgetRecord>({ ...shown, keys: shown.keys.filter((key) => key !== title && key !== tick) });
   const detail = columns.map((column) => shown_text(column, record)).filter(Boolean).join(" · ");
-  const ticked = tick ? { done: Boolean(record[tick]), ...(entity.fields[tick]!.writable === false ? {} : { tick: record.id }) } : {};
+  const ticked = tick ? { done: Boolean(record[tick]), ...(is_editable(entity.fields[tick]!) ? { tick: record.id } : {}) } : {};
   return { html: escape_html(entity.title_of(record)), ...ticked, ...(detail ? { detail } : {}), link: item_link(scheme, entity.name, record.id) };
 }
 
