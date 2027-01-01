@@ -9,6 +9,7 @@ import type { Caller } from "../caller.ts";
 import { CronSchedule } from "../cron.ts";
 import { parse_duration } from "../durations.ts";
 import type { DrizzleMigration } from "../drizzle.ts";
+import { order_field } from "../entity.ts";
 import type { SqlDatabase } from "../sql.ts";
 import { is_file_name } from "../sync_files.ts";
 import { define_app, define_feature, type App, type Feature, type StoreMethod } from "./define.ts";
@@ -60,11 +61,18 @@ export function records_of(manifest: Manifest, migrations: readonly DrizzleMigra
 export function entity_tools(manifest: Pick<Manifest, "entities">, call: (name: string, args: unknown[]) => unknown): Record<string, AnyCalls> {
   const made = (name: string): AnyCall => (...args) => call(name, args);
   return Object.fromEntries(
-    kept_entities(manifest).map(({ name, plural, single }): [string, AnyCalls] => [
+    kept_entities(manifest).map(({ name, plural, single, fields, order }): [string, AnyCalls] => [
       name,
       single
         ? { get: made(`get_${name}`), update: made(`update_${name}`) }
-        : { list: made(`list_${plural}`), get: made(`get_${name}`), add: made(`add_${name}`), update: made(`update_${name}`), remove: made(`remove_${name}`) },
+        : {
+            list: made(`list_${plural}`),
+            get: made(`get_${name}`),
+            add: made(`add_${name}`),
+            update: made(`update_${name}`),
+            remove: made(`remove_${name}`),
+            ...(order_field({ fields, order }) === undefined ? {} : { move: made(`move_${name}`) }),
+          },
     ]),
   );
 }
