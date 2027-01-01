@@ -1,9 +1,8 @@
 name: X-app CI
-description: In the merge queue, builds an X-app, runs X-App's change checks (advisories and the pull request's title included), checks its coverage against the floor committed in package.json or its vitest config, and lints it, as the Application Standard asks. A change that cannot affect the build, tests or lint, such as one to docs, runs only the change checks. A pull request before the queue, and the push the queue makes, run nothing.
-
+description: Builds, tests and lints an X-app on a push to main, as the Application Standard asks. A push that cannot affect the build, tests or lint, such as one to docs, runs nothing.
 inputs:
   extra-checks:
-    description: Change checks to run besides the default ones, separated by spaces, such as "descriptions" for a check that runs only when named.
+    description: No longer used. Kept so a workflow that still passes it loads.
     required: false
     default: ""
   watch:
@@ -22,23 +21,21 @@ outputs:
 runs:
   using: composite
   steps:
-    - if: github.event_name != 'pull_request'
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
-        # The change checks read every commit since the base branch.
+        # changed.sh compares with the commit main was at before the push.
         fetch-depth: 0
     - id: changed
       shell: bash
       run: '"$GITHUB_ACTION_PATH/changed.sh"'
       env:
         WATCH: ${{ inputs.watch }}
-    # The change checks and the title check are X-App's, so they need the packages whatever changed.
-    - if: steps.changed.outputs.code == 'true' || github.event_name == 'merge_group'
+    - if: steps.changed.outputs.code == 'true'
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
         node-version: 24
         cache: npm
-    - if: steps.changed.outputs.code == 'true' || github.event_name == 'merge_group'
+    - if: steps.changed.outputs.code == 'true'
       run: npm ci
       shell: bash
       env:
@@ -52,27 +49,11 @@ runs:
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
-    # Built before the change checks, whose lint check loads X-App's oxlint plugin from dist/.
     - if: steps.changed.outputs.code == 'true'
       run: npm run build
       shell: bash
-    # The pull request's commits, title, secrets, leftovers, comments, coverage floor, wrapped imports, licences and advisories, also written to the run's summary.
-    - if: github.event_name == 'merge_group'
-      run: |
-        set -o pipefail
-        "$GITHUB_ACTION_PATH/queued_checks.sh" "$PWD/node_modules/.bin/x-app-check" | tee -a "$GITHUB_STEP_SUMMARY"
-      shell: bash
-      env:
-        BASE: ${{ github.event.merge_group.base_sha }}
-        HEAD_REF: ${{ github.event.merge_group.head_ref }}
-        EXTRA_CHECKS: ${{ inputs.extra-checks }}
-        GH_TOKEN: ${{ github.token }}
     - if: steps.changed.outputs.code == 'true'
       run: npm test
-      shell: bash
-    # A run that changed a tracked file fails here until the change is committed.
-    - if: steps.changed.outputs.code == 'true'
-      run: git diff --exit-code
       shell: bash
     - if: steps.changed.outputs.code == 'true'
       run: npm run lint

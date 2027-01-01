@@ -59,7 +59,6 @@ afterEach(() => {
 // The line an app writes its own below, in each file that takes some, with what it writes there.
 const additions: Record<string, [marker: string, line: string][]> = {
   ".gitignore": [["ignored paths", "/exports/"]],
-  ".github/dependabot.yml": [["ignored packages", '      - dependency-name: "shaka-player"\n  - package-ecosystem: npm\n    directory: /src/agent\n    schedule:\n      interval: weekly']],
   ".github/workflows/ci.yml": [
     ["inputs of app-ci", "        with:\n          extra-checks: descriptions\n      - run: npm run check"],
     ["steps of the nix job", "      - run: nix build ./nix#agent"],
@@ -97,7 +96,7 @@ describe("x-app files", () => {
     const before = snapshot();
     edit(".github/workflows/nix-lock-update.yml", "55 3 * * 1", "1 1 * * 1");
     edit(".github/workflows/ci.yml", "contents: write", "contents: write\n      packages: write");
-    edit("AGENTS.md", "**A follow-up is an issue.**", "**A follow-up is a note.**");
+    edit("AGENTS.md", "**Keep it minimal.**", "**Keep it small.**");
     rmSync(join(folder, "CLAUDE.md"));
     rmSync(join(folder, "LICENSE"));
 
@@ -114,10 +113,10 @@ describe("x-app files", () => {
 
   it("lists what differs with --check, writing nothing", async () => {
     edit("tsconfig.json", '.json"\n', '.json", "include": []\n');
-    rmSync(join(folder, ".github/dependabot.yml"));
+    rmSync(join(folder, ".github/workflows/nix-lock-update.yml"));
     const before = snapshot();
 
-    expect(await files("--check")).toEqual({ said: ".github/dependabot.yml is missing\ntsconfig.json differs\n", error: "Run npx x-app files, which writes them." });
+    expect(await files("--check")).toEqual({ said: ".github/workflows/nix-lock-update.yml is missing\ntsconfig.json differs\n", error: "Run npx x-app files, which writes them." });
     expect(snapshot()).toEqual(before);
   });
 
@@ -129,12 +128,11 @@ describe("x-app files", () => {
     expect(await files()).toMatchObject({ error: "", said: "Every file X-App writes is up to date.\n" });
 
     edit(".gitignore", "node_modules\n", "");
-    edit(".github/dependabot.yml", "interval: weekly", "interval: daily");
     edit(".github/workflows/ci.yml", "needs: ci\n", "needs: [ci]\n");
     edit("nix/flake.nix", "nixos-unstable", "nixos-26.11");
     edit("AGENTS.md", "## Keeping up with X-App", "## Updates");
 
-    expect((await files()).said.match(/^Writing .*/gm)).toEqual(["Writing .github/workflows/ci.yml:", "Writing .github/dependabot.yml:", "Writing .gitignore:", "Writing nix/flake.nix:", "Writing AGENTS.md:"]);
+    expect((await files()).said.match(/^Writing .*/gm)).toEqual(["Writing .github/workflows/ci.yml:", "Writing .gitignore:", "Writing nix/flake.nix:", "Writing AGENTS.md:"]);
     expect(snapshot()).toEqual(own);
   });
 
@@ -172,10 +170,6 @@ describe("files without X-App's markers, or with damaged ones", () => {
   it("writes one that says the same as X-App's, in any order", async () => {
     const before = snapshot();
     for (const path of Object.keys(before).filter((each) => /yml$|flake\.nix$|AGENTS\.md$/.test(each))) write(path, bare(read(path)));
-    const ignore = "    ignore:\n";
-    const text = read(".github/dependabot.yml");
-    write(".github/dependabot.yml", text.replace(/    # Our own releases[^]*(?=    ignore:)/, "") + /    # Our own releases[^]*(?=    ignore:)/.exec(text)![0]);
-    expect(read(".github/dependabot.yml").indexOf(ignore)).toBeLessThan(read(".github/dependabot.yml").indexOf("cooldown:"));
 
     expect((await files()).error).toBe("");
     expect(snapshot()).toEqual(before);
@@ -183,7 +177,7 @@ describe("files without X-App's markers, or with damaged ones", () => {
 
   // Each an app's own file, or lines of its own, where X-App has a file.
   const own_texts: [what: string, path: string, change: (text: string) => string][] = [
-    ["a workflow of the app's own under X-App's name", ".github/workflows/code-analysis.yml", () => "name: My analysis\non: push\njobs: {}\n"],
+    ["a workflow of the app's own under X-App's name", ".github/workflows/nix-lock-update.yml", () => "name: My update\non: push\njobs: {}\n"],
     ["a licence of the app's own", "LICENSE", () => "MIT License\n"],
     ["lines that X-App writes elsewhere in the file", ".github/workflows/ci.yml", (text) => bare(text).replace("needs: [android, linux]", "needs: ci").replace(/(.*app-linux@main\n)/, "$1$1")],
     ["fewer lines", ".github/workflows/ci.yml", (text) => bare(text).replace(/\n {2}linux:\n[^]*?(?=\n {2}release:)/, "")],
@@ -277,7 +271,7 @@ describe("files without X-App's markers, or with damaged ones", () => {
 // ============================================================================
 
 describe("the files X-App writes", () => {
-  const workflow_names = ["ci.yml", "code-analysis.yml", "dependabot-auto-merge.yml", "nix-cache.yml", "nix-lock-update.yml", "x-app-upgrade.yml"];
+  const workflow_names = ["ci.yml", "nix-cache.yml", "nix-lock-update.yml"];
   interface Job { needs?: string | string[]; if?: string; permissions?: Record<string, string>; uses?: string; with?: object; steps?: { uses?: string; with?: object }[] }
   const jobs_of = (name: string) => (parse(read(`.github/workflows/${name}`)) as { jobs: Record<string, Job> }).jobs;
 
@@ -285,16 +279,13 @@ describe("the files X-App writes", () => {
     expect(readdirSync(join(folder, ".github/workflows")).sort()).toEqual(workflow_names);
     const permissions = Object.fromEntries(workflow_names.flatMap((name) => Object.entries(jobs_of(name)).map(([job, { permissions: given }]) => [job, given])));
     expect(permissions).toEqual({
-      ci: { contents: "read", "pull-requests": "read" },
+      ci: { contents: "read" },
       nix: { contents: "read" },
       android: { contents: "read" },
       linux: { contents: "read" },
       release: { contents: "write" },
-      analysis: { contents: "read", actions: "read", issues: "write", "security-events": "write" },
-      "auto-merge": { contents: "write", "pull-requests": "write" },
       "nix-cache": { contents: "write" },
       "nix-lock-update": { actions: "write", contents: "write", "pull-requests": "write" },
-      "upgrade-issue": { contents: "read", issues: "write" },
     });
   });
 
@@ -309,7 +300,7 @@ describe("the files X-App writes", () => {
       expect(Object.keys(given), path).toEqual(expect.arrayContaining(Object.keys(inputs).filter((name) => inputs[name]!.required && !Object.hasOwn(inputs[name]!, "default"))));
       count += 1;
     }
-    expect(count).toBe(10);
+    expect(count).toBe(7);
     const jobs = jobs_of("ci.yml");
     expect(Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, job.needs]))).toEqual({ ci: undefined, nix: "ci", android: "ci", linux: "ci", release: ["android", "linux"] });
   });
@@ -331,13 +322,10 @@ describe("the files X-App writes", () => {
   it("stay whole with an app's own lines among them", () => {
     add_own_lines();
     const ci = parse(read(".github/workflows/ci.yml")) as { jobs: Record<string, { steps: { run?: string; with?: object }[] }> };
-    const dependabot = parse(read(".github/dependabot.yml")) as { updates: { directory: string; ignore?: { "dependency-name": string }[] }[] };
 
     expect(ci.jobs.ci!.steps).toMatchObject([{ with: { "extra-checks": "descriptions" } }, { run: "npm run check" }]);
     expect(ci.jobs.nix!.steps.at(-1)).toEqual({ run: "nix build ./nix#agent" });
     expect(Object.keys(ci.jobs)).toEqual(["ci", "nix", "android", "linux", "release", "emulator"]);
-    expect(dependabot.updates.map((each) => each.directory)).toEqual(["/", "/src/agent"]);
-    expect(dependabot.updates[0]!.ignore!.map((each) => each["dependency-name"])).toEqual(["@types/node", "shaka-player"]);
   });
 });
 
@@ -410,10 +398,9 @@ describe("the files check", () => {
   });
 
   it("only warns of an app's edit to a file that had no markers, whatever it edits", async () => {
-    for (const path of [".github/workflows/ci.yml", ".github/dependabot.yml", "nix/flake.nix", ".github/workflows/nix-cache.yml"]) write(path, bare(read(path)));
+    for (const path of [".github/workflows/ci.yml", "nix/flake.nix", ".github/workflows/nix-cache.yml"]) write(path, bare(read(path)));
     write("LICENSE", "MIT License\n");
     const old = commit();
-    edit(".github/dependabot.yml", /$/, '      - dependency-name: "shaka-player"\n');
     edit("nix/flake.nix", "github:WPE-Node/wpe-node", "github:WPE-Node/wpe-node/next");
     edit(".github/workflows/ci.yml", "contents: read", "contents: write");
     edit("package.json", /.*"build:android".*\n/, "");
@@ -457,13 +444,13 @@ describe("the files check", () => {
   });
 
   it("only warns of files behind after an X-App update, in that change and every one after it", async () => {
-    edit(".github/workflows/ci.yml", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: false");
+    edit(".github/workflows/ci.yml", "workflow_dispatch:", "workflow_dispatch: {}");
     edit(".github/workflows/nix-cache.yml", /.*paths-ignore.*\n/, "");
-    rmSync(join(folder, ".github/workflows/code-analysis.yml"));
+    rmSync(join(folder, ".github/workflows/nix-lock-update.yml"));
     const old = commit();
     edit("package.json", /("@x-tech-laboratories\/x-app": )".*"/, '$1"^99.0.0"');
     const updated = commit();
-    const behind = ["ci.yml", "nix-cache.yml", "code-analysis.yml"].map((name) => `    .github/workflows/${name} is not as the X-App installed writes it; npx x-app files writes it, or says why not\n`);
+    const behind = ["ci.yml", "nix-cache.yml", "nix-lock-update.yml"].map((name) => `    .github/workflows/${name} is not as the X-App installed writes it; npx x-app files writes it, or says why not\n`);
     const warning = { code: 0, out: `! files: warning\n${behind.join("")}` };
 
     expect(await check(old)).toEqual(warning);
@@ -472,7 +459,7 @@ describe("the files check", () => {
     const own = commit();
     expect(await check(updated)).toEqual(warning);
 
-    edit(".github/workflows/ci.yml", "cancel-in-progress: false", "cancel-in-progress: true");
+    edit(".github/workflows/ci.yml", "workflow_dispatch: {}", "workflow_dispatch: null");
     commit();
     expect((await check(own)).out).toContain("✗ files: failed\n    .github/workflows/ci.yml is not as X-App writes it");
   });

@@ -30,9 +30,7 @@ export function app_tree(files: Record<string, string | null> = {}): Tree {
     "nix/flake.nix": "",
     "nix/shell.nix": "",
     "resources/icon.svg": icon,
-    ".github/workflows/ci.yml": "on: [push, pull_request, merge_group]\nconcurrency:\n  cancel-in-progress: true\nif: github.event_name != 'pull_request'\npermissions:\n  contents: read\n  pull-requests: read\nuses: x-tech-laboratories/X-App/.github/actions/app-ci@main\nuses: x-tech-laboratories/X-App/.github/actions/app-nix@main\n",
-    ".github/workflows/dependabot-auto-merge.yml": "",
-    ".github/dependabot.yml": 'cooldown:\n  exclude: ["@x-tech-laboratories/*"]\n',
+    ".github/workflows/ci.yml": "on: [push]\npermissions:\n  contents: read\nuses: x-tech-laboratories/X-App/.github/actions/app-ci@main\nuses: x-tech-laboratories/X-App/.github/actions/app-nix@main\n",
     ...files,
   };
   const present = Object.entries(all).filter(([, text]) => text !== null);

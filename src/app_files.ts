@@ -288,25 +288,14 @@ on:
   push:
     branches: [main]
     paths-ignore: [docs/**, tests/**, .github/**, nix/**, "**.md"]
-  merge_group:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
-# A push to a pull request cancels the run it replaces; a merge queue run or a release is never cancelled.
-concurrency:
-  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
-
 jobs:
-  # Checked once, in the merge queue; skipped on the pull request, which the ruleset takes as passed, and on the queue's push.
+  # Work lands on main directly and is checked once, here. A failed run is fixed in the next commit.
   ci:
-    if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.actor != 'github-merge-queue[bot]')
     runs-on: ubuntu-latest
-    # The merge queue's run reads the pull request's title, to check it as it lands.
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       nix: \${{ steps.ci.outputs.nix }}
     steps:
@@ -330,73 +319,7 @@ jobs:
   ];
 }
 
-// ── Dependabot ───────────────────────────────────────────────────────────────
-
-// The packages to ignore come last, so an app's own go on from them below, and entries for other folders after those.
-const dependabot_part = `version: 2
-updates:
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: weekly
-    groups:
-      # X-App and Halon in one pull request, so the Halon peer of X-App matches.
-      x-tech:
-        patterns: ["@x-tech-laboratories/*"]
-      # Third-party patch and minor updates in one pull request; a major update comes on its own.
-      npm:
-        patterns: ["*"]
-        exclude-patterns: ["@x-tech-laboratories/*"]
-        update-types: [minor, patch]
-    # Our own releases skip the default 3-day cooldown.
-    cooldown:
-      exclude: ["@x-tech-laboratories/*"]
-    ignore:
-      # The types follow the Node runtime, 24 in CI and the flakes, so their majors move with it by hand.
-      - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
-`;
-
 // ── Other workflows ──────────────────────────────────────────────────────────
-
-const auto_merge_workflow = `name: Dependabot auto-merge
-
-on: pull_request
-
-concurrency:
-  group: \${{ github.workflow }}-\${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
-jobs:
-  auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-dependabot-auto-merge@main
-        with:
-          github-token: \${{ secrets.GITHUB_TOKEN }}
-`;
-
-const upgrade_workflow = `name: X-App upgrade
-
-# Keeps one "Update to X-App" issue open while the app is behind the latest X-App or a file X-App writes for it is.
-on:
-  schedule:
-    - cron: "17 6 * * 1"
-  workflow_dispatch:
-
-jobs:
-  upgrade-issue:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: x-tech-laboratories/X-App/.github/actions/app-upgrade-issue@main
-`;
 
 const nix_cache_workflow = `# Builds this app's Nix packages and publishes them to the nix-cache release as a signed binary cache, through X-App's
 # shared workflow.
@@ -444,26 +367,6 @@ jobs:
     with:
       app-id: \${{ vars.X_APPS_BOT_ID }}
     secrets: inherit
-`;
-
-const code_analysis_workflow = `name: Code analysis
-
-# CodeQL's security and quality queries, weekly and by hand, never on a push: alerts to code scanning, findings to one issue.
-on:
-  schedule:
-    - cron: "23 5 * * 3"
-  workflow_dispatch:
-
-permissions: {}
-
-jobs:
-  analysis:
-    permissions:
-      contents: read
-      actions: read
-      issues: write
-      security-events: write
-    uses: x-tech-laboratories/X-App/.github/workflows/code-analysis.yml@main
 `;
 
 // ── Nix ──────────────────────────────────────────────────────────────────────
@@ -515,27 +418,28 @@ const agents_part = (facts: AppFacts): string => `## X-Tech standards
 - **Look in X-App before building anything.** Before adding a feature, widget, helper or style, search X-App for it: the
   module table in its [README](https://github.com/x-tech-laboratories/X-App#readme), its
   [guides](https://github.com/x-tech-laboratories/X-App/tree/main/docs/guides), its source, by what the thing does and
-  not only by name, [its decisions](https://github.com/x-tech-laboratories/X-App/blob/main/docs/decisions.md), its open and closed
-  issues, its merged pull requests and its unmerged branches. Do the same in
+  not only by name, and [its decisions](https://github.com/x-tech-laboratories/X-App/blob/main/docs/decisions.md). Do the same in
   [Halon](https://github.com/x-tech-laboratories/Halon) for styling. Search \`origin/main\` after a \`git fetch\`, since a local
   checkout may be weeks behind.
   Use what is there; where it falls short, extend it there rather than writing a second one.
+- **Take a library before writing your own.** Where neither has it, use a maintained third-party library or tool and add
+  only the code needed to reach parity. Write from scratch only when nothing fits.
+- **Keep it minimal.** Follow [Minimalism](https://x-tech-laboratories.github.io/standards/minimalism/): the smallest
+  change that does the job, nothing added that the task does not need, and what can go is removed.
 - **Say which kind of missing it is.** Report a gap as one of: not in X-App; in X-App but not connected to the app; or
-  connected but broken. Name the file or pull request that shows it. "Missing" alone hides what is already built.
-- **A follow-up is an issue.** Work a pull request leaves for later is filed as an issue before it merges, and the pull
-  request links it; a line in its description is lost once it lands.
+  connected but broken. Name the file that shows it. "Missing" alone hides what is already built.
+- **Land on \`main\`.** Push commits to \`main\` directly; there are no pull requests. CI runs once on the push, and a
+  failed run is fixed in the next commit.
 - **An app's code is only its own subject.** An app keeps its records, rules and outside services, declared through X-App.
   Anything another app could use, such as saving, syncing, history, forms, lists or a page's layout, goes into X-App, or
-  Halon for styling, with tests, a README row and its guide, and the app then uses it. If that is out of reach, open an
-  issue for it in X-App and say so.
+  Halon for styling, and the app then uses it. If that is out of reach, say so.
 
 ## Keeping up with X-App
 
-- Before other work, run \`npx x-app-upgrade\`. When X-App has moved on, update first, in a pull request of its own:
-  move to the latest X-App, fix what Breaking lists, stop using what Deprecated lists, adopt what Added lists wherever
-  ${facts.display_name} could use it, and drop ${facts.display_name}'s own workarounds for what Fixed lists.
-- The weekly "Update to X-App" issue holds the same list; the update closes it.
-- Run \`npx x-app files\` in that pull request. It writes the files X-App keeps for the app, such as the workflows and the
+- When ${facts.display_name} needs something newer from X-App, run \`npx x-app-upgrade\` and update in a commit of its own:
+  fix what Breaking lists, stop using what Deprecated lists, and drop ${facts.display_name}'s own workarounds for what
+  Fixed lists.
+- Run \`npx x-app files\` in that commit. It writes the files X-App keeps for the app, such as the workflows and the
   marked part of this file, which nobody changes by hand; the app's own lines go outside the marked parts.
 `;
 
@@ -551,10 +455,6 @@ export function app_files(facts: AppFacts, about = `# Instructions for AI agents
     file_with_parts(".github/workflows/ci.yml", ci_parts(facts)),
     whole_file(".github/workflows/nix-cache.yml", nix_cache_workflow),
     whole_file(".github/workflows/nix-lock-update.yml", lock_update_workflow),
-    whole_file(".github/workflows/x-app-upgrade.yml", upgrade_workflow),
-    whole_file(".github/workflows/code-analysis.yml", code_analysis_workflow),
-    whole_file(".github/workflows/dependabot-auto-merge.yml", auto_merge_workflow),
-    file_with_parts(".github/dependabot.yml", [{ below: "ignored packages, then entries for other folders,", text: dependabot_part }]),
     file_with_parts(".gitignore", [{ below: "ignored paths", text: `${ignored(facts).join("\n")}\n` }], { merge_of: ignored_paths }),
     unmarked_file("tsconfig.json", tsconfig, (given) => is_same_json(given, tsconfig)),
     lint_file(),

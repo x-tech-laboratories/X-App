@@ -1,5 +1,5 @@
 // The Application Standard's rules for a repository's files and settings, read from the whole checkout rather than a
-// change: package.json, the layout and config folder, the CI and Dependabot workflows, the tracking files, the icon, the screenshots and
+// change: package.json, the layout and config folder, the CI workflow, the tracking files, the icon, the screenshots and
 // the page's CSS. Each finding names its rule from X-App's conformance plan, so `x-app-check`'s `tree` check holds them
 // to the repository's baseline and the Standards Matrix can be read from them.
 
@@ -43,7 +43,7 @@ export function is_one_object_app(tree: Tree): boolean {
 
 // ── Rules ────────────────────────────────────────────────────────────────────
 
-export const standard_scripts = ["dev:server", "dev:web", "build", "start", "test", "coverage", "lint"];
+export const standard_scripts = ["dev:server", "dev:web", "build", "start", "test", "lint"];
 const shared_files = ["nix/flake.nix", "README.md"];
 // An app that is one object, whose entry points, server config and conformance test X-App writes; and the earlier layout, which has its own.
 export const app_files = ["app.json", ...shared_files];
@@ -88,11 +88,8 @@ function workflow_findings(tree: Tree, app: boolean): LintFinding[] {
   if (app) {
     const ci = tree.read(".github/workflows/ci.yml");
     if (ci === null) findings.push(finding("ci/workflow", ".github/workflows/ci.yml"));
-    else for (const needed of ["merge_group", "pull_request", "pull-requests: read", "cancel-in-progress:", "github.event_name != 'pull_request'", "actions/app-ci@", "actions/app-nix@"]) if (!ci.includes(needed)) findings.push(finding("ci/workflow", `.github/workflows/ci.yml#${needed}`));
+    else for (const needed of ["actions/app-ci@", "actions/app-nix@"]) if (!ci.includes(needed)) findings.push(finding("ci/workflow", `.github/workflows/ci.yml#${needed}`));
   }
-  const dependabot = tree.read(".github/dependabot.yml");
-  if (dependabot === null || !dependabot.includes("@x-tech-laboratories/*") || !/cooldown/.test(dependabot)) findings.push(finding("ci/dependabot", ".github/dependabot.yml"));
-  if (app && !tree.paths.includes(".github/workflows/dependabot-auto-merge.yml")) findings.push(finding("ci/dependabot", ".github/workflows/dependabot-auto-merge.yml"));
   return findings;
 }
 

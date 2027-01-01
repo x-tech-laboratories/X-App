@@ -22,7 +22,6 @@ describe("tree checks", () => {
       "layout/scripts package.json#dev:web",
       "layout/scripts package.json#start",
       "layout/scripts package.json#test",
-      "layout/scripts package.json#coverage",
       "layout/scripts package.json#lint",
       "code/licence LICENSE",
     ]);
@@ -45,17 +44,10 @@ describe("tree checks", () => {
     expect(rules(tree_findings(app_tree({ ...one_object, "tsconfig.json": '{"extends":"./other.json"}' })))).toEqual(["layout/config-folder tsconfig.json"]);
   });
 
-  it("find CI and Dependabot set up otherwise than X-App's actions", () => {
-    expect(rules(tree_findings(app_tree({ ".github/workflows/ci.yml": "on: [push]\n", ".github/dependabot.yml": null, ".github/workflows/dependabot-auto-merge.yml": null })))).toEqual([
-      "ci/workflow .github/workflows/ci.yml#merge_group",
-      "ci/workflow .github/workflows/ci.yml#pull_request",
-      "ci/workflow .github/workflows/ci.yml#pull-requests: read",
-      "ci/workflow .github/workflows/ci.yml#cancel-in-progress:",
-      "ci/workflow .github/workflows/ci.yml#github.event_name != 'pull_request'",
+  it("find CI set up otherwise than with X-App's actions", () => {
+    expect(rules(tree_findings(app_tree({ ".github/workflows/ci.yml": "on: [push]\n" })))).toEqual([
       "ci/workflow .github/workflows/ci.yml#actions/app-ci@",
       "ci/workflow .github/workflows/ci.yml#actions/app-nix@",
-      "ci/dependabot .github/dependabot.yml",
-      "ci/dependabot .github/workflows/dependabot-auto-merge.yml",
     ]);
     expect(rules(tree_findings(app_tree({ ".github/workflows/ci.yml": null })))).toEqual(["ci/workflow .github/workflows/ci.yml"]);
   });

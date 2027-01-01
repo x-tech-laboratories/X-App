@@ -36,12 +36,10 @@ describe("x-app-new", () => {
     expect(files["tsconfig.json"]).toContain("@x-tech-laboratories/x-app/config/tsconfig/app.json");
     expect(files["nix/flake.nix"]).toContain("x-app.lib.app_flake inputs ../.");
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-ci@main");
-    expect(files[".github/workflows/ci.yml"]).toContain("\n  merge_group:\n");
-    expect(files[".github/workflows/ci.yml"]).toContain("\n      pull-requests: read\n");
-    expect(files[".github/workflows/x-app-upgrade.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-upgrade-issue@main");
-    expect(files["AGENTS.md"]).toContain("Before other work, run `npx x-app-upgrade`.");
+    expect(files[".github/workflows/ci.yml"]).not.toContain("pull_request");
+    expect(files["AGENTS.md"]).toContain("run `npx x-app-upgrade`");
     expect(files["AGENTS.md"]).toContain("[Halon](https://github.com/x-tech-laboratories/Halon)");
-    expect(files["AGENTS.md"]).toContain("wherever\n  X-Media-Notes could use it");
+    expect(files["AGENTS.md"]).toContain("When X-Media-Notes needs something newer from X-App");
     expect(JSON.parse(files[".oxlintrc.json"]!)).toEqual({ extends: ["./node_modules/@x-tech-laboratories/x-app/config/oxlint.json"] });
     expect(Object.keys(files).filter((path) => /^(?:config|tests)\/|^config\.example\.json$|shell\.nix$|icon\.png$/.test(path))).toEqual([]);
     expect(manifest.scripts).toMatchObject({ test: "x-app test", coverage: "x-app test --coverage" });
@@ -50,9 +48,7 @@ describe("x-app-new", () => {
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-linux@main");
     expect(files[".github/workflows/ci.yml"]).toContain("needs: [android, linux]");
     const jobs = files[".github/workflows/ci.yml"]!;
-    expect(jobs).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(jobs).toContain("if: needs.ci.outputs.nix != 'false'");
-    expect(jobs).toContain("if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.actor != 'github-merge-queue[bot]')");
     expect(jobs).toContain("if: ${{ !cancelled() && needs.android.result == 'success' && needs.linux.result == 'success' }}");
     expect(jobs.match(/permissions:/g)).toHaveLength(jobs.match(/runs-on:/g)!.length);
     expect(files[".github/workflows/ci.yml"]).toContain("x-tech-laboratories/X-App/.github/actions/app-release@main");

@@ -433,17 +433,14 @@ The rest of an app's files are short calls into X-App too:
 - **Android**: `npm run build:android` builds the phone's page and runs `x-app-android`, which makes or updates the
   Capacitor project in `android/`, so the app keeps only `capacitor.config.json` and leaves `android/` out of git.
   `x-app-android-key --org <org>` makes the organization's release key once and stores it as organization secrets every app signs with (without `--org`, one app's key as its repository's secrets).
-- **Security**: in the merge queue, `app-ci`'s change checks include `advisories`, which fails when the pull request
+- **Security**: `npx x-app-check advisories`, run by hand, fails when a change
   brings in an npm advisory its base lacked, at any severity, or when a production dependency carries a high or critical
-  one, however old. The rest, dev-only or moderate, are listed as a warning in the run's summary. An advisory is
+  one, however old. The rest, dev-only or moderate, are listed as a warning. An advisory is
   resolved by an update, an `overrides` entry in `package.json` that moves the package to a fixed version, or replacing
   the package.
 - **CI**: the app's `ci` job runs `x-tech-laboratories/X-App/.github/actions/app-ci@main`, its `nix` job
-  `app-nix@main` with the targets to build, its Dependabot workflow `app-dependabot-auto-merge@main`, and its weekly
-  `x-app-upgrade.yml` workflow `app-upgrade-issue@main`, which keeps one "Update to X-App <version>" issue open while the
-  app or a file X-App writes for it is behind, holding `x-app-upgrade`'s notes, and closes it once the app catches up. `app-ci` writes the same notes
-  into each run's summary. The `ci` job grants `pull-requests: read`, so its merge queue run checks the pull request's
-  title as it lands. Each job runs only when what it checks has changed, as
+  `app-nix@main` with the targets to build. Work lands on `main` directly and is checked once, on that push. `app-ci`
+  writes `x-app-upgrade`'s notes into each run's summary. Each job runs only when what it checks has changed, as
   [What runs when](docs/guides/checks-and-releases.md#what-runs-when) lists. Every push to
   `main` that changes what the app ships is a release (one changing only `docs/`, `tests/`, `.github/`, `nix/` or Markdown
   files since the latest release builds and publishes nothing): an Android app's `android` job runs `app-android@main` with `release: push` and the release key's
@@ -1083,9 +1080,7 @@ read as it was at the base so a change cannot loosen its own checks:
 }
 ```
 
-The `app-ci` action runs it in the merge queue, after `npm ci`, against the commit the queue builds on, with the pull
-request's title as it is then and any `extra-checks`. Its `commits` check reads the pull request's own commits, which the
-queue squashes. An app whose X-App does not say which checks it runs fails until it is updated.
+It is run by hand; CI does not run it.
 
 An app with checks of its own, such as a firmware build, adds them to a registry and runs the same command from its
 own script:
@@ -1158,13 +1153,12 @@ The `tree` change check reads the whole checkout, not just what a change touched
 rules for a repository's files, each finding named by its rule in [the conformance plan](docs/conformance-plan.md):
 
 - Any repository: `package.json` is ESM (`code/esm-only`), GPL-3.0-or-later with the GPL-3 `LICENSE` (`code/licence`)
-  and on Node 24 (`stack/versions`); Dependabot keeps the `x-tech` group out of its cooldown (`ci/dependabot`); there
+  and on Node 24 (`stack/versions`); there
   is no `CHANGELOG.md` and `ROADMAP.md` has no checkboxes (`tracking/files`).
 - An app on X-App's base (any of `src/app.ts`, `src/server/main.ts` or `src/web/main.tsx`, and a dependency on X-App):
   the standard script names (`layout/scripts`), the reference layout's files (`layout/files`), fewer for an app that is one object, tool configs in
   `config/` and a root `tsconfig.json` of references only (`layout/config-folder`), CI on X-App's `app-ci` and
-  `app-nix` with `pull_request`, `merge_group`, `cancel-in-progress` and `pull-requests: read` (`ci/workflow`), the Dependabot auto-merge
-  workflow (`ci/dependabot`), `resources/icon.svg` on the X-Tech hexagon with a 64 by 64 viewBox and a title
+  `app-nix` (`ci/workflow`), `resources/icon.svg` on the X-Tech hexagon with a 64 by 64 viewBox and a title
   (`brand/icon`), a README and docs that each show a described screenshot from `docs/public/assets/screenshots/`
   (`docs/screenshots`), and CSS under `src/` with no raw colours outside a `var()` fallback (`style/tokens-only`), no
   `box-shadow` (`style/flat-cards`) and no circular pictures (`style/no-circular-pictures`).
@@ -1179,13 +1173,10 @@ nix-shell        # Node 24 and ssh-keygen, which the key tests use
 npm install
 npm run build    # compiles packages/agent/src/ and src/ into their dist/
 npm test
-npm run coverage # raises the coverage floor in vitest.config.ts; commit it
 npm run lint
 ```
 
-The coverage floor in `vitest.config.ts` only rises: CI fails when coverage drops below it or a raised floor is not committed.
-
-A release is a version raise merged into `main`, made by `scripts/cut_release.sh` as a pull request of its own; no other pull request touches a version, so merges in between publish nothing. The Publish workflow then publishes that version from CI with npm provenance, through npm's trusted publishing for this repository. `npm pack` and `npm publish` build first. `packages/agent/package.json` has its own version, raised only in a release that holds a change to the agent package, with X-App's exact dependency on it raised in the same commit; the workflow publishes the agent package first. `AGENTS.md` says which part of a version a change raises. The tests read the agent package from its sources (an alias in `vitest.config.ts`), so they need no build.
+A release is a version raise pushed to `main`, made by `scripts/cut_release.sh` as a commit of its own; no other commit touches a version, so pushes in between publish nothing. The Publish workflow then publishes that version from CI with npm provenance, through npm's trusted publishing for this repository. `npm pack` and `npm publish` build first. `packages/agent/package.json` has its own version, raised only in a release that holds a change to the agent package, with X-App's exact dependency on it raised in the same commit; the workflow publishes the agent package first. `AGENTS.md` says which part of a version a change raises. The tests read the agent package from its sources (an alias in `vitest.config.ts`), so they need no build.
 
 ## License
 

@@ -34,7 +34,7 @@ src/app.ts                 the whole app: one object, with an example record, it
 app.json                   its names and ports, which Nix reads (npm run facts)
 migrations/                the example record's first migration, as drizzle-kit writes it
 nix/flake.nix              one call into X-App's Nix lib
-.github/                   CI, Dependabot and its auto-merge, the Nix cache and lock update, the weekly X-App upgrade issue and code analysis
+.github/                   CI, the Nix cache and the lock update
 resources/icon.svg
 package.json, tsconfig.json
 README.md, AGENTS.md, CLAUDE.md (a link to AGENTS.md), LICENSE, .oxlintrc.json, .gitignore
@@ -118,7 +118,7 @@ The server, the desktop daemon and window and the phone all run from the one obj
 shows. The CI jobs call X-App's actions: `app-ci` for tests and change checks, `app-nix` for the Nix packages, and on
 every push to `main` that ships something, `app-android`, `app-linux` and `app-release` for a release. Each job in the workflow states its
 own `permissions:`, the least its action needs: `contents: read` for all but `app-release`, which writes the release
-and so takes `contents: write`, and `app-ci`, which also takes `pull-requests: read` to check the pull request's title.
+and so takes `contents: write`.
 A job that states none gets the repository's default token, which code scanning reports as an alert.
 
 ## Modules

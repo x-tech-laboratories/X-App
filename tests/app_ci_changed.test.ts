@@ -31,11 +31,11 @@ function outputs(event: string, payload: object = {}, actor = "someone", watch =
   return readFileSync(output, "utf8").trim().replaceAll("\n", " ");
 }
 
-// What the merge queue's run on a commit of these files has to check, without the watched output.
+// What the run on a push of these files has to check, without the watched output.
 function queued(files: string[]): string {
   const base = git("rev-parse", "HEAD");
   commit(files);
-  return outputs("merge_group", { merge_group: { base_sha: base } }).replace(" watched=false", "");
+  return outputs("push", { before: base }).replace(" watched=false", "");
 }
 
 beforeEach(() => {
@@ -45,8 +45,8 @@ beforeEach(() => {
 });
 
 describe("what a run has to check", () => {
-  it("is nothing for docs, Markdown, the licence and Dependabot's settings", () => {
-    expect(queued(["docs/shot.png", "README.md", "LICENSE", ".github/dependabot.yml"])).toBe("code=false nix=false");
+  it("is nothing for docs, Markdown and the licence", () => {
+    expect(queued(["docs/shot.png", "README.md", "LICENSE"])).toBe("code=false nix=false");
   });
 
   it("is the Nix packages alone for Nix files", () => {
@@ -67,27 +67,22 @@ describe("what a run has to check", () => {
     const base = git("rev-parse", "HEAD");
     git("mv", "src/app.ts", "docs/app.ts");
     git("commit", "--quiet", "--message", "move");
-    expect(outputs("merge_group", { merge_group: { base_sha: base } })).toBe("code=true nix=true watched=false");
+    expect(outputs("push", { before: base })).toBe("code=true nix=true watched=false");
   });
 
   it("tells whether a watched path changed", () => {
     const base = git("rev-parse", "HEAD");
     commit(["android/Main.java"]);
-    const payload = { merge_group: { base_sha: base } };
-    expect(outputs("merge_group", payload, "someone", "^(android/|src/phone[.]ts$)")).toBe("code=true nix=true watched=true");
-    expect(outputs("merge_group", payload, "someone", "^src/phone[.]ts$")).toBe("code=true nix=true watched=false");
+    const payload = { before: base };
+    expect(outputs("push", payload, "someone", "^(android/|src/phone[.]ts$)")).toBe("code=true nix=true watched=true");
+    expect(outputs("push", payload, "someone", "^src/phone[.]ts$")).toBe("code=true nix=true watched=false");
   });
 
-  it("is nothing on a pull request, before the merge queue, and on the push the queue makes", () => {
-    expect(outputs("pull_request")).toBe("code=false nix=false watched=false");
-    expect(outputs("push", {}, "github-merge-queue[bot]")).toBe("code=false nix=false watched=false");
-  });
-
-  it("is everything on any other push, or when what changed cannot be worked out", () => {
+  it("is everything when what changed cannot be worked out", () => {
     const everything = "code=true nix=true watched=true";
     expect(outputs("push")).toBe(everything);
-    expect(outputs("workflow_dispatch", {}, "github-merge-queue[bot]")).toBe(everything);
-    expect(outputs("merge_group", { merge_group: { base_sha: "0123456789012345678901234567890123456789" } })).toBe(everything);
-    expect(outputs("merge_group")).toBe(everything);
+    expect(outputs("push", { before: "0000000000000000000000000000000000000000" })).toBe(everything);
+    expect(outputs("push", { before: "0123456789012345678901234567890123456789" })).toBe(everything);
+    expect(outputs("workflow_dispatch")).toBe(everything);
   });
 });

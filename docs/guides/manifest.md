@@ -189,12 +189,11 @@ templates as `x-app-new`, the name and desktop package in `app.json`, and whethe
 | File | What the app may add |
 | --- | --- |
 | `.github/workflows/ci.yml` | Inputs of `app-ci` and steps after it, steps of the `nix` job, and jobs |
-| `.github/dependabot.yml` | Packages to ignore, then entries for other folders |
 | `.gitignore` | Ignored paths |
 | `nix/flake.nix` | Inputs, and outputs laid over X-App's |
 | `AGENTS.md` | Anything above or below X-App's part |
 | `.oxlintrc.json` | Anything; it only has to extend X-App's preset |
-| `nix-cache.yml`, `nix-lock-update.yml`, `x-app-upgrade.yml`, `code-analysis.yml` and `dependabot-auto-merge.yml` in `.github/workflows/`, `tsconfig.json`, `LICENSE`, and `CLAUDE.md`, a link to `AGENTS.md` | Nothing |
+| `nix-cache.yml` and `nix-lock-update.yml` in `.github/workflows/`, `tsconfig.json`, `LICENSE`, and `CLAUDE.md`, a link to `AGENTS.md` | Nothing |
 
 X-App rewrites only what is marked as its own. In the first five, comments mark X-App's parts and say what goes between
 them; everything outside a part stays as it is:

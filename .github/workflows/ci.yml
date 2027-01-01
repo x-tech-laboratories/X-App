@@ -1,76 +1,38 @@
 name: CI
 
-# The merge queue does the checking, once, on the commit that lands. On a pull request every job is skipped, which the
-# ruleset takes as passed, so it can enter the queue; a push to main starts nothing, as the queue ran the same tree.
+# Work lands on main directly and is checked once, here. A failed run is fixed in the next commit.
 on:
-  merge_group:
-  pull_request:
+  push:
     branches: [main]
+    paths-ignore: [docs/**, "**.md"]
   workflow_dispatch:
-
-# A push to a pull request cancels the run it replaces; a merge queue run is never cancelled.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       android: ${{ steps.changed.outputs.watched }}
-    # The queue's run reads the pull request's title.
     permissions:
       contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The change checks read every commit since the base branch.
+          # changed.sh compares with the commit main was at before the push.
           fetch-depth: 0
-      # A change to docs alone runs only the change checks, which X-App runs from its own source.
       - id: changed
         run: .github/actions/app-ci/changed.sh
         env:
           # What the phone's daemon is made of, for the android job.
           WATCH: ^(android/|src/phone_daemon[^/]*[.]ts$|src/(phone_bridge|app_android|peer_node)[.]ts$|src/app/(phone_daemon_run|phone_page_data|daemon)[.]ts$|src/app/web/(app_page|phone_runtime_screen|start_failed_screen)[.]tsx$|src/app/web/(phone_permissions|page_data_move|hosts)[.]ts$|tests/android-daemon/|[.]github/workflows/android-daemon[.]yml$)
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - if: steps.changed.outputs.code == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
-      # Whatever changed, as the change checks load the agent package and the oxlint plugin from dist/.
-      - run: npm ci
-      - run: npm run build
-      - if: github.event_name == 'merge_group'
-        env:
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD_REF: ${{ github.event.merge_group.head_ref }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -o pipefail
-          .github/actions/app-ci/queued_checks.sh node "$PWD/src/change_checks_cli.ts" | tee -a "$GITHUB_STEP_SUMMARY"
-      # Two pull requests can raise the version to the same number, each passing against the main it started from; the
-      # queue checks each against the main it lands on, so the second is sent back to raise it again.
-      - if: github.event_name == 'merge_group'
-        env:
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD_REF: ${{ github.event.merge_group.head_ref }}
-        run: |
-          number="${HEAD_REF#refs/heads/gh-readonly-queue/*/pr-}"
-          number="${number%%-*}"
-          git fetch --quiet origin "pull/$number/head:refs/queued/pr-$number"
-          scripts/queued_version_check.sh "$BASE" HEAD "refs/queued/pr-$number"
-      # A release raises what cut_release.sh raises on the main it lands on, the agent package included.
-      - if: github.event_name == 'merge_group'
-        env:
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD_REF: ${{ github.event.merge_group.head_ref }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          number="${HEAD_REF#refs/heads/gh-readonly-queue/*/pr-}"
-          number="${number%%-*}"
-          title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .title)"
-          scripts/queued_release_check.sh "$BASE" HEAD "$title"
+      - if: steps.changed.outputs.code == 'true'
+        run: npm ci
+      - if: steps.changed.outputs.code == 'true'
+        run: npm run build
       - if: steps.changed.outputs.code == 'true'
         run: npm test
       - if: steps.changed.outputs.code == 'true'
@@ -83,15 +45,3 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/android-daemon.yml
-
-  # The one check the ruleset requires. It runs, and fails, only when a job above did not pass; otherwise it is skipped,
-  # which counts as passed and takes no runner.
-  ci:
-    needs: [checks, android]
-    if: ${{ always() && github.event_name != 'pull_request' && (needs.checks.result != 'success' || contains(fromJSON('["failure", "cancelled"]'), needs.android.result)) }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - run: |
-          echo "::error::The checks or the Android daemon's test did not pass."
-          exit 1

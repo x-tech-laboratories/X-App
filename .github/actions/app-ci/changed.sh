@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Works out what a run has to check, as the step outputs `code` (the build, the tests and the lint), `nix` (the Nix
 # packages) and `watched` (whether a changed file matches the regular expression WATCH, when given), each true or false.
-# The merge queue does the checking, on the very commit that lands: a pull request before it and the queue's own push after
-# it need nothing. In the queue, a change to docs, Markdown, the licence or Dependabot's settings needs neither build nor
-# tests, one to Nix files no tests, and one to tests or other workflows no Nix build. Whatever it cannot work out, such as a
-# manual run, is checked in full.
+# A run checks the commits a push brought to main. A change to docs, Markdown or the licence needs neither build nor
+# tests, one to Nix files no tests, and one to tests or other workflows no Nix build. Whatever it cannot work out, such
+# as a manual run or the first push of a branch, is checked in full.
 set -uo pipefail
 
 answer() {
@@ -13,16 +12,11 @@ answer() {
   exit 0
 }
 
-case "${GITHUB_EVENT_NAME:-}" in
-  pull_request) answer false false false "The merge queue checks this pull request; nothing runs before it." ;;
-  push)
-    if [ "${GITHUB_ACTOR:-}" = "github-merge-queue[bot]" ]; then answer false false false "The merge queue checked this commit; nothing is checked again."; fi
-    answer true true true "A push from outside the merge queue is checked in full." ;;
-  merge_group)
-    base="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).merge_group.base_sha')"
-    git cat-file -e "$base^{commit}" 2> /dev/null || git fetch --quiet --depth=1 origin "$base" ;;
-  *) base="" ;;
-esac
+base=""
+if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+  base="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).before || ""')"
+  case "$base" in *[!0]*) git cat-file -e "$base^{commit}" 2> /dev/null || git fetch --quiet --depth=1 origin "$base" 2> /dev/null || base="" ;; *) base="" ;; esac
+fi
 
 files="$([ -n "$base" ] && git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD)" || files=""
 [ -n "$files" ] || answer true true true "What changed is not known, so everything is checked."
@@ -33,7 +27,7 @@ watched=false
 if [ -n "${WATCH:-}" ] && grep -qE "$WATCH" <<< "$files"; then watched=true; fi
 while IFS= read -r file; do
   case "$file" in
-    docs/* | *.md | LICENSE | .github/dependabot.yml | .github/ISSUE_TEMPLATE/*) ;;
+    docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/*) ;;
     nix/* | flake.nix | flake.lock) nix=true ;;
     # The CI workflow names the packages the Nix job builds.
     .github/workflows/ci.yml) code=true nix=true ;;

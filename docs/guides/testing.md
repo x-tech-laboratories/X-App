@@ -70,9 +70,8 @@ The floor rises only when a run beats it by two points, and then to one below th
 (`coverage_ratchet(reached, floor)`). So coverage that moves a few tenths between runs never changes the floor.
 One number follows the measure that is covered least. `npm run coverage` writes a raised floor into `package.json`, or into
 the app's own config. Commit it with the change. Options such as `--maxWorkers=2` change nothing about that. A run narrowed to
-some of the tests or the code, by file names, `-t`, `--shard` or `--coverage.exclude`, leaves the floor in `package.json` as it is and says so. In CI, the
-`app-ci` action fails when that run changed a file, and the `coverage` change check fails a change that lowers the
-floor or leaves code newly out of coverage (see [Checks and releases](./checks-and-releases.md)).
+some of the tests or the code, by file names, `-t`, `--shard` or `--coverage.exclude`, leaves the floor in `package.json` as it is and says so. CI runs
+`npm test` and does not check the floor.
 
 ## Testing calls
 

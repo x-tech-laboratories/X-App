@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Cuts a release: raises the version of X-App, and of the agent package when it changed, from the commits on main since
 # each was last raised. A breaking commit (a title with `!`, or `BREAKING CHANGE:` in its body) makes a new minor
-# version, anything else a patch. The raise is one commit for a pull request; the Publish workflow publishes it once
-# that pull request is on main.
+# version, anything else a patch. The raise is one commit; the Publish workflow publishes it once
+# it is on main.
 #
 #   scripts/cut_release.sh           raises the versions in the working tree
 #   scripts/cut_release.sh --print   only says what it would raise
@@ -53,4 +53,4 @@ if [ -n "$agent" ]; then
 fi
 npm pkg set "version=$app"
 npm install --package-lock-only --ignore-scripts > /dev/null
-echo "Commit this as 'chore(release): $app' and open a pull request."
+echo "Commit this as 'chore(release): $app' and push it to main."

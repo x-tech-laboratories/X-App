@@ -7,11 +7,10 @@ sidebar:
 
 # Checks and releases
 
-An app keeps no lint rules, CI steps or release scripts of its own. It extends X-App's lint preset, runs X-App's
-`x-app-check` on every pull request through the `app-ci` action, and learns what changed in X-App from
-`x-app-upgrade`. All of it ships in the X-App package, so an update to X-App brings the newest checks to every app.
+An app keeps no lint rules, CI steps or release scripts of its own. It extends X-App's lint preset, is built, tested
+and linted on every push to `main` by the `app-ci` action, and learns what changed in X-App from `x-app-upgrade`. All of it ships in the X-App package, so an update to X-App brings the newest checks to every app.
 
-The Application Standard's rules for linting, CI, Dependabot and updates are on its
+The Application Standard's rules for linting, CI and updates are on its
 [delivery page](https://x-tech-laboratories.github.io/standards/application/delivery/) and its
 [shared code page](https://x-tech-laboratories.github.io/standards/application/shared-code/).
 
@@ -61,8 +60,8 @@ An app that loosens a rule for the whole repository does so in its `.oxlintrc.js
 
 ## Change checks
 
-`x-app-check` runs checks on what changed since a base, the branch point from `origin/main` unless `--base` names one,
-and exits 1 when one fails:
+`x-app-check` is run by hand; CI does not run it. It runs checks on what changed since a base, the branch point from
+`origin/main` unless `--base` names one, and exits 1 when one fails:
 
 ```sh
 npx x-app-check [--base <ref>] [--repository <owner/name>] [--title <text>] [--working-tree] [--json] [--write-baseline] [--also <check>]... [check...]
@@ -87,19 +86,12 @@ With no checks named it runs these:
 - `files`: in an app that is one object, the files [X-App writes](./manifest.md#the-files-x-app-writes). A change that
   alters what is marked as X-App's fails, and so does one that takes the marks away, or that changes the app's name,
   build scripts or desktop package and leaves the files as they were. Any other file that is not as X-App writes it, such
-  as after an X-App update or one that never had the marks, is a warning naming `npx x-app files`, so Dependabot's updates
-  still merge. The app's own lines are never a finding.
+  as after an X-App update or one that never had the marks, is a warning naming `npx x-app files`. The app's own lines
+  are never a finding.
 - `migrations`: a change that edits, moves or deletes a migration held by the last `v…` tag before the base.
   Moving one as it is, under the same folder name, passes, as an app does when it becomes one object.
 - `tests`: a warning when a `feat`, `fix` or `perf` change touches code under `src/` and no test.
-- `title`: the pull request's title by the commit rules, since the squash merge makes it the commit on `main`.
-
-The merge queue's run reads the pull request's title as it is then. In X-App's own queue,
-`scripts/queued_version_check.sh` fails a pull request that raises X-App's or the agent package's version to one not above
-the version on the queue's base, so it is rebased and raised again. A
-`chore(release): ...` pull request must also raise what `scripts/cut_release.sh` raises on that base
-(`scripts/queued_release_check.sh`): a breaking commit or a change to `packages/agent` that landed after the cut sends
-it back to be cut again.
+- `title`: a title given with `--title`, by the commit rules.
 
 `descriptions` runs only when named, or added with `--also descriptions`: a warning at a setting's or field's
 description longer than 150 characters. The rules can change under an `"x-app-check"` key in `package.json`
@@ -113,18 +105,17 @@ through `run_check_command` from `change_checks_cli`, with its own `default_chec
 
 The `tree` check reads the whole checkout, not only what changed. Run alone, it is `npx x-app-check tree`. For any
 repository it finds a `package.json` that is not ESM (`code/esm-only`), not GPL-3.0-or-later with the GPL-3 `LICENSE`
-(`code/licence`) or not on Node 24 (`stack/versions`); a Dependabot file without the `@x-tech-laboratories/*` group or
-its cooldown entry (`ci/dependabot`); and a `CHANGELOG.md` or checkboxes in `ROADMAP.md` (`tracking/files`).
+(`code/licence`) or not on Node 24 (`stack/versions`); and a `CHANGELOG.md` or checkboxes in `ROADMAP.md`
+(`tracking/files`).
 
 For an app on X-App's base it also finds:
 
-- a missing standard script: `dev:server`, `dev:web`, `build`, `start`, `test`, `coverage` or `lint` (`layout/scripts`);
+- a missing standard script: `dev:server`, `dev:web`, `build`, `start`, `test` or `lint` (`layout/scripts`);
 - a missing reference file, or no `tests/` folder (`layout/files`); an app that is one object needs only `app.json`,
   `src/app.ts`, `nix/flake.nix` and `README.md`;
 - a tool config at the root rather than in `config/`, or a root `tsconfig.json` that holds more than references
   (`layout/config-folder`);
-- a `ci.yml` without `pull_request`, `merge_group`, `cancel-in-progress`, a job skipped on `pull_request`, `app-ci` and
-  `app-nix` (`ci/workflow`), and no Dependabot auto-merge workflow (`ci/dependabot`);
+- a `ci.yml` without `app-ci` and `app-nix` (`ci/workflow`);
 - a `resources/icon.svg` without the X-Tech hexagon, a 64 by 64 viewBox or a title (`brand/icon`);
 - a README, or docs, with no screenshot from `docs/public/assets/screenshots/`, and any screenshot shown there that is
   missing or has no words saying what is on it (`docs/screenshots`);
@@ -144,9 +135,8 @@ that brings new rules in, by changing the lint config or the X-App version, may 
 
 `x-app-new` writes the workflows and [`x-app files`](./manifest.md#the-files-x-app-writes) keeps them up to date. Each step uses an action from X-App's repository at `@main`:
 
-- `app-ci`, the `ci` job: `npm ci`, the `x-app-upgrade` notes in the run's summary, `npm run build`, `x-app-check`
-  against the commit the queue builds on, `npm run coverage`, a check that the run changed no file,
-  and `npm run lint`. Its `extra-checks` input adds checks such as `descriptions`.
+- `app-ci`, the `ci` job: `npm ci`, the `x-app-upgrade` notes in the run's summary, `npm run build`, `npm test` and
+  `npm run lint`.
 - `app-nix`, the `nix` job: `nix build` of the flake outputs in `targets`, so a bump that breaks what is deployed fails.
   `scripts/copy_release_caches.sh` first copies what WPE-Node's and the app's own binary cache hold for these outputs to
   the runner, where Nix uses the copy as a `file://` cache, so `./nix#wpe-node` does not build WebKit. GitHub's
@@ -168,55 +158,23 @@ that brings new rules in, by changing the lint config or the X-App version, may 
   adds the app to Obtainium, as the README `x-app-new` writes does. A push that changes only `docs/`, `tests/`,
   `.github/`, `nix/` or Markdown files since the latest release ships nothing new: these three build and publish
   nothing, so no device downloads the same app again. A host takes Nix files from `main` and the Nix cache.
-- `app-dependabot-auto-merge`: turns on auto-merge for X-App and Halon at any version and for other packages' patch
-  and minor updates.
-- `app-upgrade-issue`, weekly: keeps one "Update to X-App <version>" issue open while the app is behind, or a file X-App
-  writes for it is.
 
 ## What runs when
 
-Each change is checked once, in the merge queue, on the very commit that lands: the change on top of the current `main` and of
-whatever is queued ahead of it. On the pull request itself every job is skipped, which the ruleset takes as passed, so a pull
-request with auto-merge on enters the queue at once and the queue's run is its feedback. The organisation's repositories share a
-small number of runners, so in the queue too a job runs only when what it checks has changed:
+Work lands on `main` directly, with no pull request, merge queue or required check. CI runs once, on that push, and a
+failed run is fixed in the next commit.
 
-| Change | Merge queue | Push to `main` |
-| --- | --- | --- |
-| Docs, Markdown, `LICENSE`, Dependabot's settings | `ci`, the change checks only | nothing |
-| `nix/`, such as a lock update | `ci`, the change checks only, and `nix` | the Nix cache |
-| `tests/`, or a workflow other than `ci.yml` | `ci` | nothing |
-| Anything else | `ci` and `nix` | `android`, `linux`, `release` and the Nix cache |
-| What the phone's daemon is made of, where a workflow tests it on an emulator | the emulator too | as its files say |
+| Push to `main` changes | Runs |
+| --- | --- |
+| Only `docs/`, `tests/`, `.github/`, `nix/` or Markdown | no CI run; the Nix cache when `nix/` changed |
+| Anything else | `ci` and `nix`, then `android`, `linux`, `release` and the Nix cache |
 
-- Open a pull request with `gh pr merge <number> --squash --auto`. When a required check fails, the queue drops the pull
-  request and its timeline says why. Nothing puts it back by itself: push the fix, then run that command again. Until then it
-  sits there unchecked.
-- A repository keeps CodeQL's default setup off, since it analyses every pull request. A pull request with auto-merge on waits
-  for those analyses even though the ruleset does not require them, and GitHub often leaves it outside the queue once they have
-  passed. Without them it enters within seconds, with every job skipped. One that sits ready outside the queue enters after
-  `gh pr merge <number> --disable-auto` and then `gh pr merge <number> --squash --auto`.
-- To try a branch before queueing it, start its workflow by hand: `gh workflow run ci.yml --ref <branch>`.
-- Only a check the ruleset requires holds a change back in the queue. A job of another name, such as the emulator's, counts
-  only when a required job fails with it, as `ci` in X-App's own workflow does.
-- CodeQL's security and quality queries run once a week and by hand, through X-App's `code-analysis.yml`, never on a push.
-  The alerts go to code scanning, and each run keeps one issue, "Code analysis findings", up to date and closes it once
-  nothing is left. Of a security finding the issue names only the rule, as the alerts are private and the issue is not.
-  A repository with issues turned off gets no issue, and the run's summary says so. The workflows, TypeScript, JavaScript,
-  Java, Kotlin, C, C++ and Python are scanned.
-  An action or workflow used by a tag or branch is a finding, except GitHub's and those of this organisation, which apps
-  [use at `@main`](../decisions.md#apps-use-x-apps-actions-at-main).
-- `.github/actions/app-ci/changed.sh` works out what changed. What it cannot work out, such as a manual run, is checked in
-  full. A push to `main` from outside the queue is too.
-- The `nix` job waits for `ci`, so a change whose tests fail builds no packages. It is skipped by its `if`, never by
-  `on.paths`: a required check that a filter kept from starting blocks the merge, while a skipped job passes. Path filters
-  are for pushes to `main`, which no ruleset waits for.
-- The `commits` check reads the pull request's own commits, since the queue squashes them; the other change checks read the
-  commit that lands. `.github/actions/app-ci/queued_checks.sh` runs them.
-- A new push to a pull request cancels the run it replaces. A merge queue run, a release or a publish is never cancelled.
+- `.github/actions/app-ci/changed.sh` works out what the push changed, from the commit `main` was at before it. What it
+  cannot work out, such as a manual run, is checked in full.
+- The `nix` job waits for `ci`, so a push whose tests fail builds no packages.
+- To try a branch, start its workflow by hand: `gh workflow run ci.yml --ref <branch>`.
 - X-App's own Publish workflow starts only when a `package.json` changed.
-- A release of X-App starts the apps' lock updates only when `flake.nix` or `nix/` changed since the release before, and an
-  app's lock moves its `x-app` input only then, as its code comes from npm. The weekly lock update still brings nixpkgs and
-  the other inputs, in one pull request an app.
+- A release of X-App starts the apps' lock updates only when `flake.nix` or `nix/` changed since the release before.
 
 ## Keeping up with X-App
 
@@ -231,13 +189,11 @@ Added, `fix` is Fixed, and `perf` and `refactor` are Changed.
 npx x-app-upgrade [--from <version>] [--to <version>] [--json]
 ```
 
-Whoever works on an app runs it first. When X-App has moved on, the update comes first, in a pull request of its own:
-fix what is Breaking, stop using what is Deprecated, adopt what is Added where the app could use it, and drop the
-app's own workarounds for what is Fixed. In an app that is one object, run
-[`npx x-app files`](./manifest.md#the-files-x-app-writes) in the same pull request; the command names the files that are
-behind the X-App installed, and the weekly issue stays open until they are written. Dependabot merges an update without
-them, so the next person to work on the app commits them. The app's `AGENTS.md`, as `x-app-new` writes it, says the same. The command
-reads GitHub's public API and sends `GITHUB_TOKEN` where it is set.
+An app moves to a newer X-App when it needs something from it, in a commit of its own: fix what is Breaking, stop
+using what is Deprecated, and drop the app's own workarounds for what is Fixed. In an app that is one object, run
+[`npx x-app files`](./manifest.md#the-files-x-app-writes) in the same commit; the command names the files that are
+behind the X-App installed. The app's `AGENTS.md`, as `x-app-new` writes it, says the same. The command reads GitHub's
+public API and sends `GITHUB_TOKEN` where it is set.
 
 ## Modules
 
