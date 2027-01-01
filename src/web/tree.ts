@@ -16,7 +16,13 @@ export type DropPlacement = SidePlacement | "inside";
 
 export interface TreeMove {
   parent_id: string | null;
+  // A sort key between the neighbours it lands between, for rows that keep any number as their position.
   position: number;
+}
+
+// A drop's move with its whole place from 0 among the siblings it joins, itself left out, as an entity's move_ takes it; several are made one row at a time, in the order given.
+export interface PlacedMove extends TreeMove {
+  place: number;
 }
 
 // Siblings are ordered by position unless by_list_order keeps them in the order the list gives, such as one already sorted on screen.
@@ -183,40 +189,57 @@ function position_beside<Item extends { id: string; position: number }>(siblings
   return (target.position + neighbour.position) / 2;
 }
 
+// Siblings in the order an entity lists them: by position, then by id.
+function as_listed<Item extends { id: string; position: number }>(siblings: Item[], options: DropOptions = {}): Item[] {
+  return options.by_list_order ? siblings : [...siblings].sort((first, second) => by_position(first, second) || (first.id < second.id ? -1 : 1));
+}
+
+// The whole place beside the target among the siblings, in the order an entity lists them.
+function place_beside<Item extends { id: string; position: number }>(siblings: Item[], target: Item, placement: SidePlacement, options: DropOptions = {}): number {
+  return as_listed(siblings, options).findIndex((sibling) => sibling.id === target.id) + (placement === "after" ? 1 : 0);
+}
+
 // For a flat list, where items only move before or after each other.
 export function position_for_drop<Item extends { id: string; position: number }>(dragged: Item, target: Item, placement: SidePlacement, items: Item[], options: DropOptions = {}): number {
   return position_beside(items.filter((item) => item.id !== dragged.id), target, placement, options);
 }
 
 // Inside drops after the target's last child; before and after drop among the target's siblings.
-export function move_for_drop<Item extends TreeItem>(dragged: Item, target: Item, placement: DropPlacement, items: Item[], options: DropOptions = {}): TreeMove {
+export function move_for_drop<Item extends TreeItem>(dragged: Item, target: Item, placement: DropPlacement, items: Item[], options: DropOptions = {}): PlacedMove {
   const others = items.filter((item) => item.id !== dragged.id);
 
   if (placement === "inside") {
     const last_child_position = Math.max(target.position, ...children_of(target.id, others).map((item) => item.position));
-    return { parent_id: target.id, position: last_child_position + 1 };
-  }
-
-  return { parent_id: target.parent_id, position: position_beside(children_of(target.parent_id, others), target, placement, options) };
-}
-
-// Moves several items together, keeping their order: inside the target after its last child, or in a run between it and its neighbour.
-export function moves_for_drop<Item extends TreeItem>(dragged: Item[], target: Item, placement: DropPlacement, items: Item[], options: DropOptions = {}): TreeMove[] {
-  const dragged_ids = new Set(dragged.map((item) => item.id));
-  const others = items.filter((item) => !dragged_ids.has(item.id));
-
-  if (placement === "inside") {
-    const last_child_position = Math.max(target.position, ...children_of(target.id, others).map((item) => item.position));
-    return dragged.map((_, index) => ({ parent_id: target.id, position: last_child_position + index + 1 }));
+    return { parent_id: target.id, position: last_child_position + 1, place: children_of(target.id, others).length };
   }
 
   const siblings = children_of(target.parent_id, others);
+  return { parent_id: target.parent_id, position: position_beside(siblings, target, placement, options), place: place_beside(siblings, target, placement, options) };
+}
+
+// Moves several items together in their order, inside the target after its last child or in a run beside it; each place is right for move_ once the moves before it are made, one row at a time.
+export function moves_for_drop<Item extends TreeItem>(dragged: Item[], target: Item, placement: DropPlacement, items: Item[], options: DropOptions = {}): PlacedMove[] {
+  const dragged_ids = new Set(dragged.map((item) => item.id));
+  const others = items.filter((item) => !dragged_ids.has(item.id));
+  const waiting = (index: number, ahead: ReadonlySet<string>): number => dragged.slice(index + 1).filter((item) => ahead.has(item.id)).length;
+
+  if (placement === "inside") {
+    const ahead = new Set(children_of(target.id, items).map((item) => item.id));
+    const last_child_position = Math.max(target.position, ...children_of(target.id, others).map((item) => item.position));
+    const child_count = children_of(target.id, others).length;
+    return dragged.map((_, index) => ({ parent_id: target.id, position: last_child_position + index + 1, place: child_count + index + waiting(index, ahead) }));
+  }
+
+  const siblings = children_of(target.parent_id, others);
+  const place = place_beside(siblings, target, placement, options);
+  const listed = as_listed(children_of(target.parent_id, items), options);
+  const ahead = new Set(listed.slice(0, listed.findIndex((sibling) => sibling.id === target.id)).map((item) => item.id));
   if (!options.by_list_order) siblings.sort(by_position);
   const index = siblings.findIndex((sibling) => sibling.id === target.id);
   const neighbour = siblings[placement === "before" ? index - 1 : index + 1];
   const low = placement === "before" ? (neighbour?.position ?? target.position - 1) : target.position;
   const high = placement === "before" ? target.position : (neighbour?.position ?? target.position + 1);
-  return dragged.map((_, index) => ({ parent_id: target.parent_id, position: low + ((high - low) * (index + 1)) / (dragged.length + 1) }));
+  return dragged.map((_, index) => ({ parent_id: target.parent_id, position: low + ((high - low) * (index + 1)) / (dragged.length + 1), place: place + index + waiting(index, ahead) }));
 }
 
 // ── Keyboard moves ───────────────────────────────────────────────────────────
@@ -237,7 +260,7 @@ export function key_drop<Item extends TreeItem>(item: Item, direction: KeyMove, 
   return parent ? { target: parent, placement: "after" } : null;
 }
 
-export function move_for_key<Item extends TreeItem>(item: Item, direction: KeyMove, items: Item[]): TreeMove | null {
+export function move_for_key<Item extends TreeItem>(item: Item, direction: KeyMove, items: Item[]): PlacedMove | null {
   const drop = key_drop(item, direction, items);
   return drop && move_for_drop(item, drop.target, drop.placement, items);
 }

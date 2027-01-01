@@ -11,7 +11,7 @@ import { Avatar } from "./media.tsx";
 import { open_context_menu, type MenuItem } from "./menus.tsx";
 import { use_pref } from "./prefs.ts";
 import type { TableColumn } from "./table.tsx";
-import { Tree, type DropPlacement, type TreeMove } from "./tree.tsx";
+import { Tree, type DropPlacement, type PlacedMove } from "./tree.tsx";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -57,12 +57,14 @@ export interface TagSidebarProps<Group extends SidebarTagGroup, Tag extends Side
   on_add_group: () => void;
   on_edit_group: (group: Group) => void;
   on_delete_group: (group: Group) => void;
-  on_move_group: (group: Group, position: number) => void;
+  // position is a sort key between the neighbours; place is the whole place from 0 among the other groups, as an entity's move_ takes it.
+  on_move_group: (group: Group, position: number, place: number) => void;
   on_quick_add_tag: (spot: TagSpot, name: string) => void;
   on_add_rule_tag?: (spot: TagSpot) => void;
   on_edit_tag: (tag: Tag) => void;
   on_delete_tag: (tag: Tag) => void;
-  on_move_tag: (tag: Tag, parent_id: string | null, position: number, group_id: string) => void;
+  // place is the whole place from 0 among the tags it lands beside, those of the group under the same tag.
+  on_move_tag: (tag: Tag, parent_id: string | null, position: number, group_id: string, place: number) => void;
 }
 
 function is_string_list(value: unknown): value is string[] {
@@ -152,18 +154,18 @@ export function TagSidebar<Group extends SidebarTagGroup, Tag extends SidebarTag
     return true;
   };
 
-  const on_move = (row: SidebarRow<Group, Tag>, move: TreeMove) => {
+  const on_move = (row: SidebarRow<Group, Tag>, move: PlacedMove) => {
     if (row.kind === "group") {
-      on_move_group(row.group, move.position);
+      on_move_group(row.group, move.position, move.place);
       return;
     }
     const target_group_id = move.parent_id;
     if (target_group_id && groups.some((group) => group.id === target_group_id)) {
-      on_move_tag(row.tag, null, move.position, target_group_id);
+      on_move_tag(row.tag, null, move.position, target_group_id, move.place);
       return;
     }
     const parent_tag = tags.find((tag) => tag.id === move.parent_id);
-    on_move_tag(row.tag, parent_tag ? parent_tag.id : null, move.position, parent_tag?.group_id ?? row.tag.group_id);
+    on_move_tag(row.tag, parent_tag ? parent_tag.id : null, move.position, parent_tag?.group_id ?? row.tag.group_id, move.place);
   };
 
   const select_row = (row: SidebarRow<Group, Tag>) => {
@@ -261,8 +263,8 @@ export function TagSidebar<Group extends SidebarTagGroup, Tag extends SidebarTag
           const items: MenuItem[] = [
             { label: "Edit group…", run: () => on_edit_group(group) },
             { label: group.is_rule ? "Add rule tag…" : "Add tag", run: () => add_tag_at({ group_id: group.id, parent_id: null }) },
-            ...(above ? [{ label: "Move up", run: () => on_move_group(group, above_two ? (above.position + above_two.position) / 2 : above.position - 1) }] : []),
-            ...(below ? [{ label: "Move down", run: () => on_move_group(group, below_two ? (below.position + below_two.position) / 2 : below.position + 1) }] : []),
+            ...(above ? [{ label: "Move up", run: () => on_move_group(group, above_two ? (above.position + above_two.position) / 2 : above.position - 1, index - 1) }] : []),
+            ...(below ? [{ label: "Move down", run: () => on_move_group(group, below_two ? (below.position + below_two.position) / 2 : below.position + 1, index + 1) }] : []),
             { label: "Delete group", run: () => on_delete_group(group), danger: true, separator_before: true },
           ];
           open_context_menu(event, items);

@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import {
   by_position, can_drop as is_outside_subtree, key_drop, move_for_drop, nest, placement_at,
-  type DropPlacement, type KeyMove, type TreeItem, type TreeMove, type TreeNode,
+  type DropPlacement, type KeyMove, type TreeItem, type PlacedMove, type TreeNode,
 } from "../tree.ts";
 import { FoldIcon } from "./icons.tsx";
 
-export type { DropPlacement, TreeItem, TreeMove } from "../tree.ts";
+export type { DropPlacement, PlacedMove, TreeItem, TreeMove } from "../tree.ts";
 
 interface TreeProps<Item extends TreeItem> {
   items: Item[];
@@ -32,7 +32,7 @@ interface TreeProps<Item extends TreeItem> {
   // A class for a row, such as one that marks a group heading.
   row_class?: (item: Item) => string | undefined;
   // Called when a row is dropped or moved with Alt and an arrow key; the tree reorders only once items change.
-  on_move?: (item: Item, move: TreeMove) => void;
+  on_move?: (item: Item, move: PlacedMove) => void;
   // Narrows where a row may land; a row never lands on itself or anything below it.
   can_drop?: (dragged: Item, target: Item, placement: DropPlacement) => boolean;
   // Whether a row can be dropped into another as its child.

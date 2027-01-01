@@ -92,15 +92,15 @@ describe("dropping", () => {
   });
 
   test("drops between two siblings at the midpoint", () => {
-    expect(move_for_drop(item("e"), item("c"), "before", items)).toEqual({ parent_id: "a", position: 1.5 });
+    expect(move_for_drop(item("e"), item("c"), "before", items)).toEqual({ parent_id: "a", position: 1.5, place: 1 });
   });
 
   test("drops past the last sibling one step further", () => {
-    expect(move_for_drop(item("e"), item("c"), "after", items)).toEqual({ parent_id: "a", position: 3 });
+    expect(move_for_drop(item("e"), item("c"), "after", items)).toEqual({ parent_id: "a", position: 3, place: 2 });
   });
 
   test("drops inside after the last child", () => {
-    expect(move_for_drop(item("e"), item("a"), "inside", items)).toEqual({ parent_id: "a", position: 3 });
+    expect(move_for_drop(item("e"), item("a"), "inside", items)).toEqual({ parent_id: "a", position: 3, place: 2 });
   });
 
   test("keeps a flat list's order around the dragged item", () => {
@@ -109,9 +109,43 @@ describe("dropping", () => {
 
   test("moves several rows in a run between the target and its neighbour", () => {
     expect(moves_for_drop([item("d"), item("e")], item("b"), "after", items)).toEqual([
-      { parent_id: "a", position: 1 + 1 / 3 },
-      { parent_id: "a", position: 1 + 2 / 3 },
+      { parent_id: "a", position: 1 + 1 / 3, place: 1 },
+      { parent_id: "a", position: 1 + 2 / 3, place: 2 },
     ]);
+  });
+});
+
+// ── Whole places ─────────────────────────────────────────────────────────────
+
+describe("the whole place a drop gives", () => {
+  const row = (id: string, position: number): TreeItem => ({ id, parent_id: null, position });
+
+  test("counts the siblings without the dragged row, so moving down lands where it was dropped", () => {
+    const rows = [row("a", 0), row("b", 1), row("c", 2), row("d", 3)];
+
+    expect(move_for_drop(rows[0]!, rows[2]!, "after", rows).place).toBe(2);
+    expect(move_for_drop(rows[0]!, rows[2]!, "before", rows).place).toBe(1);
+    expect(move_for_drop(rows[3]!, rows[1]!, "before", rows).place).toBe(1);
+    expect(move_for_drop(rows[1]!, rows[1]!, "after", rows).place).toBe(0);
+  });
+
+  test("tells siblings with the same position apart by id, as an entity lists them", () => {
+    const rows = [row("c", 0), row("a", 0), row("b", 0), row("d", 1)];
+
+    expect(move_for_drop(rows[3]!, rows[1]!, "after", rows).place).toBe(1);
+    expect(move_for_drop(rows[3]!, rows[2]!, "after", rows).place).toBe(2);
+    expect(move_for_drop(rows[3]!, rows[0]!, "before", rows).place).toBe(2);
+    expect(moves_for_drop([rows[0]!, rows[3]!], rows[1]!, "after", rows).map((move) => move.place)).toEqual([1, 2]);
+  });
+
+  test("counts the dragged rows still waiting before the landing point, for moves made one at a time", () => {
+    const rows = [row("a", 0), row("b", 1), row("c", 2), row("d", 3)];
+    const under_d = [...rows.slice(0, 3), row("d", 3), { id: "e", parent_id: "d", position: 0 }, { id: "f", parent_id: "d", position: 1 }];
+
+    expect(moves_for_drop([rows[0]!, rows[2]!], rows[3]!, "after", rows).map((move) => move.place)).toEqual([3, 3]);
+    expect(moves_for_drop([rows[0]!, rows[1]!], rows[3]!, "before", rows).map((move) => move.place)).toEqual([2, 2]);
+    expect(moves_for_drop([rows[2]!, rows[3]!], rows[0]!, "before", rows).map((move) => move.place)).toEqual([0, 1]);
+    expect(moves_for_drop([under_d[4]!, under_d[0]!, under_d[5]!], under_d[3]!, "inside", under_d).map((move) => move.place)).toEqual([1, 2, 2]);
   });
 });
 
@@ -119,14 +153,14 @@ describe("dropping", () => {
 
 describe("keyboard moves", () => {
   test("moves up and down past a sibling", () => {
-    expect(move_for_key(item("c"), "up", items)).toEqual({ parent_id: "a", position: 0 });
-    expect(move_for_key(item("b"), "down", items)).toEqual({ parent_id: "a", position: 3 });
+    expect(move_for_key(item("c"), "up", items)).toEqual({ parent_id: "a", position: 0, place: 0 });
+    expect(move_for_key(item("b"), "down", items)).toEqual({ parent_id: "a", position: 3, place: 1 });
     expect(move_for_key(item("b"), "up", items)).toBeNull();
   });
 
   test("indents into the sibling above and outdents after the parent", () => {
-    expect(move_for_key(item("c"), "indent", items)).toEqual({ parent_id: "b", position: 2 });
-    expect(move_for_key(item("d"), "outdent", items)).toEqual({ parent_id: "a", position: 3 });
+    expect(move_for_key(item("c"), "indent", items)).toEqual({ parent_id: "b", position: 2, place: 0 });
+    expect(move_for_key(item("d"), "outdent", items)).toEqual({ parent_id: "a", position: 3, place: 2 });
     expect(move_for_key(item("a"), "outdent", items)).toBeNull();
   });
 });
@@ -146,8 +180,8 @@ describe("dropping by list order", () => {
   test("orders siblings by position unless told to keep the list's order", () => {
     expect(position_for_drop(w, x, "after", listed)).toBe(2);
     expect(position_for_drop(w, x, "after", listed, { by_list_order: true })).toBe(3);
-    expect(move_for_drop(w, x, "after", listed, { by_list_order: true })).toEqual({ parent_id: null, position: 3 });
-    expect(moves_for_drop([w], x, "after", listed, { by_list_order: true })).toEqual([{ parent_id: null, position: 3 }]);
+    expect(move_for_drop(w, x, "after", listed, { by_list_order: true })).toEqual({ parent_id: null, position: 3, place: 1 });
+    expect(moves_for_drop([w], x, "after", listed, { by_list_order: true })).toEqual([{ parent_id: null, position: 3, place: 1 }]);
   });
 });
 

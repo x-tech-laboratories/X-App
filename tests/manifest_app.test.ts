@@ -134,13 +134,14 @@ describe("build_app", () => {
   it("gives an entity what it asks for by name, and leaves every other entity's calls as they were", async () => {
     const hint = "What it is.";
     const item_fields = (row: Record<string, unknown>) => ({ title: `${String(row.name)} ${String(row.is_rule)}`, snippet: "" });
+    const is_rule = (value: unknown): value is { all: string[] } => typeof value === "object" && value !== null && Array.isArray((value as { all: unknown }).all);
     const tag_group = { label: "Tag group", add_with: ["name", "is_rule"], order: "position", must_exist: true, item_fields, fields: { name: { type: "text", required: true, not_blank: true, title: true, hint }, is_rule: { type: "boolean", parsed: true, hint }, position: { type: "integer", writable: false, hint }, created_at: { type: "text", required: true, created: true, hint } } } as const;
-    const tag = { label: "Tag", add_with: ["group_id", "name", "parent_id", "rule"], order: "position", must_exist: true, fields: { group_id: { type: "link", to: "tag_groups", on_delete: "cascade", must_exist: true, hint }, parent_id: { type: "link", to: "tags", nullable: true, tree: true, hint }, name: { type: "text", required: true, not_blank: true, title: true, hint }, rule: { type: "json", nullable: true, parsed: true, hint }, position: { type: "integer", writable: false, hint }, created_at: { type: "text", required: true, created: true, hint } } } as const;
-    const desk = { label: "Desk", single: true, body: "text", fields: { text: { type: "markdown", hint }, is_wide: { type: "boolean", parsed: true, hint } } } as const;
+    const tag = { label: "Tag", add_with: ["group_id", "name", "parent_id", "rule"], order: "position", must_exist: true, fields: { group_id: { type: "link", to: "tag_groups", on_delete: "cascade", must_exist: true, hint }, parent_id: { type: "link", to: "tags", nullable: true, tree: true, hint }, name: { type: "text", required: true, not_blank: true, title: true, hint }, rule: { type: "json", nullable: true, parsed: true, check: is_rule, hint }, color: { type: "text", nullable: true, blank_as_null: true, hint }, position: { type: "integer", writable: false, hint }, created_at: { type: "text", required: true, created: true, hint } } } as const;
+    const desk = { label: "Desk", single: true, body: "text", fields: { text: { type: "markdown", hint }, is_wide: { type: "boolean", parsed: true, hint }, layout: { type: "json", nullable: true, parsed: true, check: is_rule, hint } } } as const;
     const statements = [
       "CREATE TABLE tag_groups (id text PRIMARY KEY NOT NULL, name text NOT NULL, is_rule integer DEFAULT 0 NOT NULL, position integer DEFAULT 0 NOT NULL, created_at text NOT NULL)",
-      "CREATE TABLE tags (id text PRIMARY KEY NOT NULL, group_id text NOT NULL, parent_id text, name text NOT NULL, rule text, position integer DEFAULT 0 NOT NULL, created_at text NOT NULL)",
-      "CREATE TABLE desks (id text PRIMARY KEY NOT NULL, text text DEFAULT '' NOT NULL, is_wide integer DEFAULT 0 NOT NULL)",
+      "CREATE TABLE tags (id text PRIMARY KEY NOT NULL, group_id text NOT NULL, parent_id text, name text NOT NULL, rule text, color text, position integer DEFAULT 0 NOT NULL, created_at text NOT NULL)",
+      "CREATE TABLE desks (id text PRIMARY KEY NOT NULL, text text DEFAULT '' NOT NULL, is_wide integer DEFAULT 0 NOT NULL, layout text)",
     ];
     const manifest = make({ entities: { ...make().entities, tag_group, tag, desk } });
     const app = build_app(manifest, { version: "1.2.3", migrations: [...migrations, { name: "2_tags", statements }] });
@@ -157,6 +158,10 @@ describe("build_app", () => {
     expect(calls.get_tag_group!(group)).toMatchObject({ name: "Work", is_rule: true, position: 0, created_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as unknown });
     expect(calls.list_tags!({ group_id: group })).toMatchObject([{ id: second, name: "Second", parent_id: null, rule: { all: [] }, position: 0 }, { id: first, rule: null, position: 1 }]);
     expect(() => calls.add_tag!(group, "  ", null, null)).toThrow("Name cannot be empty");
+    expect(() => calls.add_tag!(group, "Third", null, { any: 1 })).toThrow('Not a rule: {"any":1}');
+    calls.update_tag!(first, { color: " red " });
+    calls.update_tag!(second, { color: "  " });
+    expect(calls.list_tags!({ group_id: group })).toMatchObject([{ color: null }, { color: "red" }]);
     expect(() => calls.update_tag!("zz", { name: "Third" })).toThrow("No tag zz");
     expect(() => tools.tag_group!.remove!("zz")).toThrow("No tag group zz");
     expect(() => calls.update_tag!(first, { created_at: "2020-01-01T00:00:00.000Z" })).toThrow("Created at is not changed this way");
@@ -165,8 +170,11 @@ describe("build_app", () => {
     expect(titles(await calls.list_item_changes!())).toEqual(["Work true"]);
     expect(calls.get_desk!()).toMatchObject({ is_wide: false });
     calls.update_desk!({ is_wide: true });
-    expect(calls.get_desk!()).toMatchObject({ is_wide: true });
-    expect((app.api_spec as Record<string, { description: string }>).remove_tag!.description).toBe('Deletes a tag. The call is refused with "No tag <id>" when no tag has that id.');
+    expect(calls.get_desk!()).toMatchObject({ is_wide: true, layout: null });
+    calls.update_desk!({ layout: { all: ["a"] } });
+    expect(() => calls.update_desk!({ layout: "wide", is_wide: false })).toThrow('Not a layout: "wide"');
+    expect(calls.get_desk!()).toMatchObject({ is_wide: true, layout: { all: ["a"] } });
+    expect((app.api_spec as Record<string, { description: string }>).remove_tag!.description).toBe('Deletes a tag, and every tag under it. The call is refused with "No tag <id>" when no tag has that id.');
     expect(app.schema_problems(database)).toEqual([]);
     const task = calls.add_task!("  Water  ") as string;
     calls.update_task!("zz", { done: true });
@@ -175,6 +183,7 @@ describe("build_app", () => {
     expect((app.api_spec as Record<string, { description: string }>).remove_task!.description).toBe("Deletes a task.");
     expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, fields: { ...desk.fields, made: { type: "text", created: true, hint } } } } }))).toThrow("desk is never added, so made cannot be created: true");
     expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, fields: { ...desk.fields, text: { type: "markdown", not_blank: true, hint } } } } }))).toThrow("desk is saved as it is typed, so text cannot be not_blank: true");
+    expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, fields: { ...desk.fields, note: { type: "text", nullable: true, blank_as_null: true, hint } } } } }))).toThrow("desk is saved as it is typed, so note cannot be blank_as_null: true");
     expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, must_exist: true } } }))).toThrow("desk is there before anyone fills it in, so it cannot be must_exist: true");
   });
 

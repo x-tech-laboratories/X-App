@@ -144,8 +144,9 @@ describe("the manifest's types", () => {
   });
 
   it("types a parsed field as the value it gives, and leaves a created field out of what update_ takes", () => {
+    const is_rule = (value: unknown): value is { all: string[] } => typeof value === "object" && value !== null && "all" in value;
     const tagged = {
-      tag: { label: "Tag", add_with: ["name", "is_rule", "rule"], must_exist: true, fields: { name: { type: "text", required: true, not_blank: true, hint: "Its name." }, is_rule: { type: "boolean", parsed: true, hint: "Whether a rule gives it." }, rule: { type: "json", nullable: true, parsed: true, hint: "The rule." }, is_old: { type: "boolean", hint: "Whether it is old." }, created_at: { type: "text", required: true, created: true, hint: "When it was added." } } },
+      tag: { label: "Tag", add_with: ["name", "is_rule", "rule"], must_exist: true, fields: { name: { type: "text", required: true, not_blank: true, hint: "Its name." }, is_rule: { type: "boolean", parsed: true, hint: "Whether a rule gives it." }, rule: { type: "json", nullable: true, parsed: true, check: is_rule, hint: "The rule." }, color: { type: "text", nullable: true, blank_as_null: true, hint: "Its colour." }, is_old: { type: "boolean", hint: "Whether it is old." }, created_at: { type: "text", required: true, created: true, hint: "When it was added." } } },
     } as const;
     define_app({
       ...identity,
@@ -157,10 +158,14 @@ describe("the manifest's types", () => {
             const [first] = kept.tag.list({ is_rule: true });
             const is_rule: boolean | undefined = first?.is_rule;
             const is_old: number | undefined = first?.is_old;
-            kept.tag.update(kept.tag.add("Invoices", true, { all: [] }), { is_rule: false, rule: ["a"] });
+            const rule: { all: string[] } | null | undefined = first?.rule;
+            const color: string | null | undefined = first?.color;
+            kept.tag.update(kept.tag.add("Invoices", true, { all: [] }), { is_rule: false, rule: { all: ["a"] }, color: null });
+            // @ts-expect-error -- a checked field takes only its shape
+            kept.tag.update("a", { rule: ["a"] });
             // @ts-expect-error -- the time a record was added is never changed
             kept.tag.update("a", { created_at: "2027-01-01T00:00:00.000Z" });
-            return [is_rule, is_old].length;
+            return [is_rule, is_old, rule, color].length;
           },
         }),
       }),

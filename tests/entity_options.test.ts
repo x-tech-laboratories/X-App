@@ -239,6 +239,142 @@ describe("a boolean or json field with parsed", () => {
   });
 });
 
+describe("a nullable text field with blank_as_null", () => {
+  const fields = {
+    name: { type: "text", hint: "What it is called." },
+    color: { type: "text", nullable: true, blank_as_null: true, hint: "Its colour." },
+    icon: { type: "text", nullable: true, hint: "Its icon." },
+  } satisfies Record<string, EntityField>;
+  const label = define_entity({ name: "label", plural: "labels", label: "Label", table: "labels", fields, add_with: ["name", "color"], order: "id" });
+  const { add_label, update_label, get_label } = label.methods;
+
+  it("is trimmed, and stored as null when nothing is left, by add_ and update_", () => {
+    const database = open();
+    database.exec(label.create_sql);
+
+    const empty = add_label(database, "a", "   ");
+    const red = add_label(database, "b", "  red ");
+    expect(get_label(database, empty).color).toBeNull();
+    expect(get_label(database, red).color).toBe("red");
+
+    update_label(database, red, { color: "" });
+    update_label(database, empty, { color: " blue", icon: "  ", name: "  " });
+    expect(get_label(database, red).color).toBeNull();
+    expect(get_label(database, empty)).toMatchObject({ color: "blue", icon: "  ", name: "  " });
+    expect(label.api.add_label.description).toContain("The spaces around its color are dropped, and it is null when nothing is left.");
+  });
+
+  it("is only for nullable text, and not with not_blank", () => {
+    const made = (field: EntityField) => () => define_entity({ name: "label", plural: "labels", label: "Label", table: "labels", fields: { color: field }, add_with: [], order: "id" });
+    const refusal = "label's color is blank_as_null: true, so it must be nullable text or markdown, and not not_blank: true.";
+
+    expect(made({ type: "text", blank_as_null: true, hint: "" })).toThrow(refusal);
+    expect(made({ type: "integer", nullable: true, blank_as_null: true, hint: "" })).toThrow(refusal);
+    expect(made({ type: "markdown", nullable: true, blank_as_null: true, not_blank: true, hint: "" })).toThrow(refusal);
+    expect(made({ type: "markdown", nullable: true, blank_as_null: true, hint: "" })).not.toThrow();
+  });
+});
+
+describe("a parsed json field with a check", () => {
+  interface Rule {
+    all: string[];
+  }
+  const is_rule = (value: unknown): value is Rule => typeof value === "object" && value !== null && Array.isArray((value as Rule).all);
+  const is_names = (value: unknown): value is string[] => Array.isArray(value) && value.every((each) => typeof each === "string");
+  const fields = {
+    rule: { type: "json", nullable: true, parsed: true, check: is_rule, hint: "The rule that gives it." },
+    names: { type: "json", parsed: true, check: is_names, hint: "Its other names." },
+    kinds: { type: "json", parsed: true, check: is_rule, default: '{"all":["any"]}', hint: "The kinds it takes." },
+  } satisfies Record<string, EntityField>;
+  const filter = define_entity({ name: "filter", plural: "filters", label: "Filter", table: "filters", fields, add_with: ["rule"], order: "id" });
+  const { add_filter, update_filter, get_filter, list_filters } = filter.methods;
+
+  it("is typed as the shape its check tells, in what the calls give and take", () => {
+    const database = open();
+    database.exec(filter.create_sql);
+    const id = add_filter(database, { all: ["a"] });
+    update_filter(database, id, { names: ["x"], rule: null });
+
+    const row = get_filter(database, id);
+    const rule: Rule | null = row.rule;
+    const names: string[] = row.names;
+    const kinds: Rule = row.kinds;
+    // @ts-expect-error a checked field takes only its shape
+    const wrong = (): void => update_filter(database, id, { names: [1] });
+
+    expect([rule, names, kinds]).toEqual([null, ["x"], { all: ["any"] }]);
+    expect(wrong).toThrow("Not a names: [1]");
+  });
+
+  it("refuses a value that does not fit, in add_ and update_, and leaves the record as it was", () => {
+    const database = open();
+    database.exec(filter.create_sql);
+    const id = add_filter(database, { all: [] });
+
+    expect(() => add_filter(database, { any: [] } as never)).toThrow('Not a rule: {"any":[]}');
+    expect(() => update_filter(database, id, { rule: "text" as never, names: ["kept"] })).toThrow('Not a rule: "text"');
+    expect(() => update_filter(database, id, { names: null as never })).toThrow("Not a names: null");
+
+    expect(list_filters(database)).toEqual([{ id, rule: { all: [] }, names: [], kinds: { all: ["any"] } }]);
+    expect(filter.api.update_filter.description).toContain("The call is refused when its rule and names and kinds has not the shape the field holds.");
+  });
+
+  it("gives null, or the field's default where it cannot be null, for a stored value that does not fit", () => {
+    const database = open();
+    database.exec(filter.create_sql);
+    const id = add_filter(database, { all: ["a"] });
+    database.prepare("UPDATE filters SET rule = ?, names = ?, kinds = ? WHERE id = ?").run('{"any":1}', "not json", "[1]", id);
+
+    expect(get_filter(database, id)).toEqual({ id, rule: null, names: [], kinds: { all: ["any"] } });
+    expect(list_filters(database)[0]).toEqual({ id, rule: null, names: [], kinds: { all: ["any"] } });
+  });
+
+  it("gives nothing of another shape: a default, and the [] a field that cannot be null starts as, must fit", () => {
+    const made = (field: EntityField) => () => define_entity({ name: "filter", plural: "filters", label: "Filter", table: "filters", fields: { rule: field }, add_with: [], order: "id" });
+
+    expect(made({ type: "json", parsed: true, check: is_rule, default: "[1]", hint: "" })).toThrow("filter's rule has the default [1], which its check turns down.");
+    expect(made({ type: "json", nullable: true, parsed: true, check: is_rule, default: "{}", hint: "" })).toThrow("filter's rule has the default {}, which its check turns down.");
+    expect(made({ type: "json", parsed: true, check: is_rule, hint: "" })).toThrow("filter's rule cannot be null and its check turns down [], which it starts as: make it nullable or give it a default that fits.");
+    expect(made({ type: "json", parsed: true, check: is_rule, default: '{"all":[]}', hint: "" })).not.toThrow();
+  });
+
+  it("takes a check that throws as one that turns the value down, so one stored value stops no list", () => {
+    const strict = (value: unknown): value is Rule => (value as Rule).all.length >= 0;
+    const loose = define_entity({ name: "filter", plural: "filters", label: "Filter", table: "filters", fields: { rule: { type: "json", nullable: true, parsed: true, check: strict, hint: "" } }, add_with: ["rule"], order: "id" });
+    const database = open();
+    database.exec(loose.create_sql);
+    const id = loose.methods.add_filter(database, { all: [] });
+    database.prepare("UPDATE filters SET rule = '5' WHERE id = ?").run(id);
+
+    expect(loose.methods.list_filters(database)).toEqual([{ id, rule: null }]);
+    expect(() => loose.methods.add_filter(database, 5 as never)).toThrow("Not a rule: 5");
+  });
+
+  it("shows no more than the start of a refused value, and one that has no JSON as text", () => {
+    const database = open();
+    database.exec(filter.create_sql);
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+
+    expect(() => add_filter(database, "x".repeat(5000) as never)).toThrow(new Error(`Not a rule: "${"x".repeat(199)}…`));
+    expect(() => add_filter(database, loop as never)).toThrow(new Error("Not a rule: [object Object]"));
+  });
+
+  it("says in what update_ takes that a value of another shape refuses the call", () => {
+    const changes = (spec: { params?: readonly { name: string; schema: { description?: string } }[] }) => spec.params!.find((param) => param.name === "changes")!.schema.description;
+
+    expect(changes(filter.api.update_filter)).toBe("Only the fields given change; a value the field does not take is ignored, except one that has not the shape its field holds, which refuses the call.");
+    expect(changes(plain.api.update_item)).toBe("Only the fields given change; a value the field does not take is ignored.");
+  });
+
+  it("is only for json with parsed", () => {
+    const made = (field: EntityField) => () => define_entity({ name: "filter", plural: "filters", label: "Filter", table: "filters", fields: { rule: field }, add_with: [], order: "id" });
+
+    expect(made({ type: "json", check: is_rule, hint: "" })).toThrow("filter's rule has a check, so it must be json with parsed: true.");
+    expect(made({ type: "boolean", parsed: true, check: is_rule, hint: "" })).toThrow("filter's rule has a check, so it must be json with parsed: true.");
+  });
+});
+
 describe("with an order and a tree", () => {
   it("places, moves and carries records as before, with the values parsed", () => {
     const database = open();

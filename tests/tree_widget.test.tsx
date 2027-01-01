@@ -139,8 +139,8 @@ describe("moving", () => {
     drag(row_named("Clients"), "drop", 120);
 
     expect(on_move.mock.calls.map(([row, move]) => [row.id, move])).toEqual([
-      ["e", { parent_id: "a", position: 1.5 }],
-      ["e", { parent_id: "b", position: 2 }],
+      ["e", { parent_id: "a", position: 1.5, place: 1 }],
+      ["e", { parent_id: "b", position: 2, place: 0 }],
     ]);
   });
 
@@ -166,9 +166,9 @@ describe("moving", () => {
     fireEvent.keyDown(item_named("Clients"), { key: "ArrowLeft", altKey: true });
 
     expect(on_move.mock.calls.map(([row, move]) => [row.id, move])).toEqual([
-      ["c", { parent_id: "a", position: 0 }],
-      ["c", { parent_id: "b", position: 2 }],
-      ["b", { parent_id: null, position: 1.5 }],
+      ["c", { parent_id: "a", position: 0, place: 0 }],
+      ["c", { parent_id: "b", position: 2, place: 0 }],
+      ["b", { parent_id: null, position: 1.5, place: 1 }],
     ]);
   });
 });

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import "../src/web/react/test_stubs.ts";
+import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ContextMenus } from "../src/web/react/menus.tsx";
@@ -90,6 +91,38 @@ test("TagSidebar renders groups and tags with counts, rule badge, quick-add, mul
   expect(on_edit_group).toHaveBeenCalledWith(groups[0]);
   fireEvent.doubleClick(within(tree).getByText("Work"));
   expect(on_edit_tag).toHaveBeenCalledWith(tags[0]);
+});
+
+test("TagSidebar hands a move its whole place among the new siblings beside the sort key", () => {
+  const on_move_group = vi.fn();
+  const on_move_tag = vi.fn();
+  const three: SidebarTagGroup[] = [...groups, { id: "g3", name: "Later", position: 2 }];
+  const noop = () => {};
+  render(
+    <>
+      <TagSidebar groups={three} tags={tags} selected_ids={new Set()} collapsed_pref="test-tag-sidebar-places" on_select_tag={noop} on_add_group={noop} on_edit_group={noop} on_delete_group={noop} on_move_group={on_move_group} on_quick_add_tag={noop} on_edit_tag={noop} on_delete_tag={noop} on_move_tag={on_move_tag} />
+      <ContextMenus />
+    </>,
+  );
+  const tree = screen.getByRole("tree", { name: "Tags" });
+
+  fireEvent.contextMenu(within(tree).getByText("Area"));
+  fireEvent.click(screen.getByText("Move down"));
+  expect(on_move_group).toHaveBeenLastCalledWith(three[0], 1.5, 1);
+
+  fireEvent.contextMenu(within(tree).getByText("Later"));
+  fireEvent.click(screen.getByText("Move up"));
+  expect(on_move_group).toHaveBeenLastCalledWith(three[2], 0.5, 1);
+
+  const row_of = (name: string) => within(tree).getByText(name);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ top: 100, height: 40, bottom: 140, left: 0, right: 200, width: 200, x: 0, y: 100, toJSON: () => ({}) });
+  for (const type of ["dragStart", "dragOver", "drop"] as const) {
+    const event = createEvent[type](row_of(type === "dragStart" ? "Work" : "Filters"));
+    Object.defineProperty(event, "clientY", { value: 120 });
+    fireEvent(row_of(type === "dragStart" ? "Work" : "Filters"), event);
+  }
+  expect(on_move_tag).toHaveBeenLastCalledWith(tags[0], null, 2, "g2", 1);
+  vi.restoreAllMocks();
 });
 
 test("tag_group_columns builds one sortable, chip-rendering DataTable column per tag group", () => {

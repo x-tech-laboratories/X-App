@@ -88,7 +88,10 @@ import { Tree } from "@x-tech-laboratories/x-app/web/react/tree";
 The tree reorders only once `items` change. `can_drop` narrows where a row may land (never on itself or below itself),
 `has_children` gives a row a fold button before its children are loaded, and `new_item` shows an inline form for a new
 row. `web/tree` holds the pure functions behind it: `nest`, `children_of`, `subtree_ids`, `path_names`,
-`move_for_drop` and `move_for_key`.
+`move_for_drop` and `move_for_key`. A move (`PlacedMove`) holds the new parent, a sort key `position` between the neighbours for rows
+that keep any number, and `place`, the whole place from 0 among the new siblings (by position, then id), which an
+entity's [`move_`](./schema.md#entities-kept-in-an-order) takes. `moves_for_drop` gives one move for each row dragged together:
+make them one row at a time, in the order given, since each `place` counts the dragged rows that have not moved yet.
 
 ## A board
 

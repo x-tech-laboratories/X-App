@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { define_entity, order_field, type EntityField } from "../src/entity.ts";
 import { migrate, type SqlDatabase } from "../src/sql.ts";
 import { create_sync_engine } from "../src/sync_engine.ts";
+import { can_drop, move_for_drop, moves_for_drop, type DropPlacement } from "../src/web/tree.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -353,5 +354,155 @@ describe("move_ among an entity's calls", () => {
     expect(loose.create_sql).toBe(task.create_sql);
     expect(loose.create_sql).toBe(by_sql.create_sql);
     expect(loose.methods.list_tasks(database).map((row) => [row.id, row.position])).toEqual([[second, 0], [first, 5]]);
+  });
+});
+
+// ── A drop's place ───────────────────────────────────────────────────────────
+
+describe("a drop in a tree on screen", () => {
+  it("gives the place move_ takes, also moving down and among records with the same place", () => {
+    const database = open_device();
+    const ids = four(database);
+    database.exec("UPDATE tasks SET position = 0");
+    const by_id = [ids.a, ids.b, ids.c, ids.d].sort();
+    const rows = () => list_tasks(database, { list_id: "l1" });
+    const row = (id: string) => rows().find((each) => each.id === id)!;
+
+    const down = move_for_drop(row(by_id[0]!), row(by_id[2]!), "after", rows());
+    move_task(database, by_id[0]!, down.place, down.parent_id);
+    expect(rows().filter((each) => each.parent_id === null).map((each) => each.id)).toEqual([by_id[1], by_id[2], by_id[0], by_id[3]]);
+
+    const inside = move_for_drop(row(by_id[3]!), row(by_id[1]!), "inside", rows());
+    move_task(database, by_id[3]!, inside.place, inside.parent_id);
+    const up = move_for_drop(row(by_id[0]!), row(by_id[3]!), "before", rows());
+    move_task(database, by_id[0]!, up.place, up.parent_id);
+    expect(list_tasks(database, { list_id: "l1", parent_id: by_id[1]! }).map((each) => `${each.id}:${each.position}`)).toEqual([`${by_id[0]}:0`, `${by_id[3]}:1`]);
+    expect(list_tasks(database, { list_id: "l1", parent_id: null }).map((each) => `${each.id}:${each.position}`)).toEqual([`${by_id[1]}:0`, `${by_id[2]}:1`]);
+  });
+});
+
+describe("several rows dropped together", () => {
+  it("land in a run at the drop, in the order dragged, when move_ makes the moves one at a time", () => {
+    const database = open_device();
+    let seed = 20270101;
+    const random = (below: number): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * below);
+    };
+    const insert = database.prepare("INSERT INTO tasks (id, list_id, title, parent_id, position) VALUES (?, 'l1', ?, ?, ?)");
+    const placements: DropPlacement[] = ["before", "after", "inside"];
+    let drops = 0;
+
+    for (let round = 0; round < 400; round += 1) {
+      database.exec("DELETE FROM tasks");
+      for (let each = 0; each < 8; each += 1) insert.run(`t${each}`, `t${each}`, each > 0 && random(3) === 0 ? `t${random(Math.min(each, 3))}` : null, random(3));
+      const rows = list_tasks(database, { list_id: "l1" });
+      const dragged = rows.filter(() => random(3) === 0).sort(() => random(2) - 0.5);
+      const targets = rows.filter((row) => !dragged.includes(row) && dragged.every((each) => can_drop(each.id, row.id, rows)));
+      if (dragged.length === 0 || targets.length === 0) continue;
+      const target = targets[random(targets.length)]!;
+      const placement = placements[random(3)]!;
+      const under = placement === "inside" ? target.id : target.parent_id;
+      const kept = rows.filter((row) => row.parent_id === under && !dragged.includes(row)).map((row) => row.id);
+      const at = placement === "inside" ? kept.length : kept.indexOf(target.id) + (placement === "after" ? 1 : 0);
+      const wanted = [...kept.slice(0, at), ...dragged.map((row) => row.id), ...kept.slice(at)];
+
+      moves_for_drop(dragged, target, placement, rows).forEach((move, index) => move_task(database, dragged[index]!.id, move.place, move.parent_id));
+      expect(list_tasks(database, { list_id: "l1", parent_id: under }).map((row) => row.id), `round ${round}: ${dragged.map((row) => row.id).join(",")} ${placement} ${target.id}`).toEqual(wanted);
+      drops += 1;
+    }
+    expect(drops).toBeGreaterThan(300);
+  });
+});
+
+// ── Removal ──────────────────────────────────────────────────────────────────
+
+describe("removing a record of a tree", () => {
+  const note = define_entity({ name: "note", plural: "notes", label: "Note", table: "notes", fields: { task_id: { type: "link", to: "tasks", on_delete: "cascade", hint: "The task it is on." } }, add_with: ["task_id"], order: "id" });
+  const kept = define_entity({ ...shape, order: "position", history: true });
+
+  function open_tree() {
+    const database = new DatabaseSync(":memory:");
+    database.exec(`PRAGMA foreign_keys = ON; CREATE TABLE lists (id TEXT PRIMARY KEY); INSERT INTO lists VALUES ('l1'), ('l2'); ${task.create_sql}; ${note.create_sql}`);
+    const { a, b, c } = four(database);
+    const under_b = add_task(database, "l1", "b1");
+    const deep = add_task(database, "l1", "b1x");
+    move_task(database, under_b, null, b);
+    move_task(database, deep, null, under_b);
+    return { database, a, b, c, under_b, deep };
+  }
+
+  it("takes every record under it, and what cascades from each", () => {
+    const { database, b, under_b, deep } = open_tree();
+    note.methods.add_note(database, deep);
+    const removed: string[] = [];
+    database.exec("CREATE TABLE seen (id TEXT); CREATE TRIGGER seen_removed AFTER DELETE ON tasks BEGIN INSERT INTO seen VALUES (old.id); END");
+
+    remove_task(database, b);
+    for (const each of database.prepare("SELECT id FROM seen").all()) removed.push((each as { id: string }).id);
+
+    expect(removed).toEqual([deep, under_b, b]);
+    expect(note.methods.list_notes(database)).toEqual([]);
+    expect(list_tasks(database).map((each) => each.title)).toEqual(["a", "c", "d"]);
+    expect(placed(database)).toEqual(["a:0", "c:2", "d:3"]);
+    move_task(database, list_tasks(database)[2]!.id, 0);
+    expect(placed(database)).toEqual(["d:0", "a:1", "c:2"]);
+  });
+
+  it("leaves the records of another tree, and removes one with nothing under it alone", () => {
+    const { database, a } = open_tree();
+    const other = add_task(database, "l2", "other");
+
+    remove_task(database, a);
+    remove_task(database, "no such id");
+
+    expect(list_tasks(database).map((each) => each.title).sort()).toEqual(["b", "b1", "b1x", "c", "d", "other"]);
+    expect(list_tasks(database, { list_id: "l2" }).map((each) => each.id)).toEqual([other]);
+  });
+
+  it("does nothing for an id no record has, also where records still name it", () => {
+    const { database } = open_tree();
+    database.exec("INSERT INTO tasks (id, list_id, title, parent_id, position) VALUES ('left', 'l1', 'left', 'gone', 0)");
+    const before = list_tasks(database);
+
+    remove_task(database, "gone");
+    expect(list_tasks(database)).toEqual(before);
+  });
+
+  it("keeps a version of each record it removed, so each can be brought back", () => {
+    const { database, b, under_b, deep } = open_tree();
+    kept.history!.install(database);
+    kept.history!.record(database);
+
+    kept.methods.remove_task(database, b);
+    kept.history!.record(database);
+
+    expect(list_tasks(database).map((each) => each.title)).toEqual(["a", "c", "d"]);
+    for (const id of [b, under_b, deep]) expect(kept.history!.read_versions(database, id).map((version) => version.kind)).toContain("deleted");
+  });
+
+  it("reaches another device as the removal of each record", () => {
+    const engine = create_sync_engine({ tables: [{ name: "lists", key_columns: ["id"] }, task.synced_table] });
+    const [here, there] = [open_device(), open_device()];
+    engine.install(here);
+    engine.install(there);
+    const push = (): void => {
+      const receiver = engine.read_state(there).site;
+      const outgoing = engine.collect_changes_since(here, engine.read_peer(here, receiver).sent_seq, receiver);
+      engine.write_peer(here, receiver, { site: receiver, sent_seq: outgoing.up_to_seq });
+      engine.apply_changes(there, outgoing.changes);
+    };
+    const { a, b } = four(here);
+    const under_b = add_task(here, "l1", "b1");
+    move_task(here, under_b, null, b);
+    move_task(here, add_task(here, "l1", "b1x"), null, under_b);
+    push();
+    expect(list_tasks(there)).toHaveLength(6);
+
+    remove_task(here, b);
+    push();
+
+    expect(list_tasks(there).map((each) => each.title)).toEqual(["a", "c", "d"]);
+    expect(list_tasks(there)[0]!.id).toBe(a);
   });
 });

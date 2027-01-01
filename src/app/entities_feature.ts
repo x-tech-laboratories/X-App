@@ -129,6 +129,8 @@ function single_part(record: KeptEntity): Part {
   if (record.must_exist) throw new Error(`${name} is there before anyone fills it in, so it cannot be must_exist: true`);
   const cleaned = Object.keys(fields).filter((key) => fields[key]!.not_blank);
   if (cleaned.length) throw new Error(`${name} is saved as it is typed, so ${cleaned.join(", ")} cannot be not_blank: true`);
+  const emptied = Object.keys(fields).filter((key) => fields[key]!.blank_as_null);
+  if (emptied.length) throw new Error(`${name} is saved as it is typed, so ${emptied.join(", ")} cannot be blank_as_null: true`);
   const timed = Object.keys(fields).filter((key) => fields[key]!.created);
   if (timed.length) throw new Error(`${name} is never added, so ${timed.join(", ")} cannot be created: true`);
 

@@ -190,6 +190,8 @@ read, and a page and widgets that can show it.
 | `not_blank` | A `text` or `markdown` field loses the spaces around it, and `add_` and `update_` refuse one left empty, with `Name cannot be empty`. The field must be in `add_with`, unless it is `nullable` or has a `default`, since `add_` would store it empty. A `single` record, saved as it is typed, cannot have one. | `false` |
 | `created` | A `text` field holds the time the record was added, as ISO 8601 text such as `2027-01-01T12:00:00.000Z`. `add_` sets it and cannot take it, `update_` refuses it, and it is left off forms. It may be `required` without being in `add_with`. A single record, which is never added, cannot have one. | `false` |
 | `parsed` | `list_` and `get_` give a `boolean` as `true` or `false` and a `json` as the value its text holds, such as a list, and `add_`, `update_` and the filter of `list_` take the same. The column is stored as before. Without it they give 1 or 0 and the text. | `false` |
+| `blank_as_null` | A `nullable` `text` or `markdown` field loses the spaces around it, and one left empty is stored as `null`, by `add_` and `update_`. Not together with `not_blank`. A `single` record, saved as it is typed, cannot have one. | `false` |
+| `check` | A `parsed` `json` field's shape, as a function that tells whether a value has it, such as `(value): value is Rule => ...`. `add_` and `update_` refuse a value it turns down, with `Not a rule: <the value>`, and the field has that type in the calls instead of `unknown`. `list_` and `get_` give `null` in place of a stored value that does not fit, or the field's `default` where it is not `nullable`. A check that throws turns the value down, and the refusal shows no more than the value's first 200 characters. A `default` the check turns down is refused when the entity is declared, and so is a field that is not `nullable` whose check turns down `[]`, what it starts as, and that gives no `default` that fits: a read never gives another shape. | none |
 
 An entity has none of these unless it says so, and its table is the same either way. A tag group and its tags, kept in
 an order, use all of them together:
@@ -217,7 +219,8 @@ tag: {
     group_id: { type: "link", to: "tag_groups", on_delete: "cascade", must_exist: true, hint: "The group it is in." },
     parent_id: { type: "link", to: "tags", nullable: true, tree: true, hint: "The tag it sits under." },
     name: { type: "text", required: true, not_blank: true, title: true, hint: "What the tag is called." },
-    rule: { type: "json", nullable: true, parsed: true, hint: "The rule that gives the tag, when it has one." },
+    color: { type: "text", nullable: true, blank_as_null: true, hint: "Its colour, when it has one." },
+    rule: { type: "json", nullable: true, parsed: true, check: is_rule, hint: "The rule that gives the tag, when it has one." },
     position: { type: "integer", writable: false, hint: "Its place among the tags beside it." },
     created_at: { type: "text", required: true, created: true, hint: "When it was added." },
   },
@@ -225,9 +228,11 @@ tag: {
 ```
 
 `add_tag(group_id, " Invoices ", null, { all: [] })` stores the name `Invoices`, the rule as JSON text and the time, and
-`get_tag` gives the rule back as `{ all: [] }`. A `parsed` `json` field always holds JSON, so a text given to it is
+`get_tag` gives the rule back as `{ all: [] }`. `update_tag(id, { color: "  " })` stores the colour as `null`. A `parsed` `json` field always holds JSON, so a text given to it is
 stored as a JSON string, and `null` is taken only when the field is `nullable`. Text in the column that is not JSON is
-given as it is. A widget filters and sorts such a field by what is stored: 1 or 0, and the JSON text.
+given as it is. The `check` here, `is_rule`, is `(value: unknown): value is Rule`, so `get_tag` gives the rule as a
+`Rule | null` and `add_tag` refuses `{ any: 1 }` with `Not a rule: {"any":1}`; a library's schema
+serves through its own test, such as `(value): value is Rule => rule_schema.safeParse(value).success`. A widget filters and sorts such a field by what is stored: 1 or 0, and the JSON text.
 
 ### Field types
 
@@ -298,6 +303,11 @@ step: {
   `move_step` and `update_step` all refuse another.
 - `update_step` with another `chore_id` takes the steps under it along, at every depth, in one step. The step itself
   goes to the top level unless the same call gives it a `parent_id` of that chore.
+- `remove_step` removes the steps under it too, at every depth, in one step and each as a removal of its own, so
+  history, sync and what cascades from each see every one. The steps beside it keep their places, with a gap until the
+  next `move_step`. An id no step has removes nothing, unless the entity is `must_exist`, which refuses it.
+- On screen, the move a [`Tree`](./lists.md) hands over carries `place`, the whole place among the records it lands
+  beside, next to its sort key `position`: `move_step(id, move.place, move.parent_id)`.
 
 A `tree` link alone, with no such `order`, still refuses a cycle and a parent of another scope, and still takes the
 records under one along. An `order` naming a place field that is writable is

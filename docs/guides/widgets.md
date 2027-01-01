@@ -143,7 +143,8 @@ import { Icon, AddIcon } from "@x-tech-laboratories/x-app/web/react/icons";
 - `web/react/view_controls`: `TreeFoldButtons`, `TreeLevelSelect`, `BackArrowButton`, `use_escape_back`,
   `create_return_memory`, `use_selection` and `BulkActionBar`.
 - `web/react/tag_sidebar`: `TagSidebar`, a sidebar of tags and filter groups on `Tree`, with counts, quick-add,
-  multi-select, dragging and right-click menus.
+  multi-select, dragging and right-click menus. `on_move_group` and `on_move_tag` end with `place`, the whole place
+  among the new siblings that an entity's `move_` takes, after the sort key `position`.
 - `web/react/reveal`: `use_reveal`, a long list shown a page at a time as its end scrolls into view.
 - `web/react/phone`: `use_phone` and `use_media_query`, whether the page is phone-sized.
 

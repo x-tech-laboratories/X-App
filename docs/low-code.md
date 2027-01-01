@@ -219,7 +219,9 @@ token scope, they stay as aliases of the generated calls for a stated period.
 
 Built, each for the entity or field that asks for it: text with `not_blank: true` is trimmed and refused when empty; a
 text field with `created: true` holds the time `add_` added the record; a boolean or JSON field with `parsed: true` is
-read and written as true or false, or as the value itself; and an entity with `must_exist: true` has `update_` and
+read and written as true or false, or as the value itself, and a JSON one with a `check` refuses a value of another
+shape; nullable text with `blank_as_null: true` is trimmed and stored as null when empty; `remove_` on a tree takes the
+records under the one removed; and an entity with `must_exist: true` has `update_` and
 `remove_` refuse an id no record has (see [Fields](guides/schema.md#fields)).
 
 **Field types.** The first ones cover what the apps already keep: text, markdown, number, money, boolean, date, date and

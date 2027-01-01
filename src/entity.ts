@@ -51,6 +51,10 @@ export interface EntityField {
   created?: boolean;
   // boolean or json: list_ and get_ give true or false, or the value the JSON text holds, and add_ and update_ take the same.
   parsed?: boolean;
+  // nullable text or markdown: the spaces around it are dropped, and one left empty is stored as null.
+  blank_as_null?: boolean;
+  // parsed json: whether a value has the shape the field holds; add_ and update_ refuse one that has not, and list_ and get_ give the default in its place.
+  check?: (value: unknown) => boolean;
 }
 
 // The SQL each type is stored as; a test freezes it, so a new X-App cannot quietly change an app's schema.
@@ -92,15 +96,44 @@ export function column_default(field: EntityField): string | number {
 // Whether update_ takes the field: not one only its own command writes, nor the time add_ set.
 const is_changed = (field: EntityField): boolean => field.writable !== false && !field.created;
 
-// A stored value as a parsed field gives it: true or false, or what the JSON text holds, and the text itself where it is not JSON.
-export function real_value(field: EntityField, stored: unknown): unknown {
-  if (stored === null || stored === undefined) return null;
-  if (field.type === "boolean") return stored !== 0;
+function parsed_json(stored: unknown): unknown {
   try {
     return JSON.parse(String(stored)) as unknown;
   } catch {
     return stored;
   }
+}
+
+// Whether a value has a checked field's shape; a check that throws on it turns it down.
+function fits(field: EntityField, value: unknown): boolean {
+  try {
+    return field.check!(value);
+  } catch {
+    return false;
+  }
+}
+
+// What a checked field that cannot be null gives in place of a stored value that does not fit: its default.
+const fallback_of = (field: EntityField): unknown => parsed_json(field.default ?? "[]");
+
+// A value as a refusal shows it: its JSON where it has one, and no more than its first 200 characters.
+function shown_value(value: unknown): string {
+  let text: string;
+  try {
+    text = JSON.stringify(value) ?? String(value);
+  } catch {
+    text = String(value);
+  }
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}
+
+// A stored value as a parsed field gives it: true, false or what the JSON text holds, the text itself where it is not JSON, and for a checked field null or its default in place of one that does not fit.
+export function real_value(field: EntityField, stored: unknown): unknown {
+  if (stored === null || stored === undefined) return null;
+  if (field.type === "boolean") return stored !== 0;
+  const value = parsed_json(stored);
+  if (!field.check || fits(field, value)) return value;
+  return field.nullable ? null : fallback_of(field);
 }
 
 // A field's value as stored, or undefined when the value is not one the field takes, so the change is left out.
@@ -110,6 +143,7 @@ function accepted(database: SqlDatabase, field: EntityField, value: unknown): Sq
     case "text":
     case "markdown":
       if (typeof value !== "string") return undefined;
+      if (field.blank_as_null) return value.trim() || null;
       return field.not_blank ? value.trim() : value;
     case "number":
       return typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -214,7 +248,9 @@ export interface EntityOptions<Name extends string, Plural extends string, Field
 type StoredOf<Field extends EntityField> = Field["type"] extends "number" | "integer" | "money" | "boolean" ? number : Field["nullable"] extends true ? string | null : string;
 
 // A parsed boolean is true or false and a parsed json the value its text holds; every other field is the value stored.
-type ValueOf<Field extends EntityField> = Field["parsed"] extends true ? (Field["type"] extends "boolean" ? boolean : Field["type"] extends "json" ? unknown : StoredOf<Field>) : StoredOf<Field>;
+// A checked json is the shape its check tells, or null where the field may be null.
+type CheckedOf<Field extends EntityField> = Field extends { check: (value: unknown) => value is infer Shape } ? Shape | (Field["nullable"] extends true ? null : never) : unknown;
+type ValueOf<Field extends EntityField> = Field["parsed"] extends true ? (Field["type"] extends "boolean" ? boolean : Field["type"] extends "json" ? CheckedOf<Field> : StoredOf<Field>) : StoredOf<Field>;
 
 export type EntityRecord<Fields extends Record<string, EntityField>> = { id: string } & { [Key in keyof Fields]: ValueOf<Fields[Key]> };
 
@@ -313,12 +349,22 @@ export function define_entity<
     if (field.created && field.type !== "text") throw new Error(`${name}'s ${key} is created: true, so it must be text.`);
     if (field.created && (options.add_with as readonly string[]).includes(key)) throw new Error(`add_${name} sets ${key} itself, so it cannot take it`);
     if (field.parsed && field.type !== "boolean" && field.type !== "json") throw new Error(`${name}'s ${key} is parsed: true, so it must be a boolean or json.`);
+    if (field.blank_as_null && ((field.type !== "text" && field.type !== "markdown") || !field.nullable || field.not_blank)) throw new Error(`${name}'s ${key} is blank_as_null: true, so it must be nullable text or markdown, and not not_blank: true.`);
+    if (field.check && !(field.type === "json" && field.parsed)) throw new Error(`${name}'s ${key} has a check, so it must be json with parsed: true.`);
+    if (field.check && field.default !== undefined && !fits(field, fallback_of(field))) throw new Error(`${name}'s ${key} has the default ${shown_value(fallback_of(field))}, which its check turns down.`);
+    if (field.check && !field.nullable && !fits(field, fallback_of(field))) throw new Error(`${name}'s ${key} cannot be null and its check turns down [], which it starts as: make it nullable or give it a default that fits.`);
   }
   const created_keys = keys.filter((key) => fields[key]!.created);
   const parsed_keys = keys.filter((key) => fields[key]!.parsed);
 
   function refuse_blank(key: string, stored: SqlValue): void {
     if (fields[key]!.not_blank && stored === "") throw new Error(`${label_of(key)} cannot be empty`);
+  }
+
+  function refuse_unfit(key: string, value: unknown): void {
+    const field = fields[key]!;
+    if (!field.check || value === undefined || (value === null && field.nullable) || fits(field, value)) return;
+    throw new Error(`Not a ${label_of(key).toLowerCase()}: ${shown_value(value)}`);
   }
 
   function shown(row: Row): Row {
@@ -389,9 +435,9 @@ export function define_entity<
   }
 
   // The records under a record, at every depth, take the values it has for the scope's other links.
+  const under_column = tree_key === undefined ? "" : column_of(tree_key);
+  const below = `WITH RECURSIVE below(id) AS (SELECT id FROM ${table} WHERE ${under_column} = ? UNION SELECT ${table}.id FROM ${table} JOIN below ON ${table}.${under_column} = below.id)`;
   function carry_below(database: SqlDatabase, id: string, carried: readonly [string, SqlValue][]): void {
-    const under = column_of(tree_key!);
-    const below = `WITH RECURSIVE below(id) AS (SELECT id FROM ${table} WHERE ${under} = ? UNION SELECT ${table}.id FROM ${table} JOIN below ON ${table}.${under} = below.id)`;
     database.prepare(`${below} UPDATE ${table} SET ${carried.map(([column]) => `${column} = ?`).join(", ")} WHERE id IN (SELECT id FROM below)`).run(id, ...carried.map(([, value]) => value));
   }
 
@@ -429,6 +475,7 @@ export function define_entity<
     const stored: SqlValue[] = [id];
     const given = new Map<string, SqlValue>();
     options.add_with.forEach((key, index) => {
+      refuse_unfit(key, values[index]);
       const value = accepted(database, fields[key]!, values[index]);
       if (value === undefined) throw new Error(fields[key]!.type === "date" ? `Not a day: ${String(values[index])}` : `Not a ${label_of(key).toLowerCase()}: ${String(values[index])}`);
       refuse_blank(key, value);
@@ -461,6 +508,7 @@ export function define_entity<
       const field = fields[key];
       if (!field || value === undefined) continue;
       if (!is_changed(field)) throw new Error(`${label_of(key)} is not changed this way`);
+      refuse_unfit(key, value);
       const stored = accepted(database, field, value);
       if (stored === undefined) continue;
       refuse_blank(key, stored);
@@ -494,7 +542,15 @@ export function define_entity<
 
   const remove = (database: SqlDatabase, id: string): void => {
     if (options.must_exist) existing(database, id);
-    database.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
+    const erase = database.prepare(`DELETE FROM ${table} WHERE id = ?`);
+    if (tree_key === undefined) return void erase.run(id);
+    if (!find(database, id)) return;
+    // A tree's record goes with those under it, the deepest first, each by the same delete, so history and sync see every one.
+    as_one(database, () => {
+      const under = database.prepare(`${below} SELECT id FROM below`).all(id) as { id: string }[];
+      for (const each of under.reverse()) erase.run(each.id);
+      erase.run(id);
+    });
   };
 
   // The record takes the place given among the others of its scope, after going under another record when one is given.
@@ -539,7 +595,12 @@ export function define_entity<
   const labels_of = (chosen: readonly string[]): string => chosen.map((key) => label_of(key).toLowerCase()).join(" and ");
   const blank_note = (taken: readonly string[]): string => {
     const cleaned = taken.filter((key) => fields[key]!.not_blank);
-    return cleaned.length === 0 ? "" : ` The spaces around its ${labels_of(cleaned)} are dropped, and the call is refused when nothing is left.`;
+    const emptied = taken.filter((key) => fields[key]!.blank_as_null);
+    return (cleaned.length === 0 ? "" : ` The spaces around its ${labels_of(cleaned)} are dropped, and the call is refused when nothing is left.`) + (emptied.length === 0 ? "" : ` The spaces around its ${labels_of(emptied)} are dropped, and it is null when nothing is left.`);
+  };
+  const unfit_note = (taken: readonly string[]): string => {
+    const checked = taken.filter((key) => fields[key]!.check);
+    return checked.length === 0 ? "" : ` The call is refused when its ${labels_of(checked)} has not the shape the field holds.`;
   };
   const created_note = created_keys.length === 0 ? "" : ` Its ${labels_of(created_keys)} is set to the time it is added, as ISO 8601 text such as 2027-01-01T12:00:00.000Z, and never changes.`;
   const missing_note = options.must_exist ? ` The call is refused with "No ${lower} <id>" when no ${lower} has that id.` : "";
@@ -569,14 +630,14 @@ export function define_entity<
     },
     get: { description: `Gives one ${label.toLowerCase()}.${parsed_note("Its")}`, params: [id_param] },
     add: {
-      description: `Adds ${a_label}; set its other fields with ${call_names.update}. Gives back its id.${position_key === undefined ? "" : ` It goes last among ${among}.`}${blank_note(options.add_with)}${created_note}`,
+      description: `Adds ${a_label}; set its other fields with ${call_names.update}. Gives back its id.${position_key === undefined ? "" : ` It goes last among ${among}.`}${blank_note(options.add_with)}${unfit_note(options.add_with)}${created_note}`,
       params: options.add_with.map((key) => ({ name: key, schema: field_schema(fields[key]!) })),
     },
     update: {
-      description: `Changes ${a_label}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.${carries}${blank_note(writable)}${missing_note}`,
-      params: [id_param, { name: "changes", schema: { type: "object", description: "Only the fields given change; a value the field does not take is ignored.", properties: Object.fromEntries(writable.map((key) => [key, field_schema(fields[key]!)])) } }],
+      description: `Changes ${a_label}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.${carries}${blank_note(writable)}${unfit_note(writable)}${missing_note}`,
+      params: [id_param, { name: "changes", schema: { type: "object", description: `Only the fields given change; a value the field does not take is ignored${writable.some((key) => fields[key]!.check) ? ", except one that has not the shape its field holds, which refuses the call" : ""}.`, properties: Object.fromEntries(writable.map((key) => [key, field_schema(fields[key]!)])) } }],
     },
-    remove: { description: `Deletes ${a_label}.${missing_note}`, params: [id_param], destructive: true },
+    remove: { description: `Deletes ${a_label}${tree_key === undefined ? "" : `, and every ${lower} under it`}.${missing_note}`, params: [id_param], destructive: true },
     ...(position_key === undefined ? {} : { move: move_spec }),
   };
 
