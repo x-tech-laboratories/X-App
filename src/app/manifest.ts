@@ -8,7 +8,7 @@
 import type { ReactNode } from "react";
 
 import type { Caller } from "../caller.ts";
-import type { EntityCall, EntityChanges, EntityField, EntityRecord } from "../entity.ts";
+import type { EntityCall, EntityChanges, EntityField, EntityRecord, IsOrdered, MovedUnder } from "../entity.ts";
 import type { ItemFields } from "../items.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { SettingsMethods } from "../settings.ts";
@@ -51,7 +51,7 @@ export interface EntitySpec {
   body?: string;
   // The fields add_ takes, in order; every required field is among them.
   add_with?: readonly string[];
-  // How list_ orders them, as SQL; by id unless set.
+  // How list_ orders them, as SQL, by id unless set; naming the number field with writable: false that holds each record's place makes add_ put a record last and move_ give it another place.
   order?: string;
   // The cascading link field naming the record it is part of, whose history keeps it, such as "workout_id" on a set.
   part_of?: string;
@@ -78,8 +78,9 @@ export interface EntitySpec {
 export type Entities = Readonly<Record<string, EntitySpec>>;
 
 type PluralOf<Name extends string, Spec extends EntitySpec> = Spec["plural"] extends string ? Spec["plural"] : `${Name}s`;
-type RowOf<Spec extends EntitySpec> = EntityRecord<{ -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] }>;
-type ChangesOf<Spec extends EntitySpec> = EntityChanges<{ -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] }>;
+type FieldsOf<Spec extends EntitySpec> = { -readonly [Key in keyof Spec["fields"]]: Spec["fields"][Key] };
+type RowOf<Spec extends EntitySpec> = EntityRecord<FieldsOf<Spec>>;
+type ChangesOf<Spec extends EntitySpec> = EntityChanges<FieldsOf<Spec>>;
 // The values of the fields add_ takes, in their order.
 type ValuesOf<Spec extends EntitySpec, Keys extends readonly string[]> = { -readonly [Index in keyof Keys]: RowOf<Spec>[Keys[Index] & keyof RowOf<Spec>] };
 type AddedOf<Spec extends EntitySpec> = Spec["add_with"] extends infer Keys extends readonly string[] ? ValuesOf<Spec, Keys> : [];
@@ -89,7 +90,7 @@ interface SingleTools<Spec extends EntitySpec> {
   update: (changes: ChangesOf<Spec>, typed_on?: readonly string[] | null, save_id?: string | null) => void;
 }
 
-interface ListedTools<Spec extends EntitySpec> {
+interface PlainTools<Spec extends EntitySpec> {
   list: (where?: Partial<RowOf<Spec>>) => RowOf<Spec>[];
   get: (id: string) => RowOf<Spec>;
   add: (...values: AddedOf<Spec>) => string;
@@ -97,11 +98,16 @@ interface ListedTools<Spec extends EntitySpec> {
   remove: (id: string) => void;
 }
 
+// Whether the entity is kept in an order, and so has move_.
+type OrderedOf<Spec extends EntitySpec> = Spec["order"] extends string ? IsOrdered<FieldsOf<Spec>, Spec["order"]> : false;
+type MoveTool<Spec extends EntitySpec> = { move: (id: string, position?: number | null, ...under: MovedUnder<FieldsOf<Spec>>) => void };
+type ListedTools<Spec extends EntitySpec> = PlainTools<Spec> & (OrderedOf<Spec> extends true ? MoveTool<Spec> : unknown);
+
 // An entity's calls, such as entities.task.update(id, { done: true }).
 export type EntityTools<Kept extends Entities> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : ListedTools<Kept[Name]> };
 
 // The calls an entity offers outside the app's own commands, which may make every one.
-type OfferedOf<Spec extends EntitySpec> = Spec["calls"] extends readonly (infer Call extends EntityCall)[] ? Call : EntityCall;
+type OfferedOf<Spec extends EntitySpec> = (Spec["calls"] extends readonly (infer Call extends EntityCall)[] ? Call : EntityCall) & keyof ListedTools<Spec>;
 export type OfferedTools<Kept extends Entities> = { [Name in keyof Kept & string]: Kept[Name]["single"] extends true ? SingleTools<Kept[Name]> : Pick<ListedTools<Kept[Name]>, OfferedOf<Kept[Name]>> };
 
 // The same calls by the names every program knows them by, such as update_task.

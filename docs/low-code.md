@@ -241,7 +241,9 @@ Generated entities follow the sync engine's rules, which the plan states rather 
   entity may give a repair step (on `after_apply`) that puts such a record right after sync.
 - **No unique indexes on synced tables**, since two devices can each add a row that is valid alone.
 - **Order.** Positions written by two devices at once can collide (`MAX(position) + 1`); `move_` uses one rule for
-  positions and one tie-break, by id, everywhere.
+  positions and one tie-break, by id, everywhere. This is built: an entity whose `order` names a number field with
+  `writable: false` gets `move_`, and a link with `tree: true` refuses a cycle (see
+  [Entities kept in an order](guides/schema.md#entities-kept-in-an-order)).
 - **Data migrations.** Whether a migration's `UPDATE` is stamped as a fresh write in sync, which would let a device that
   upgrades later overwrite real edits, is checked before the first generated migration ships, and the rule written here.
 - **Layouts.** Two devices whose data layouts differ never trade changes: each feature's migration count is its layout

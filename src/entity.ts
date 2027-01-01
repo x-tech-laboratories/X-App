@@ -33,6 +33,8 @@ export interface EntityField {
   must_exist?: boolean;
   // link: what happens to the record when the one it points to is deleted; cascade deletes it with that one.
   on_delete?: "cascade";
+  // link: the record it names is the one this record sits under, in a tree of its own kind; none may go under itself.
+  tree?: boolean;
   // choice: the values it may take, the first being the default.
   options?: readonly string[];
   // money: the decimal places kept, fixed or read from the database, such as a setting.
@@ -133,7 +135,21 @@ export function item_text_fields(subject: string) {
 
 // ── Entities ─────────────────────────────────────────────────────────────────
 
-export type EntityCall = "list" | "get" | "add" | "update" | "remove";
+// move is a call of an entity kept in an order alone.
+export type EntityCall = "list" | "get" | "add" | "update" | "remove" | "move";
+
+// The field holding each record's place, when the entity is kept in an order: the one field order names, a number only move_ writes (writable: false).
+export function order_field(entity: { fields: Readonly<Record<string, EntityField>>; order?: string | undefined }): string | undefined {
+  const { fields, order } = entity;
+  if (order === undefined || !Object.hasOwn(fields, order)) return undefined;
+  const field = fields[order]!;
+  return field.writable === false && (field.type === "integer" || field.type === "number") ? order : undefined;
+}
+
+// The links a record's place is counted within: those under the same record and owned by the same ones, its tree link and its cascading links.
+function scope_links(fields: Readonly<Record<string, EntityField>>, tree_key: string | undefined): string[] {
+  return Object.keys(fields).filter((key) => key === tree_key || (fields[key]!.type === "link" && fields[key]!.on_delete === "cascade"));
+}
 
 // A name's plural by the usual English endings: Exercise, Exercises; Category, Categories; Box, Boxes.
 export function plural_of(label: string): string {
@@ -142,7 +158,7 @@ export function plural_of(label: string): string {
   return `${label}s`;
 }
 
-export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall> {
+export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string> {
   // The record's name in calls, such as "budget_transaction", and in their plural, such as "budget_transactions".
   name: Name;
   plural: Plural;
@@ -155,8 +171,8 @@ export interface EntityOptions<Name extends string, Plural extends string, Field
   fields: Fields;
   // The fields add_ takes, in order; the others start empty.
   add_with: AddWith;
-  // How list_ orders the records, as SQL.
-  order: string;
+  // How list_ orders the records, as SQL; or the one number field with writable: false holding each record's place, so that add_ puts a record last and move_ gives it another place.
+  order: Order;
   // Keeps every version of each record, as <name>_versions.
   history?: boolean;
   // The field holding the id of the device a record is about, so that device may see and write it through its own scope.
@@ -181,15 +197,25 @@ type Calls<Fields extends Record<string, EntityField>, AddWith extends readonly 
   add: (database: SqlDatabase, ...values: { [Index in keyof AddWith]: ValueOf<Fields[AddWith[Index]]> }) => string;
   update: (database: SqlDatabase, id: string, changes: EntityChanges<Fields>) => void;
   remove: (database: SqlDatabase, id: string) => void;
+  move: (database: SqlDatabase, id: string, position?: number | null, ...under: MovedUnder<Fields>) => void;
 };
+
+// Whether order names the field holding each record's place, as order_field finds it.
+export type IsOrdered<Fields extends Record<string, EntityField>, Order extends string> = Order extends keyof Fields ? (Fields[Order] extends { writable: false; type: "integer" | "number" } ? true : false) : false;
+
+// The link that makes the entity a tree, and the argument move_ takes for it.
+export type TreeKey<Fields extends Record<string, EntityField>> = { [Key in keyof Fields]: Fields[Key] extends { tree: true } ? Key : never }[keyof Fields];
+export type MovedUnder<Fields extends Record<string, EntityField>> = [TreeKey<Fields>] extends [never] ? [] : [under?: string | null];
 
 type Offered<Call extends EntityCall, Only extends EntityCall, Key extends string> = Call extends Only ? Key : never;
 
-export type EntityMethods<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall> = {
+export type EntityMethods<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string> = {
   [Key in Offered<"list", Only, `list_${Plural}`>]: Calls<Fields, AddWith>["list"];
 } & { [Key in Offered<"get", Only, `get_${Name}`>]: Calls<Fields, AddWith>["get"] } & { [Key in Offered<"add", Only, `add_${Name}`>]: Calls<Fields, AddWith>["add"] } & {
   [Key in Offered<"update", Only, `update_${Name}`>]: Calls<Fields, AddWith>["update"];
-} & { [Key in Offered<"remove", Only, `remove_${Name}`>]: Calls<Fields, AddWith>["remove"] } & { [Alias in keyof Aliases]: Calls<Fields, AddWith>[Aliases[Alias]] };
+} & { [Key in Offered<"remove", Only, `remove_${Name}`>]: Calls<Fields, AddWith>["remove"] } & {
+  [Key in IsOrdered<Fields, Order> extends true ? Offered<"move", Only, `move_${Name}`> : never]: Calls<Fields, AddWith>["move"];
+} & { [Alias in keyof Aliases]: Calls<Fields, AddWith>[Aliases[Alias]] };
 
 type Method = (database: SqlDatabase, ...args: never[]) => unknown;
 
@@ -200,7 +226,8 @@ export function define_entity<
   const AddWith extends readonly (keyof Fields & string)[],
   const Aliases extends Record<string, EntityCall> = Record<never, EntityCall>,
   const Only extends EntityCall = EntityCall,
->(options: EntityOptions<Name, Plural, Fields, AddWith, Aliases, Only>) {
+  const Order extends string = string,
+>(options: EntityOptions<Name, Plural, Fields, AddWith, Aliases, Only, Order>) {
   type Row = EntityRecord<Fields>;
   const { name, plural, label, table, fields } = options;
   const keys = Object.keys(fields) as (keyof Fields & string)[];
@@ -244,14 +271,88 @@ export function define_entity<
 
   function check_link(database: SqlDatabase, key: string, value: SqlValue): void {
     const field = fields[key]!;
-    if (!field.must_exist || value === null) return;
+    if (!(field.must_exist || field.tree) || value === null) return;
     if (!database.prepare(`SELECT 1 FROM ${field.to} WHERE id = ?`).get(value)) throw new Error(`No ${label_of(key).replace(/ id$/i, "").toLowerCase()} ${String(value)}`);
+  }
+
+  // ── Order and tree ──
+
+  const position_key = order_field({ fields, order: options.order });
+  const position_column = position_key === undefined ? "" : column_of(position_key);
+  const tree_keys = keys.filter((key) => fields[key]!.tree);
+  for (const key of tree_keys) {
+    const field = fields[key]!;
+    if (field.type !== "link" || field.to !== table || !field.nullable) throw new Error(`${name}'s ${key} is tree: true, so it must be a nullable link to ${table}.`);
+  }
+  if (tree_keys.length > 1) throw new Error(`${name} has more than one tree: true link: ${tree_keys.join(", ")}.`);
+  const tree_key = tree_keys[0];
+  const scope_keys = scope_links(fields, tree_key);
+  const scope_filter = scope_keys.length === 0 ? "" : ` WHERE ${scope_keys.map((key) => `${column_of(key)} IS ?`).join(" AND ")}`;
+  const scope_of = (row: Row): SqlValue[] => scope_keys.map((key) => (row as Record<string, SqlValue>)[key] ?? null);
+  const shared_keys = scope_keys.filter((key) => key !== tree_key);
+  const shared_labels = shared_keys.map((key) => label_of(key).toLowerCase()).join(" and ");
+
+  // The ids sharing a scope in their order: by place, then by id where two devices gave two records the same place.
+  function placed_ids(database: SqlDatabase, scope: readonly SqlValue[]): string[] {
+    return database.prepare(`SELECT id FROM ${table}${scope_filter} ORDER BY ${position_column}, id`).all(...scope).map((row) => (row as { id: string }).id);
+  }
+
+  // Places counted from 0 with no gaps; a record already at its place is not written, so sync carries only what moved.
+  function renumber(database: SqlDatabase, ids: readonly string[]): void {
+    const place = database.prepare(`UPDATE ${table} SET ${position_column} = ? WHERE id = ? AND ${position_column} IS NOT ?`);
+    ids.forEach((id, index) => place.run(index, id, index));
+  }
+
+  function last_place(database: SqlDatabase, scope: readonly SqlValue[]): number {
+    const { last } = database.prepare(`SELECT MAX(${position_column}) AS last FROM ${table}${scope_filter}`).get(...scope) as { last: number | null };
+    return last === null ? 0 : last + 1;
+  }
+
+  function refuse_cycle(database: SqlDatabase, id: string, under: SqlValue): void {
+    const above = database.prepare(`SELECT ${column_of(tree_key!)} AS under FROM ${table} WHERE id = ?`);
+    const seen = new Set<string>();
+    for (let at = under; typeof at === "string" && !seen.has(at); at = (above.get(at) as { under: string | null } | undefined)?.under ?? null) {
+      if (at === id) throw new Error(`${/^[aeiou]/i.test(label) ? "An" : "A"} ${label.toLowerCase()} cannot go under itself or one under it`);
+      seen.add(at);
+    }
+  }
+
+  // Whether the record to go under has the scope's other links, so a tree never spans two scopes.
+  function shares_scope(database: SqlDatabase, under: SqlValue, scope: readonly SqlValue[]): boolean {
+    const above = typeof under === "string" && shared_keys.length > 0 ? find(database, under) : null;
+    if (!above) return true;
+    const theirs = scope_of(above);
+    return scope_keys.every((key, index) => key === tree_key || theirs[index] === scope[index]);
+  }
+
+  function refuse_other_scope(database: SqlDatabase, under: SqlValue, scope: readonly SqlValue[]): void {
+    if (!shares_scope(database, under, scope)) throw new Error(`${/^[aeiou]/i.test(label) ? "An" : "A"} ${label.toLowerCase()} can only go under one with the same ${shared_labels}`);
+  }
+
+  // The records under a record, at every depth, take the values it has for the scope's other links.
+  function carry_below(database: SqlDatabase, id: string, carried: readonly [string, SqlValue][]): void {
+    const under = column_of(tree_key!);
+    const below = `WITH RECURSIVE below(id) AS (SELECT id FROM ${table} WHERE ${under} = ? UNION SELECT ${table}.id FROM ${table} JOIN below ON ${table}.${under} = below.id)`;
+    database.prepare(`${below} UPDATE ${table} SET ${carried.map(([column]) => `${column} = ?`).join(", ")} WHERE id IN (SELECT id FROM below)`).run(id, ...carried.map(([, value]) => value));
+  }
+
+  // Several writes as one, inside a transaction of the caller's or alone.
+  function as_one(database: SqlDatabase, work: () => void): void {
+    database.exec("SAVEPOINT entity_places");
+    try {
+      work();
+    } catch (error) {
+      database.exec("ROLLBACK TO entity_places; RELEASE entity_places");
+      throw error;
+    }
+    database.exec("RELEASE entity_places");
   }
 
   const list = (database: SqlDatabase, where: Partial<Record<keyof Fields & string, SqlValue>> = {}): Row[] => {
     const named = Object.entries(where).filter(([key]) => key in fields);
     const filter = named.length === 0 ? "" : ` WHERE ${named.map(([key]) => `${column_of(key)} IS ?`).join(" AND ")}`;
-    return database.prepare(`SELECT ${select} FROM ${table}${filter} ORDER BY ${options.order}`).all(...named.map(([, value]) => value as SqlValue)).map((row) => ({ ...(row as object) }) as Row);
+    const order = position_key === undefined ? options.order : `${position_column}, id`;
+    return database.prepare(`SELECT ${select} FROM ${table}${filter} ORDER BY ${order}`).all(...named.map(([, value]) => value as SqlValue)).map((row) => ({ ...(row as object) }) as Row);
   };
 
   const get = (database: SqlDatabase, id: string): Row => {
@@ -265,13 +366,21 @@ export function define_entity<
     const id = crypto.randomUUID();
     const columns = ["id"];
     const stored: SqlValue[] = [id];
+    const given = new Map<string, SqlValue>();
     options.add_with.forEach((key, index) => {
       const value = accepted(database, fields[key]!, values[index]);
       if (value === undefined) throw new Error(fields[key]!.type === "date" ? `Not a day: ${String(values[index])}` : `Not a ${label_of(key).toLowerCase()}: ${String(values[index])}`);
       check_link(database, key, value);
       columns.push(column_of(key));
       stored.push(value);
+      given.set(key, value);
     });
+    const scope = scope_keys.map((key) => (given.has(key) ? given.get(key)! : fields[key]!.nullable ? null : column_default(fields[key]!)));
+    if (tree_key !== undefined) refuse_other_scope(database, given.get(tree_key) ?? null, scope);
+    if (position_key !== undefined) {
+      columns.push(position_column);
+      stored.push(last_place(database, scope));
+    }
     database.prepare(`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...stored);
     return id;
   };
@@ -279,6 +388,8 @@ export function define_entity<
   // Only the fields given change, so two devices changing different fields of one record both keep theirs.
   const update = (database: SqlDatabase, id: string, changes: Partial<Record<keyof Fields & string, unknown>>): void => {
     const columns: [string, SqlValue][] = [];
+    const before = tree_key === undefined && position_key === undefined ? null : find(database, id);
+    const scope = before ? scope_of(before) : [];
     for (const [key, value] of Object.entries(changes)) {
       const field = fields[key];
       if (!field || value === undefined) continue;
@@ -286,53 +397,122 @@ export function define_entity<
       const stored = accepted(database, field, value);
       if (stored === undefined) continue;
       check_link(database, key, stored);
+      if (before && key === tree_key) refuse_cycle(database, id, stored);
+      if (before && scope_keys.includes(key)) scope[scope_keys.indexOf(key)] = stored;
       columns.push([column_of(key), stored]);
     }
     if (columns.length === 0) return;
-    database.prepare(`UPDATE ${table} SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`).run(...columns.map(([, value]) => value), id);
+    const write = (): void => void database.prepare(`UPDATE ${table} SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`).run(...columns.map(([, value]) => value), id);
+    const left = before ? scope_of(before) : [];
+    if (!scope.some((value, index) => value !== left[index])) return write();
+    const carried = shared_keys.filter((key) => scope[scope_keys.indexOf(key)] !== left[scope_keys.indexOf(key)]).map((key): [string, SqlValue] => [column_of(key), scope[scope_keys.indexOf(key)]!]);
+    if (tree_key !== undefined) {
+      // A record given another scope leaves the one it was under, unless the same call puts it under one of that scope.
+      const at = scope_keys.indexOf(tree_key);
+      if (columns.some(([column]) => column === column_of(tree_key))) refuse_other_scope(database, scope[at]!, scope);
+      else if (!shares_scope(database, scope[at]!, scope)) {
+        scope[at] = null;
+        columns.push([column_of(tree_key), null]);
+      }
+    }
+    // A record whose scope changes goes last in the one it joins, those under it come along, and those it leaves close the gap.
+    as_one(database, () => {
+      if (position_key !== undefined) columns.push([position_column, last_place(database, scope)]);
+      write();
+      if (tree_key !== undefined && carried.length > 0) carry_below(database, id, carried);
+      if (position_key !== undefined) renumber(database, placed_ids(database, left));
+    });
   };
 
   const remove = (database: SqlDatabase, id: string): void => {
     database.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
   };
 
-  const by_call = { list, get, add, update, remove };
-  const call_names: Record<EntityCall, string> = { list: `list_${plural}`, get: `get_${name}`, add: `add_${name}`, update: `update_${name}`, remove: `remove_${name}` };
+  // The record takes the place given among the others of its scope, after going under another record when one is given.
+  const move = (database: SqlDatabase, id: string, position?: number | null, under?: string | null): void => {
+    const from = scope_of(get(database, id));
+    if (position !== undefined && position !== null && !(Number.isInteger(position) && position >= 0)) throw new Error(`Not a place: ${String(position)}`);
+    const to = [...from];
+    if (tree_key !== undefined && under !== undefined) {
+      const stored = accepted(database, fields[tree_key]!, under);
+      if (stored === undefined) throw new Error(`Not a ${label_of(tree_key).toLowerCase()}: ${String(under)}`);
+      check_link(database, tree_key, stored);
+      refuse_cycle(database, id, stored);
+      refuse_other_scope(database, stored, from);
+      to[scope_keys.indexOf(tree_key)] = stored;
+    }
+    const goes_under = to.some((value, index) => value !== from[index]);
+    as_one(database, () => {
+      const others = placed_ids(database, to).filter((each) => each !== id);
+      const place = Math.min(position ?? others.length, others.length);
+      if (goes_under) database.prepare(`UPDATE ${table} SET ${column_of(tree_key!)} = ? WHERE id = ?`).run(to[scope_keys.indexOf(tree_key!)]!, id);
+      renumber(database, [...others.slice(0, place), id, ...others.slice(place)]);
+      if (goes_under) renumber(database, placed_ids(database, from));
+    });
+  };
+
+  const by_call = { list, get, add, update, remove, ...(position_key === undefined ? {} : { move }) };
+  const call_names: Record<Exclude<EntityCall, "move">, string> & { move?: string } = {
+    list: `list_${plural}`,
+    get: `get_${name}`,
+    add: `add_${name}`,
+    update: `update_${name}`,
+    remove: `remove_${name}`,
+    ...(position_key === undefined ? {} : { move: `move_${name}` }),
+  };
 
   // ── API ──
 
   const a_label = `${/^[aeiou]/i.test(label) ? "an" : "a"} ${label.toLowerCase()}`;
   const id_param = { name: "id", schema: { type: "string", description: `The ${label.toLowerCase()}'s id.` } };
   const writable = keys.filter((key) => fields[key]!.writable !== false);
-  const specs: Record<EntityCall, MethodSpec> = {
+  const lower = label.toLowerCase();
+  const among = scope_keys.length === 0 ? `all the ${plural.replaceAll("_", " ")}` : `the ${plural.replaceAll("_", " ")} with the same ${scope_keys.map((key) => label_of(key).toLowerCase()).join(" and ")}`;
+  const same_scope = shared_keys.length === 0 ? "" : `, and the one it goes under must have the same ${shared_labels}`;
+  const carries = tree_key === undefined || shared_keys.length === 0 ? "" : ` Its ${tree_key} must name ${a_label} with the same ${shared_labels}. Another ${shared_labels} takes the ${plural.replaceAll("_", " ")} under it along, and takes it out from under one that stays behind.`;
+  const move_spec: MethodSpec = {
+    description:
+      `Moves ${a_label} to another place among ${among}, the order ${call_names.list} gives them in. Places count from 0: the others close the gap it leaves and make room where it lands, so they stay numbered with no gaps.` +
+      (tree_key === undefined ? "" : ` Give ${tree_key} to put it under another ${lower} first, or null for the top level; it cannot go under itself or one under it${same_scope}.`),
+    params: [
+      id_param,
+      { name: "position", optional: true, schema: { type: ["integer", "null"], minimum: 0, description: "Its new place, 0 for the first. Left out, null or past the end, it goes last." } },
+      ...(tree_key === undefined ? [] : [{ name: tree_key, optional: true, schema: { type: ["string", "null"], description: `The id of the ${lower} to put it under, or null for the top level. Left out, it stays under the one it is under.` } }]),
+    ],
+  };
+  const specs: Record<Exclude<EntityCall, "move">, MethodSpec> & { move?: MethodSpec } = {
     list: {
       description: `Lists the ${plural.replaceAll("_", " ")}, those whose fields equal the values given.`,
       params: [{ name: "where", optional: true, schema: { type: "object", description: "Fields and the value each must have.", properties: Object.fromEntries(keys.map((key) => [key, field_schema(fields[key]!)])) } }],
     },
     get: { description: `Gives one ${label.toLowerCase()}.`, params: [id_param] },
     add: {
-      description: `Adds ${a_label}; set its other fields with ${call_names.update}. Gives back its id.`,
+      description: `Adds ${a_label}; set its other fields with ${call_names.update}. Gives back its id.${position_key === undefined ? "" : ` It goes last among ${among}.`}`,
       params: options.add_with.map((key) => ({ name: key, schema: field_schema(fields[key]!) })),
     },
     update: {
-      description: `Changes ${a_label}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.`,
+      description: `Changes ${a_label}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.${carries}`,
       params: [id_param, { name: "changes", schema: { type: "object", description: "Only the fields given change; a value the field does not take is ignored.", properties: Object.fromEntries(writable.map((key) => [key, field_schema(fields[key]!)])) } }],
     },
     remove: { description: `Deletes ${a_label}.`, params: [id_param], destructive: true },
+    ...(position_key === undefined ? {} : { move: move_spec }),
   };
 
   const methods: Record<string, Method> = {};
   const api: Record<string, MethodSpec> = {};
   const offered: readonly EntityCall[] = options.calls ?? (Object.keys(by_call) as EntityCall[]);
-  const unfilled = Object.keys(fields).filter((key) => fields[key]!.required && !(options.add_with as readonly string[]).includes(key));
+  const unfilled = Object.keys(fields).filter((key) => fields[key]!.required && key !== position_key && !(options.add_with as readonly string[]).includes(key));
   if (offered.includes("add") && unfilled.length > 0) throw new Error(`add_${name} must take ${unfilled.join(", ")}, which every ${label.toLowerCase()} needs`);
+  if (position_key !== undefined && (options.add_with as readonly string[]).includes(position_key)) throw new Error(`add_${name} puts ${a_label} last itself, so it cannot take ${position_key}`);
+  const named: readonly EntityCall[] = [...offered, ...Object.values(options.aliases ?? {})];
+  if (position_key === undefined && named.includes("move")) throw new Error(`${name} has no move_${name}: its order names no field that holds each ${lower}'s place, a number with writable: false`);
   for (const call of offered) {
-    methods[call_names[call]] = by_call[call] as Method;
-    api[call_names[call]] = specs[call];
+    methods[call_names[call]!] = by_call[call as "list"] as Method;
+    api[call_names[call]!] = specs[call]!;
   }
   for (const [alias, call] of Object.entries(options.aliases ?? {})) {
-    methods[alias] = by_call[call] as Method;
-    api[alias] = { ...specs[call], description: `${specs[call].description} The older name of ${call_names[call]}.` };
+    methods[alias] = by_call[call as "list"] as Method;
+    api[alias] = { ...specs[call]!, description: `${specs[call]!.description} The older name of ${call_names[call]!}.` };
   }
 
   // ── Sync and history ──
@@ -368,8 +548,8 @@ export function define_entity<
     create_sql,
     schema_problems,
     call_names,
-    methods: methods as unknown as EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only>,
-    api: api as Record<keyof EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only> & string, MethodSpec>,
+    methods: methods as unknown as EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order>,
+    api: api as Record<keyof EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order> & string, MethodSpec>,
     synced_table,
     history,
     // The record's name on screen, from its title field.

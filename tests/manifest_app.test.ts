@@ -108,6 +108,29 @@ describe("build_app", () => {
     expect((app.api_spec as Record<string, unknown>).finish_task).toEqual({ description: "Marks a task done.", params: [{ name: "id", schema: { type: "string" } }, { name: "note", schema: { type: "string", description: "What to add." }, optional: true }] });
   });
 
+  it("gives an entity kept in an order its move_ call, in the API and by entity, and no other entity one", () => {
+    const step = { label: "Step", add_with: ["title"], order: "position", fields: { title: { type: "text", required: true, title: true, hint: "Its title." }, parent_id: { type: "link", to: "steps", nullable: true, tree: true, hint: "The step it is under." }, position: { type: "integer", writable: false, hint: "Its place." } } } as const;
+    const manifest = make({ entities: { ...make().entities, step } });
+    const app = build_app(manifest, { version: "1.2.3", migrations: [...migrations, { name: "2_steps", statements: ["CREATE TABLE steps (id text PRIMARY KEY NOT NULL, title text NOT NULL, parent_id text, position integer DEFAULT 0 NOT NULL)"] }] });
+    const database = new DatabaseSync(":memory:");
+    app.open_store(database);
+    const calls = app.bind_methods(() => database, () => undefined) as unknown as Calls;
+    const tools = call_tools(manifest, calls).entities as unknown as Record<string, Calls>;
+    const first = calls.add_step!("First");
+    const second = calls.add_step!("Second");
+
+    tools.step!.move!(second, 0);
+    calls.move_step!(first, 0, second);
+
+    expect(calls.get_step!(second)).toEqual({ id: second, title: "Second", parent_id: null, position: 0 });
+    expect(calls.get_step!(first)).toEqual({ id: first, title: "First", parent_id: second, position: 0 });
+    expect(() => calls.move_step!(second, 0, first)).toThrow("A step cannot go under itself or one under it");
+    expect(Object.keys(app.api_spec as Record<string, unknown>)).toContain("move_step");
+    expect(Object.keys(app.api_spec as Record<string, unknown>)).not.toContain("move_task");
+    expect(tools.task!.move).toBeUndefined();
+    expect(app.schema_problems(database)).toEqual([]);
+  });
+
   it("refuses a command named as a record's call, and one whose function a build left out", () => {
     expect(() => opened(make({ commands: () => ({ add_task: { does: "Adds.", run: () => 1 } }) }))).toThrow("command add_task has the name of a call");
     const { calls } = opened(make({ commands: () => ({ finish: { does: "Finishes." } as never }) }));

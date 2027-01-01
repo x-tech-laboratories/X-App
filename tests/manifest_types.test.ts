@@ -115,6 +115,34 @@ describe("the manifest's types", () => {
     expect(photo.photo.calls).toHaveLength(2);
   });
 
+  it("types move_ for an entity kept in an order alone, with the tree link where it is a tree", () => {
+    const ordered = {
+      step: { label: "Step", add_with: ["title"], order: "position", fields: { title: { type: "text", required: true, hint: "Its title." }, parent_id: { type: "link", to: "steps", nullable: true, tree: true, hint: "The step above." }, position: { type: "integer", writable: false, hint: "Its place." } } },
+      row: { label: "Row", add_with: ["title"], order: "position", calls: ["list", "move"], fields: { title: { type: "text", required: true, hint: "Its title." }, position: { type: "integer", writable: false, hint: "Its place." } } },
+      note: { label: "Note", add_with: ["title"], order: "position", fields: { title: { type: "text", required: true, hint: "Its title." }, position: { type: "integer", hint: "Its place." } } },
+    } as const;
+    define_app({
+      ...identity,
+      entities: ordered,
+      commands: (command) => ({ raise_step: command({ does: "Puts a step first.", takes: { id: "text" }, run: ({ entities: kept }, { id }) => (kept.row.move(id, 1), kept.step.move(id, 0, null)) }) }),
+      pages: { steps: { label: "Steps", shows: "step" } },
+      dev: {
+        seed: ({ commands }) => {
+          commands.move_step("a", 0, null);
+          commands.move_step("a", null, "b");
+          commands.move_row("a");
+          // @ts-expect-error -- an entity that is no tree takes no record to go under
+          commands.move_row("a", 1, "b");
+          // @ts-expect-error -- a place anyone may write keeps no order, so there is no move_
+          commands.move_note?.("a", 0);
+          // @ts-expect-error -- a call the entity leaves out
+          commands.update_row?.("a", {});
+        },
+      },
+    });
+    expect(ordered.row.calls).toEqual(["list", "move"]);
+  });
+
   it("types a view by the commands with no part before it", () => {
     define_app({ ...identity, entities, commands: (command) => ({ count_all: command({ does: "Counts.", run: () => 1 }) }), pages: { deck: { label: "Deck", shows: "deck" } }, web: { views: { deck: ({ commands }, parts) => String(commands.count_all().then((count) => count + parts.length)) } } });
   });

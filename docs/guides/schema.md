@@ -138,7 +138,7 @@ The other names come from the id. An app older than the one object gives the nam
 ## Entities
 
 `entities` holds each kind of entity under its name in calls. `chore` gives `list_chores`, `get_chore`, `add_chore`,
-`update_chore` and `remove_chore`, the synced table `chores`, a history, the [item calls](./items.md) other programs
+`update_chore` and `remove_chore` (and `move_chore` where it is [kept in an order](#entities-kept-in-an-order)), the synced table `chores`, a history, the [item calls](./items.md) other programs
 read, and a page and widgets that can show it.
 
 | Key | What it says | Default |
@@ -149,11 +149,11 @@ read, and a page and widgets that can show it.
 | `table` | Its table. | `plural` |
 | `fields` | Its [fields](#fields), by key. Every record also has an `id`. | **required** |
 | `add_with` | The fields `add_` takes, in order. Every `required` field is among them. | None |
-| `order` | How `list_` orders them, as SQL. | `id` |
+| `order` | How `list_` orders them, as SQL; or the field holding each record's place, which [keeps them in an order](#entities-kept-in-an-order). | `id` |
 | `body` | The text field that is its content, for search and snippets. A `single` record needs one. | None |
 | `single` | The app keeps only one, there from the start. It has `get_` and `update_` alone, and no field may be `required`. | `false` |
 | `part_of` | The link field naming the entity [it is part of](#entities-that-are-part-of-another). | None |
-| `calls` | The calls the page and other programs may make, out of `list`, `get`, `add`, `update` and `remove`. The app's own commands may make every one. | All five |
+| `calls` | The calls the page and other programs may make, out of `list`, `get`, `add`, `update` and `remove`, and `move` for an entity [kept in an order](#entities-kept-in-an-order). The app's own commands may make every one. | All it has |
 | `aliases` | Older names of its calls, kept for other programs, such as `{ delete_chore: "remove" }`. | None |
 | `indexes` | Named indexes on its columns, such as `{ chores_by_due: ["due"] }`. | None |
 | `history_name` | Its history's name in the database, where an older version chose another. | `<name>_history` |
@@ -181,6 +181,7 @@ read, and a page and widgets that can show it.
 | `to` | The table a `link` points at. | **required** for a `link` a page picks |
 | `must_exist` | The record a `link` names must be there when it is written. | `false` |
 | `on_delete` | `"cascade"` deletes the record along with the one its `link` names. | Left as it is |
+| `tree` | The record a `link` names is the one this record sits under, which makes the entity [a tree](#entities-kept-in-an-order). The link is `nullable` and points at the entity's own table. | `false` |
 | `placeholder` | What the empty text of a `single` record shows, such as "Write anything". | None |
 | `synced_file` | Marks a text column that holds a `synced_files` SHA-256 hash so `referenced` collects it automatically. | `false` |
 | `column` | Its column, where that is not its key. | Its key |
@@ -219,6 +220,46 @@ with the one above it and restored with it too. That needs no `part_of`.
 
 A table with no `id` of its own, such as one that only joins two others, is not a record. Keep it in a
 [feature](#moving-an-older-app).
+
+### Entities kept in an order
+
+An entity is kept in an order when `order` names one field that holds each record's place: an `integer` or `number`
+with `writable: false`. A link with `tree: true` makes it a tree as well:
+
+```ts
+step: {
+  label: "Step",
+  add_with: ["chore_id", "title"],
+  order: "position",
+  fields: {
+    chore_id: { type: "link", to: "chores", on_delete: "cascade", hint: "The chore it is a step of." },
+    title: { type: "text", required: true, title: true, hint: "What to do." },
+    parent_id: { type: "link", to: "steps", nullable: true, tree: true, hint: "The step it sits under." },
+    position: { type: "integer", writable: false, hint: "Its place among the steps beside it." },
+  },
+},
+```
+
+- A record has its place among those of its scope: the records with the same `tree` link and the same links with
+  `on_delete: "cascade"`. Here that is the steps of one chore under one step.
+- `add_step` puts a step last in its scope, and cannot take `position`.
+- `list_steps` gives them by place, then by id where two devices gave two steps the same place. With no filter it
+  sorts by place alone, so the steps of every scope come mixed: give the scope's links, such as
+  `{ chore_id, parent_id }`, to read one scope in its order.
+- `move_step(id, position, parent_id)` gives a step another place. Places count from 0, and the others are numbered
+  again with no gaps. With no `position`, `null` or one past the end, it goes last. `parent_id` is there only for a
+  tree: it puts the step under another first, or at the top level with `null`, and both scopes are numbered again.
+- `update_step` with another `chore_id` or `parent_id` puts the step last where it lands and closes the gap it leaves.
+- A step cannot go under itself or under one below it, and the step it goes under must exist. `move_step` and
+  `update_step` both refuse it.
+- The step it goes under must be in the same scope but for the `tree` link: here, a step of the same chore. `add_step`,
+  `move_step` and `update_step` all refuse another.
+- `update_step` with another `chore_id` takes the steps under it along, at every depth, in one step. The step itself
+  goes to the top level unless the same call gives it a `parent_id` of that chore.
+
+A `tree` link alone, with no such `order`, still refuses a cycle and a parent of another scope, and still takes the
+records under one along. An `order` naming a place field that is writable is
+plain SQL: the entity has no `move_` and `add_` leaves the place at its default.
 
 ## Commands
 
