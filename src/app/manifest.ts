@@ -51,8 +51,7 @@ export interface EntitySpec {
   body?: string;
   // The fields add_ takes, in order; every required field is among them.
   add_with?: readonly string[];
-  // How list_ orders them, as SQL; by id unless set. Naming the one number field with writable: false that holds each
-  // record's place keeps them in that order: add_ puts a record last and move_ gives it another place.
+  // How list_ orders them, as SQL, by id unless set; naming the number field with writable: false that holds each record's place makes add_ put a record last and move_ give it another place.
   order?: string;
   // The cascading link field naming the record it is part of, whose history keeps it, such as "workout_id" on a set.
   part_of?: string;

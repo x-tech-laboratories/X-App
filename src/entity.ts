@@ -138,8 +138,7 @@ export function item_text_fields(subject: string) {
 // move is a call of an entity kept in an order alone.
 export type EntityCall = "list" | "get" | "add" | "update" | "remove" | "move";
 
-// The field holding each record's place, when the entity is kept in an order: the one field order names, a number only
-// move_ writes (writable: false).
+// The field holding each record's place, when the entity is kept in an order: the one field order names, a number only move_ writes (writable: false).
 export function order_field(entity: { fields: Readonly<Record<string, EntityField>>; order?: string | undefined }): string | undefined {
   const { fields, order } = entity;
   if (order === undefined || !Object.hasOwn(fields, order)) return undefined;
@@ -172,8 +171,7 @@ export interface EntityOptions<Name extends string, Plural extends string, Field
   fields: Fields;
   // The fields add_ takes, in order; the others start empty.
   add_with: AddWith;
-  // How list_ orders the records, as SQL; or the one field holding each record's place, a number with writable: false,
-  // which keeps the entity in an order: add_ puts a record last and move_ gives it another place.
+  // How list_ orders the records, as SQL; or the one number field with writable: false holding each record's place, so that add_ puts a record last and move_ gives it another place.
   order: Order;
   // Keeps every version of each record, as <name>_versions.
   history?: boolean;
