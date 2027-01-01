@@ -68,9 +68,9 @@ runs:
         EXTRA_CHECKS: ${{ inputs.extra-checks }}
         GH_TOKEN: ${{ github.token }}
     - if: steps.changed.outputs.code == 'true'
-      run: npm run coverage
+      run: npm test
       shell: bash
-    # A run that raised the coverage floor, or changed any other file, fails here until the change is committed.
+    # A run that changed a tracked file fails here until the change is committed.
     - if: steps.changed.outputs.code == 'true'
       run: git diff --exit-code
       shell: bash

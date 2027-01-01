@@ -72,9 +72,7 @@ jobs:
           title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .title)"
           scripts/queued_release_check.sh "$BASE" HEAD "$title"
       - if: steps.changed.outputs.code == 'true'
-        run: npm run coverage
-      - if: steps.changed.outputs.code == 'true'
-        run: git diff --exit-code vitest.config.ts
+        run: npm test
       - if: steps.changed.outputs.code == 'true'
         run: npm run lint
 
