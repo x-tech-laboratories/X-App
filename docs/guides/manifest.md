@@ -170,7 +170,7 @@ X-App does the work of these files, and uses one the app has instead of its own:
 | File | Without it |
 | --- | --- |
 | `config.example.json` | [The server's config](#the-servers-config) comes from the manifest. |
-| `config/vitest.config.ts` | `x-app test` runs on X-App's preset, with the [coverage floor](./testing.md#the-coverage-floor) in `package.json`. |
+| `config/vitest.config.ts` | `x-app test` runs on X-App's preset. |
 | `tests/conformance.test.ts` | `x-app test` adds the test: `manifest_findings(app)`, which checks the app against the Application Standard, its migrations against its entities, and `app.json`. |
 | `config/conformance-baseline.json` | [The baseline](./checks-and-releases.md#the-baseline) is empty. |
 | `nix/shell.nix` | `nix develop ./nix` gives the same shell. |

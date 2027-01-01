@@ -84,8 +84,6 @@ The script names are the Application Standard's; see
 - `config/electron_vite`: `desktop_vite_config()` builds the window's main process, the daemon (`src/daemon/main.ts`
   unless `daemon` names another entry, or `null` for none), the preload and the page.
 - `config/vitest`: `vitest_config()` runs `tests/**/*.test.ts(x)` in UTC and reports coverage of `src/` to the terminal.
-  The app merges its own coverage floor into it, or a one-object app names it in `package.json`. The floor rises by itself (`coverage_ratchet`) once a run beats it by
-  two points, to one below the run's whole percent.
 - `config/electron_builder`: `electron_builder_config({ id, name, app_id, comment })` is the AppImage and Flatpak bundle.
   `categories`, `link_scheme`, `copyright` and `flatpak_permissions` are optional.
 - `config/tsconfig/app.json`: the whole of a one-object app's `tsconfig.json`, as its `extends`. `base.json`,

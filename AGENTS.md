@@ -16,7 +16,8 @@
 - **Take a library before writing your own.** Where neither has it, use a maintained third-party library or tool and add
   only the code needed to reach parity. Write from scratch only when nothing fits.
 - **Keep it minimal.** Follow [Minimalism](https://x-tech-laboratories.github.io/standards/minimalism/): the smallest
-  change that does the job, nothing added that the task does not need, and what can go is removed.
+  change that does the job, nothing added that the task does not need, and what can go is removed. Name the small part
+  of the work that carries the goal, do that, and leave the rest out as fluff.
 - **Say which kind of missing it is.** Report a gap as one of: not in X-App; in X-App but not connected to the app; or
   connected but broken. Name the file that shows it. "Missing" alone hides what is already built.
 - **An app's code is only its own subject.** Anything another app could use belongs here, or in Halon for styling, with
@@ -32,8 +33,8 @@
 
 - A change that deprecates something says so in its commit body as `Deprecated: <what>, use <instead>`, and a breaking
   change marks its title with `!`, so the release notes and `x-app-upgrade` tell every app what to change.
-- A change does not touch a version. Versions are raised only by a release, cut when a feature is complete or
-  a fix must reach the apps: `scripts/cut_release.sh` raises them, and that one commit is pushed to `main`,
+- A change does not touch a version. Versions are raised only by a release, and a release is cut only when the owner
+  asks for one: `scripts/cut_release.sh` raises them, and that one commit is pushed to `main`,
   titled `chore(release): <version>`. Publishing follows from that commit alone, and every app's lock update
   too when `flake.nix` or `nix/` changed since the release before.
 - X-App is at 0.x. Until 1.0, a release that holds a breaking change (a commit whose title carries `!`) is a new minor

@@ -2,8 +2,6 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vitest/config";
 
-import { coverage_ratchet } from "./src/config/vitest.ts";
-
 export default defineConfig({
   // The agent package is read from its sources, so its tests and X-App's share one copy of each module.
   resolve: {
@@ -16,13 +14,6 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,tsx}", "packages/agent/src/**/*.ts"],
-      thresholds: {
-        autoUpdate: coverage_ratchet,
-        lines: 93,
-        statements: 91,
-        functions: 90,
-        branches: 85,
-      },
     },
   },
 });

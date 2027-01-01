@@ -15,7 +15,7 @@ export default define_site({
     {
       label: "Plans",
       collapsed: true,
-      items: [{ slug: "x-app-plan" }, { slug: "low-code" }, { slug: "low-code-inventory" }, { slug: "conformance-plan" }, { slug: "tracker-plan" }],
+      items: [{ slug: "low-code" }, { slug: "low-code-inventory" }, { slug: "conformance-plan" }, { slug: "tracker-plan" }],
     },
   ],
   reference: { source: "../src", base: "reference", package: "@x-tech-laboratories/x-app" },

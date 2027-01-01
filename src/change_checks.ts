@@ -1,5 +1,5 @@
 // Checks on a change, such as a pull request, that any repository's CI can run: its commit messages, secrets, debug
-// leftovers and long comments in the lines it added, its coverage floor, imports of libraries X-App wraps, the licences
+// leftovers and long comments in the lines it added, imports of libraries X-App wraps, the licences
 // of new dependencies, the npm advisories it brings in or ships, released migrations it edits, behaviour it changes with
 // no test, and its pull request's title. Each check works on a change already described, so
 // it runs anywhere and its tests need no repository; `change_checks_git` reads a change from git and `x-app-check` runs
@@ -60,7 +60,6 @@ export interface Change {
   files: ChangedFile[];
   commits: Commit[];
   package_json: BeforeAndAfter;
-  vitest_config: BeforeAndAfter;
   // The licence each new dependency declares as installed, null where it does not say.
   licences: Record<string, string | null>;
   // Other text the change hands on, such as a run's report, searched for secrets too.
@@ -394,54 +393,6 @@ export function check_x_app(files: readonly ChangedFile[], is_wrapping: boolean,
   return verdict("x-app", findings);
 }
 
-// ── Coverage ─────────────────────────────────────────────────────────────────
-
-export const coverage_measures = ["lines", "statements", "functions", "branches"];
-
-// The floor package.json holds as coverage_floor under "x-app-check", one number for every measure or one for each; null where it holds none.
-export function read_coverage_floor(package_json: string | null): Record<string, number> | null {
-  const floor = package_json === null ? undefined : (JSON.parse(package_json) as { "x-app-check"?: { coverage_floor?: unknown } | null })["x-app-check"]?.coverage_floor;
-  if (floor === undefined) return null;
-  const is_percent = (value: unknown): value is number => typeof value === "number" && value >= 0 && value <= 100;
-  if (is_percent(floor)) return Object.fromEntries(coverage_measures.map((measure) => [measure, floor]));
-  if (typeof floor === "object" && floor !== null && Object.entries(floor).every(([measure, value]) => coverage_measures.includes(measure) && is_percent(value))) return floor as Record<string, number>;
-  throw new Error(`coverage_floor in package.json must be a percentage, or one for each of ${coverage_measures.join(", ")}`);
-}
-
-// The coverage floor's numbers in a vitest config's text.
-export function read_thresholds(config: string): Record<string, number> {
-  const found: Record<string, number> = {};
-  for (const key of coverage_measures) {
-    const value = new RegExp(`\\b${key}\\s*:\\s*(\\d+(?:\\.\\d+)?)`).exec(config)?.[1];
-    if (value !== undefined) found[key] = Number(value);
-  }
-  return found;
-}
-
-function coverage_excludes(config: string): string[] {
-  const list = /coverage\s*:\s*\{[\s\S]*?\bexclude\s*:\s*\[([\s\S]*?)\]/.exec(config)?.[1] ?? "";
-  return list
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
-}
-
-// A coverage floor lowered, or code newly left out of coverage, the floor being the vitest config's or, without one, package.json's coverage_floor.
-export function check_coverage(before: string | null, after: string | null, package_json: BeforeAndAfter = { before: null, after: null }, is_one_object = false): GateResult {
-  const old_floor = before === null ? read_coverage_floor(package_json.before) : read_thresholds(before);
-  const new_floor = after === null ? read_coverage_floor(package_json.after) : read_thresholds(after);
-  if (new_floor === null) {
-    if (before !== null) return { gate: "coverage", outcome: "failed", findings: [`the vitest config was deleted${is_one_object ? '; move its floor to coverage_floor under "x-app-check" in package.json' : ""}`] };
-    if (old_floor === null) return skipped("coverage", is_one_object ? 'package.json has no coverage_floor under "x-app-check"; npm run coverage writes one' : "the repository has no config/vitest.config.ts or vitest.config.ts");
-    return { gate: "coverage", outcome: "failed", findings: ["coverage_floor was taken out of package.json"] };
-  }
-  if (old_floor === null) return passed("coverage");
-  const findings = coverage_measures.filter((key) => old_floor[key] !== undefined && (new_floor[key] ?? 0) < old_floor[key]!).map((key) => `the ${key} floor went from ${old_floor[key]} to ${new_floor[key] ?? "nothing"}`);
-  const old_excludes = coverage_excludes(before ?? "");
-  for (const entry of coverage_excludes(after ?? "").filter((each) => !old_excludes.includes(each))) findings.push(`${entry} was newly left out of coverage`);
-  return verdict("coverage", findings);
-}
-
 // ── Migrations ───────────────────────────────────────────────────────────────
 
 // A migration drizzle-kit wrote, one folder each under a migrations folder.
@@ -644,7 +595,6 @@ export const builtin_checks: Record<string, ChangeCheck> = {
   secrets: (change) => check_secrets(change.files, change.texts, change.commits),
   leftovers: (change) => check_leftovers(change.files),
   comments: (change) => check_comments(change.files),
-  coverage: (change) => check_coverage(change.vitest_config.before, change.vitest_config.after, change.package_json, change.one_object?.after),
   "x-app": (change, options) => check_x_app(change.files, is_wrapping_repository(change.repository, options), options),
   dependencies: (change, options) => check_dependencies(parse_manifest(change.package_json.before), parse_manifest(change.package_json.after), (name) => change.licences[name] ?? null, options),
   advisories: async (change) => (change.advisories ? check_advisories(await change.advisories()) : skipped("advisories", "the change carries no way to read advisories")),

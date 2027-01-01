@@ -97,7 +97,7 @@ describe("tree checks", () => {
 });
 
 describe("the tree check", () => {
-  const change = (findings: LintFinding[], after: string | null): Change => ({ repository: "", files: [], commits: [], package_json: { before: null, after: null }, vitest_config: { before: null, after: null }, licences: {}, lint_baseline: { before: null, after }, tree: async () => findings });
+  const change = (findings: LintFinding[], after: string | null): Change => ({ repository: "", files: [], commits: [], package_json: { before: null, after: null }, licences: {}, lint_baseline: { before: null, after }, tree: async () => findings });
   const icon_finding: LintFinding = { rule: "brand/icon", file: "resources/icon.svg", line: 1, severity: "warning" };
 
   it("holds the findings to the baseline's tree section, apart from its lint section", async () => {

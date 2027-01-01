@@ -117,21 +117,6 @@ function parse_or_null(text: string | null): Manifest | null {
   }
 }
 
-// Where an app keeps its vitest config, as the standard lays it out, then where X-App and older apps keep it.
-export const vitest_config_paths = ["config/vitest.config.ts", "vitest.config.ts"];
-
-// The vitest config before and after, each from the first of those places that holds one, so a config moved into config/ still compares.
-async function read_vitest_config(folder: string, base: string, after: (path: string) => Promise<string | null>): Promise<BeforeAndAfter> {
-  const first = async (read: (path: string) => Promise<string | null>) => {
-    for (const path of vitest_config_paths) {
-      const text = await read(path);
-      if (text !== null) return text;
-    }
-    return null;
-  };
-  return { before: await first((path) => file_at(folder, base, path)), after: await first(after) };
-}
-
 // ── Advisories ───────────────────────────────────────────────────────────────
 
 // The advisories npm audit reports against the lockfile in a folder, from the registry; dev dependencies left out when asked.
@@ -260,7 +245,6 @@ export async function read_change(folder: string, base: string, options: ReadCha
     files: await read_changed_files(folder, base, working_tree),
     commits: await read_commits(folder, base),
     package_json,
-    vitest_config: await read_vitest_config(folder, base, after),
     licences: Object.fromEntries(added.map((name) => [name, installed_licence(folder, name)])),
     ...(existsSync(join(folder, "package-lock.json")) ? { advisories: () => read_advisories(folder, base) } : {}),
     lint_baseline: { before: await file_at(folder, base, lint_baseline_path), after: await after(lint_baseline_path) },

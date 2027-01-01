@@ -91,25 +91,11 @@ describe("reading a change from git", () => {
     const change = await read_change(folder, base);
     expect(change.repository).toBe("x-tech-laboratories/X-Example");
     expect(change.licences).toEqual({ yaml: "ISC", bare: "MIT", missing: null });
-    expect(change.vitest_config).toEqual({ before: "thresholds: { lines: 80 }", after: "thresholds: { lines: 80 }" });
     expect(change.package_json.before).toBe(JSON.stringify({ dependencies: {} }));
     expect((await read_change(folder, base, { repository: "someone/else", working_tree: true })).repository).toBe("someone/else");
     expect((await read_change(folder, "HEAD~1")).base).toBe(base);
     writeFileSync(join(folder, "node_modules", "bare", "package.json"), "{}");
     expect(installed_licence(folder, "bare")).toBeNull();
-  });
-
-  it("reads the vitest config from config/ first, comparing it with the root one it moved from", async () => {
-    const { folder, base, git } = make_repository();
-    mkdirSync(join(folder, "config"));
-    git("mv", "vitest.config.ts", "config/vitest.config.ts");
-    writeFileSync(join(folder, "config", "vitest.config.ts"), "thresholds: { lines: 70 }");
-    git("add", ".");
-    git("commit", "-q", "-m", "build: move the vitest config");
-    expect((await read_change(folder, base)).vitest_config).toEqual({ before: "thresholds: { lines: 80 }", after: "thresholds: { lines: 70 }" });
-    git("rm", "-q", "config/vitest.config.ts");
-    git("commit", "-q", "-m", "build: drop the vitest config");
-    expect((await read_change(folder, base)).vitest_config).toEqual({ before: "thresholds: { lines: 80 }", after: null });
   });
 
   it("reads the advisories before and after from npm audit, the base's workspaces included", async () => {
@@ -184,7 +170,7 @@ exit 1
     expect(err.text()).toContain("oxlint gave no report");
   });
 
-  it("holds an app that is one object to its coverage floor and, without a baseline, to an empty one", async () => {
+  it("holds an app that is one object, without a baseline, to an empty one", async () => {
     const { folder, git } = make_repository();
     const lay_out = (floor: number | undefined, files: Record<string, string | null> = {}) => {
       const tree = app_tree({ ...one_object, "package.json": JSON.stringify({ ...app_manifest, "x-app-check": { coverage_floor: floor } }), ".gitignore": "node_modules\n", ...files });
@@ -214,16 +200,13 @@ exit 1
     expect(await run_check_command(["--write-baseline"], { cwd: folder, env: {}, out, err: capture() })).toBe(0);
     expect(out.text()).toContain("Nothing was found");
     expect(existsSync(join(folder, "config/conformance-baseline.json"))).toBe(false);
-    expect((await check(earlier, "coverage", "lint", "tree")).exit_code).toBe(0);
+    expect((await check(earlier, "lint", "tree")).exit_code).toBe(0);
 
     lay_out(80, { "src/app.css": ".page { color: #222; }\n" });
-    const lowered = await check(first, "coverage", "tree");
+    const lowered = await check(first, "tree");
     expect(lowered.exit_code).toBe(1);
-    expect(lowered.text).toContain("the lines floor went from 90 to 80");
     expect(lowered.text).toContain("src/app.css has 1 style/tokens-only finding where the baseline allows 0");
 
-    lay_out(undefined);
-    expect((await check(earlier, "coverage")).text).toContain("the vitest config was deleted; move its floor to coverage_floor");
   });
 
   it("reads the repository from a GitHub remote over ssh or https", () => {

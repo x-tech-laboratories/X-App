@@ -151,7 +151,7 @@ export const usage = `Usage: x-app <command>
   build [web] [server] [desktop] [android]   builds the targets named, or the page and its server
   dev [desktop|web|server]                   runs one while it is being worked on
   db                                         writes a migration for what changed in the entities
-  test [--coverage] [vitest options]         runs the app's tests and X-App's conformance checks of it
+  test [vitest options]                      runs the app's tests and X-App's conformance checks of it
   config                                     prints the server's whole default config, which dev server runs with
   facts [--check]                            writes app.json, which Nix reads, or checks it is current
   files [--check] [--replace <path>]         writes the workflows and other files X-App keeps, or checks they are current

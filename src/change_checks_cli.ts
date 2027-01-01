@@ -17,7 +17,7 @@ import { is_one_object_app, tree_findings } from "./tree_checks.ts";
 // ── Options ──────────────────────────────────────────────────────────────────
 
 // The checks run when none are named.
-export const default_checks = ["commits", "secrets", "leftovers", "comments", "coverage", "x-app", "dependencies", "advisories", "lint", "tree", "files", "migrations", "tests", "title"];
+export const default_checks = ["commits", "secrets", "leftovers", "comments", "x-app", "dependencies", "advisories", "lint", "tree", "files", "migrations", "tests", "title"];
 
 export interface CheckCommandContext {
   cwd: string;

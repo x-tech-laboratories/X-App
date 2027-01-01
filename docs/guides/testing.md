@@ -1,6 +1,6 @@
 ---
 title: Testing
-description: The test preset and its coverage floor, tests of an app's calls on a store in memory, the conformance checks, and rendered tests in jsdom.
+description: The test preset, tests of an app's calls on a store in memory, the conformance checks, and rendered tests in jsdom.
 sidebar:
   order: 24
 ---
@@ -21,7 +21,7 @@ names, such as `npx x-app test tests/notes.test.ts`. The command runs the tests 
 [X-App's checks of the app](#the-conformance-checks) as a test, so an app needs neither a test config nor a first test.
 
 An app with a `config/vitest.config.ts` runs on that instead. So does an app that is not yet one object, whose scripts
-call `vitest run --config config/vitest.config.ts`. It is the preset with the app's coverage floor merged in:
+call `vitest run --config config/vitest.config.ts`. It is the preset with the app's own settings merged in:
 
 ```ts
 import { defineConfig, mergeConfig } from "vitest/config";
@@ -31,14 +31,7 @@ export default mergeConfig(
   vitest_config(),
   defineConfig({
     test: {
-      coverage: {
-        thresholds: {
-          lines: 0,
-          statements: 0,
-          functions: 0,
-          branches: 0,
-        },
-      },
+      setupFiles: ["tests/setup.ts"],
     },
   }),
 );
@@ -51,27 +44,8 @@ export default mergeConfig(
 - runs `tests/**/*.test.ts` and `tests/**/*.test.tsx`, with the React plugin;
 - sets `TZ` to `UTC`, so every run reads local dates in the same time zone;
 - runs X-App's base page through Vite, because it imports Halon's stylesheets, which only Vite can load;
-- measures coverage of `src/**/*.{ts,tsx}` with the v8 provider and reports it to the terminal only;
-- raises the floor of an app's own config by itself through `autoUpdate`.
-
-## The coverage floor
-
-`coverage_floor`, under the `"x-app-check"` key in `package.json`, is the least the tests may cover, in percent. One number
-holds for lines, statements, functions and branches alike; `{ "lines": 97, "branches": 88 }` gives each its own:
-
-```json
-"x-app-check": { "coverage_floor": 99 }
-```
-
-An app that has none starts at 0, and its first `npm run coverage` writes one. An app with a config of its own keeps the
-floor there, in `coverage.thresholds`. An app that drops its config moves the floor into `package.json` in the same change.
-
-The floor rises only when a run beats it by two points, and then to one below the whole percent the run reached
-(`coverage_ratchet(reached, floor)`). So coverage that moves a few tenths between runs never changes the floor.
-One number follows the measure that is covered least. `npm run coverage` writes a raised floor into `package.json`, or into
-the app's own config. Commit it with the change. Options such as `--maxWorkers=2` change nothing about that. A run narrowed to
-some of the tests or the code, by file names, `-t`, `--shard` or `--coverage.exclude`, leaves the floor in `package.json` as it is and says so. CI runs
-`npm test` and does not check the floor.
+- measures coverage of `src/**/*.{ts,tsx}` with the v8 provider and reports it to the terminal only. There is no
+  coverage floor.
 
 ## Testing calls
 

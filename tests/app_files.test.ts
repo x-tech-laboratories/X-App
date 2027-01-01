@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
@@ -285,7 +284,7 @@ describe("the files X-App writes", () => {
       linux: { contents: "read" },
       release: { contents: "write" },
       "nix-cache": { contents: "write" },
-      "nix-lock-update": { actions: "write", contents: "write", "pull-requests": "write" },
+      "nix-lock-update": { actions: "write", contents: "write" },
     });
   });
 
@@ -511,45 +510,5 @@ describe("the files in x-app-upgrade", () => {
     expect(await upgrade("--from", "0.1.0")).toContain("\n- app.json\n");
     rmSync(join(folder, "app.json"));
     expect(await upgrade("--from", "0.1.0")).not.toContain("x-app files");
-  });
-});
-
-describe("the weekly upgrade issue", () => {
-  // Runs the action's script with stand-ins for npx and gh, giving gh's calls and the issue's text.
-  async function issue(from: string, open: string, change = (json: string) => json): Promise<{ calls: string; body: string }> {
-    const stand_ins = mkdtempSync(join(tmpdir(), "x-app-issue-"));
-    const stand_in = (name: string, script: string) => {
-      writeFileSync(join(stand_ins, name), `#!/usr/bin/env bash\n${script}\n`);
-      chmodSync(join(stand_ins, name), 0o755);
-    };
-    writeFileSync(join(stand_ins, "text"), await upgrade("--from", from));
-    writeFileSync(join(stand_ins, "json"), change(await upgrade("--from", from, "--json")));
-    stand_in("npx", `case "$*" in *--help) ;; *--json) cat "${stand_ins}/json" ;; *) cat "${stand_ins}/text" ;; esac`);
-    stand_in("gh", `if [ "$2" = list ]; then echo "${open}"; exit; fi\necho "$1 $2" >> "${stand_ins}/calls"\nwhile [ $# -gt 0 ]; do if [ "$1" = --body-file ]; then cp "$2" "${stand_ins}/body"; fi; shift; done`);
-    writeFileSync(join(stand_ins, "calls"), "");
-    writeFileSync(join(stand_ins, "body"), "");
-    execFileSync("bash", [fileURLToPath(new URL("../.github/actions/app-upgrade-issue/issue.sh", import.meta.url))], { env: { ...process.env, FORCE_COLOR: "1", PATH: `${stand_ins}:${process.env.PATH}`, GITHUB_REPOSITORY: "x-tech-laboratories/X-Notes" } });
-    const result = { calls: readFileSync(join(stand_ins, "calls"), "utf8").replace("label create\n", ""), body: readFileSync(join(stand_ins, "body"), "utf8") };
-    rmSync(stand_ins, { recursive: true });
-    return result;
-  }
-
-  it("stays open on the latest X-App while a file is behind, and closes once none is", async () => {
-    expect((await issue("0.1.0", "")).calls).toBe("issue create\n");
-    expect((await issue("0.2.0", "7")).calls).toBe("issue close\n");
-    // An X-App from before x-app files names none.
-    expect((await issue("0.2.0", "7", (json) => json.replace(/,"files":\[\]/, ""))).calls).toBe("issue close\n");
-    edit("tsconfig.json", "app.json", "base.json");
-
-    const behind = await issue("0.2.0", "7");
-    expect(behind.calls).toBe("issue edit\n");
-    expect(behind.body).toContain("Run `npx x-app files` and commit what it writes.");
-    expect(behind.body).toContain("- tsconfig.json");
-    expect(await issue("0.2.0", "")).toMatchObject({ calls: "issue create\n" });
-  });
-
-  it("is what the action runs", () => {
-    const action = parse(readFileSync(new URL("../.github/actions/app-upgrade-issue/action.yml", import.meta.url), "utf8")) as { runs: { steps: { run?: string }[] } };
-    expect(action.runs.steps.at(-1)!.run).toBe('"$GITHUB_ACTION_PATH/issue.sh"');
   });
 });

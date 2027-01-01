@@ -75,8 +75,6 @@ With no checks named it runs these:
   finding names the kind and place, never the value.
 - `leftovers`: console logging, `debugger`, code commented out and a TODO without an issue in added code lines.
 - `comments`: a comment of more than one line in added code, but for a file's opening overview.
-- `coverage`: a [coverage floor](./testing.md#the-coverage-floor) lowered, in `config/vitest.config.ts` or, without one, in
-  `package.json`, or code newly left out of coverage.
 - `x-app`: an import of a library X-App wraps, outside X-App itself.
 - `dependencies`: each new dependency named with its licence, failing one whose licence is not allowed.
 - `advisories`: `npm audit` at the base and now; fails on an advisory the change brings in and on a high or critical

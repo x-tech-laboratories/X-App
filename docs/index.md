@@ -52,5 +52,5 @@ An app built on X-App writes none of the following; it declares what it needs an
 - [UI design](./ui-design.md): the rules the widgets follow.
 - [X-App as a low-code framework](./low-code.md): the plan to draw more of an app from its declaration, with its
   [inventory](./low-code-inventory.md).
-- [X-App plan](./x-app-plan.md) and [Conformance plan](./conformance-plan.md).
+- [Conformance plan](./conformance-plan.md).
 - [Tracker plan (retired)](./tracker-plan.md).

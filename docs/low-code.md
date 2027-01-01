@@ -346,7 +346,7 @@ X-App changes daily and the apps run many versions of it (0.127 to 0.145 today),
 4. **X-Tasks' tags and tag groups** (a tree, ordered, coloured), with the one filter model and the migration of its
    rules; then its tasks, entity by entity.
 5. **The other entity apps**, entity by entity, with actions, status flows and triggers as they need them.
-6. An `example/` app in X-App built only from definitions, as `x-app-plan.md` promised, kept as the reference.
+6. An `example/` app in X-App built only from definitions, kept as the reference.
 7. Later, a visual builder over the same definitions.
 
 Consolidation runs alongside every step: each port merges the app's variants into the framework's version and deletes

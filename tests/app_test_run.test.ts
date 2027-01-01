@@ -1,5 +1,5 @@
 // The x-app command run as an app runs it, on a stand-in for the installed package: `test` with the conformance checks it
-// adds, the coverage floor it holds and raises, and an app's own config; `dev server`'s config; the desktop build's icon;
+// adds, and an app's own config; `dev server`'s config; the desktop build's icon;
 // which of React's builds the page carries; and the NODE_ENV the scripts it starts run with.
 
 import { spawn, spawnSync } from "node:child_process";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { narrowed_by, raised_floor, write_conformance_test } from "../src/app/test_run.ts";
+import { write_conformance_test } from "../src/app/test_run.ts";
 
 let folder = "";
 
@@ -31,29 +31,6 @@ describe("the conformance checks", () => {
     expect(read(file)).toContain('import app from "../../src/app.ts";');
     write("tests/conformance.test.ts", "");
     expect(write_conformance_test(folder)).toBeNull();
-  });
-});
-
-describe("the coverage floor", () => {
-  const reached = { lines: 80.4, statements: 80, functions: 90, branches: 60.9 };
-  const floor_of = (text: string | null) => (text === null ? null : (JSON.parse(text) as { "x-app-check": { coverage_floor: unknown } })["x-app-check"].coverage_floor);
-
-  it("follows the lowest measure where it is one number, starting from none", () => {
-    expect(floor_of(raised_floor("{}", reached))).toBe(59);
-    expect(raised_floor('{ "x-app-check": { "coverage_floor": 59 } }', reached)).toBeNull();
-    expect(raised_floor('{ "x-app-check": { "coverage_floor": 70 } }', reached)).toBeNull();
-  });
-
-  it("follows each measure where each has its own, and keeps the rest of package.json as it was", () => {
-    const text = '{\n\t"name": "x-one",\n\t"x-app-check": {\n\t\t"commit_trailer": null,\n\t\t"coverage_floor": {\n\t\t\t"lines": 79,\n\t\t\t"statements": 70,\n\t\t\t"functions": 95,\n\t\t\t"branches": 60\n\t\t}\n\t}\n}\n';
-    expect(raised_floor(text, reached)).toBe(text.replace("70", "79"));
-  });
-});
-
-describe("a narrowed run", () => {
-  it("is one that leaves out tests or code", () => {
-    expect(narrowed_by([], { run: true, maxWorkers: 2, bail: 1, coverage: { enabled: true, reporter: ["text"] } })).toEqual([]);
-    expect(narrowed_by(["tests/a.test.ts"], { testNamePattern: "x", coverage: { enabled: true, exclude: ["src/b.ts"] } })).toEqual(["tests/a.test.ts", "--testNamePattern", "--coverage.exclude"]);
   });
 });
 
@@ -105,24 +82,10 @@ describe("x-app test", () => {
     expect(x_app("test")).toMatchObject({ status: 1, output: expect.stringContaining("a/rule") });
   }, 60_000);
 
-  it("raises the floor after a whole run, whatever else it was given, and fails below it", () => {
-    write("tests/conformance.test.ts", 'import { expect, it } from "vitest";\nimport app from "../src/app.ts";\nit("is named", () => expect(app.id).toBe("x-one"));\n');
-    expect(x_app("test", "--coverage", "-t", "is named")).toMatchObject({ status: 0, output: expect.stringContaining("The coverage floor was not raised, since the run was narrowed by --testNamePattern.") });
-    expect(x_app("test", "--coverage", "tests/conformance.test.ts").output).toContain("narrowed by tests/conformance.test.ts");
-    expect(read("package.json")).not.toContain("coverage_floor");
-    expect(x_app("test", "--coverage", "--maxWorkers=2")).toMatchObject({ status: 0, output: expect.stringContaining("Raised coverage_floor in package.json") });
-    expect(read("package.json")).toContain('"coverage_floor": 99');
-
-    write("src/more.ts", "export const more = (value: number) => (value > 1 ? 1 : 2);\n");
-    expect(x_app("test", "--coverage")).toMatchObject({ status: 1, output: expect.stringContaining("does not meet global threshold (99%)") });
-  }, 60_000);
-
-  it("takes the app's own config, whose floor stays in it, and adds the conformance checks", () => {
+  it("takes the app's own config and adds the conformance checks", () => {
     write("tests/own.test.ts", 'import { it } from "vitest";\nit("runs", () => {});\n');
-    write("config/vitest.config.ts", 'export default { test: { include: ["tests/*.test.ts"], coverage: { include: ["src/**"], reporter: ["text"], thresholds: { autoUpdate: true, lines: 10 } } } };\n');
+    write("config/vitest.config.ts", 'export default { test: { include: ["tests/*.test.ts"], coverage: { include: ["src/**"], reporter: ["text"] } } };\n');
     expect(x_app("test", "--coverage")).toMatchObject({ status: 0, output: expect.stringContaining("2 passed") });
-    expect(read("config/vitest.config.ts")).toContain("lines: 100");
-    expect(read("package.json")).not.toContain("coverage_floor");
     expect(existsSync(join(folder, "coverage"))).toBe(false);
   }, 60_000);
 });

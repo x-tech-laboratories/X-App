@@ -16,7 +16,6 @@ import {
   check_descriptions,
   descriptions_in,
   description_max_length,
-  check_coverage,
   check_dependencies,
   check_leftovers,
   check_migrations,
@@ -31,7 +30,6 @@ import {
   needs_trailer,
   overview_lines,
   new_dependencies,
-  read_thresholds,
   secret_kind,
   type Change,
   type ChangedFile,
@@ -42,7 +40,7 @@ function changed(path: string, lines: string[], status: ChangedFile["status"] = 
 }
 
 function change_of(parts: Partial<Change> = {}): Change {
-  return { repository: "", files: [], commits: [], package_json: { before: null, after: null }, vitest_config: { before: null, after: null }, licences: {}, ...parts };
+  return { repository: "", files: [], commits: [], package_json: { before: null, after: null }, licences: {}, ...parts };
 }
 
 // Made from pieces so no whole key or token sits in this file.
@@ -192,7 +190,7 @@ describe("the descriptions check", () => {
 });
 
 // ============================================================================
-// X-App, coverage and dependencies
+// X-App and dependencies
 // ============================================================================
 
 describe("the x-app check", () => {
@@ -216,41 +214,6 @@ describe("the x-app check", () => {
   it("knows the wrapping repository whatever its case", () => {
     expect(is_wrapping_repository("X-Tech-Laboratories/x-app")).toBe(true);
     expect(is_wrapping_repository("someone/X-App")).toBe(false);
-  });
-});
-
-describe("the coverage check", () => {
-  const config = (lines: number, exclude = "") => `coverage: { ${exclude}thresholds: { lines: ${lines}, statements: 50, functions: 50, branches: 50 } }`;
-
-  it("reads the floor and fails one lowered or code newly left out", () => {
-    expect(read_thresholds(config(60))).toEqual({ lines: 60, statements: 50, functions: 50, branches: 50 });
-    expect(check_coverage(config(60), config(65)).outcome).toBe("passed");
-    expect(check_coverage(config(60), config(55)).findings).toEqual(["the lines floor went from 60 to 55"]);
-    expect(check_coverage(config(60), "coverage: {}").findings).toContain("the lines floor went from 60 to nothing");
-    expect(check_coverage(config(60), config(60, 'exclude: ["src/daemon/**"], ')).findings).toEqual(['"src/daemon/**" was newly left out of coverage']);
-    expect(check_coverage(config(60), null).findings).toEqual(["the vitest config was deleted"]);
-    expect(check_coverage(null, config(60)).outcome).toBe("passed");
-    expect(check_coverage(null, null).outcome).toBe("skipped");
-  });
-
-  it("holds the floor in package.json where there is no vitest config, and across a move from one to the other", () => {
-    const floor = (coverage_floor?: unknown) => JSON.stringify({ "x-app-check": { coverage_floor } });
-    const moved = (before: string | null, after: string | null, old_config: string | null = null, new_config: string | null = null) => check_coverage(old_config, new_config, { before, after });
-
-    expect(moved(floor(60), floor(61)).outcome).toBe("passed");
-    expect(moved(floor(60), floor({ lines: 60, statements: 60, functions: 60, branches: 55 })).findings).toEqual(["the branches floor went from 60 to 55"]);
-    expect(moved(floor(60), floor()).findings).toEqual(["coverage_floor was taken out of package.json"]);
-    expect(moved(floor(), floor(50), config(60)).findings).toEqual(["the lines floor went from 60 to 50"]);
-    expect(moved(floor(), floor(60), config(60)).outcome).toBe("passed");
-    expect(moved(floor(70), floor(70), null, config(60)).outcome).toBe("failed");
-    expect(moved(floor(), floor(0)).outcome).toBe("passed");
-    expect(() => moved(floor(60), floor("60"))).toThrow("must be a percentage");
-  });
-
-  it("names coverage_floor to an app that is one object and holds no floor", () => {
-    const none = { before: "{}", after: "{}" };
-    expect(check_coverage(config(60), null, none, true).findings).toEqual(['the vitest config was deleted; move its floor to coverage_floor under "x-app-check" in package.json']);
-    expect(check_coverage(null, null, none, true)).toEqual({ gate: "coverage", outcome: "skipped", findings: ['package.json has no coverage_floor under "x-app-check"; npm run coverage writes one'] });
   });
 });
 
@@ -344,17 +307,15 @@ describe("the check registry", () => {
       files: [changed("src/a.ts", ['import { eq } from "drizzle-orm";', "console.log(eq);"])],
       commits: [{ sha: "a".repeat(40), message: "feat: a" }],
       package_json: { before: '{"dependencies":{}}', after: '{"dependencies":{"yaml":"^2"}}' },
-      vitest_config: { before: "lines: 80", after: "lines: 70" },
       licences: { yaml: "ISC" },
     });
     const registry = create_check_registry();
-    const results = await registry.run(["commits", "secrets", "leftovers", "comments", "coverage", "x-app", "dependencies"], change);
+    const results = await registry.run(["commits", "secrets", "leftovers", "comments", "x-app", "dependencies"], change);
     expect(results.map((result) => [result.gate, result.outcome])).toEqual([
       ["commits", "failed"],
       ["secrets", "passed"],
       ["leftovers", "failed"],
       ["comments", "passed"],
-      ["coverage", "failed"],
       ["x-app", "failed"],
       ["dependencies", "warning"],
     ]);

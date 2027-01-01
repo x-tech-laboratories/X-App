@@ -1,5 +1,5 @@
 // The files a one-object app's repository must hold itself, since GitHub, Nix or an editor looks for them there, and which
-// are the same in every app but for a few facts: the workflows, Dependabot's settings, the licence, the Nix flake and the
+// are the same in every app but for a few facts: the workflows, the licence, the Nix flake and the
 // like. `x-app-new` starts an app with them, `x-app files` writes them again after X-App changes one, and the `files`
 // change check tells one changed by hand from one that is only behind. X-App rewrites only what a comment marks as its
 // own: a whole file by its first line, and its parts of a file an app adds to. Everything else is the app's and stays.
@@ -344,7 +344,7 @@ jobs:
     secrets: inherit
 `;
 
-const lock_update_workflow = `# Updates the flake lock weekly and merges it once CI passes, through X-App's shared workflow.
+const lock_update_workflow = `# Updates the flake lock weekly and commits it to main, through X-App's shared workflow.
 name: nix-lock-update
 
 on:
@@ -362,7 +362,6 @@ jobs:
     permissions:
       actions: write
       contents: write
-      pull-requests: write
     uses: x-tech-laboratories/X-App/.github/workflows/nix-lock-update.yml@main
     with:
       app-id: \${{ vars.X_APPS_BOT_ID }}
@@ -425,7 +424,8 @@ const agents_part = (facts: AppFacts): string => `## X-Tech standards
 - **Take a library before writing your own.** Where neither has it, use a maintained third-party library or tool and add
   only the code needed to reach parity. Write from scratch only when nothing fits.
 - **Keep it minimal.** Follow [Minimalism](https://x-tech-laboratories.github.io/standards/minimalism/): the smallest
-  change that does the job, nothing added that the task does not need, and what can go is removed.
+  change that does the job, nothing added that the task does not need, and what can go is removed. Name the small part
+  of the work that carries the goal, do that, and leave the rest out as fluff.
 - **Say which kind of missing it is.** Report a gap as one of: not in X-App; in X-App but not connected to the app; or
   connected but broken. Name the file that shows it. "Missing" alone hides what is already built.
 - **Land on \`main\`.** Push commits to \`main\` directly; there are no pull requests. CI runs once on the push, and a

@@ -9,7 +9,7 @@ import { min_webview_version, webview_error_file } from "../src/config/android_w
 import { capacitor_stand_in, has_package } from "../src/config/capacitor.ts";
 import { desktop_vite_config } from "../src/config/electron_vite.ts";
 import { allow_plugin_scripts, android_content_policy, android_vite_config, has_side_effects, react_chunk, web_vite_config, with_plugin_scripts } from "../src/config/vite.ts";
-import { coverage_ratchet, vitest_config } from "../src/config/vitest.ts";
+import { vitest_config } from "../src/config/vitest.ts";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -132,15 +132,6 @@ describe("vitest preset", () => {
     expect(process.env.TZ).toBe("UTC");
     expect(config.test?.include).toEqual(["tests/**/*.test.ts", "tests/**/*.test.tsx"]);
     expect(config.test?.coverage).toMatchObject({ provider: "v8", include: ["src/**/*.{ts,tsx}"], reporter: ["text"] });
-  });
-
-  it("raises the coverage floor only once a run beats it by two points, to one below the run, and never lowers it", () => {
-    expect(vitest_config().test?.coverage?.thresholds?.autoUpdate).toBe(coverage_ratchet);
-    expect(coverage_ratchet(81.9, 81)).toBe(81);
-    expect(coverage_ratchet(82.1, 81)).toBe(81);
-    expect(coverage_ratchet(83, 81)).toBe(82);
-    expect(coverage_ratchet(90.4, 0)).toBe(89);
-    expect(coverage_ratchet(100, 99.5)).toBe(99.5);
   });
 
   it("runs the base app's page through Vite, since it imports Halon's stylesheets", () => {

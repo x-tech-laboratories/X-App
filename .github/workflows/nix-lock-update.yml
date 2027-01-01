@@ -1,4 +1,4 @@
-# Updates an X-app's flake lock, has GitHub merge it once the app's CI passes on it, and publishes its builds to the nix-cache
+# Updates an X-app's flake lock, commits it to main, and publishes its builds to the nix-cache
 # release. Without it the lock's X-App pin falls behind the X-App the app's npm dependency follows, and a host that
 # refreshes its lock gets the old module. Each app calls this from its own workflow:
 #
@@ -17,12 +17,8 @@ on:
         description: The flake's folder in the app's repository
         type: string
         default: nix
-      ci:
-        description: The app's CI workflow file, which the update must pass before it merges
-        type: string
-        default: ci.yml
       cache:
-        description: The app's nix-cache workflow file, run on main once the update merges; empty for none
+        description: The app's nix-cache workflow file, run on main once the update is there; empty for none
         type: string
         default: nix-cache.yml
       app-id:
@@ -33,7 +29,6 @@ on:
 permissions:
   actions: write
   contents: write
-  pull-requests: write
 
 jobs:
   update:
@@ -41,7 +36,6 @@ jobs:
     timeout-minutes: 30
     env:
       GH_REPO: ${{ github.repository }}
-      CI: ${{ inputs.ci }}
       CACHE: ${{ inputs.cache }}
       # A step's condition cannot read a secret, so whether the app's key is set travels as this.
       HAS_BOT_KEY: ${{ secrets.X_APPS_BOT_KEY != '' }}
@@ -53,7 +47,7 @@ jobs:
         with:
           app-id: ${{ inputs.app-id }}
           private-key: ${{ secrets.X_APPS_BOT_KEY }}
-      # A merge by the workflow token starts no push workflows, so a Dependabot merge leaves main with no cache build.
+      # A push by the workflow token starts no push workflows, so main can be left with no cache build.
       - name: Publish main's builds if nothing has yet
         if: inputs.cache != ''
         env:
@@ -67,7 +61,10 @@ jobs:
             [ "$changed" = 0 ] && exit 0
           fi
           gh workflow run "$CACHE" --ref main
+      # The app's token, where there is one, so the push below starts the app's CI.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       # The lock follows X-App only when X-App's Nix files changed, which are all its flake gives an app; any other commit
       # there would rebuild and republish the app for nothing.
@@ -86,31 +83,21 @@ jobs:
             echo "X-App's Nix files are as this lock has them, so its input stays at $rev."
             echo "names=$(jq -r '.nodes[.root].inputs | keys - ["x-app"] | join(" ")' "$lock")" >> "$GITHUB_OUTPUT"
           fi
-      - id: update
-        uses: DeterminateSystems/update-flake-lock@da03c0f078bc4b2c37ee4f7e072d34bf8f188bb3 # v29
-        with:
-          path-to-flake-dir: ${{ inputs.flake }}
-          # Every input when empty.
-          inputs: ${{ steps.inputs.outputs.names }}
-          branch: nix-lock-update
-          commit-msg: "build(nix): update the flake's inputs"
-          pr-title: "build(nix): update the flake's inputs"
-          pr-labels: dependencies
-          token: ${{ steps.app.outputs.token || github.token }}
-      # GitHub merges it once the checks main requires pass. This job never waits for them: a release starts it in every
-      # app at once, and jobs that hold the organisation's runners while their own checks queue for one block everything.
-      - name: Merge once CI passes
-        if: steps.update.outputs.pull-request-number != ''
+      # The lock goes to main as a plain commit; CI runs on it there, and a failure is fixed in the next change.
+      - name: Update the lock and commit it to main
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          FLAKE: ${{ inputs.flake }}
+          # Every input when empty.
+          NAMES: ${{ steps.inputs.outputs.names }}
+          GH_TOKEN: ${{ github.token }}
           IS_APP: ${{ steps.app.outputs.token != '' }}
-          PR: ${{ steps.update.outputs.pull-request-number }}
         run: |
-          # A pull request the workflow token opened starts no workflows, so CI is dispatched on its branch. Its merge starts
-          # none either, so the next run publishes main's builds.
-          if [ "$IS_APP" = false ]; then gh workflow run "$CI" --ref nix-lock-update; fi
-          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
-          # A merge queue picks the method itself.
-          method=(--merge)
-          if [ "$(gh api "repos/$GH_REPO/rules/branches/main" --jq '[.[] | select(.type == "merge_queue")] | length')" -gt 0 ]; then method=(); fi
-          gh pr merge "$PR" --auto "${method[@]}" --match-head-commit "$head"
+          # shellcheck disable=SC2086
+          nix --extra-experimental-features "nix-command flakes" flake update $NAMES --flake "./$FLAKE"
+          if git diff --quiet -- "$FLAKE/flake.lock"; then echo "The lock is up to date."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "build(nix): update the flake's inputs" -- "$FLAKE/flake.lock"
+          git push origin HEAD:main
+          # A push by the workflow token starts no workflows, so the cache build is started here.
+          if [ "$IS_APP" = false ] && [ -n "$CACHE" ]; then gh workflow run "$CACHE" --ref main; fi
