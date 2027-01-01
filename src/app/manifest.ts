@@ -8,7 +8,7 @@
 import type { ReactNode } from "react";
 
 import type { Caller } from "../caller.ts";
-import type { EntityCall, EntityChanges, EntityField, EntityRecord, IsOrdered, MovedUnder } from "../entity.ts";
+import type { EntityAdded, EntityCall, EntityChanges, EntityField, EntityRecord, IsOrdered, MovedUnder } from "../entity.ts";
 import type { ItemFields } from "../items.ts";
 import type { SecurityHeadersOptions } from "../server/security_headers.ts";
 import type { SettingsMethods } from "../settings.ts";
@@ -59,6 +59,8 @@ export interface EntitySpec {
   calls?: readonly EntityCall[];
   // update_ and remove_ refuse an id no record has, as get_ does, where they would otherwise do nothing.
   must_exist?: boolean;
+  // add_ takes the record's id from its caller, first, and refuses a blank one and one a record has; the page then has no Add button for it.
+  given_id?: boolean;
   // Older names of its calls, kept for programs that use them, such as { delete_task: "remove" }.
   aliases?: Readonly<Record<string, EntityCall>>;
   // Named indexes on its columns, such as { workouts_by_date: ["date"] }.
@@ -85,7 +87,7 @@ type RowOf<Spec extends EntitySpec> = EntityRecord<FieldsOf<Spec>>;
 type ChangesOf<Spec extends EntitySpec> = EntityChanges<FieldsOf<Spec>>;
 // The values of the fields add_ takes, in their order.
 type ValuesOf<Spec extends EntitySpec, Keys extends readonly string[]> = { -readonly [Index in keyof Keys]: RowOf<Spec>[Keys[Index] & keyof RowOf<Spec>] };
-type AddedOf<Spec extends EntitySpec> = Spec["add_with"] extends infer Keys extends readonly string[] ? ValuesOf<Spec, Keys> : [];
+type AddedOf<Spec extends EntitySpec> = EntityAdded<Spec["add_with"] extends infer Keys extends readonly string[] ? ValuesOf<Spec, Keys> : [], Spec["given_id"] extends true ? true : false>;
 
 interface SingleTools<Spec extends EntitySpec> {
   get: () => RowOf<Spec>;

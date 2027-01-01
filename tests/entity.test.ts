@@ -71,7 +71,8 @@ describe("define_entity", () => {
     const database = open_device();
     const late = call("add_item")(database, "l1", "2026-08-31") as string;
     const early = call("add_item")(database, "l1", "2026-08-01") as string;
-    call("update_item")(database, late, { day: "", title: "Groceries", cost: 54.321, size: "huge", done: true, parent_id: "" });
+    call("update_item")(database, late, { day: "", title: "Groceries", cost: 54.321, done: true, parent_id: "" });
+    expect(() => call("update_item")(database, late, { size: "huge" })).toThrow('Size must be one of small, large, not "huge"');
     call("update_item")(database, early, { parent_id: late, size: "large" });
 
     expect((call("list_items")(database) as { id: string }[]).map((row) => row.id)).toEqual([early, late]);

@@ -187,6 +187,35 @@ describe("build_app", () => {
     expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, must_exist: true } } }))).toThrow("desk is there before anyone fills it in, so it cannot be must_exist: true");
   });
 
+  it("stamps a changed field, checks a choice and takes a given id, for the entity that asks", () => {
+    const hint = "What it is.";
+    const route = { label: "Route", add_with: ["name", "mode"], order: "position", given_id: true, fields: { name: { type: "text", required: true, hint }, mode: { type: "choice", options: ["auto", "ask"], hint }, position: { type: "integer", writable: false, hint }, updated_at: { type: "text", required: true, changed: true, hint } } } as const;
+    const desk = { label: "Desk", single: true, body: "text", fields: { text: { type: "markdown", hint }, updated_at: { type: "text", changed: true, hint } } } as const;
+    const statements = ["CREATE TABLE routes (id text PRIMARY KEY NOT NULL, name text NOT NULL, mode text DEFAULT 'auto' NOT NULL, position integer DEFAULT 0 NOT NULL, updated_at text NOT NULL)", "CREATE TABLE desks (id text PRIMARY KEY NOT NULL, text text DEFAULT '' NOT NULL, updated_at text DEFAULT '' NOT NULL)"];
+    const manifest = make({ entities: { ...make().entities, route, desk } });
+    const app = build_app(manifest, { version: "1.2.3", migrations: [...migrations, { name: "2_routes", statements }] });
+    const database = new DatabaseSync(":memory:");
+    app.open_store(database);
+    const calls = app.bind_methods(() => database, () => undefined) as unknown as Calls;
+    const tools = call_tools(manifest, calls).entities as unknown as Record<string, Calls>;
+    const stamp = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as unknown;
+
+    expect(calls.add_route!("in", "Inbox", "auto")).toBe("in");
+    expect(tools.route!.add!("out", "Outbox", "ask")).toBe("out");
+    expect(calls.list_routes!()).toMatchObject([{ id: "in", mode: "auto", position: 0, updated_at: stamp }, { id: "out", mode: "ask", position: 1, updated_at: stamp }]);
+    expect(() => calls.add_route!("in", "Other", "auto")).toThrow("There is already a route in");
+    expect(() => calls.update_route!("in", { mode: "never" })).toThrow('Mode must be one of auto, ask, not "never"');
+    expect(() => calls.update_route!("in", { updated_at: "2020-01-01T00:00:00.000Z" })).toThrow("Updated at is not changed this way");
+    expect((app.api_spec as Record<string, { params: { name: string }[] }>).add_route!.params.map((param) => param.name)).toEqual(["id", "name", "mode"]);
+    expect(app.schema_problems(database)).toEqual([]);
+
+    expect(calls.get_desk!()).toMatchObject({ updated_at: "" });
+    calls.update_desk!({ text: "Hello" });
+    expect(calls.get_desk!()).toMatchObject({ text: "Hello", updated_at: stamp });
+    expect(() => opened(make({ entities: { ...make().entities, desk: { ...desk, given_id: true } } }))).toThrow("desk is never added, so it cannot be given_id: true");
+    expect((app.api_spec as Record<string, { params: { name: string }[] }>).add_task!.params.map((param) => param.name)).toEqual(["title"]);
+  });
+
   it("refuses a command named as a record's call, and one whose function a build left out", () => {
     expect(() => opened(make({ commands: () => ({ add_task: { does: "Adds.", run: () => 1 } }) }))).toThrow("command add_task has the name of a call");
     const { calls } = opened(make({ commands: () => ({ finish: { does: "Finishes." } as never }) }));

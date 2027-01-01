@@ -49,6 +49,8 @@ export interface EntityField {
   not_blank?: boolean;
   // text: the time the record was added, as ISO 8601 text; add_ sets it, takes no value for it, and update_ refuses it.
   created?: boolean;
+  // text: the time the record was last changed, as ISO 8601 text; add_ and update_ set it and take no value for it.
+  changed?: boolean;
   // boolean or json: list_ and get_ give true or false, or the value the JSON text holds, and add_ and update_ take the same.
   parsed?: boolean;
   // nullable text or markdown: the spaces around it are dropped, and one left empty is stored as null.
@@ -93,8 +95,8 @@ export function column_default(field: EntityField): string | number {
   return value.startsWith("'") ? value.slice(1, -1).replaceAll("''", "'") : Number(value);
 }
 
-// Whether update_ takes the field: not one only its own command writes, nor the time add_ set.
-const is_changed = (field: EntityField): boolean => field.writable !== false && !field.created;
+// Whether update_ takes the field: not one only its own command writes, nor a time add_ or update_ sets.
+const is_changed = (field: EntityField): boolean => field.writable !== false && !field.created && !field.changed;
 
 function parsed_json(stored: unknown): unknown {
   try {
@@ -173,7 +175,7 @@ function field_schema(field: EntityField): JsonSchema {
     type: field.nullable ? [type, "null"] : type,
     description: field.hint,
     ...(field.not_blank ? { minLength: 1 } : {}),
-    ...(field.created ? { format: "date-time" } : {}),
+    ...(field.created || field.changed ? { format: "date-time" } : {}),
     ...(field.type === "date" ? { format: "date" } : {}),
     ...(field.type === "choice" ? { enum: field.options } : {}),
   };
@@ -217,7 +219,7 @@ export function plural_of(label: string): string {
   return `${label}s`;
 }
 
-export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string> {
+export interface EntityOptions<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string, GivenId extends boolean = false> {
   // The record's name in calls, such as "budget_transaction", and in their plural, such as "budget_transactions".
   name: Name;
   plural: Plural;
@@ -243,9 +245,13 @@ export interface EntityOptions<Name extends string, Plural extends string, Field
   calls?: readonly Only[];
   // update_ and remove_ refuse an id no record has, as get_ does, where they would otherwise do nothing.
   must_exist?: boolean;
+  // add_ takes the record's id from its caller, first, where it otherwise makes one; it refuses a blank id and one a record has.
+  given_id?: GivenId;
 }
 
-type StoredOf<Field extends EntityField> = Field["type"] extends "number" | "integer" | "money" | "boolean" ? number : Field["nullable"] extends true ? string | null : string;
+// A choice is one of its options where they are declared as literals, and any text where they are not.
+type TextOf<Field extends EntityField> = Field extends { type: "choice"; options: readonly (infer Option extends string)[] } ? Option : string;
+type StoredOf<Field extends EntityField> = Field["type"] extends "number" | "integer" | "money" | "boolean" ? number : Field["nullable"] extends true ? TextOf<Field> | null : TextOf<Field>;
 
 // A parsed boolean is true or false and a parsed json the value its text holds; every other field is the value stored.
 // A checked json is the shape its check tells, or null where the field may be null.
@@ -255,12 +261,16 @@ type ValueOf<Field extends EntityField> = Field["parsed"] extends true ? (Field[
 export type EntityRecord<Fields extends Record<string, EntityField>> = { id: string } & { [Key in keyof Fields]: ValueOf<Fields[Key]> };
 
 // What update_ takes: the fields it may change, any of them.
-export type EntityChanges<Fields extends Record<string, EntityField>> = { [Key in keyof Fields as Fields[Key]["writable"] extends false ? never : Fields[Key]["created"] extends true ? never : Key]?: ValueOf<Fields[Key]> | (Fields[Key]["type"] extends "boolean" ? boolean : never) };
+export type EntityChanges<Fields extends Record<string, EntityField>> = { [Key in keyof Fields as Fields[Key]["writable"] extends false ? never : Fields[Key]["created"] extends true ? never : Fields[Key]["changed"] extends true ? never : Key]?: ValueOf<Fields[Key]> | (Fields[Key]["type"] extends "boolean" ? boolean : never) };
 
-type Calls<Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[]> = {
+// What add_ takes: the values of the fields it is added with, after its id where the caller gives that.
+type AddedWith<Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[]> = { [Index in keyof AddWith]: ValueOf<Fields[AddWith[Index]]> };
+export type EntityAdded<Values extends readonly unknown[], GivenId extends boolean> = GivenId extends true ? [id: string, ...values: Values] : Values;
+
+type Calls<Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], GivenId extends boolean = false> = {
   list: (database: SqlDatabase, where?: Partial<EntityRecord<Fields>>) => EntityRecord<Fields>[];
   get: (database: SqlDatabase, id: string) => EntityRecord<Fields>;
-  add: (database: SqlDatabase, ...values: { [Index in keyof AddWith]: ValueOf<Fields[AddWith[Index]]> }) => string;
+  add: (database: SqlDatabase, ...values: EntityAdded<AddedWith<Fields, AddWith>, GivenId>) => string;
   update: (database: SqlDatabase, id: string, changes: EntityChanges<Fields>) => void;
   remove: (database: SqlDatabase, id: string) => void;
   move: (database: SqlDatabase, id: string, position?: number | null, ...under: MovedUnder<Fields>) => void;
@@ -275,13 +285,13 @@ export type MovedUnder<Fields extends Record<string, EntityField>> = [TreeKey<Fi
 
 type Offered<Call extends EntityCall, Only extends EntityCall, Key extends string> = Call extends Only ? Key : never;
 
-export type EntityMethods<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string> = {
-  [Key in Offered<"list", Only, `list_${Plural}`>]: Calls<Fields, AddWith>["list"];
-} & { [Key in Offered<"get", Only, `get_${Name}`>]: Calls<Fields, AddWith>["get"] } & { [Key in Offered<"add", Only, `add_${Name}`>]: Calls<Fields, AddWith>["add"] } & {
-  [Key in Offered<"update", Only, `update_${Name}`>]: Calls<Fields, AddWith>["update"];
-} & { [Key in Offered<"remove", Only, `remove_${Name}`>]: Calls<Fields, AddWith>["remove"] } & {
-  [Key in IsOrdered<Fields, Order> extends true ? Offered<"move", Only, `move_${Name}`> : never]: Calls<Fields, AddWith>["move"];
-} & { [Alias in keyof Aliases]: Calls<Fields, AddWith>[Aliases[Alias]] };
+export type EntityMethods<Name extends string, Plural extends string, Fields extends Record<string, EntityField>, AddWith extends readonly (keyof Fields & string)[], Aliases extends Record<string, EntityCall>, Only extends EntityCall = EntityCall, Order extends string = string, GivenId extends boolean = false> = {
+  [Key in Offered<"list", Only, `list_${Plural}`>]: Calls<Fields, AddWith, GivenId>["list"];
+} & { [Key in Offered<"get", Only, `get_${Name}`>]: Calls<Fields, AddWith, GivenId>["get"] } & { [Key in Offered<"add", Only, `add_${Name}`>]: Calls<Fields, AddWith, GivenId>["add"] } & {
+  [Key in Offered<"update", Only, `update_${Name}`>]: Calls<Fields, AddWith, GivenId>["update"];
+} & { [Key in Offered<"remove", Only, `remove_${Name}`>]: Calls<Fields, AddWith, GivenId>["remove"] } & {
+  [Key in IsOrdered<Fields, Order> extends true ? Offered<"move", Only, `move_${Name}`> : never]: Calls<Fields, AddWith, GivenId>["move"];
+} & { [Alias in keyof Aliases]: Calls<Fields, AddWith, GivenId>[Aliases[Alias]] };
 
 type Method = (database: SqlDatabase, ...args: never[]) => unknown;
 
@@ -293,13 +303,15 @@ export function define_entity<
   const Aliases extends Record<string, EntityCall> = Record<never, EntityCall>,
   const Only extends EntityCall = EntityCall,
   const Order extends string = string,
->(options: EntityOptions<Name, Plural, Fields, AddWith, Aliases, Only, Order>) {
+  const GivenId extends boolean = false,
+>(options: EntityOptions<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId>) {
   type Row = EntityRecord<Fields>;
   const { name, plural, label, table, fields } = options;
   const keys = Object.keys(fields) as (keyof Fields & string)[];
   const column_of = (key: string): string => fields[key]!.column ?? key;
   const select = ["id", ...keys.map((key) => (column_of(key) === key ? key : `${column_of(key)} AS ${key}`))].join(", ");
   const label_of = (key: string): string => fields[key]!.label ?? sentence_case(key);
+  const a_label = `${/^[aeiou]/i.test(label) ? "an" : "a"} ${label.toLowerCase()}`;
 
   // ── Schema ──
 
@@ -348,6 +360,8 @@ export function define_entity<
     if (field.not_blank && field.type !== "text" && field.type !== "markdown") throw new Error(`${name}'s ${key} is not_blank: true, so it must be text or markdown.`);
     if (field.created && field.type !== "text") throw new Error(`${name}'s ${key} is created: true, so it must be text.`);
     if (field.created && (options.add_with as readonly string[]).includes(key)) throw new Error(`add_${name} sets ${key} itself, so it cannot take it`);
+    if (field.changed && (field.type !== "text" || field.created || field.not_blank || field.blank_as_null)) throw new Error(`${name}'s ${key} is changed: true, so it must be text, and not created, not_blank or blank_as_null: true.`);
+    if (field.changed && (options.add_with as readonly string[]).includes(key)) throw new Error(`add_${name} sets ${key} itself, so it cannot take it`);
     if (field.parsed && field.type !== "boolean" && field.type !== "json") throw new Error(`${name}'s ${key} is parsed: true, so it must be a boolean or json.`);
     if (field.blank_as_null && ((field.type !== "text" && field.type !== "markdown") || !field.nullable || field.not_blank)) throw new Error(`${name}'s ${key} is blank_as_null: true, so it must be nullable text or markdown, and not not_blank: true.`);
     if (field.check && !(field.type === "json" && field.parsed)) throw new Error(`${name}'s ${key} has a check, so it must be json with parsed: true.`);
@@ -355,10 +369,19 @@ export function define_entity<
     if (field.check && !field.nullable && !fits(field, fallback_of(field))) throw new Error(`${name}'s ${key} cannot be null and its check turns down [], which it starts as: make it nullable or give it a default that fits.`);
   }
   const created_keys = keys.filter((key) => fields[key]!.created);
+  const changed_keys = keys.filter((key) => fields[key]!.changed);
+  const stamps = (now: string): [string, SqlValue][] => changed_keys.map((key) => [column_of(key), now]);
   const parsed_keys = keys.filter((key) => fields[key]!.parsed);
 
   function refuse_blank(key: string, stored: SqlValue): void {
     if (fields[key]!.not_blank && stored === "") throw new Error(`${label_of(key)} cannot be empty`);
+  }
+
+  // A choice takes one of its options alone, and null where it may be null.
+  function refuse_unlisted(key: string, value: unknown): void {
+    const field = fields[key]!;
+    if (field.type !== "choice" || (value === null && field.nullable) || field.options?.includes(value as string)) return;
+    throw new Error(`${label_of(key)} must be one of ${(field.options ?? []).join(", ")}, not ${shown_value(value)}`);
   }
 
   function refuse_unfit(key: string, value: unknown): void {
@@ -469,12 +492,16 @@ export function define_entity<
   const get = (database: SqlDatabase, id: string): Row => shown(existing(database, id));
 
   // The fields add_ takes must each be a value the field takes; the rest start as their columns' defaults.
-  const add = (database: SqlDatabase, ...values: readonly SqlValue[]): string => {
-    const id = crypto.randomUUID();
+  const add = (database: SqlDatabase, ...taken: readonly SqlValue[]): string => {
+    const values = options.given_id ? taken.slice(1) : taken;
+    const id = options.given_id ? taken[0] : crypto.randomUUID();
+    if (typeof id !== "string" || id.trim() === "") throw new Error(`${label} needs an id`);
+    if (options.given_id && find(database, id)) throw new Error(`There is already ${a_label} ${id}`);
     const columns = ["id"];
     const stored: SqlValue[] = [id];
     const given = new Map<string, SqlValue>();
     options.add_with.forEach((key, index) => {
+      refuse_unlisted(key, values[index]);
       refuse_unfit(key, values[index]);
       const value = accepted(database, fields[key]!, values[index]);
       if (value === undefined) throw new Error(fields[key]!.type === "date" ? `Not a day: ${String(values[index])}` : `Not a ${label_of(key).toLowerCase()}: ${String(values[index])}`);
@@ -485,7 +512,7 @@ export function define_entity<
       given.set(key, value);
     });
     const now = new Date().toISOString();
-    for (const key of created_keys) {
+    for (const key of [...created_keys, ...changed_keys]) {
       columns.push(column_of(key));
       stored.push(now);
     }
@@ -508,6 +535,7 @@ export function define_entity<
       const field = fields[key];
       if (!field || value === undefined) continue;
       if (!is_changed(field)) throw new Error(`${label_of(key)} is not changed this way`);
+      refuse_unlisted(key, value);
       refuse_unfit(key, value);
       const stored = accepted(database, field, value);
       if (stored === undefined) continue;
@@ -518,6 +546,8 @@ export function define_entity<
       columns.push([column_of(key), stored]);
     }
     if (columns.length === 0) return;
+    const stamped = stamps(new Date().toISOString());
+    columns.push(...stamped);
     const write = (): void => void database.prepare(`UPDATE ${table} SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`).run(...columns.map(([, value]) => value), id);
     const left = before ? scope_of(before) : [];
     if (!scope.some((value, index) => value !== left[index])) return write();
@@ -535,7 +565,7 @@ export function define_entity<
     as_one(database, () => {
       if (position_key !== undefined) columns.push([position_column, last_place(database, scope)]);
       write();
-      if (tree_key !== undefined && carried.length > 0) carry_below(database, id, carried);
+      if (tree_key !== undefined && carried.length > 0) carry_below(database, id, [...carried, ...stamped]);
       if (position_key !== undefined) renumber(database, placed_ids(database, left));
     });
   };
@@ -588,7 +618,6 @@ export function define_entity<
 
   // ── API ──
 
-  const a_label = `${/^[aeiou]/i.test(label) ? "an" : "a"} ${label.toLowerCase()}`;
   const id_param = { name: "id", schema: { type: "string", description: `The ${label.toLowerCase()}'s id.` } };
   const writable = keys.filter((key) => is_changed(fields[key]!));
   const lower = label.toLowerCase();
@@ -603,6 +632,10 @@ export function define_entity<
     return checked.length === 0 ? "" : ` The call is refused when its ${labels_of(checked)} has not the shape the field holds.`;
   };
   const created_note = created_keys.length === 0 ? "" : ` Its ${labels_of(created_keys)} is set to the time it is added, as ISO 8601 text such as 2027-01-01T12:00:00.000Z, and never changes.`;
+  const changed_note = changed_keys.length === 0 ? "" : ` Its ${labels_of(changed_keys)} is set to the time of the call, as ISO 8601 text such as 2027-01-01T12:00:00.000Z.`;
+  const listed_keys = (taken: readonly string[]): boolean => taken.some((key) => fields[key]!.type === "choice");
+  const given_note = options.given_id ? ` Its id is the one given, which is refused when it is blank or ${a_label} has it already.` : "";
+  const given_param = options.given_id ? [{ name: "id", schema: { type: "string", minLength: 1, description: `The id the ${lower} is given, one no ${lower} has.` } }] : [];
   const missing_note = options.must_exist ? ` The call is refused with "No ${lower} <id>" when no ${lower} has that id.` : "";
   const parsed_note = (whose: string): string =>
     (["boolean", "json"] as const)
@@ -630,12 +663,12 @@ export function define_entity<
     },
     get: { description: `Gives one ${label.toLowerCase()}.${parsed_note("Its")}`, params: [id_param] },
     add: {
-      description: `Adds ${a_label}; set its other fields with ${call_names.update}. Gives back its id.${position_key === undefined ? "" : ` It goes last among ${among}.`}${blank_note(options.add_with)}${unfit_note(options.add_with)}${created_note}`,
-      params: options.add_with.map((key) => ({ name: key, schema: field_schema(fields[key]!) })),
+      description: `Adds ${a_label}; set its other fields with ${call_names.update}. Gives back its id.${given_note}${position_key === undefined ? "" : ` It goes last among ${among}.`}${blank_note(options.add_with)}${unfit_note(options.add_with)}${created_note}${changed_note}`,
+      params: [...given_param, ...options.add_with.map((key) => ({ name: key, schema: field_schema(fields[key]!) }))],
     },
     update: {
-      description: `Changes ${a_label}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.${carries}${blank_note(writable)}${unfit_note(writable)}${missing_note}`,
-      params: [id_param, { name: "changes", schema: { type: "object", description: `Only the fields given change; a value the field does not take is ignored${writable.some((key) => fields[key]!.check) ? ", except one that has not the shape its field holds, which refuses the call" : ""}.`, properties: Object.fromEntries(writable.map((key) => [key, field_schema(fields[key]!)])) } }],
+      description: `Changes ${a_label}'s ${writable.map((key) => label_of(key).toLowerCase()).join(", ")}.${carries}${blank_note(writable)}${unfit_note(writable)}${changed_keys.length === 0 ? "" : `${changed_note.slice(0, -1)}, unless it changes nothing.`}${missing_note}`,
+      params: [id_param, { name: "changes", schema: { type: "object", description: `Only the fields given change; a value the field does not take is ignored${writable.some((key) => fields[key]!.check) ? ", except one that has not the shape its field holds, which refuses the call" : ""}${listed_keys(writable) ? ", except one that is not among a choice's options, which refuses the call" : ""}.`, properties: Object.fromEntries(writable.map((key) => [key, field_schema(fields[key]!)])) } }],
     },
     remove: { description: `Deletes ${a_label}${tree_key === undefined ? "" : `, and every ${lower} under it`}.${missing_note}`, params: [id_param], destructive: true },
     ...(position_key === undefined ? {} : { move: move_spec }),
@@ -644,7 +677,7 @@ export function define_entity<
   const methods: Record<string, Method> = {};
   const api: Record<string, MethodSpec> = {};
   const offered: readonly EntityCall[] = options.calls ?? (Object.keys(by_call) as EntityCall[]);
-  const unfilled = Object.keys(fields).filter((key) => fields[key]!.required && key !== position_key && !fields[key]!.created && !(options.add_with as readonly string[]).includes(key));
+  const unfilled = Object.keys(fields).filter((key) => fields[key]!.required && key !== position_key && !fields[key]!.created && !fields[key]!.changed && !(options.add_with as readonly string[]).includes(key));
   const left_blank = keys.filter((key) => fields[key]!.not_blank && !fields[key]!.nullable && !(options.add_with as readonly string[]).includes(key) && column_default(fields[key]!) === "");
   if (offered.includes("add") && left_blank.length > 0) throw new Error(`add_${name} must take ${left_blank.join(", ")}, which is not_blank: true and would be added empty`);
   if (offered.includes("add") && unfilled.length > 0) throw new Error(`add_${name} must take ${unfilled.join(", ")}, which every ${label.toLowerCase()} needs`);
@@ -693,8 +726,9 @@ export function define_entity<
     create_sql,
     schema_problems,
     call_names,
-    methods: methods as unknown as EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order>,
-    api: api as Record<keyof EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order> & string, MethodSpec>,
+    methods: methods as unknown as EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId>,
+    api: api as Record<keyof EntityMethods<Name, Plural, Fields, AddWith, Aliases, Only, Order, GivenId> & string, MethodSpec>,
+    ...(options.given_id ? { given_id: true } : {}),
     synced_table,
     history,
     // The record's name on screen, from its title field.

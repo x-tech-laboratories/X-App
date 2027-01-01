@@ -63,8 +63,8 @@ export function RecordsPage({ entity, add_with, calls: offered = ["list", "get",
   const choices = stored.data?.choices ?? "{}";
   const { form, ...drawn } = useMemo(() => entity_records<Row>(entity, { fields: JSON.parse(choices) as Record<string, FieldOverride> }), [entity, choices]);
   const can_edit = offered.includes("update");
-  // A field add_ needs that no form may set is given only by a command.
-  const can_add = can_edit && offered.includes("add") && add_with.every((key) => entity.fields[key] && is_editable(entity.fields[key]));
+  // A field add_ needs that no form may set, or an id it takes, is given only by a command.
+  const can_add = can_edit && offered.includes("add") && !entity.given_id && add_with.every((key) => entity.fields[key] && is_editable(entity.fields[key]));
 
   async function save(row: Row, changes: Partial<Row>, adding: boolean): Promise<void> {
     if (!adding) return void (await record_calls()[entity.call_names.update]!(row.id, changes));

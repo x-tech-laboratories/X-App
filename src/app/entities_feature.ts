@@ -39,6 +39,8 @@ export interface KeptEntity {
   aliases?: Readonly<Record<string, EntityCall>>;
   // update_ and remove_ refuse an id no record has.
   must_exist?: boolean;
+  // add_ takes the record's id from its caller, first.
+  given_id?: boolean;
   indexes?: Readonly<Record<string, readonly string[]>>;
   history_name?: string;
   history?: boolean;
@@ -99,7 +101,7 @@ const before_history = new Date(0).toISOString();
 
 function many_part(record: KeptEntity): Part {
   const { name, plural, label, table, fields } = record;
-  const described = { name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? "id", ...(record.plural_label ? { plural_label: record.plural_label } : {}), ...(record.must_exist ? { must_exist: true } : {}) };
+  const described = { name, plural, label, table, fields, add_with: record.add_with ?? [], order: record.order ?? "id", ...(record.plural_label ? { plural_label: record.plural_label } : {}), ...(record.must_exist ? { must_exist: true } : {}), ...(record.given_id ? { given_id: true } : {}) };
   const entity = define_entity(described);
   // The same record with only what it offers, so a command may take the name of a call left out.
   const offered = record.calls || record.aliases ? define_entity({ ...described, ...(record.calls ? { calls: record.calls } : {}), ...(record.aliases ? { aliases: record.aliases } : {}) }) : entity;
@@ -127,6 +129,7 @@ function single_part(record: KeptEntity): Part {
   if (unfilled.length) throw new Error(`${name} is there before anyone fills it in, so ${unfilled.join(", ")} cannot be required`);
 
   if (record.must_exist) throw new Error(`${name} is there before anyone fills it in, so it cannot be must_exist: true`);
+  if (record.given_id) throw new Error(`${name} is never added, so it cannot be given_id: true`);
   const cleaned = Object.keys(fields).filter((key) => fields[key]!.not_blank);
   if (cleaned.length) throw new Error(`${name} is saved as it is typed, so ${cleaned.join(", ")} cannot be not_blank: true`);
   const emptied = Object.keys(fields).filter((key) => fields[key]!.blank_as_null);

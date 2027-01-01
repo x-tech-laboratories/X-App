@@ -1,8 +1,8 @@
-// What an entity asks for by name: text cleaned and never empty, a creation time, real values read back, and a missing id refused.
+// What an entity asks for by name: text cleaned and never empty, the times it was added and changed, real values read back, a missing id refused, choices checked, and an id of the caller's.
 
 import { DatabaseSync } from "node:sqlite";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { define_entity, type EntityField } from "../src/entity.ts";
 import type { SqlDatabase } from "../src/sql.ts";
@@ -52,15 +52,36 @@ const plain_fields = {
 
 const plain = define_entity({ name: "item", plural: "items", label: "Item", table: "items", fields: plain_fields, add_with: ["title"], order: "id" });
 
+const route = define_entity({
+  name: "route",
+  plural: "routes",
+  label: "Route",
+  table: "routes",
+  fields: {
+    set_id: { type: "link", to: "route_sets", on_delete: "cascade", hint: "The set it is in." },
+    parent_id: { type: "link", to: "routes", nullable: true, tree: true, hint: "The route it sits under." },
+    name: { type: "text", required: true, hint: "What it is called." },
+    mode: { type: "choice", options: ["auto", "ask"], hint: "Whether it asks first." },
+    tone: { type: "choice", options: ["warm", "cool"], nullable: true, hint: "How it sounds, when that is set." },
+    position: { type: "integer", writable: false, hint: "Its place among the routes beside it." },
+    created_at: { type: "text", required: true, created: true, hint: "When it was added." },
+    updated_at: { type: "text", required: true, changed: true, hint: "When it was last changed." },
+  },
+  add_with: ["set_id", "name", "mode", "parent_id"],
+  order: "position",
+  given_id: true,
+});
+
 function open(): SqlDatabase {
   const database = new DatabaseSync(":memory:");
-  database.exec(`PRAGMA foreign_keys = ON; ${tag_group.create_sql}; ${tag.create_sql}; ${plain.create_sql}`);
+  database.exec(`PRAGMA foreign_keys = ON; ${tag_group.create_sql}; ${tag.create_sql}; ${plain.create_sql}; CREATE TABLE route_sets (id TEXT PRIMARY KEY); INSERT INTO route_sets VALUES ('s'), ('t'); ${route.create_sql}`);
   return database;
 }
 
 const groups = tag_group.methods;
 const tags = tag.methods;
 const items = plain.methods;
+const routes = route.methods;
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
@@ -425,5 +446,152 @@ describe("the calls as programs read them", () => {
     expect(plain.api.remove_item.description).toBe("Deletes an item.");
     expect(plain.api.add_item.params[0]!.schema).toEqual({ type: "string", description: "What it is called." });
     expect((plain.api.update_item.params[1]!.schema as { properties: Record<string, object> }).properties.data).toEqual({ type: "string", description: "What it holds." });
+  });
+});
+
+describe("a text field with changed", () => {
+  afterEach(() => void vi.useRealTimers());
+  const at = (time: string): void => void vi.setSystemTime(new Date(time));
+
+  it("is set by add_ to the time the record is added, and by every update_ that changes it", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const database = open();
+    at("2027-01-01T10:00:00.000Z");
+    routes.add_route(database, "in", "s", "Inbox", "auto", null);
+    expect(routes.get_route(database, "in")).toMatchObject({ created_at: "2027-01-01T10:00:00.000Z", updated_at: "2027-01-01T10:00:00.000Z" });
+
+    at("2027-01-02T10:00:00.000Z");
+    routes.update_route(database, "in", { name: "In" });
+    expect(routes.get_route(database, "in")).toMatchObject({ name: "In", created_at: "2027-01-01T10:00:00.000Z", updated_at: "2027-01-02T10:00:00.000Z" });
+  });
+
+  it("stays as it was when update_ is refused or changes nothing, and when move_ gives the record another place", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const database = open();
+    at("2027-01-01T10:00:00.000Z");
+    routes.add_route(database, "in", "s", "Inbox", "auto", null);
+    routes.add_route(database, "out", "s", "Outbox", "auto", null);
+
+    at("2027-01-02T10:00:00.000Z");
+    routes.update_route(database, "in", {});
+    // @ts-expect-error -- a choice takes only its options
+    expect(() => routes.update_route(database, "in", { name: "In", mode: "never" })).toThrow("Mode must be one of auto, ask");
+    // @ts-expect-error -- update_ takes no field that it sets itself
+    expect(() => routes.update_route(database, "in", { updated_at: "2020-01-01T00:00:00.000Z" })).toThrow("Updated at is not changed this way");
+    routes.move_route(database, "out", 0);
+    expect(routes.list_routes(database).map((each) => [each.id, each.name, each.updated_at])).toEqual([
+      ["out", "Outbox", "2027-01-01T10:00:00.000Z"],
+      ["in", "Inbox", "2027-01-01T10:00:00.000Z"],
+    ]);
+  });
+
+  it("is set on the records a record takes along to another scope, whose own fields that changes", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const database = open();
+    at("2027-01-01T10:00:00.000Z");
+    routes.add_route(database, "in", "s", "Inbox", "auto", null);
+    routes.add_route(database, "bills", "s", "Bills", "auto", "in");
+    routes.add_route(database, "out", "s", "Outbox", "auto", null);
+
+    at("2027-01-02T10:00:00.000Z");
+    routes.update_route(database, "in", { set_id: "t" });
+    expect(routes.list_routes(database).map((each) => [each.id, each.set_id, each.updated_at])).toEqual([
+      ["bills", "t", "2027-01-02T10:00:00.000Z"],
+      ["in", "t", "2027-01-02T10:00:00.000Z"],
+      ["out", "s", "2027-01-01T10:00:00.000Z"],
+    ]);
+  });
+
+  it("may be required without being among the fields add_ takes, which cannot take it, and must be text of its own", () => {
+    const stamp: EntityField = { type: "text", required: true, changed: true, hint: "When it was last changed." };
+    const declared = (fields: Record<string, EntityField>, add_with: string[] = []) => () => define_entity({ name: "note", plural: "notes", label: "Note", table: "notes", fields, add_with, order: "id" });
+
+    expect(declared({ stamp })).not.toThrow();
+    expect(declared({ stamp }, ["stamp"])).toThrow("add_note sets stamp itself, so it cannot take it");
+    for (const more of [{ type: "integer" }, { created: true }, { not_blank: true }, { nullable: true, blank_as_null: true }] as const) {
+      expect(declared({ stamp: { ...stamp, ...more } })).toThrow("note's stamp is changed: true, so it must be text, and not created, not_blank or blank_as_null: true.");
+    }
+  });
+});
+
+describe("a choice field", () => {
+  it("is typed as its options where they are literals, and as text where they are not", () => {
+    const database = open();
+    routes.add_route(database, "in", "s", "Inbox", "ask", null);
+    const kept = routes.get_route(database, "in");
+    const mode: "auto" | "ask" = kept.mode;
+    const tone: "warm" | "cool" | null = kept.tone;
+    // @ts-expect-error -- a choice is none but its options
+    const other: "never" = kept.mode;
+    routes.update_route(database, "in", { mode: "auto", tone: "cool" });
+    expect(routes.list_routes(database, { mode: "auto" }).map((each) => [each.mode, each.tone])).toEqual([["auto", "cool"]]);
+
+    const options: readonly string[] = ["a", "b"];
+    const loose = define_entity({ name: "pick", plural: "picks", label: "Pick", table: "picks", fields: { kind: { type: "choice", options, hint: "Which kind." } }, add_with: ["kind"], order: "id" });
+    database.exec(loose.create_sql);
+    const any_text: string = "b";
+    expect(loose.methods.get_pick(database, loose.methods.add_pick(database, any_text)).kind).toBe("b");
+    expect([mode, tone, other]).toEqual(["ask", null, "ask"]);
+  });
+
+  it("refuses a value that is not one of its options, in add_ and update_, and leaves the record as it was", () => {
+    const database = open();
+    // @ts-expect-error -- a choice takes only its options
+    expect(() => routes.add_route(database, "in", "s", "Inbox", "never", null)).toThrow('Mode must be one of auto, ask, not "never"');
+    expect(routes.list_routes(database)).toEqual([]);
+
+    routes.add_route(database, "in", "s", "Inbox", "ask", null);
+    // @ts-expect-error -- a choice takes only its options
+    expect(() => routes.update_route(database, "in", { name: "In", tone: "loud" })).toThrow('Tone must be one of warm, cool, not "loud"');
+    // @ts-expect-error -- a choice that may not be null takes none
+    expect(() => routes.update_route(database, "in", { mode: null })).toThrow("Mode must be one of auto, ask, not null");
+    routes.update_route(database, "in", { tone: null });
+    expect(routes.get_route(database, "in")).toMatchObject({ name: "Inbox", mode: "ask", tone: null });
+  });
+});
+
+describe("an entity with given_id", () => {
+  it("adds a record under the id its caller gives, in its place among the others", () => {
+    const database = open();
+
+    expect(routes.add_route(database, "in", "s", "Inbox", "auto", null)).toBe("in");
+    routes.add_route(database, "bills", "s", "Bills", "auto", "in");
+    routes.add_route(database, "post", "s", "Post", "auto", "in");
+    routes.add_route(database, "out", "s", "Outbox", "auto", null);
+
+    expect(routes.list_routes(database).map((each) => [each.id, each.parent_id, each.position])).toEqual([
+      ["bills", "in", 0],
+      ["in", null, 0],
+      ["out", null, 1],
+      ["post", "in", 1],
+    ]);
+  });
+
+  it("refuses a blank id and one a record has, and leaves that record as it was", () => {
+    const database = open();
+    routes.add_route(database, "in", "s", "Inbox", "auto", null);
+
+    expect(() => routes.add_route(database, "in", "s", "Other", "ask", null)).toThrow("There is already a route in");
+    expect(() => routes.add_route(database, "  ", "s", "Other", "ask", null)).toThrow("Route needs an id");
+    // @ts-expect-error -- the id is text
+    expect(() => routes.add_route(database, null, "s", "Other", "ask", null)).toThrow("Route needs an id");
+    // @ts-expect-error -- the id comes first, before the fields add_ takes
+    expect(() => routes.add_route(database, "s", "Other", "ask", null)).toThrow("Mode must be one of auto, ask");
+    expect(routes.list_routes(database).map((each) => [each.id, each.name])).toEqual([["in", "Inbox"]]);
+  });
+
+  it("says so to programs, and changes nothing for an entity that does not ask for it", () => {
+    expect(route.api.add_route.params.map((param) => param.name)).toEqual(["id", "set_id", "name", "mode", "parent_id"]);
+    expect(route.api.add_route.params[0]!.schema).toEqual({ type: "string", minLength: 1, description: "The id the route is given, one no route has." });
+    expect(route.api.add_route.description).toBe(
+      "Adds a route; set its other fields with update_route. Gives back its id. Its id is the one given, which is refused when it is blank or a route has it already. It goes last among the routes with the same set id and parent id. Its created at is set to the time it is added, as ISO 8601 text such as 2027-01-01T12:00:00.000Z, and never changes. Its updated at is set to the time of the call, as ISO 8601 text such as 2027-01-01T12:00:00.000Z.",
+    );
+    expect(route.api.update_route.description).toContain("Its updated at is set to the time of the call, as ISO 8601 text such as 2027-01-01T12:00:00.000Z, unless it changes nothing.");
+    expect((route.api.update_route.params[1]!.schema as { description: string }).description).toBe("Only the fields given change; a value the field does not take is ignored, except one that is not among a choice's options, which refuses the call.");
+    expect(Object.keys((route.api.update_route.params[1]!.schema as { properties: object }).properties)).toEqual(["set_id", "parent_id", "name", "mode", "tone"]);
+    expect(route.given_id).toBe(true);
+    expect("given_id" in plain).toBe(false);
+    expect(plain.api.add_item.params.map((param) => param.name)).toEqual(["title"]);
+    expect((plain.api.update_item.params[1]!.schema as { description: string }).description).toBe("Only the fields given change; a value the field does not take is ignored.");
   });
 });

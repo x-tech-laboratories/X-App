@@ -156,6 +156,7 @@ read, and a page and widgets that can show it.
 | `calls` | The calls the page and other programs may make, out of `list`, `get`, `add`, `update` and `remove`, and `move` for an entity [kept in an order](#entities-kept-in-an-order). The app's own commands may make every one. | All it has |
 | `aliases` | Older names of its calls, kept for other programs, such as `{ delete_chore: "remove" }`. | None |
 | `must_exist` | `update_` and `remove_` refuse an id no record has, with `No chore <id>` as `get_` does. Without it they do nothing for such an id. A `single` record, which is always there, cannot ask for it. | `false` |
+| `given_id` | `add_` takes the record's id from its caller, as its first value before those of `add_with`, where it otherwise makes one: `add_chore("bins", "Take out the bins")`. It refuses an id that is not text or is blank, with `Chore needs an id`, and one a record already has, with `There is already a chore bins`, so it never writes over a record. The record takes its place in an order or a tree as any other. The page has no Add button and no adding link for such an entity, since a form has no id to give: a command of the app adds its records. A `single` record, which is never added, cannot ask for it. | `false` |
 | `indexes` | Named indexes on its columns, such as `{ chores_by_due: ["due"] }`. | None |
 | `history_name` | Its history's name in the database, where an older version chose another. | `<name>_history` |
 | `history` | Set `false` to omit this record from automatic item history. | `true` |
@@ -177,7 +178,7 @@ read, and a page and widgets that can show it.
 | `required` | Every record is given a value when it is added; `add_with` must name it. | `false` |
 | `default` | The column's default. | The type's own |
 | `nullable` | A `date` or `link` may be empty, which reads as null. | `false` |
-| `options` | The values a `choice` takes. | **required** for a `choice` |
+| `options` | The values a `choice` takes. `add_` and `update_` refuse any other, with `Effort must be one of small, large, not "huge"`, and where the options are written out in the declaration the field has them as its type in the calls, `"small" \| "large"`, instead of `string`. | **required** for a `choice` |
 | `places` | A `money` field's decimal places, a number or a function of the database. | 2 |
 | `to` | The table a `link` points at. | **required** for a `link` a page picks |
 | `must_exist` | The record a `link` names must be there when it is written. | `false` |
@@ -189,6 +190,7 @@ read, and a page and widgets that can show it.
 | `writable` | `false` refuses it in `update_` and leaves it off forms, for a field only a command writes. | `true` |
 | `not_blank` | A `text` or `markdown` field loses the spaces around it, and `add_` and `update_` refuse one left empty, with `Name cannot be empty`. The field must be in `add_with`, unless it is `nullable` or has a `default`, since `add_` would store it empty. A `single` record, saved as it is typed, cannot have one. | `false` |
 | `created` | A `text` field holds the time the record was added, as ISO 8601 text such as `2027-01-01T12:00:00.000Z`. `add_` sets it and cannot take it, `update_` refuses it, and it is left off forms. It may be `required` without being in `add_with`. A single record, which is never added, cannot have one. | `false` |
+| `changed` | A `text` field holds the time the record was last changed, as ISO 8601 text. `add_` sets it, to the same instant as a `created` field, and so does every `update_` that writes a field; one that is refused, or that changes nothing because it gives no field the record takes, leaves it. Neither takes a value for it: `add_` cannot have it in `add_with`, `update_` refuses it, and it is left off forms. `move_` does not set it, since a move changes a record's place and not the record; an `update_` that takes a tree's records along to another scope sets it on each of them. It may be `required` without being in `add_with`. Not together with `created`, `not_blank` or `blank_as_null`. | `false` |
 | `parsed` | `list_` and `get_` give a `boolean` as `true` or `false` and a `json` as the value its text holds, such as a list, and `add_`, `update_` and the filter of `list_` take the same. The column is stored as before. Without it they give 1 or 0 and the text. | `false` |
 | `blank_as_null` | A `nullable` `text` or `markdown` field loses the spaces around it, and one left empty is stored as `null`, by `add_` and `update_`. Not together with `not_blank`. A `single` record, saved as it is typed, cannot have one. | `false` |
 | `check` | A `parsed` `json` field's shape, as a function that tells whether a value has it, such as `(value): value is Rule => ...`. `add_` and `update_` refuse a value it turns down, with `Not a rule: <the value>`, and the field has that type in the calls instead of `unknown`. `list_` and `get_` give `null` in place of a stored value that does not fit, or the field's `default` where it is not `nullable`. A check that throws turns the value down, and the refusal shows no more than the value's first 200 characters. A `default` the check turns down is refused when the entity is declared, and so is a field that is not `nullable` whose check turns down `[]`, what it starts as, and that gives no `default` that fits: a read never gives another shape. | none |
@@ -246,11 +248,12 @@ serves through its own test, such as `(value): value is Rule => rule_schema.safe
 | `boolean` | Yes or no; written as `true` or `false` | 1 or 0 | 0 | Switch in the form and the table |
 | `date` | A day, `2026-12-27` | string or null | None | Date box, column |
 | `link` | Another record's id | string or null | None | A choice of the records it points at |
-| `choice` | One of `options` | string | The first option | A choice, column |
+| `choice` | One of `options` | one of `options` | The first option | A choice, column |
 | `json` | Text holding JSON, such as a list | string | `[]` | Not shown |
 
-A value a field does not take is refused by `add_` and left out by `update_`. A `date` or `link` that is not `nullable`
-and has no `default` must be in `add_with`.
+A value a field does not take is refused by `add_` and left out by `update_`, except one that is not among a
+`choice`'s options, which `update_` refuses too. A `date` or `link` that is not `nullable` and has no `default` must be
+in `add_with`.
 
 ### Entities that are part of another
 

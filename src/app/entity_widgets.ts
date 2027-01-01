@@ -16,6 +16,8 @@ export interface ListedEntity extends EntityShape {
   name: string;
   table: string;
   call_names: { list: string; get: string; update: string };
+  // Its add_ takes an id from its caller, which no form or link gives.
+  given_id?: boolean;
   // oxlint-disable-next-line typescript/no-explicit-any -- each entity's own record
   title_of: (record: any) => string;
 }

@@ -174,6 +174,40 @@ describe("the manifest's types", () => {
     expect(tagged.tag.must_exist).toBe(true);
   });
 
+  it("types a choice as its options, leaves a changed field out of what update_ takes, and puts a given id first in add_", () => {
+    const routed = {
+      route: { label: "Route", add_with: ["name", "mode"], given_id: true, fields: { name: { type: "text", required: true, hint: "Its name." }, mode: { type: "choice", options: ["auto", "ask"], hint: "Whether it asks." }, updated_at: { type: "text", required: true, changed: true, hint: "When it was changed." } } },
+      task: { label: "Task", add_with: ["title"], fields: { title: { type: "text", required: true, hint: "Its title." } } },
+    } as const;
+    define_app({
+      ...identity,
+      entities: routed,
+      commands: (command) => ({
+        add_inbox: command({
+          does: "Adds the inbox.",
+          run: ({ entities: kept }) => {
+            const id = kept.route.add("inbox", "Inbox", "auto");
+            const mode: "auto" | "ask" | undefined = kept.route.list({ mode: "ask" })[0]?.mode;
+            kept.route.update(id, { mode: "ask" });
+            // @ts-expect-error -- a choice takes only its options
+            kept.route.update(id, { mode: "never" });
+            // @ts-expect-error -- a choice takes only its options
+            kept.route.add("other", "Other", "never");
+            // @ts-expect-error -- the time a record was changed is set, never given
+            kept.route.update(id, { updated_at: "2027-01-01T00:00:00.000Z" });
+            // @ts-expect-error -- the id comes first
+            kept.route.add("Inbox", "auto");
+            // @ts-expect-error -- an entity that makes its own ids takes none
+            kept.task.add("a", "Water");
+            return [id, mode, kept.task.add("Water")].length;
+          },
+        }),
+      }),
+      pages: { routes: { label: "Routes", shows: "route" } },
+    });
+    expect(routed.route.given_id).toBe(true);
+  });
+
   it("types a view by the commands with no part before it", () => {
     define_app({ ...identity, entities, commands: (command) => ({ count_all: command({ does: "Counts.", run: () => 1 }) }), pages: { deck: { label: "Deck", shows: "deck" } }, web: { views: { deck: ({ commands }, parts) => String(commands.count_all().then((count) => count + parts.length)) } } });
   });

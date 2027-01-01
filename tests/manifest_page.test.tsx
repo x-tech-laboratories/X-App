@@ -141,6 +141,18 @@ describe("manifest_pages", () => {
     for (const name of [/^add photo/i, /^edit/i, /^(delete|remove)/i]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
+  it("offers no Add button for an entity whose add_ takes an id from its caller", async () => {
+    const coded: Manifest = { ...manifest, entities: { code: { label: "Code", add_with: ["title"], given_id: true, fields: { title: { type: "text", required: true, title: true, hint: "" } } } }, commands: () => ({}), pages: { codes: { label: "Codes", shows: "code" } }, web: {} };
+    const made = build_app(coded, { version: "1.0.0", migrations: [{ name: "1", statements: ["CREATE TABLE codes (id text PRIMARY KEY NOT NULL, title text NOT NULL)"] }] });
+    const { bound, view } = open_page(coded, made);
+    bound.add_code!("a1", "First");
+
+    view("codes");
+    expect(await screen.findByText("First")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^add code/i })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^edit/i }).length).toBe(1);
+  });
+
   it("refuses a page that shows nothing the app has", () => {
     expect(() => manifest_pages({ ...manifest, pages: { lost: { label: "Lost", shows: "lost" } } }, app)).toThrow("which is none of its entities or views");
   });

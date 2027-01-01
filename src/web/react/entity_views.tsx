@@ -12,6 +12,7 @@ export interface EntityField {
   type: "text" | "markdown" | "number" | "integer" | "money" | "boolean" | "date" | "link" | "choice" | "json";
   writable?: boolean;
   created?: boolean;
+  changed?: boolean;
   title?: boolean;
   options?: readonly string[];
 }
@@ -36,8 +37,8 @@ export interface EntityViewOptions<Row> {
   after?: Record<string, (ColumnSpec<Row> | FieldSpec<Row>)[]>;
 }
 
-// Whether a form or a link may set the field: not one only its own command writes, nor the time its record was added.
-export const is_editable = (field: EntityField): boolean => field.writable !== false && !field.created;
+// Whether a form or a link may set the field: not one only its own command writes, nor the time its record was added or changed.
+export const is_editable = (field: EntityField): boolean => field.writable !== false && !field.created && !field.changed;
 
 // ── Defaults ─────────────────────────────────────────────────────────────────
 

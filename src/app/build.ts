@@ -251,7 +251,7 @@ export function shared_text_link(app_folder: string, manifest: Manifest): string
   const { entities } = build_app(manifest, { version: app_version(app_folder), migrations: [] });
   const takers = Object.values(manifest.pages).flatMap(({ shows }) => {
     const entity = Object.hasOwn(entities, shows) ? entities[shows]! : undefined;
-    if (!entity) return [];
+    if (!entity || (!is_single(entity) && entity.given_id)) return [];
     const add_with = manifest.entities?.[shows]?.add_with ?? [];
     const needed = is_single(entity) ? [entity.text_field] : add_with;
     // The links take a record only when they give everything it is added with, and a share gives one text.
