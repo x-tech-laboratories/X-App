@@ -26,7 +26,7 @@ export interface EntityField {
   column?: string;
   // A field only its own command writes, such as a record's place; update_ refuses it.
   writable?: boolean;
-  // A link or date with no value is null; any other field always has one.
+  // When true, the column allows null and has no default.
   nullable?: boolean;
   // link: the table it points to; with must_exist the record must be there when the link is written.
   to?: string;
@@ -50,6 +50,7 @@ export function column_sql(field: EntityField): string {
   const quoted = (value: string | number) => (typeof value === "number" ? String(value) : `'${value.replaceAll("'", "''")}'`);
   const with_default = (sql: string, own: string | number) => `${sql} NOT NULL DEFAULT ${quoted(field.default ?? own)}`;
   if (field.required) return `${{ number: "REAL", money: "REAL", integer: "INTEGER", boolean: "INTEGER" }[field.type as string] ?? "TEXT"} NOT NULL`;
+  if (field.nullable) return { number: "REAL", money: "REAL", integer: "INTEGER", boolean: "INTEGER" }[field.type as string] ?? "TEXT";
   switch (field.type) {
     case "text":
     case "markdown":
@@ -67,7 +68,7 @@ export function column_sql(field: EntityField): string {
     case "date":
     case "link":
       if (field.default !== undefined) return with_default("TEXT", field.default);
-      return field.nullable ? "TEXT" : "TEXT NOT NULL";
+      return "TEXT NOT NULL";
   }
 }
 
@@ -82,6 +83,7 @@ export function column_default(field: EntityField): string | number {
 
 // A field's value as stored, or undefined when the value is not one the field takes, so the change is left out.
 function accepted(database: SqlDatabase, field: EntityField, value: unknown): SqlValue | undefined {
+  if (value === null && field.nullable) return null;
   switch (field.type) {
     case "text":
     case "markdown":
@@ -99,7 +101,6 @@ function accepted(database: SqlDatabase, field: EntityField, value: unknown): Sq
     case "choice":
       return field.options?.includes(value as string) ? (value as string) : undefined;
     case "date":
-      if (value === null && field.nullable) return null;
       return is_day(value) ? value : undefined;
     case "link":
       if (!value) return field.nullable ? null : undefined;

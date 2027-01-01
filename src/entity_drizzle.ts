@@ -16,6 +16,8 @@ const text_required = (name: string) => text(name).notNull();
 const text_nullable = (name: string) => text(name);
 const real_with_default = (name: string, value: number) => real(name).notNull().default(value);
 const integer_with_default = (name: string, value: number) => integer(name).notNull().default(value);
+const real_nullable = (name: string) => real(name);
+const integer_nullable = (name: string) => integer(name);
 const real_required = (name: string) => real(name).notNull();
 const integer_required = (name: string) => integer(name).notNull();
 
@@ -25,17 +27,21 @@ type UntypedColumnOf<Field extends EntityField> = Field["required"] extends true
     : Field["type"] extends "integer" | "boolean"
       ? ReturnType<typeof integer_required>
       : ReturnType<typeof text_required>
-  : Field["type"] extends "number" | "money"
-  ? ReturnType<typeof real_with_default>
-  : Field["type"] extends "integer" | "boolean"
-    ? ReturnType<typeof integer_with_default>
-    : Field["type"] extends "date" | "link"
-      ? Field["default"] extends string
-        ? ReturnType<typeof text_with_default>
-        : Field["nullable"] extends true
-        ? ReturnType<typeof text_nullable>
-        : ReturnType<typeof text_required>
-      : ReturnType<typeof text_with_default>;
+  : Field["nullable"] extends true
+    ? Field["type"] extends "number" | "money"
+      ? ReturnType<typeof real_nullable>
+      : Field["type"] extends "integer" | "boolean"
+        ? ReturnType<typeof integer_nullable>
+        : ReturnType<typeof text_nullable>
+    : Field["type"] extends "number" | "money"
+      ? ReturnType<typeof real_with_default>
+      : Field["type"] extends "integer" | "boolean"
+        ? ReturnType<typeof integer_with_default>
+        : Field["type"] extends "date" | "link"
+          ? Field["default"] extends string
+            ? ReturnType<typeof text_with_default>
+            : ReturnType<typeof text_required>
+          : ReturnType<typeof text_with_default>;
 
 // A choice's column holds one of its options, so rows read from it are typed as those options.
 type ColumnOf<Field extends EntityField> = Field extends { type: "choice"; options: readonly (infer Option extends string)[] } ? $Type<UntypedColumnOf<Field>, Option> : UntypedColumnOf<Field>;
@@ -49,6 +55,11 @@ function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
     if (field.type === "integer" || field.type === "boolean") return integer_required(name);
     return text_required(name);
   }
+  if (field.nullable) {
+    if (field.type === "number" || field.type === "money") return real_nullable(name);
+    if (field.type === "integer" || field.type === "boolean") return integer_nullable(name);
+    return text_nullable(name);
+  }
   switch (field.type) {
     case "number":
     case "money":
@@ -59,7 +70,7 @@ function column_of(key: string, field: EntityField): SQLiteColumnBuilder {
     case "date":
     case "link":
       if (field.default !== undefined) return text_with_default(name, column_default(field) as string);
-      return field.nullable ? text_nullable(name) : text_required(name);
+      return text_required(name);
     default:
       return text_with_default(name, column_default(field) as string);
   }

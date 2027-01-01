@@ -51,6 +51,13 @@ describe("define_entity", () => {
     });
     expect(column_sql({ type: "markdown", hint: "" })).toBe("TEXT NOT NULL DEFAULT ''");
     expect(column_sql({ type: "number", hint: "" })).toBe("REAL NOT NULL DEFAULT 0");
+    expect(column_sql({ type: "text", nullable: true, hint: "" })).toBe("TEXT");
+    expect(column_sql({ type: "markdown", nullable: true, hint: "" })).toBe("TEXT");
+    expect(column_sql({ type: "json", nullable: true, hint: "" })).toBe("TEXT");
+    expect(column_sql({ type: "number", nullable: true, hint: "" })).toBe("REAL");
+    expect(column_sql({ type: "integer", nullable: true, hint: "" })).toBe("INTEGER");
+    expect(column_sql({ type: "boolean", nullable: true, hint: "" })).toBe("INTEGER");
+    expect(column_sql({ type: "choice", nullable: true, options: ["a", "b"], hint: "" })).toBe("TEXT");
   });
 
   it("adopts a table that matches it and names what differs in one that does not", () => {
