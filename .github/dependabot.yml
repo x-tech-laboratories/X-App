@@ -1,6 +1,8 @@
 version: 2
 updates:
   - package-ecosystem: npm
+    # Version updates are off; packages are updated by hand. Security updates still come.
+    open-pull-requests-limit: 0
     directory: /
     schedule:
       interval: weekly
@@ -23,6 +25,8 @@ updates:
       exclude: ["@x-tech-laboratories/*"]
   # Keeps the actions that the workflows and X-App's shared actions use, pinned by commit, on their latest releases.
   - package-ecosystem: github-actions
+    # Version updates are off; packages are updated by hand. Security updates still come.
+    open-pull-requests-limit: 0
     directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
