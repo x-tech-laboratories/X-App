@@ -25,9 +25,12 @@ jobs:
         env:
           # What the phone's daemon is made of, for the android job.
           WATCH: ^(android/|src/phone_daemon[^/]*[.]ts$|src/(phone_bridge|app_android|peer_node)[.]ts$|src/app/(phone_daemon_run|phone_page_data|daemon)[.]ts$|src/app/web/(app_page|phone_runtime_screen|start_failed_screen)[.]tsx$|src/app/web/(phone_permissions|page_data_move|hosts)[.]ts$|tests/android-daemon/|[.]github/workflows/android-daemon[.]yml$)
-      # Whether the push changed the files X-App writes for its apps; a run started by hand cannot be compared and counts as a change.
+      # Whether the push changed the files X-App writes for its apps; a run started by hand counts as a change.
       - id: app-files
-        run: git diff --quiet ${{ github.event.before }} ${{ github.sha }} -- src/app_files.ts || echo "changed=true" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ] || ! git diff --quiet ${{ github.event.before }} ${{ github.sha }} -- src/app_files.ts; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
       - if: steps.changed.outputs.code == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
