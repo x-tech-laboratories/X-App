@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       android: ${{ steps.changed.outputs.watched }}
+      app-files: ${{ steps.app-files.outputs.changed }}
     permissions:
       contents: read
     steps:
@@ -24,6 +25,10 @@ jobs:
         env:
           # What the phone's daemon is made of, for the android job.
           WATCH: ^(android/|src/phone_daemon[^/]*[.]ts$|src/(phone_bridge|app_android|peer_node)[.]ts$|src/app/(phone_daemon_run|phone_page_data|daemon)[.]ts$|src/app/web/(app_page|phone_runtime_screen|start_failed_screen)[.]tsx$|src/app/web/(phone_permissions|page_data_move|hosts)[.]ts$|tests/android-daemon/|[.]github/workflows/android-daemon[.]yml$)
+      # Whether the push changed the files X-App writes for its apps; one that cannot be compared counts as a change.
+      - id: app-files
+        if: github.event_name == 'push'
+        run: git diff --quiet ${{ github.event.before }} ${{ github.sha }} -- src/app_files.ts || echo "changed=true" >> "$GITHUB_OUTPUT"
       - if: steps.changed.outputs.code == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -45,3 +50,47 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/android-daemon.yml
+
+  # Writes the shared files into every app that is one object and commits them to its main, when the change touches them.
+  app-files:
+    needs: checks
+    if: needs.checks.outputs.app-files == 'true' && vars.X_APPS_BOT_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Two pushes close together would otherwise write over each other's files.
+    concurrency: app-files
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.X_APPS_BOT_ID }}
+          private-key: ${{ secrets.X_APPS_BOT_KEY }}
+          owner: ${{ github.repository_owner }}
+      - name: Write every app's shared files
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          BOT: ${{ steps.bot.outputs.app-slug }}[bot]
+        run: |
+          git config --global user.name "$BOT"
+          git config --global user.email "$(gh api "/users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
+          repositories="$(gh api --paginate /installation/repositories --jq '.repositories[] | select(.archived | not) | .full_name')"
+          for repository in $repositories; do
+            [ "$repository" = "$GITHUB_REPOSITORY" ] && continue
+            app="$RUNNER_TEMP/apps/$repository"
+            git clone --quiet --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$repository.git" "$app" || { echo "::warning::Could not clone $repository"; continue; }
+            # Only an app that is one object has an app.json, and x-app files writes for no other.
+            [ -f "$app/app.json" ] || continue
+            (cd "$app" && node "$GITHUB_WORKSPACE/src/app/cli.ts" files) || echo "::warning::Not every shared file of $repository could be written; its log says why"
+            # These work with the X-App the app has installed or locked, so they wait for its own upgrade.
+            git -C "$app" add --all -- . ':!nix' ':!tsconfig.json' ':!.oxlintrc.json'
+            git -C "$app" diff --cached --quiet && continue
+            git -C "$app" commit --quiet -m "chore: regenerate the shared files from X-App ${GITHUB_SHA::7}"
+            git -C "$app" push --quiet && echo "Updated $repository" || echo "::warning::Could not push the shared files to $repository"
+          done

@@ -173,6 +173,9 @@ failed run is fixed in the next commit.
 - To try a branch, start its workflow by hand: `gh workflow run ci.yml --ref <branch>`.
 - X-App's own Publish workflow starts only when a `package.json` changed.
 - A release of X-App starts the apps' lock updates only when `flake.nix` or `nix/` changed since the release before.
+- A push to X-App that changes `src/app_files.ts` and passes its checks writes [the shared files](./manifest.md#the-files-x-app-writes)
+  into every app that is one object and commits them to its `main`. `nix/flake.nix`, `tsconfig.json` and `.oxlintrc.json`
+  are left to the app's own upgrade, since they work with the X-App it has installed or locked.
 
 ## Keeping up with X-App
 
