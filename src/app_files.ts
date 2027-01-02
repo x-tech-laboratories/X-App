@@ -428,11 +428,23 @@ const agents_part = (facts: AppFacts): string => `## X-Tech standards
   of the work that carries the goal, do that, and leave the rest out as fluff.
 - **Say which kind of missing it is.** Report a gap as one of: not in X-App; in X-App but not connected to the app; or
   connected but broken. Name the file that shows it. "Missing" alone hides what is already built.
+- **Commit so the release can read it.** Use Conventional Commits with an \`Assisted-by: Claude Code\` trailer. Keep \`!\`
+  in breaking titles and \`Deprecated:\` in bodies: the release reads them.
 - **Land on \`main\`.** Push commits to \`main\` directly; there are no pull requests. CI runs once on the push, and a
-  failed run is fixed in the next commit.
+  failed run is fixed in the next commit. Work is done when its commits are on \`main\` and the run on them passed. X-Nix
+  brings the release to the devices: do not wait for it or offer a manual rebuild.
+- **Add no workflow beside the ones X-App generates.** Every job states its own \`permissions:\`.
+- **File an issue only when the owner asks.** An idea goes into \`project/ideas.md\` or is dropped.
+- **Test what would be missed.** There is no coverage floor: a test is for behaviour that would be missed if it broke. Check
+  types with \`npm run typecheck\`, never \`npx tsc --noEmit -p .\`.
 - **An app's code is only its own subject.** An app keeps its records, rules and outside services, declared through X-App.
   Anything another app could use, such as saving, syncing, history, forms, lists or a page's layout, goes into X-App, or
   Halon for styling, and the app then uses it. If that is out of reach, say so.
+- **Never drop a feature in a port.** When X-App lacks something the app had, add it to X-App and release it first, then
+  the app.
+- **Android apps ship as GitHub release APKs through Obtainium.** Never design for a store. There is one organisation
+  signing key: never a key or secret for one app.
+- **X-Tech is built for the owner's own use.** Adoption, money and popularity are not goals. The licences are settled.
 
 ## Keeping up with X-App
 
