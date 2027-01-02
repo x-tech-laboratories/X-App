@@ -434,7 +434,8 @@ const agents_part = (facts: AppFacts): string => `## X-Tech standards
   failed run is fixed in the next commit. Work is done when its commits are on \`main\` and the run on them passed. X-Nix
   brings the release to the devices: do not wait for it or offer a manual rebuild.
 - **Add no workflow beside the ones X-App generates.** Every job states its own \`permissions:\`.
-- **File an issue only when the owner asks.** An idea goes into \`project/ideas.md\` or is dropped.
+- **File no new issues.** Tasks live in the repository's \`project/\` files, and an idea goes into \`project/ideas.md\` or
+  is dropped. An open issue moves into \`project/\` when work on its repository starts.
 - **Test what would be missed.** There is no coverage floor: a test is for behaviour that would be missed if it broke. Check
   types with \`npm run typecheck\`, never \`npx tsc --noEmit -p .\`.
 - **An app's code is only its own subject.** An app keeps its records, rules and outside services, declared through X-App.
